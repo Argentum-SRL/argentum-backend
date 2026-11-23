@@ -22,6 +22,9 @@ def _dec(valor) -> Decimal:
     return valor if isinstance(valor, Decimal) else Decimal(str(valor))
 
 
+UN_PESO = Decimal("1")
+
+
 def sobrante_prudente(netos: list[Decimal]) -> Decimal | None:
     """
     Lo que le sobra a la persona por mes, con prudencia una sola vez (decisión 4A):
@@ -85,7 +88,8 @@ def evaluar_cuotas_cuentas(
     }
 
     # a) Sobra con colchón todos los meses.
-    if colchon is not None and all(x >= _dec(colchon) for x in r):
+    # "bien" pide que sobre al menos $1 todos los meses (con $0 de margen es "justo").
+    if colchon is not None and all(x >= _dec(colchon) for x in r) and r_min >= UN_PESO:
         salida["resultado"] = "bien"
         return salida
     # b) Entra todos los meses sin usar las cuentas.
@@ -138,7 +142,8 @@ def evaluar_mensual_cuentas(
         "usa_cuentas": False,
     }
 
-    if colchon is not None and r and all(x >= _dec(colchon) for x in r):
+    # "bien" pide que sobre al menos $1 todos los meses (con $0 de margen es "justo").
+    if colchon is not None and r and all(x >= _dec(colchon) for x in r) and r_min >= UN_PESO:
         salida["resultado"] = "bien"
         return salida
     if all(x >= CERO for x in r):

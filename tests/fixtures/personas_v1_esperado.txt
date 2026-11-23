@@ -1,0 +1,1906 @@
+Persona: P1 | Consulta: contado 10% ($80000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $5.573.000 y $5.585.000.
+
+Persona: P1 | Consulta: contado 50% ($400000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $5.253.000 y $5.265.000.
+
+Persona: P1 | Consulta: contado 100% ($800000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $4.853.000 y $4.865.000.
+
+Persona: P1 | Consulta: contado 200% ($1600000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $4.053.000 y $4.065.000.
+
+Persona: P1 | Consulta: contado 1000% ($8000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $2.335.484.
+Con lo que te sobra por mes, lo juntás en 2 meses.
+
+Persona: P1 | Consulta: 3c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $266.667.
+Cada mes te quedarían al menos $1.433.333 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 3c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $302.987 ($908.960 en total).
+Cada mes te quedarían al menos $1.397.013 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 3c sin interés 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $800.000.
+Cada mes te quedarían al menos $900.000 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 3c TNA 80% 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $908.960 ($2.726.879 en total).
+Cada mes te quedarían al menos $791.040 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 6c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $133.333.
+Cada mes te quedarían al menos $1.566.667 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 6c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $166.113 ($996.680 en total).
+Cada mes te quedarían al menos $1.533.887 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 6c sin interés 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $400.000.
+Cada mes te quedarían al menos $1.300.000 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 6c TNA 80% 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $498.340 ($2.990.041 en total).
+Cada mes te quedarían al menos $1.201.660 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 12c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $66.667.
+Cada mes te quedarían al menos $1.633.333 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 12c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $98.940 ($1.187.277 en total).
+Cada mes te quedarían al menos $1.601.060 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 12c sin interés 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $200.000.
+Cada mes te quedarían al menos $1.500.000 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 12c TNA 80% 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $296.819 ($3.561.832 en total).
+Cada mes te quedarían al menos $1.403.181 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 18c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $44.444.
+Cada mes te quedarían al menos $1.655.556 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 18c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $77.627 ($1.397.290 en total).
+Cada mes te quedarían al menos $1.622.373 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 18c sin interés 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $133.333.
+Cada mes te quedarían al menos $1.566.667 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 18c TNA 80% 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $232.882 ($4.191.870 en total).
+Cada mes te quedarían al menos $1.467.118 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 24c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $33.333.
+Cada mes te quedarían al menos $1.666.667 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 24c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $67.723 ($1.625.348 en total).
+Cada mes te quedarían al menos $1.632.277 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 24c sin interés 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $100.000.
+Cada mes te quedarían al menos $1.600.000 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: 24c TNA 80% 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $203.169 ($4.876.044 en total).
+Cada mes te quedarían al menos $1.496.831 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: mensual 5% ($40000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $1.660.000 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: mensual 20% ($160000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $1.540.000 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: mensual 60% ($480000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $1.220.000 después de tus gastos de siempre.
+
+Persona: P1 | Consulta: contado US$100 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$3.799 y US$3.807.
+
+Persona: P1 | Consulta: contado US$1000 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$2.899 y US$2.907.
+
+Persona: P2 | Consulta: contado 10% ($94000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $308.194.
+Con lo que te sobra por mes, lo juntás en 6 meses.
+
+Persona: P2 | Consulta: contado 50% ($470000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $684.194.
+Con lo que te sobra por mes, lo juntás en 12 meses.
+
+Persona: P2 | Consulta: contado 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $1.154.194.
+Con lo que te sobra por mes, lo juntás en 20 meses.
+
+Persona: P2 | Consulta: contado 200% ($1880000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $2.094.194.
+Con lo que te sobra por mes, lo juntás en 35 meses.
+
+Persona: P2 | Consulta: contado 1000% ($9400000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $9.614.194.
+
+Persona: P2 | Consulta: 3c sin interés 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $313.333.
+Te faltarían $760.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 3c TNA 80% 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $356.009 ($1.068.028 en total).
+Te faltarían $888.028 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 3c sin interés 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $940.000.
+Te faltarían $2.640.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 3c TNA 80% 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $1.068.028 ($3.204.083 en total).
+Te faltarían $3.024.083 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 6c sin interés 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $156.667.
+Te faltarían $580.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 6c TNA 80% 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $195.183 ($1.171.099 en total).
+Te faltarían $811.099 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 6c sin interés 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $470.000.
+Te faltarían $2.460.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 6c TNA 80% 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $585.550 ($3.513.298 en total).
+Te faltarían $3.153.298 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 12c sin interés 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $78.333.
+Te faltarían $220.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 12c TNA 80% 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $116.254 ($1.395.051 en total).
+Te faltarían $675.051 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 12c sin interés 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $235.000.
+Te faltarían $2.100.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 12c TNA 80% 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $348.763 ($4.185.153 en total).
+Te faltarían $3.465.153 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 18c sin interés 100% ($940000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $52.222.
+Cada mes te quedarían al menos $7.778 después de tus gastos de siempre.
+
+Persona: P2 | Consulta: 18c TNA 80% 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $91.212 ($1.641.816 en total).
+Te faltarían $561.816 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 18c sin interés 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $156.667.
+Te faltarían $1.740.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 18c TNA 80% 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $273.636 ($4.925.447 en total).
+Te faltarían $3.845.447 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 24c sin interés 100% ($940000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $39.167.
+Cada mes te quedarían al menos $20.833 después de tus gastos de siempre.
+
+Persona: P2 | Consulta: 24c TNA 80% 100% ($940000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $79.574 ($1.909.784 en total).
+Te faltarían $469.784 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 24c sin interés 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $117.500.
+Te faltarían $1.380.000 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: 24c TNA 80% 300% ($2820000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $238.723 ($5.729.352 en total).
+Te faltarían $4.289.352 aun usando la plata de tus cuentas.
+
+Persona: P2 | Consulta: mensual 5% ($47000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $13.000 después de tus gastos de siempre.
+
+Persona: P2 | Consulta: mensual 20% ($188000) | Resultado: no_alcanza
+No te alcanza ni para un mes.
+
+Persona: P2 | Consulta: mensual 60% ($564000) | Resultado: no_alcanza
+No te alcanza ni para un mes.
+
+Persona: P2 | Consulta: contado US$100 | Resultado: no_alcanza
+No te alcanza.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Te faltan US$248.
+Con lo que te sobra por mes, lo juntás en 6 meses.
+
+Persona: P2 | Consulta: contado US$1000 | Resultado: no_alcanza
+No te alcanza.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Te faltan US$1.148.
+Con lo que te sobra por mes, lo juntás en 28 meses.
+
+Persona: P3 | Consulta: contado 10% ($80000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $473.000 y $485.000.
+
+Persona: P3 | Consulta: contado 50% ($400000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $153.000 y $165.000.
+
+Persona: P3 | Consulta: contado 100% ($800000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $235.484.
+Con lo que te sobra por mes, lo juntás en 2 meses.
+
+Persona: P3 | Consulta: contado 200% ($1600000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $1.035.484.
+Con lo que te sobra por mes, lo juntás en 7 meses.
+
+Persona: P3 | Consulta: contado 1000% ($8000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $7.435.484.
+
+Persona: P3 | Consulta: 3c sin interés 100% ($800000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $266.667.
+De cada cuota, unos $107.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 3 cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P3 | Consulta: 3c TNA 80% 100% ($800000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $302.987 ($908.960 en total).
+De cada cuota, unos $143.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 3 cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P3 | Consulta: 3c sin interés 300% ($2400000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $800.000.
+Te faltarían $1.366.667 aun usando la plata de tus cuentas.
+
+Persona: P3 | Consulta: 3c TNA 80% 300% ($2400000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $908.960 ($2.726.879 en total).
+Te faltarían $1.693.546 aun usando la plata de tus cuentas.
+
+Persona: P3 | Consulta: 6c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $133.333.
+Cada mes te quedarían al menos $26.667 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 6c TNA 80% 100% ($800000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $166.113 ($996.680 en total).
+De cada cuota, unos $6.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 6 cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P3 | Consulta: 6c sin interés 300% ($2400000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $400.000.
+Te faltarían $886.667 aun usando la plata de tus cuentas.
+
+Persona: P3 | Consulta: 6c TNA 80% 300% ($2400000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $498.340 ($2.990.041 en total).
+Te faltarían $1.476.708 aun usando la plata de tus cuentas.
+
+Persona: P3 | Consulta: 12c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $66.667.
+Cada mes te quedarían al menos $93.333 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 12c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $98.940 ($1.187.277 en total).
+Cada mes te quedarían al menos $61.060 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 12c sin interés 300% ($2400000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $200.000.
+De cada cuota, unos $40.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 12 cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P3 | Consulta: 12c TNA 80% 300% ($2400000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $296.819 ($3.561.832 en total).
+Te faltarían $1.088.499 aun usando la plata de tus cuentas.
+
+Persona: P3 | Consulta: 18c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $44.444.
+Cada mes te quedarían al menos $115.556 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 18c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $77.627 ($1.397.290 en total).
+Cada mes te quedarían al menos $82.373 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 18c sin interés 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $133.333.
+Cada mes te quedarían al menos $26.667 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 18c TNA 80% 300% ($2400000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $232.882 ($4.191.870 en total).
+Te faltarían $758.537 aun usando la plata de tus cuentas.
+
+Persona: P3 | Consulta: 24c sin interés 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $33.333.
+Cada mes te quedarían al menos $126.667 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 24c TNA 80% 100% ($800000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $67.723 ($1.625.348 en total).
+Cada mes te quedarían al menos $92.277 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 24c sin interés 300% ($2400000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $100.000.
+Cada mes te quedarían al menos $60.000 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: 24c TNA 80% 300% ($2400000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $203.169 ($4.876.044 en total).
+Te faltarían $482.711 aun usando la plata de tus cuentas.
+
+Persona: P3 | Consulta: mensual 5% ($40000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $120.000 después de tus gastos de siempre.
+
+Persona: P3 | Consulta: mensual 20% ($160000) | Resultado: justo
+Te entra justo.
+Te quedarían solo $0 por mes después de tus gastos de siempre.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P3 | Consulta: mensual 60% ($480000) | Resultado: no_alcanza
+No te alcanza: con la plata de tus cuentas lo pagás solo 1 mes.
+
+Persona: P3 | Consulta: contado US$100 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$281 y US$290.
+
+Persona: P3 | Consulta: contado US$1000 | Resultado: no_alcanza
+No te alcanza.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Te faltan US$611.
+Con lo que te sobra por mes, lo juntás en 6 meses.
+
+Persona: P4 | Consulta: contado 10% ($120000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $6.760.000 y $6.777.000.
+
+Persona: P4 | Consulta: contado 50% ($600000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $6.280.000 y $6.297.000.
+
+Persona: P4 | Consulta: contado 100% ($1200000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $5.680.000 y $5.697.000.
+
+Persona: P4 | Consulta: contado 200% ($2400000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $4.480.000 y $4.497.000.
+
+Persona: P4 | Consulta: contado 1000% ($12000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $5.103.226.
+Con lo que te sobra por mes, lo juntás en 3 meses.
+
+Persona: P4 | Consulta: 3c sin interés 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $400.000.
+Cada mes te quedarían al menos $1.480.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 3c TNA 80% 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $454.480 ($1.363.440 en total).
+Cada mes te quedarían al menos $1.425.520 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 3c sin interés 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $1.200.000.
+Cada mes te quedarían al menos $680.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 3c TNA 80% 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $1.363.440 ($4.090.319 en total).
+Cada mes te quedarían al menos $516.560 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 6c sin interés 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $200.000.
+Cada mes te quedarían al menos $1.680.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 6c TNA 80% 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $249.170 ($1.495.020 en total).
+Cada mes te quedarían al menos $1.630.830 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 6c sin interés 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $600.000.
+Cada mes te quedarían al menos $1.280.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 6c TNA 80% 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $747.510 ($4.485.061 en total).
+Cada mes te quedarían al menos $1.132.490 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 12c sin interés 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $100.000.
+Cada mes te quedarían al menos $1.780.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 12c TNA 80% 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $148.410 ($1.780.916 en total).
+Cada mes te quedarían al menos $1.731.590 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 12c sin interés 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $300.000.
+Cada mes te quedarían al menos $1.580.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 12c TNA 80% 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $445.229 ($5.342.748 en total).
+Cada mes te quedarían al menos $1.434.771 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 18c sin interés 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $66.667.
+Cada mes te quedarían al menos $1.813.333 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 18c TNA 80% 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $116.441 ($2.095.935 en total).
+Cada mes te quedarían al menos $1.763.559 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 18c sin interés 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $200.000.
+Cada mes te quedarían al menos $1.680.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 18c TNA 80% 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $349.322 ($6.287.805 en total).
+Cada mes te quedarían al menos $1.530.678 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 24c sin interés 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $50.000.
+Cada mes te quedarían al menos $1.830.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 24c TNA 80% 100% ($1200000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $101.584 ($2.438.022 en total).
+Cada mes te quedarían al menos $1.778.416 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 24c sin interés 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $150.000.
+Cada mes te quedarían al menos $1.730.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: 24c TNA 80% 300% ($3600000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $304.753 ($7.314.066 en total).
+Cada mes te quedarían al menos $1.575.247 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: mensual 5% ($60000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $1.820.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: mensual 20% ($240000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $1.640.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: mensual 60% ($720000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $1.160.000 después de tus gastos de siempre.
+
+Persona: P4 | Consulta: contado US$100 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$4.645 y US$4.657.
+
+Persona: P4 | Consulta: contado US$1000 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$3.745 y US$3.757.
+
+Persona: P5 | Consulta: contado 10% ($100000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $3.810.000 y $3.823.000.
+
+Persona: P5 | Consulta: contado 50% ($500000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $3.410.000 y $3.423.000.
+
+Persona: P5 | Consulta: contado 100% ($1000000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $2.910.000 y $2.923.000.
+
+Persona: P5 | Consulta: contado 200% ($2000000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $1.910.000 y $1.923.000.
+
+Persona: P5 | Consulta: contado 1000% ($10000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $6.077.419.
+Con lo que te sobra por mes, lo juntás en 11 meses.
+
+Persona: P5 | Consulta: 3c sin interés 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $333.333.
+Cada mes te quedarían al menos $254.667 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 3c TNA 80% 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $378.733 ($1.136.200 en total).
+Cada mes te quedarían al menos $209.267 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 3c sin interés 300% ($3000000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $1.000.000.
+De cada cuota, unos $412.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 3 cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P5 | Consulta: 3c TNA 80% 300% ($3000000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $1.136.200 ($3.408.599 en total).
+De cada cuota, unos $548.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 3 cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P5 | Consulta: 6c sin interés 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $166.667.
+Cada mes te quedarían al menos $421.333 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 6c TNA 80% 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $207.642 ($1.245.850 en total).
+Cada mes te quedarían al menos $380.358 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 6c sin interés 300% ($3000000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $500.000.
+Cada mes te quedarían al menos $88.000 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 6c TNA 80% 300% ($3000000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $622.925 ($3.737.551 en total).
+De cada cuota, unos $35.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 6 cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P5 | Consulta: 12c sin interés 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $83.333.
+Cada mes te quedarían al menos $504.667 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 12c TNA 80% 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $123.675 ($1.484.097 en total).
+Cada mes te quedarían al menos $464.325 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 12c sin interés 300% ($3000000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $250.000.
+Cada mes te quedarían al menos $338.000 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 12c TNA 80% 300% ($3000000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $371.024 ($4.452.290 en total).
+Cada mes te quedarían al menos $216.976 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 18c sin interés 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $55.556.
+Cada mes te quedarían al menos $532.444 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 18c TNA 80% 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $97.034 ($1.746.612 en total).
+Cada mes te quedarían al menos $490.966 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 18c sin interés 300% ($3000000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $166.667.
+Cada mes te quedarían al menos $421.333 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 18c TNA 80% 300% ($3000000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $291.102 ($5.239.837 en total).
+Cada mes te quedarían al menos $296.898 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 24c sin interés 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $41.667.
+Cada mes te quedarían al menos $546.333 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 24c TNA 80% 100% ($1000000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $84.654 ($2.031.685 en total).
+Cada mes te quedarían al menos $503.346 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 24c sin interés 300% ($3000000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $125.000.
+Cada mes te quedarían al menos $463.000 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: 24c TNA 80% 300% ($3000000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $253.961 ($6.095.055 en total).
+Cada mes te quedarían al menos $334.039 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: mensual 5% ($50000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $538.000 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: mensual 20% ($200000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $388.000 después de tus gastos de siempre.
+
+Persona: P5 | Consulta: mensual 60% ($600000) | Resultado: justo
+Te entra justo.
+Con la plata de tus cuentas lo bancás más de 2 años.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P5 | Consulta: contado US$100 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$2.597 y US$2.606.
+
+Persona: P5 | Consulta: contado US$1000 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$1.697 y US$1.706.
+
+Persona: P6 | Consulta: contado 10% ($90000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $167.419 para llegar al 30/11.
+Tus ahorros suman $8.400.000.
+Con lo que te sobra por mes, lo juntás en 1 mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P6 | Consulta: contado 50% ($450000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $527.419 para llegar al 30/11.
+Tus ahorros suman $8.400.000.
+Con lo que te sobra por mes, lo juntás en 1 mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P6 | Consulta: contado 100% ($900000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $977.419 para llegar al 30/11.
+Tus ahorros suman $8.400.000.
+Con lo que te sobra por mes, lo juntás en 2 meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P6 | Consulta: contado 200% ($1800000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $1.877.419 para llegar al 30/11.
+Tus ahorros suman $8.400.000.
+Con lo que te sobra por mes, lo juntás en 4 meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P6 | Consulta: contado 1000% ($9000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $677.419 aun sumando tus ahorros.
+Tus ahorros suman $8.400.000.
+Con lo que te sobra por mes, lo juntás en 16 meses.
+
+Persona: P6 | Consulta: 3c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $300.000.
+Cada mes te quedarían al menos $300.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 3c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 3 cuotas de $340.860 ($1.022.580 en total).
+Cada mes te quedarían al menos $259.140 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 3c sin interés 300% ($2700000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 3 cuotas de $900.000.
+Usando la plata de tus cuentas te faltarían $900.000:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $8.400.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P6 | Consulta: 3c TNA 80% 300% ($2700000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 3 cuotas de $1.022.580 ($3.067.739 en total).
+Usando la plata de tus cuentas te faltarían $1.267.739:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $8.400.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P6 | Consulta: 6c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $150.000.
+Cada mes te quedarían al menos $450.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 6c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $186.878 ($1.121.265 en total).
+Cada mes te quedarían al menos $413.122 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 6c sin interés 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $450.000.
+Cada mes te quedarían al menos $150.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 6c TNA 80% 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $560.633 ($3.363.796 en total).
+Cada mes te quedarían al menos $39.367 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 12c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $75.000.
+Cada mes te quedarían al menos $525.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 12c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $111.307 ($1.335.687 en total).
+Cada mes te quedarían al menos $488.693 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 12c sin interés 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $225.000.
+Cada mes te quedarían al menos $375.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 12c TNA 80% 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $333.922 ($4.007.061 en total).
+Cada mes te quedarían al menos $266.078 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 18c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $50.000.
+Cada mes te quedarían al menos $550.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 18c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $87.331 ($1.571.951 en total).
+Cada mes te quedarían al menos $512.669 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 18c sin interés 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $150.000.
+Cada mes te quedarían al menos $450.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 18c TNA 80% 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $261.992 ($4.715.854 en total).
+Cada mes te quedarían al menos $338.008 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 24c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $37.500.
+Cada mes te quedarían al menos $562.500 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 24c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $76.188 ($1.828.517 en total).
+Cada mes te quedarían al menos $523.812 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 24c sin interés 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $112.500.
+Cada mes te quedarían al menos $487.500 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: 24c TNA 80% 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $228.565 ($5.485.550 en total).
+Cada mes te quedarían al menos $371.435 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: mensual 5% ($45000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $555.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: mensual 20% ($180000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $420.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: mensual 60% ($540000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $60.000 después de tus gastos de siempre.
+
+Persona: P6 | Consulta: contado US$100 | Resultado: ahorros
+Solo tocando tus ahorros.
+Lo calculé con el dólar oficial de hoy ($1.450).
+En la mayoría de tus meses te faltarían unos US$153 para llegar al 30/11.
+Tus ahorros suman US$5.793.
+Con lo que te sobra por mes, lo juntás en 1 mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P6 | Consulta: contado US$1000 | Resultado: ahorros
+Solo tocando tus ahorros.
+Lo calculé con el dólar oficial de hoy ($1.450).
+En la mayoría de tus meses te faltarían unos US$1.053 para llegar al 30/11.
+Tus ahorros suman US$5.793.
+Con lo que te sobra por mes, lo juntás en 3 meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P7 | Consulta: contado 10% ($60000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $440.000 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P7 | Consulta: contado 50% ($300000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $200.000 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P7 | Consulta: contado 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $100.000.
+
+Persona: P7 | Consulta: contado 200% ($1200000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $700.000.
+
+Persona: P7 | Consulta: contado 1000% ($6000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $5.500.000.
+
+Persona: P7 | Consulta: 3c sin interés 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $200.000.
+Te faltan $100.000.
+
+Persona: P7 | Consulta: 3c TNA 80% 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $227.240 ($681.720 en total).
+Te faltan $181.720.
+
+Persona: P7 | Consulta: 3c sin interés 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $600.000.
+Te faltan $1.300.000.
+
+Persona: P7 | Consulta: 3c TNA 80% 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $681.720 ($2.045.160 en total).
+Te faltan $1.545.160.
+
+Persona: P7 | Consulta: 6c sin interés 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $100.000.
+Te faltan $100.000.
+
+Persona: P7 | Consulta: 6c TNA 80% 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $124.585 ($747.510 en total).
+Te faltan $247.510.
+
+Persona: P7 | Consulta: 6c sin interés 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $300.000.
+Te faltan $1.300.000.
+
+Persona: P7 | Consulta: 6c TNA 80% 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $373.755 ($2.242.531 en total).
+Te faltan $1.742.531.
+
+Persona: P7 | Consulta: 12c sin interés 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $50.000.
+Te faltan $100.000.
+
+Persona: P7 | Consulta: 12c TNA 80% 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $74.205 ($890.458 en total).
+Te faltan $390.458.
+
+Persona: P7 | Consulta: 12c sin interés 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $150.000.
+Te faltan $1.300.000.
+
+Persona: P7 | Consulta: 12c TNA 80% 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $222.615 ($2.671.374 en total).
+Te faltan $2.171.374.
+
+Persona: P7 | Consulta: 18c sin interés 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $33.333.
+Te faltan $100.000.
+
+Persona: P7 | Consulta: 18c TNA 80% 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $58.220 ($1.047.967 en total).
+Te faltan $547.967.
+
+Persona: P7 | Consulta: 18c sin interés 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $100.000.
+Te faltan $1.300.000.
+
+Persona: P7 | Consulta: 18c TNA 80% 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $174.661 ($3.143.902 en total).
+Te faltan $2.643.902.
+
+Persona: P7 | Consulta: 24c sin interés 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $25.000.
+Te faltan $100.000.
+
+Persona: P7 | Consulta: 24c TNA 80% 100% ($600000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $50.792 ($1.219.011 en total).
+Te faltan $719.011.
+
+Persona: P7 | Consulta: 24c sin interés 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $75.000.
+Te faltan $1.300.000.
+
+Persona: P7 | Consulta: 24c TNA 80% 300% ($1800000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $152.376 ($3.657.033 en total).
+Te faltan $3.157.033.
+
+Persona: P7 | Consulta: mensual 5% ($30000) | Resultado: justo
+Te entra justo.
+Cuando cargues lo que cobrás de 2 meses seguidos, te digo si te entra cada mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P7 | Consulta: mensual 20% ($120000) | Resultado: justo
+Te entra justo.
+Cuando cargues lo que cobrás de 2 meses seguidos, te digo si te entra cada mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P7 | Consulta: mensual 60% ($360000) | Resultado: justo
+Te entra justo.
+Cuando cargues lo que cobrás de 2 meses seguidos, te digo si te entra cada mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P7 | Consulta: contado US$100 | Resultado: justo
+Te entra justo.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Hoy te quedarían US$245 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P7 | Consulta: contado US$1000 | Resultado: no_alcanza
+No te alcanza.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Te faltan US$655.
+
+Persona: P8 | Consulta: contado 10% ($70000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $1.430.000 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: contado 50% ($350000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $1.150.000 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: contado 100% ($700000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $800.000 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: contado 200% ($1400000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $100.000 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: contado 1000% ($7000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $5.500.000.
+
+Persona: P8 | Consulta: 3c sin interés 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $233.333.
+Cada mes te quedarían $566.667, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 3c TNA 80% 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $265.113 ($795.340 en total).
+Cada mes te quedarían $534.887, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 3c sin interés 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $700.000.
+Cada mes te quedarían $100.000, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 3c TNA 80% 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $795.340 ($2.386.019 en total).
+Cada mes te quedarían $4.660, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 6c sin interés 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $116.667.
+Cada mes te quedarían $683.333, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 6c TNA 80% 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $145.349 ($872.095 en total).
+Cada mes te quedarían $654.651, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 6c sin interés 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $350.000.
+Cada mes te quedarían $450.000, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 6c TNA 80% 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $436.048 ($2.616.286 en total).
+Cada mes te quedarían $363.952, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 12c sin interés 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $58.333.
+Cada mes te quedarían $741.667, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 12c TNA 80% 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $86.572 ($1.038.868 en total).
+Cada mes te quedarían $713.428, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 12c sin interés 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $175.000.
+Cada mes te quedarían $625.000, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 12c TNA 80% 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $259.717 ($3.116.603 en total).
+Cada mes te quedarían $540.283, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 18c sin interés 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $38.889.
+Cada mes te quedarían $761.111, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 18c TNA 80% 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $67.924 ($1.222.629 en total).
+Cada mes te quedarían $732.076, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 18c sin interés 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $116.667.
+Cada mes te quedarían $683.333, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 18c TNA 80% 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $203.771 ($3.667.886 en total).
+Cada mes te quedarían $596.229, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 24c sin interés 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $29.167.
+Cada mes te quedarían $770.833, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 24c TNA 80% 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $59.257 ($1.422.180 en total).
+Cada mes te quedarían $740.743, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 24c sin interés 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $87.500.
+Cada mes te quedarían $712.500, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: 24c TNA 80% 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $177.772 ($4.266.539 en total).
+Cada mes te quedarían $622.228, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: mensual 5% ($35000) | Resultado: justo
+Te entra justo.
+Cada mes te quedarían $765.000, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: mensual 20% ($140000) | Resultado: justo
+Te entra justo.
+Cada mes te quedarían $660.000, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: mensual 60% ($420000) | Resultado: justo
+Te entra justo.
+Cada mes te quedarían $380.000, pero todavía estoy aprendiendo tus cobros.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: contado US$100 | Resultado: justo
+Te entra justo.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Hoy te quedarían US$934 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P8 | Consulta: contado US$1000 | Resultado: justo
+Te entra justo.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Hoy te quedarían US$34 libres, pero todavía no conozco bien tus meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: contado 10% ($60000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $3.940.000 libres.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: contado 50% ($300000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $3.700.000 libres.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: contado 100% ($600000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $3.400.000 libres.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: contado 200% ($1200000) | Resultado: justo
+Te entra justo.
+Hoy te quedarían $2.800.000 libres.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: contado 1000% ($6000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $2.000.000.
+Con lo que te sobra por mes, lo juntás en 3 meses.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+
+Persona: P9 | Consulta: 3c sin interés 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $200.000.
+Cada mes te quedarían $700.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 3c TNA 80% 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $227.240 ($681.720 en total).
+Cada mes te quedarían $672.760 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 3c sin interés 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $600.000.
+Cada mes te quedarían $300.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 3c TNA 80% 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $681.720 ($2.045.160 en total).
+Cada mes te quedarían $218.280 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 6c sin interés 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $100.000.
+Cada mes te quedarían $800.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 6c TNA 80% 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $124.585 ($747.510 en total).
+Cada mes te quedarían $775.415 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 6c sin interés 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $300.000.
+Cada mes te quedarían $600.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 6c TNA 80% 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 6 cuotas de $373.755 ($2.242.531 en total).
+Cada mes te quedarían $526.245 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 12c sin interés 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $50.000.
+Cada mes te quedarían $850.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 12c TNA 80% 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $74.205 ($890.458 en total).
+Cada mes te quedarían $825.795 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 12c sin interés 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $150.000.
+Cada mes te quedarían $750.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 12c TNA 80% 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $222.615 ($2.671.374 en total).
+Cada mes te quedarían $677.385 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 18c sin interés 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $33.333.
+Cada mes te quedarían $866.667 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 18c TNA 80% 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $58.220 ($1.047.967 en total).
+Cada mes te quedarían $841.780 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 18c sin interés 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $100.000.
+Cada mes te quedarían $800.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 18c TNA 80% 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 18 cuotas de $174.661 ($3.143.902 en total).
+Cada mes te quedarían $725.339 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 24c sin interés 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $25.000.
+Cada mes te quedarían $875.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 24c TNA 80% 100% ($600000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $50.792 ($1.219.011 en total).
+Cada mes te quedarían $849.208 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 24c sin interés 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $75.000.
+Cada mes te quedarían $825.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: 24c TNA 80% 300% ($1800000) | Resultado: justo
+Te entra justo.
+Son 24 cuotas de $152.376 ($3.657.033 en total).
+Cada mes te quedarían $747.624 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: mensual 5% ($30000) | Resultado: justo
+Te entra justo.
+Cada mes te quedarían $870.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: mensual 20% ($120000) | Resultado: justo
+Te entra justo.
+Cada mes te quedarían $780.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: mensual 60% ($360000) | Resultado: justo
+Te entra justo.
+Cada mes te quedarían $540.000 después de tus gastos de siempre.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: contado US$100 | Resultado: justo
+Te entra justo.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Hoy te quedarían US$2.659 libres.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P9 | Consulta: contado US$1000 | Resultado: justo
+Te entra justo.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Hoy te quedarían US$1.759 libres.
+Ojo: hace 40 días que no cargás nada, puede no estar al día.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P10 | Consulta: contado 10% ($85000) | Resultado: no_alcanza
+No te alcanza.
+Este mes ya te faltan $180.000 para tus pagos; con esta compra, $265.000.
+Con lo que te sobra por mes, lo juntás en 6 meses.
+
+Persona: P10 | Consulta: contado 50% ($425000) | Resultado: no_alcanza
+No te alcanza.
+Este mes ya te faltan $180.000 para tus pagos; con esta compra, $605.000.
+Con lo que te sobra por mes, lo juntás en 13 meses.
+
+Persona: P10 | Consulta: contado 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Este mes ya te faltan $180.000 para tus pagos; con esta compra, $1.030.000.
+Con lo que te sobra por mes, lo juntás en 21 meses.
+
+Persona: P10 | Consulta: contado 200% ($1700000) | Resultado: no_alcanza
+No te alcanza.
+Este mes ya te faltan $180.000 para tus pagos; con esta compra, $1.880.000.
+
+Persona: P10 | Consulta: contado 1000% ($8500000) | Resultado: no_alcanza
+No te alcanza.
+Este mes ya te faltan $180.000 para tus pagos; con esta compra, $8.680.000.
+
+Persona: P10 | Consulta: 3c sin interés 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $283.333.
+Te faltarían $700.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 3c TNA 80% 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $321.923 ($965.770 en total).
+Te faltarían $815.770 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 3c sin interés 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $850.000.
+Te faltarían $2.400.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 3c TNA 80% 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $965.770 ($2.897.309 en total).
+Te faltarían $2.747.309 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 6c sin interés 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $141.667.
+Te faltarían $550.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 6c TNA 80% 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $176.495 ($1.058.973 en total).
+Te faltarían $758.973 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 6c sin interés 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $425.000.
+Te faltarían $2.250.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 6c TNA 80% 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $529.486 ($3.176.918 en total).
+Te faltarían $2.876.918 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 12c sin interés 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $70.833.
+Te faltarían $250.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 12c TNA 80% 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $105.124 ($1.261.482 en total).
+Te faltarían $661.482 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 12c sin interés 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $212.500.
+Te faltarían $1.950.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 12c TNA 80% 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 12 cuotas de $315.371 ($3.784.447 en total).
+Te faltarían $3.184.447 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 18c sin interés 100% ($850000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $47.222.
+Cada mes te quedarían al menos $2.778 después de tus gastos de siempre.
+
+Persona: P10 | Consulta: 18c TNA 80% 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $82.479 ($1.484.621 en total).
+Te faltarían $584.621 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 18c sin interés 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $141.667.
+Te faltarían $1.650.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 18c TNA 80% 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 18 cuotas de $247.437 ($4.453.862 en total).
+Te faltarían $3.553.862 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 24c sin interés 100% ($850000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $35.417.
+Cada mes te quedarían al menos $14.583 después de tus gastos de siempre.
+
+Persona: P10 | Consulta: 24c TNA 80% 100% ($850000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $71.956 ($1.726.932 en total).
+Te faltarían $526.932 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 24c sin interés 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $106.250.
+Te faltarían $1.350.000 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: 24c TNA 80% 300% ($2550000) | Resultado: no_alcanza
+No te alcanza.
+Son 24 cuotas de $215.867 ($5.180.797 en total).
+Te faltarían $3.980.797 aun usando la plata de tus cuentas.
+
+Persona: P10 | Consulta: mensual 5% ($42500) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $7.500 después de tus gastos de siempre.
+
+Persona: P10 | Consulta: mensual 20% ($170000) | Resultado: no_alcanza
+No te alcanza ni para un mes.
+
+Persona: P10 | Consulta: mensual 60% ($510000) | Resultado: no_alcanza
+No te alcanza ni para un mes.
+
+Persona: P10 | Consulta: contado US$100 | Resultado: no_alcanza
+No te alcanza.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Este mes ya te faltan US$124 para tus pagos; con esta compra, US$224.
+Con lo que te sobra por mes, lo juntás en 7 meses.
+
+Persona: P10 | Consulta: contado US$1000 | Resultado: no_alcanza
+No te alcanza.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Este mes ya te faltan US$124 para tus pagos; con esta compra, US$1.124.
+Con lo que te sobra por mes, lo juntás en 33 meses.
+
+Persona: P11 | Consulta: contado 10% ($70000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $327.000 y $336.000.
+
+Persona: P11 | Consulta: contado 50% ($350000) | Resultado: bien
+Te entra bien.
+Después de pagarlo llegarías al 30/11 con entre $47.000 y $56.000.
+
+Persona: P11 | Consulta: contado 100% ($700000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $293.548.
+Con lo que te sobra por mes, lo juntás en 1 mes.
+
+Persona: P11 | Consulta: contado 200% ($1400000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $993.548.
+Con lo que te sobra por mes, lo juntás en 3 meses.
+
+Persona: P11 | Consulta: contado 1000% ($7000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $6.593.548.
+Con lo que te sobra por mes, lo juntás en 14 meses.
+
+Persona: P11 | Consulta: 3c sin interés 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $233.333.
+De cada cuota, unos $13.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 3 cuotas.
+Desde febrero te entra bien: terminás de pagar otras cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P11 | Consulta: 3c TNA 80% 100% ($700000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $265.113 ($795.340 en total).
+De cada cuota, unos $45.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 3 cuotas.
+Desde febrero te entra bien: terminás de pagar otras cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P11 | Consulta: 3c sin interés 300% ($2100000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $700.000.
+Te faltarían $993.333 aun usando la plata de tus cuentas.
+
+Persona: P11 | Consulta: 3c TNA 80% 300% ($2100000) | Resultado: no_alcanza
+No te alcanza.
+Son 3 cuotas de $795.340 ($2.386.019 en total).
+Te faltarían $1.279.353 aun usando la plata de tus cuentas.
+
+Persona: P11 | Consulta: 6c sin interés 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $116.667.
+Cada mes te quedarían al menos $103.333 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 6c TNA 80% 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $145.349 ($872.095 en total).
+Cada mes te quedarían al menos $74.651 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 6c sin interés 300% ($2100000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $350.000.
+Te faltarían $63.333 aun usando la plata de tus cuentas.
+
+Persona: P11 | Consulta: 6c TNA 80% 300% ($2100000) | Resultado: no_alcanza
+No te alcanza.
+Son 6 cuotas de $436.048 ($2.616.286 en total).
+Te faltarían $579.619 aun usando la plata de tus cuentas.
+
+Persona: P11 | Consulta: 12c sin interés 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $58.333.
+Cada mes te quedarían al menos $161.667 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 12c TNA 80% 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $86.572 ($1.038.868 en total).
+Cada mes te quedarían al menos $133.428 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 12c sin interés 300% ($2100000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $175.000.
+Cada mes te quedarían al menos $45.000 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 12c TNA 80% 300% ($2100000) | Resultado: justo
+Te entra justo.
+Son 12 cuotas de $259.717 ($3.116.603 en total).
+De cada cuota, unos $40.000 salen de la plata que ya tenés en tus cuentas.
+Te alcanza para las 12 cuotas.
+Desde febrero te entra bien: terminás de pagar otras cuotas.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P11 | Consulta: 18c sin interés 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $38.889.
+Cada mes te quedarían al menos $181.111 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 18c TNA 80% 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $67.924 ($1.222.629 en total).
+Cada mes te quedarían al menos $152.076 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 18c sin interés 300% ($2100000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $116.667.
+Cada mes te quedarían al menos $103.333 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 18c TNA 80% 300% ($2100000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $203.771 ($3.667.886 en total).
+Cada mes te quedarían al menos $16.229 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 24c sin interés 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $29.167.
+Cada mes te quedarían al menos $190.833 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 24c TNA 80% 100% ($700000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $59.257 ($1.422.180 en total).
+Cada mes te quedarían al menos $160.743 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 24c sin interés 300% ($2100000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $87.500.
+Cada mes te quedarían al menos $132.500 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: 24c TNA 80% 300% ($2100000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $177.772 ($4.266.539 en total).
+Cada mes te quedarían al menos $42.228 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: mensual 5% ($35000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $185.000 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: mensual 20% ($140000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $80.000 después de tus gastos de siempre.
+
+Persona: P11 | Consulta: mensual 60% ($420000) | Resultado: no_alcanza
+No te alcanza: con la plata de tus cuentas lo pagás solo 1 mes.
+Desde diciembre te entra bien: terminás de pagar otras cuotas.
+
+Persona: P11 | Consulta: contado US$100 | Resultado: bien
+Te entra bien.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Después de pagarlo llegarías al 30/11 con entre US$174 y US$180.
+
+Persona: P11 | Consulta: contado US$1000 | Resultado: no_alcanza
+No te alcanza.
+Lo calculé con el dólar oficial de hoy ($1.450).
+Te faltan US$720.
+Con lo que te sobra por mes, lo juntás en 3 meses.
+
+Persona: P12 | Consulta: contado 10% ($90000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $217.419 para llegar al 30/11.
+Tus ahorros suman $4.500.000.
+Con lo que te sobra por mes, lo juntás en 1 mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: contado 50% ($450000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $577.419 para llegar al 30/11.
+Tus ahorros suman $4.500.000.
+Con lo que te sobra por mes, lo juntás en 2 meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: contado 100% ($900000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $1.027.419 para llegar al 30/11.
+Tus ahorros suman $4.500.000.
+Con lo que te sobra por mes, lo juntás en 4 meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: contado 200% ($1800000) | Resultado: ahorros
+Solo tocando tus ahorros.
+En la mayoría de tus meses te faltarían unos $1.927.419 para llegar al 30/11.
+Tus ahorros suman $4.500.000.
+Con lo que te sobra por mes, lo juntás en 7 meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: contado 1000% ($9000000) | Resultado: no_alcanza
+No te alcanza.
+Te faltan $4.627.419 aun sumando tus ahorros.
+Tus ahorros suman $4.500.000.
+Con lo que te sobra por mes, lo juntás en 31 meses.
+
+Persona: P12 | Consulta: 3c sin interés 100% ($900000) | Resultado: justo
+Te entra justo.
+Son 3 cuotas de $300.000.
+Te quedarían solo $0 por mes después de tus gastos de siempre.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: 3c TNA 80% 100% ($900000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 3 cuotas de $340.860 ($1.022.580 en total).
+Usando la plata de tus cuentas te faltarían $122.580:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $4.500.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: 3c sin interés 300% ($2700000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 3 cuotas de $900.000.
+Usando la plata de tus cuentas te faltarían $1.800.000:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $4.500.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: 3c TNA 80% 300% ($2700000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 3 cuotas de $1.022.580 ($3.067.739 en total).
+Usando la plata de tus cuentas te faltarían $2.167.739:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $4.500.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: 6c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $150.000.
+Cada mes te quedarían al menos $150.000 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 6c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 6 cuotas de $186.878 ($1.121.265 en total).
+Cada mes te quedarían al menos $113.122 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 6c sin interés 300% ($2700000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 6 cuotas de $450.000.
+Usando la plata de tus cuentas te faltarían $900.000:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $4.500.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: 6c TNA 80% 300% ($2700000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 6 cuotas de $560.633 ($3.363.796 en total).
+Usando la plata de tus cuentas te faltarían $1.563.796:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $4.500.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: 12c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $75.000.
+Cada mes te quedarían al menos $225.000 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 12c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $111.307 ($1.335.687 en total).
+Cada mes te quedarían al menos $188.693 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 12c sin interés 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 12 cuotas de $225.000.
+Cada mes te quedarían al menos $75.000 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 12c TNA 80% 300% ($2700000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Son 12 cuotas de $333.922 ($4.007.061 en total).
+Usando la plata de tus cuentas te faltarían $407.061:
+tendrías que sacarlos de tus ahorros.
+Tus ahorros suman $4.500.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: 18c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $50.000.
+Cada mes te quedarían al menos $250.000 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 18c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $87.331 ($1.571.951 en total).
+Cada mes te quedarían al menos $212.669 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 18c sin interés 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $150.000.
+Cada mes te quedarían al menos $150.000 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 18c TNA 80% 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 18 cuotas de $261.992 ($4.715.854 en total).
+Cada mes te quedarían al menos $38.008 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 24c sin interés 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $37.500.
+Cada mes te quedarían al menos $262.500 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 24c TNA 80% 100% ($900000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $76.188 ($1.828.517 en total).
+Cada mes te quedarían al menos $223.812 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 24c sin interés 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $112.500.
+Cada mes te quedarían al menos $187.500 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: 24c TNA 80% 300% ($2700000) | Resultado: bien
+Te entra bien.
+Son 24 cuotas de $228.565 ($5.485.550 en total).
+Cada mes te quedarían al menos $71.435 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: mensual 5% ($45000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $255.000 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: mensual 20% ($180000) | Resultado: bien
+Te entra bien.
+Cada mes te quedarían al menos $120.000 después de tus gastos de siempre.
+
+Persona: P12 | Consulta: mensual 60% ($540000) | Resultado: ahorros
+Solo tocando tus ahorros.
+Te faltarían $240.000 por mes: tus ahorros alcanzan para 18 meses.
+Tus ahorros suman $4.500.000.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: contado US$100 | Resultado: ahorros
+Solo tocando tus ahorros.
+Lo calculé con el dólar oficial de hoy ($1.450).
+En la mayoría de tus meses te faltarían unos US$188 para llegar al 30/11.
+Tus ahorros suman US$3.103.
+Con lo que te sobra por mes, lo juntás en 1 mes.
+Si no es urgente, esperá 24 horas y volvé a fijarte.
+
+Persona: P12 | Consulta: contado US$1000 | Resultado: ahorros
+Solo tocando tus ahorros.
+Lo calculé con el dólar oficial de hoy ($1.450).
+En la mayoría de tus meses te faltarían unos US$1.088 para llegar al 30/11.
+Tus ahorros suman US$3.103.
+Con lo que te sobra por mes, lo juntás en 6 meses.
+Si no es urgente, esperá 24 horas y volvé a fijarte.

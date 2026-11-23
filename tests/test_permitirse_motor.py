@@ -91,15 +91,15 @@ def test_evaluar_contado_exactos():
     assert veces == 2
     assert n == 4
 
-    # precio 350.000, libre 300.000, ahorros 500.000 â†’ ahorros, falta 50.000
+    # precio 350.000, libre 300.000, ahorros 500.000 → ahorros, falta 150.000
     res, veces, n, falta = evaluar_contado(Decimal("350000"), libre_300, finales_3, Decimal("500000"))
     assert res == "ahorros"
-    assert falta == Decimal("50000.00")
+    assert falta == Decimal("150000.00")
 
-    # precio 900.000, libre 300.000, ahorros 500.000 â†’ no_alcanza, falta 100.000
+    # precio 900.000, libre 300.000, ahorros 500.000 → no_alcanza, falta 200.000
     res, veces, n, falta = evaluar_contado(Decimal("900000"), libre_300, finales_3, Decimal("500000"))
     assert res == "no_alcanza"
-    assert falta == Decimal("100000.00")
+    assert falta == Decimal("200000.00")
 
     # finales None, precio 1.000, libre 300.000 â†’ justo
     res, veces, n, falta = evaluar_contado(Decimal("1000"), libre_300, None, Decimal("0"))

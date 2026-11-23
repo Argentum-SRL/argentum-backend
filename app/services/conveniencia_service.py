@@ -74,6 +74,10 @@ def comparar_cuotas_contado(
     else:
         resultado = "conviene_contado"
 
+    # Si la diferencia nominal es solo por redondeo de las cuotas (hasta 1 centavo por cuota)
+    if abs(total - contado_d) <= Decimal("0.01") * Decimal(cant):
+        total = contado_d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
     extra = (total - contado_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     extra_pct = int(
         ((extra / contado_d) * Decimal("100")).quantize(
@@ -92,6 +96,11 @@ def comparar_cuotas_contado(
     }
 
 
+def _normalizar_moneda(moneda: Moneda | str) -> Moneda:
+    val = moneda.value if hasattr(moneda, "value") else str(moneda)
+    return Moneda.USD if val.upper() == "USD" else Moneda.ARS
+
+
 def textos_conveniencia(
     resultado: str,
     cantidad: int,
@@ -101,9 +110,11 @@ def textos_conveniencia(
     extra_pct: int,
     vp: Decimal | float | int,
     fuente_texto: str,
-) -> dict[str, str]:
+    moneda: Moneda | str = Moneda.ARS,
+    cotizacion: Decimal | float | int | None = None,
+) -> dict[str, str | None]:
     """
-    Arma las tres líneas canónicas de D-T2.3 para web y WhatsApp.
+    Arma las líneas canónicas de D-T2.3 más dólares V1 (D-V1.2) y "(menos del 1%)" (D-V1.3).
     """
     if resultado == "conviene_cuotas":
         titulo = "Te conviene en cuotas."
@@ -112,31 +123,58 @@ def textos_conveniencia(
     else:
         titulo = "Da casi lo mismo."
 
-    cuota_fmt = formatear_monto(valor_cuota, Moneda.ARS)
-    total_fmt = formatear_monto(total, Moneda.ARS)
+    mon_enum = _normalizar_moneda(moneda)
+    cuota_fmt = formatear_monto(valor_cuota, mon_enum)
+    total_fmt = formatear_monto(total, mon_enum)
     extra_d = Decimal(str(extra))
 
     if extra_d > Decimal("0"):
-        extra_fmt = formatear_monto(extra_d, Moneda.ARS)
+        extra_fmt = formatear_monto(extra_d, mon_enum)
+        pct_txt = "menos del 1%" if extra_pct == 0 else f"{extra_pct}%"
         linea_2 = (
             f"{cantidad} cuotas de {cuota_fmt} son {total_fmt}: "
-            f"{extra_fmt} más que de contado ({extra_pct}%)."
+            f"{extra_fmt} más que de contado ({pct_txt})."
         )
     elif extra_d == Decimal("0"):
         linea_2 = f"{cantidad} cuotas de {cuota_fmt} son {total_fmt}, lo mismo que de contado."
     else:
-        menos_fmt = formatear_monto(-extra_d, Moneda.ARS)
+        menos_fmt = formatear_monto(-extra_d, mon_enum)
         linea_2 = (
             f"{cantidad} cuotas de {cuota_fmt} son {total_fmt}: "
             f"{menos_fmt} menos que de contado."
         )
 
-    vp_red = redondear_mil(Decimal(str(vp)))
-    vp_fmt = formatear_monto(vp_red, Moneda.ARS, con_decimales=False)
-    linea_3 = f"Con {fuente_texto}, en plata de hoy son unos {vp_fmt}."
+    if mon_enum == Moneda.USD:
+        linea_3 = "En dólares no hay inflación que achique las cuotas."
+    else:
+        vp_red = redondear_mil(Decimal(str(vp)))
+        vp_fmt = formatear_monto(vp_red, Moneda.ARS, con_decimales=False)
+        linea_3 = f"Con {fuente_texto}, en plata de hoy son unos {vp_fmt}."
+
+    linea_cotizacion = None
+    if cotizacion is not None:
+        cot_fmt = formatear_monto(cotizacion, Moneda.ARS)
+        linea_cotizacion = f"Lo calculé con el dólar oficial de hoy ({cot_fmt})."
 
     return {
         "titulo": titulo,
         "linea_2": linea_2,
         "linea_3": linea_3,
+        "linea_cotizacion": linea_cotizacion,
     }
+
+
+def linea_billetera(remanente_vpn: Decimal | float | int) -> str:
+    """Arma la línea explicativa cuando se usa 'Si dejás la plata invertida' (D-V1.3)."""
+    rem = Decimal(str(remanente_vpn))
+    if rem >= Decimal("0"):
+        val_fmt = formatear_monto(redondear_mil(rem), Moneda.ARS, con_decimales=False)
+        return (
+            f"Dejando la plata rindiendo mientras pagás, "
+            f"te sobran unos {val_fmt} en plata de hoy."
+        )
+    val_fmt = formatear_monto(redondear_mil(-rem), Moneda.ARS, con_decimales=False)
+    return (
+        f"Aun dejando la plata rindiendo mientras pagás, "
+        f"te faltan unos {val_fmt} en plata de hoy."
+    )

@@ -306,7 +306,7 @@ def test_te5_error_cuotas_contado_no_registra_evento(db: Session, usuario_wpp: U
     """TE5: si inflacion_esperada falla, responde el error de siempre y deja 0 filas."""
     with (
         patch(
-            "app.routers.whatsapp.handlers_conveniencia.inflacion_esperada",
+            "app.services.conveniencia_motor.inflacion_esperada",
             side_effect=RuntimeError("Fallo simulado"),
         ),
         patch("app.services.whatsapp_service.enviar_whatsapp") as mock_envio,

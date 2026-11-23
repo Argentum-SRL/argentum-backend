@@ -91,7 +91,10 @@ def leer_respuesta_pendiente(texto: str, estado: dict) -> dict | None:
         if cuotas:
             resto = (resto[:cuotas.start()] + " " + resto[cuotas.end():]).strip()
         hay_marca_usd = bool(re.search(r"(?:us\$|u\$s|\busd\b|\bdolares?\b)", resto))
-        resto_limpio = re.sub(r"(?:us\$|u\$s)\s*", "", resto)
+        resto_limpio = re.sub(r"(?:us\$|u\$s|\busd\b)", " ", resto)
+        resto_limpio = re.sub(
+            r"\b(\d+(?:[.,]\d+)?)\s+millon(?:es)?\b", r"\1 palo", resto_limpio
+        )
         monto, sobrante = buscar_monto(resto_limpio)
         if monto is None or monto <= 0:
             return None

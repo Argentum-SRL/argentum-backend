@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, field_validator, model_validator
 
 
@@ -19,6 +20,8 @@ class InstallmentConvenienceRequest(BaseModel):
     tiene_interes: bool = False
     tna: float | None = None
     tna_billetera_inversion: float | None = None
+    moneda_contado: Literal["ARS", "USD"] = "ARS"
+    moneda_cuotas: Literal["ARS", "USD"] | None = None
 
     @field_validator('precio_contado')
     @classmethod
@@ -126,6 +129,11 @@ class InstallmentConvenienceResponseData(BaseModel):
     titulo: str | None = None
     linea_2: str | None = None
     linea_3: str | None = None
+    moneda: str = "ARS"
+    contado_usado: float | None = None
+    cotizacion: float | None = None
+    linea_cotizacion: str | None = None
+    linea_billetera: str | None = None
 
 
 class IPCData(BaseModel):

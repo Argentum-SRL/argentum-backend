@@ -165,7 +165,8 @@ def textos_permitirse(r: Any) -> dict[str, Any]:
                 restante = Decimal(str(libre)) - Decimal(str(precio))
                 linea_principal = f"Hoy te quedarían {_fmt(restante)} libres, pero todavía no conozco bien tus meses."
         elif resultado == "ahorros":
-            if Decimal(str(precio)) > Decimal(str(libre)):
+            # "Con lo libre" solo cuando lo que falta sale de lo libre de hoy (no de la historia)
+            if d.get("falta_desde_libre", Decimal(str(precio)) > Decimal(str(libre))):
                 linea_principal = f"Con lo libre te faltan {_fmt(falta)}."
             else:
                 linea_principal = f"En la mayoría de tus meses te faltarían unos {_fmt(falta)} para llegar al {fin_str}."
@@ -337,7 +338,11 @@ def textos_permitirse(r: Any) -> dict[str, Any]:
 
     linea_juntar: str | None = None
     if modo == "contado" and resultado in ("ahorros", "no_alcanza"):
-        linea_juntar = linea_juntar_texto(d.get("falta_bruta"), d.get("sobrante"))
+        base_juntar = d.get("falta_bruta")
+        # Ya viene en rojo: se junta lo que muestra la línea ("con esta compra, $X")
+        if Decimal(str(d.get("libre", 0))) < Decimal("0"):
+            base_juntar = Decimal(str(d.get("precio", 0))) - Decimal(str(d.get("libre", 0)))
+        linea_juntar = linea_juntar_texto(base_juntar, d.get("sobrante"))
 
     return {
         "titulo": titulo,

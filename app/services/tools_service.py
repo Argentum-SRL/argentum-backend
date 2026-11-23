@@ -407,142 +407,24 @@ def calcular_conveniencia_cuotas(
     db: Session | None = None,
 ) -> dict:
     """
-    Calcula si conviene pagar en cuotas o de contado bajo la inflación esperada o provista.
+    Calcula si conviene pagar en cuotas o de contado usando el motor único conveniencia_motor.
     """
-    from app.services.conveniencia_service import (
-        comparar_cuotas_contado,
-        textos_conveniencia,
-    )
-    from app.services.inflacion_esperada_service import inflacion_esperada
+    from app.services.conveniencia_motor import resolver_conveniencia
 
-    cant = req.cantidad_cuotas
-    contado_dec = Decimal(str(req.precio_contado))
-    interes_total: float | None = None
-
-    if req.valor_cuota is not None:
-        valor_cuota_dec = Decimal(str(req.valor_cuota))
-        if req.tiene_interes and req.tna is not None:
-            plan_tna = calcular_plan_cuotas(
-                precio=contado_dec,
-                cantidad=cant,
-                tna=Decimal(str(req.tna)),
-            )
-            interes_total = float(plan_tna.interes)
-    elif req.sin_interes:
-        base_sin_int = (
-            Decimal(str(req.precio_total_cuotas))
-            if req.precio_total_cuotas is not None
-            else contado_dec
-        )
-        valor_cuota_dec = (base_sin_int / Decimal(cant)).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
-    elif req.tiene_interes and req.tna is not None:
-        plan = calcular_plan_cuotas(
-            precio=contado_dec,
-            cantidad=cant,
-            tna=Decimal(str(req.tna)),
-        )
-        valor_cuota_dec = plan.monto_cuota
-        interes_total = float(plan.interes)
-    else:
-        valor_cuota_dec = Decimal(str(req.precio_total_cuotas)) / Decimal(cant)
-
-    if req.inflacion_mensual is not None:
-        inflacion_lista = [Decimal(str(req.inflacion_mensual))]
-        fuente_inflacion = "la inflación que pusiste"
-    else:
-        inf_esp = inflacion_esperada(db, hoy_argentina(), cant) if db else None
-        if inf_esp is None or not inf_esp.tasas:
-            raise ValueError("No hay datos de inflación disponibles.")
-        inflacion_lista = list(inf_esp.tasas)
-        fuente_inflacion = inf_esp.fuente_texto
-
-    comp = comparar_cuotas_contado(
-        precio_contado=contado_dec,
-        cantidad=cant,
-        valor_cuota=valor_cuota_dec,
-        inflacion_mensual=inflacion_lista,
-    )
-
-    resultado = comp["resultado"]
-    precio_total_cuotas = float(comp["total"])
-    costo_real_total = float(comp["vp"])
-    monto_cuota = float(valor_cuota_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-    ahorro_real_final = round(abs(float(comp["diferencia_real"])), 2)
-    porcentaje_ahorro_final = round(
-        (abs(float(comp["diferencia_real"])) / req.precio_contado) * 100, 2
-    )
-
-    # Costo de oportunidad / Flujo de caja invertido en billetera remunerada
-    remanente_vpn = None
-    saldo_final_inversion = None
-    if req.tna_billetera_inversion is not None and req.tna_billetera_inversion > 0:
-        r_b = float(tna_a_mensual(req.tna_billetera_inversion))
-        s_k = float(req.precio_contado)
-        cuota_inv = float(valor_cuota_dec)
-        for _ in range(cant):
-            s_k = s_k * (1 + r_b) - cuota_inv
-        saldo_final_inversion = round(s_k, 2)
-        factor_inv = 1.0
-        for k in range(1, cant + 1):
-            inf_k = (
-                inflacion_lista[k - 1]
-                if k - 1 < len(inflacion_lista)
-                else inflacion_lista[-1]
-            )
-            factor_inv *= 1.0 + float(inf_k) / 100.0
-        remanente_vpn = round(s_k / factor_inv, 2)
-        diferencia_pct = round((abs(remanente_vpn) / req.precio_contado) * 100, 2)
-        if diferencia_pct < 1.0:
-            resultado = "indiferente"
-        elif saldo_final_inversion > 0:
-            resultado = "conviene_cuotas"
-        else:
-            resultado = "conviene_contado"
-        ahorro_real_final = round(abs(remanente_vpn), 2)
-        porcentaje_ahorro_final = diferencia_pct
-
-    txts = textos_conveniencia(
-        resultado=resultado,
-        cantidad=cant,
-        valor_cuota=valor_cuota_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-        total=comp["total"],
-        extra=comp["extra"],
-        extra_pct=comp["extra_pct"],
-        vp=comp["vp"],
-        fuente_texto=fuente_inflacion,
-    )
-
-    return {
-        "resultado": resultado,
-        "precio_contado": round(req.precio_contado, 2),
-        "precio_total_cuotas_nominal": round(precio_total_cuotas, 2),
-        "costo_real_cuotas": round(costo_real_total, 2),
-        "ahorro_real": ahorro_real_final,
-        "porcentaje_ahorro": porcentaje_ahorro_final,
-        "monto_cuota": monto_cuota,
-        "valor_cuota": monto_cuota,
-        "cantidad_cuotas": cant,
-        "inflacion_mensual_usada": round(float(inflacion_lista[0]), 4),
-        "inflaciones_usadas": [round(float(x), 4) for x in inflacion_lista],
-        "fuente_inflacion": fuente_inflacion,
-        "extra": float(comp["extra"]),
-        "extra_pct": comp["extra_pct"],
-        "titulo": txts["titulo"],
-        "linea_2": txts["linea_2"],
-        "linea_3": txts["linea_3"],
-        "detalle_por_mes": comp["detalle_por_mes"],
+    entrada = {
+        "precio_contado": req.precio_contado,
+        "precio_total_cuotas": req.precio_total_cuotas,
+        "valor_cuota": req.valor_cuota,
+        "sin_interes": req.sin_interes,
+        "cantidad_cuotas": req.cantidad_cuotas,
+        "inflacion_mensual": req.inflacion_mensual,
         "tiene_interes": req.tiene_interes,
-        "tna_usada": req.tna if req.tiene_interes else None,
-        "interes_total": round(interes_total, 2) if interes_total is not None else None,
-        "precio_total_cuotas_con_interes": (
-            round(precio_total_cuotas, 2) if req.tiene_interes else None
-        ),
-        "tna_billetera_inversion_usada": req.tna_billetera_inversion,
-        "saldo_final_inversion": saldo_final_inversion,
-        "remanente_vpn": remanente_vpn,
+        "tna": req.tna,
+        "tna_billetera_inversion": req.tna_billetera_inversion,
+        "moneda_contado": req.moneda_contado,
+        "moneda_cuotas": req.moneda_cuotas,
     }
+    return resolver_conveniencia(db, hoy_argentina(), entrada)
 
 
 def obtener_contexto_financiero(user_id: str, db: Session) -> dict:

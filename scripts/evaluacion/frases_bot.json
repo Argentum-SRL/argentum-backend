@@ -7302,6 +7302,1711 @@
           }
         ]
       }
+    },
+    {
+      "id": "B385",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "¿me conviene 500 mil contado o 12 de 50 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B386",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "que me conviene 500 lucas de contado o 12 cuotas de 50 lucas"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B387",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "¿me conviene 500.000 contado o 12 cuotas de 50.000?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B388",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "500 mil contado o 12 cuotas de 50 mil, que me conviene"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B389",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene pagar 1,5 palos de contado o 18 cuotas de 100 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B390",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene 600 mil en efectivo o 6 cuotas sin interes"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B391",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene 300 mil contado o 3 sin interés"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B392",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 6 csi o 300 mil contado"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B393",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene un palo de contado o 10 cuotas de 120 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B394",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene medio palo contado o 6 de 90 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B395",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene palo y medio al contado o 12 de 150 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B396",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "500k contado o 12x50k? que conviene"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B397",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 500k contado o 12 x 50k"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B398",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene de una 500 mil o 12 cuotas de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B399",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene pagarlo de una, 800 mil, o en 12 de 80 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B400",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene en un pago 400 mil o 6 pagos de 75 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B401",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 400 mil en 1 pago o 6 cuotas de 75 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B402",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "que conviene, 250 mil cash o 3 cuotas de 90 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B403",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 900 mil efectivo o 12 cuotas de 95 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B404",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene comprar la heladera a 900 mil de contado o en 12 cuotas de 95 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B405",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "la tele sale 700 mil contado o 18 cuotas de 55 mil, que me conviene?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B406",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene más 12 cuotas de 50 mil o 500 mil contado?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B407",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "12 cuotas de 50 mil o 500 mil de contado, qué conviene"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B408",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "12 cuotas sin interés de 50 mil o 550 mil de contado, que me conviene?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B409",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene en 6 cuotas sin interés o contado 300 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B410",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene contado 300 mil o 6 cuotas s/i"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B411",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 2 palos contado o 24 cuotas de 110 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B412",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 2.000.000 de contado o 24 de 110.000"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B413",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 120 mil contado o 3 de 45 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B414",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene 45 lucas de contado o 3 cuotas de 16 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B415",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 1200000 contado o 12 cuotas de 115000?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B416",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene $500.000 contado o 12 cuotas de $50.000?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B417",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene $ 500.000 de contado o 12 cuotas de $ 48.500?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B418",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "contado 500 mil o 12 cuotas de 50 mil, cual conviene"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B419",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "q me conviene 500 mil contado o 12 d 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B420",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene mas 3 cuotas sin interes o 90 mil de contado"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B421",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 1 millon contado o 10 cuotas de 115 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B422",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene pagar 350 mil en efectivo o 4 cuotas de 95 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B423",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "CONVIENE 500 MIL CONTADO O 12 DE 50 MIL"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B424",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 499.999 contado o 12 de 41.666,66?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B425",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 10 mil contado o 2 de 5 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B426",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 150 mil contado o 1 cuota de 150 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B427",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 5 palos contado o 36 cuotas de 200 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B428",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 80 mil contado o 3 sin interes"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B429",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 100 mil contado o 3 cuotas sin interés"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B430",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene US$1000 de contado o 12 cuotas de 130 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B431",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 1000 dolares contado o 12 de 130 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B432",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 1000 dólares de contado o 12 cuotas de 130 mil pesos?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B433",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene u$s 800 contado o 6 cuotas de 210 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B434",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "la notebook sale 1200 usd de contado o 18 cuotas de 110 mil, me conviene?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B435",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 1000 dólares contado o 12 cuotas de 90 dólares?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B436",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene US$1000 de contado o 12 de US$90"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B437",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 10 cuotas de 100 dolares o 1000 dolares contado"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B438",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 1.450.000 de contado o 12 cuotas de 100 dólares?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B439",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene mil dólares contado o 12 de 130 lucas"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B440",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 700 lucas cash o 12 de 70 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B441",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene 1,2 palos contado o 6 cuotas de 220 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B442",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "qué me conviene: 360 mil de contado o 3 cuotas de 130 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B443",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene el aire a 850 mil de contado o 12 cuotas sin interés?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B444",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 18 cuotas de 60 mil o 900 mil de contado?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B445",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 24 de 45 mil o 800 mil contado"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B446",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene 3 csi o 150 mil de contado?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B447",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 200 mil contado o 2 cuotas de 100 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B448",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 2,5 palos contado o 12 cuotas de 250 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B449",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 950 mil de una o 10 de 105 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B450",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 300 lucas en efectivo o 6 de 55 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B451",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene pagar 60 mil contado o 3 de 21 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B452",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 1.000.000 contado o 12 cuotas sin interés"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B453",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 500 dólares contado o 6 cuotas de 90 dólares?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B454",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene usd 2000 contado o 24 cuotas de 140 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B455",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 650 mil contado o 12 cuotas?",
+        "de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B456",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "conviene 90 lucas de contado o 3 cuotas",
+        "de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B457",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "¿me conviene 500 mil contado o 12 cuotas?",
+        "de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B458",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 300 mil de contado o en 6 cuotas?",
+        "de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B459",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "que conviene 1 palo contado o 10 cuotas",
+        "de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B460",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene US$1000 contado o 12 cuotas?",
+        "de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B461",
+      "funcion": "conveniencia",
+      "mensajes": [
+        "me conviene 250 mil de una o en 3 cuotas",
+        "de 50 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "cuotas_vs_contado",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B462",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir una tele de 500 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B463",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para una tele de 500 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B464",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo dar el gusto de unas zapatillas de 150 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B465",
+      "funcion": "permitirse",
+      "mensajes": [
+        "llego a comprarme una tele de 500 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B466",
+      "funcion": "permitirse",
+      "mensajes": [
+        "tengo para comprarme una bici de 400 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B467",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me sale 250 mil, me lo compro?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B468",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza la plata para un viaje de 2 palos?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B469",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza para unas zapas de 150 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B470",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo comprar una play de 900k?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B471",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me conviene comprar una heladera de 900 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B472",
+      "funcion": "permitirse",
+      "mensajes": [
+        "puedo comprarme un celu de un palo?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B473",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir algo de medio palo?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B474",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un auto de 20 palos?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B475",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un celular de $1.200.000?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B476",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir gastar 80 mil en una cena?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B477",
+      "funcion": "permitirse",
+      "mensajes": [
+        "puedo darme el gusto de una campera de 200 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B478",
+      "funcion": "permitirse",
+      "mensajes": [
+        "ME PUEDO PERMITIR UNA TELE DE 500 MIL?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B479",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir una compu de 1,5 palos en 12 cuotas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B480",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir algo de 300 mil en 6 cuotas sin interes"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B481",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir 12 cuotas de 50 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B482",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir una moto de 3 palos en 24 cuotas de 200 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B483",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para un celu en 12 cuotas de 100 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B484",
+      "funcion": "permitirse",
+      "mensajes": [
+        "puedo comprarme una heladera de 900 mil en 6 cuotas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B485",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza para una tele de 600 mil en 3 cuotas sin interés?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B486",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un viaje de 2 palos en 18 cuotas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B487",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir una notebook de 1 millon en 12 x 90 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B488",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para 6 csi de 50 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B489",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir pagar el gimnasio de 40 mil por mes?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B490",
+      "funcion": "permitirse",
+      "mensajes": [
+        "puedo gastar 15 mil al mes en netflix?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B491",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un alquiler de 600 mil por mes?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B492",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza para pagar 30 lucas todos los meses de clases?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B493",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir una prepaga de 150 mil mensual?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B494",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para 20 mil cada mes de spotify y otras apps?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B495",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un viaje de 1000 dólares?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B496",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un viaje de US$1000?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B497",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para una notebook de 1200 usd?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B498",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir algo que sale u$s 500?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B499",
+      "funcion": "permitirse",
+      "mensajes": [
+        "puedo comprarme un celu de mil dólares?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B500",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza para un pasaje de 800 dolares?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B501",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un curso de 100 dolares por mes?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B502",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir una compu de 1500 dólares en 12 cuotas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B503",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un sillón de 700 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B504",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para irme de vacaciones con 1,5 palos?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B505",
+      "funcion": "permitirse",
+      "mensajes": [
+        "llego a comprar un lavarropas de 800 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B506",
+      "funcion": "permitirse",
+      "mensajes": [
+        "tengo para comprar una cama de 450 lucas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B507",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me la compro? sale 120 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B508",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir unos auriculares de 90 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B509",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza la plata para una bici de 350k?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B510",
+      "funcion": "permitirse",
+      "mensajes": [
+        "puedo comprarme un perfume de 85 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B511",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un celular de 1,2 palos en 6 cuotas sin interés?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B512",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para una tele de 900 mil en 12 cuotas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B513",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir 18 cuotas de 40 mil?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B514",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir un auto de 15 palos en 48 cuotas?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B515",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir pagar 50 mil al mes de cochera?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B516",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza para 12 mil por mes de streaming?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B517",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir una cuota de 200 mil por mes?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B518",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir unas vacaciones de 2000 dolares?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B519",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para un iphone de 1300 usd?"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B520",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me lo puedo comprar?",
+        "300 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B521",
+      "funcion": "permitirse",
+      "mensajes": [
+        "¿me lo puedo permitir?",
+        "300 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B522",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir algo?",
+        "300 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B523",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me da para darme un gusto?",
+        "300 mil"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B524",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me puedo permitir algo en cuotas de 300 mil?",
+        "6 cuotas"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
+    },
+    {
+      "id": "B525",
+      "funcion": "permitirse",
+      "mensajes": [
+        "me alcanza para una tele de 500 mil en cuotas?",
+        "6 cuotas"
+      ],
+      "confirmar": false,
+      "esperado": {
+        "intent": "puede_permitirse",
+        "movimientos": []
+      }
     }
   ]
 }

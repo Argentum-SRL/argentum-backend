@@ -24,7 +24,10 @@ INTENT_ORIGEN = "cuotas_vs_contado"
 
 RELLENO_CUOTA = {
     "de", "son", "es", "cada", "una", "cuota", "por", "mes", "pesos",
+    "dolar", "dolares", "usd", "us",
 }
+
+_RX_USD = re.compile(r"(?:us\$|u\$s|\busd\b|\bdolar(?:es)?\b|\bverdes?\b)")
 
 
 def armar_estado_pregunta(analisis: dict) -> dict[str, Any]:
@@ -34,6 +37,7 @@ def armar_estado_pregunta(analisis: dict) -> dict[str, Any]:
         "intent_origen": INTENT_ORIGEN,
         "paso": "cuota",
         "precio_contado": str(contado) if contado is not None else None,
+        "moneda_contado": analisis.get("moneda_contado") or "ARS",
         "cantidad_cuotas": analisis.get("cantidad_cuotas"),
     }
 
@@ -66,21 +70,31 @@ def leer_respuesta_pendiente(texto: str, estado: dict) -> dict | None:
         return None
 
     precio_contado = Decimal(str(contado_raw))
+    moneda_contado = estado.get("moneda_contado") or "ARS"
     cantidad = int(cant_raw)
 
-    if re.fullmatch(r"(?:son\s+|cuotas\s+)?sin\s+interes", norm):
+    if re.fullmatch(
+        r"(?:(?:son\s+|cuotas?\s+)?(?:sin\s+interes|s/i)|csi)",
+        norm,
+    ):
         valor_cuota = (precio_contado / Decimal(cantidad)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         return {
             "precio_contado": precio_contado,
+            "moneda_contado": moneda_contado,
             "cantidad_cuotas": cantidad,
             "valor_cuota": valor_cuota,
+            "moneda_cuotas": moneda_contado,
             "sin_interes": True,
             "falta": None,
         }
 
-    monto, sobrante = buscar_monto(norm)
+    hay_usd = bool(_RX_USD.search(norm))
+    limpio = re.sub(r"(?:us\$|u\$s|\busd\b)", " ", norm)
+    limpio = re.sub(r"\b(\d+(?:[.,]\d+)?)\s+millon(?:es)?\b", r"\1 palo", limpio)
+    limpio = " ".join(limpio.split())
+    monto, sobrante = buscar_monto(limpio)
     if monto is None or monto <= 0:
         return None
 
@@ -90,8 +104,10 @@ def leer_respuesta_pendiente(texto: str, estado: dict) -> dict | None:
 
     return {
         "precio_contado": precio_contado,
+        "moneda_contado": moneda_contado,
         "cantidad_cuotas": cantidad,
         "valor_cuota": Decimal(str(monto)),
+        "moneda_cuotas": "USD" if hay_usd else "ARS",
         "sin_interes": False,
         "falta": None,
     }

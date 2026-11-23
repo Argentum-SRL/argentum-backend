@@ -12,12 +12,11 @@ import structlog
 
 from app.core.jerga import (
     monedas_dolares_rx,
-    monedas_pesos_rx,
     sufijo_multiplicador_rx,
 )
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.routers.whatsapp.contexto import ContextoMensaje
-from app.routers.whatsapp.parsers import _parsear_monto_argentino, montos_de_dinero_en_texto
+from app.routers.whatsapp.montos_palabras import buscar_monto
 from app.routers.whatsapp.permitirse_flujo import (
     armar_estado_pregunta,
     buscar_pregunta_pendiente,
@@ -25,6 +24,7 @@ from app.routers.whatsapp.permitirse_flujo import (
 )
 from app.routers.whatsapp.regla_registro import FRASES_PREGUNTA_PLATA
 from app.services import tools_service, whatsapp_service
+from app.services.cotizacion_reciente import CotizacionNoDisponibleError
 from app.services.uso_service import registrar_evento
 from app.utils.texto import normalizar_texto
 
@@ -49,6 +49,12 @@ FRASES_FUERTES = [
     "me las puedo permitir",
     "me puedo permitir",
     "puedo permitirme",
+    "me lo puedo comprar",
+    "me la puedo comprar",
+    "me los puedo comprar",
+    "me las puedo comprar",
+    "puedo comprarme",
+    "puedo comprar",
     "me da para",
     "dar el gusto",
     "darme el gusto",
@@ -64,14 +70,16 @@ FRASES_FUERTES = [
 
 FRASES_DEBILES = [
     "me alcanza para",
-    "puedo comprarme",
-    "puedo comprar",
     "puedo gastar",
 ]
 
 FRASES_MENSUAL = ["por mes", "al mes", "mensual", "todos los meses", "cada mes"]
 
-_NUMERO = rf"\d+(?:[\.,]\d+)*(?:\s*{sufijo_multiplicador_rx()})?"
+_NUMERO = (
+    rf"(?:\d+(?:[\.,]\d+)*(?:\s*{sufijo_multiplicador_rx()})?"
+    rf"|(?:un|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|cien|ciento|"
+    rf"doscientos|quinientos|mil))"
+)
 _DOLAR = rf"(?:{monedas_dolares_rx()}|us\$)"
 
 # Los dólares son lo que se compra ("comprar 100 dólares"): no es una consulta de permitirse
@@ -79,22 +87,41 @@ PATRON_COMPRA_DE_DOLARES = re.compile(
     rf"\bcomprar(?:me|te|nos)?\s+(?:unos\s+)?(?:{_NUMERO}\s*)?(?:de\s+)?{_DOLAR}"
 )
 
-# Los dólares son el precio ("de 1000 dólares", "de US$1000", "sale 1000 dólares")
-PATRON_PRECIO_EN_DOLARES = re.compile(
-    rf"(?:\bde|\bsalen?|\bcuestan?)\s+"
-    rf"(?:(?:us\$|u\$s|usd)\s*({_NUMERO})|({_NUMERO})\s*{_DOLAR})"
-)
+_RX_USD = re.compile(r"(?:us\$|u\$s|\busd\b|\bdolar(?:es)?\b|\bverdes?\b)")
+
+
+def _limpiar_para_monto_perm(tramo: str) -> str:
+    txt = re.sub(r"[?¿!¡]+", " ", tramo)
+    txt = re.sub(r"(?<!\d)[.,;]+|[.,;]+(?!\d)", " ", txt)
+    txt = re.sub(r"(?:us\$|u\$s|\busd\b)", " ", txt)
+    txt = re.sub(r"\b(\d+(?:[.,]\d+)?)\s+millon(?:es)?\b", r"\1 palo", txt)
+    txt = re.sub(r"\b(palo|millon)\s+medio\b", r"\1 y medio", txt)
+    txt = re.sub(r"\bluca\s+media\b", "luca y media", txt)
+    return " ".join(txt.split())
+
+
+def _extraer_monto_perm(tramo: str) -> tuple[Decimal | None, str]:
+    hay_usd = bool(_RX_USD.search(tramo))
+    cand = _limpiar_para_monto_perm(tramo)
+    while cand:
+        val, sob = buscar_monto(cand)
+        if val is None or val <= 0:
+            return None, "ARS"
+        if val == Decimal("1") and not re.search(r"(?:^|\s|\$)1(?:\s|$)", cand):
+            cand = sob
+            continue
+        return Decimal(str(val)), ("USD" if hay_usd else "ARS")
+    return None, "ARS"
 
 
 def _precio_en_dolares(norm: str) -> Decimal | None:
     """El precio en dólares que trae el mensaje, o None si los dólares no van como precio."""
     if PATRON_COMPRA_DE_DOLARES.search(norm):
         return None
-    encontrado = PATRON_PRECIO_EN_DOLARES.search(norm)
-    if not encontrado:
-        return None
-    valor = _parsear_monto_argentino(encontrado.group(1) or encontrado.group(2))
-    return valor if valor and valor > 0 else None
+    sin_ruido = re.sub(r"\b\d+(?:[.,]\d+)?\s*%", " ", norm)
+    sin_ruido = re.sub(r"\b(?:en\s+)?\d{1,3}\s+(?:cuotas?|pagos?)\b", " ", sin_ruido)
+    val, _ = _extraer_monto_perm(sin_ruido)
+    return val if val and val > 0 else None
 
 
 def analizar_consulta_permitirse(texto: str) -> dict | None:
@@ -116,7 +143,10 @@ def analizar_consulta_permitirse(texto: str) -> dict | None:
             return None
 
     # b) y c) Frases fuertes y frases débiles
-    es_fuerte = any(f in norm for f in FRASES_FUERTES)
+    solo_comprar_algo = bool(
+        re.fullmatch(r"[?¿!¡\s]*puedo\s+comprar\s+algo[?¿!¡.\s]*", norm)
+    )
+    es_fuerte = False if solo_comprar_algo else any(f in norm for f in FRASES_FUERTES)
     es_debil = False
     if not es_fuerte:
         sin_signos = re.sub(r"[^\w\s]", "", norm).strip()
@@ -133,10 +163,16 @@ def analizar_consulta_permitirse(texto: str) -> dict | None:
     if not es_fuerte and not es_debil:
         return None
 
-    if not es_fuerte and any(excl in norm for excl in EXCLUSIONES_SIN_FRASE_FUERTE):
+    es_mensual = any(f in norm for f in FRASES_MENSUAL)
+    if not es_fuerte and not es_mensual and any(
+        excl in norm for excl in EXCLUSIONES_SIN_FRASE_FUERTE
+    ):
         return None
 
-    # Dólares: solo valen si van como precio; si son lo que se compra, no es esta consulta
+    # Dólares: si compra dólares (ej "puedo comprar 100 dólares?") no es esta consulta
+    if PATRON_COMPRA_DE_DOLARES.search(norm):
+        return None
+
     moneda: str = "ARS"
     precio_dolares: Decimal | None = None
     if any(marca in norm for marca in MARCAS_DOLAR):
@@ -146,90 +182,54 @@ def analizar_consulta_permitirse(texto: str) -> dict | None:
         moneda = "USD"
 
     # d) y e) Cuotas y Precio
-    # Caso especial: "N cuotas de X" (ej: "12 cuotas de 50 lucas", "12 cuotas de $50.000")
-    suf_cuotas = rf"(?:{monedas_pesos_rx()}|{sufijo_multiplicador_rx()})"
-    m_cuotas_de = re.search(
-        rf"\b(\d+)\s+cuotas?\s+de\s+(?:cada\s+una\s+de\s+)?"
-        rf"([\$€£]|us\$|usd)?\s*([\d\.,]+(?:\s*{suf_cuotas})?)",
-        norm,
-        flags=re.IGNORECASE,
-    )
-
     modo: str = "contado"
     cantidad_cuotas: int | None = 1
     precio: Decimal | None = None
 
-    if m_cuotas_de:
-        cant_n = int(m_cuotas_de.group(1))
-        simbolo = m_cuotas_de.group(2) or ""
-        monto_str = m_cuotas_de.group(3)
-        texto_x = f"{simbolo} {monto_str}".strip()
-        val_x = _parsear_monto_argentino(texto_x)
-        if val_x and val_x > 0:
+    pat_cuotas_valor = re.search(
+        r"\b(\d{1,3})\s*(?:(?:cuotas?\s+(?:sin\s+interes|s/i)|csi|"
+        r"cuotas?)\s+de\s+(?:cada\s+una\s+de\s+)?|\s*x\s*)((?:[^?¿!¡;]|,(?=\d))+)",
+        norm,
+        flags=re.IGNORECASE,
+    )
+    if pat_cuotas_valor:
+        cant_n = int(pat_cuotas_valor.group(1))
+        val_x, mon_x = _extraer_monto_perm(pat_cuotas_valor.group(2))
+        if val_x and val_x > 0 and 1 <= cant_n <= 120:
             precio = Decimal(cant_n) * val_x
             modo = "cuotas"
             cantidad_cuotas = cant_n
+            if mon_x == "USD":
+                moneda = "USD"
 
     if precio is None:
-        # e) Cuotas
-        m_cuotas = re.search(r"\b(\d+)\s+cuotas?\b", norm, flags=re.IGNORECASE)
-        # "el gimnasio" o "la cuota del ..." con "por mes" o "al mes" es un gasto de todos los meses
-        gasto_del_mes = ("el gimnasio" in norm or "la cuota del" in norm) and (
-            "por mes" in norm or "al mes" in norm
-        )
-        if gasto_del_mes and not m_cuotas:
+        m_cuotas = re.search(r"\b(\d{1,3})\s+cuotas?\b", norm, flags=re.IGNORECASE)
+        if es_mensual and not m_cuotas:
             modo = "mensual"
             cantidad_cuotas = 1
         elif m_cuotas:
             modo = "cuotas"
             cantidad_cuotas = int(m_cuotas.group(1))
-        elif re.search(r"\ben\s+cuotas?\b", norm, flags=re.IGNORECASE) or re.search(r"\bcuotas?\b", norm, flags=re.IGNORECASE):
+        elif re.search(r"\ben\s+cuotas?\b|\bcuotas?\b", norm, flags=re.IGNORECASE):
             modo = "cuotas"
             cantidad_cuotas = None
         else:
-            if any(f in norm for f in FRASES_MENSUAL):
-                modo = "mensual"
-            else:
-                modo = "contado"
+            modo = "contado"
             cantidad_cuotas = 1
 
-        # d) Precio:
-        # Si el precio viene en dólares, ya se leyó arriba
         if precio_dolares is not None:
             precio = precio_dolares
-
-        # Si no, primero buscar con montos_de_dinero_en_texto
-        montos_marca = montos_de_dinero_en_texto(texto) if precio is None else []
-        for m_str in montos_marca:
-            val_m = _parsear_monto_argentino(m_str)
+        else:
+            sin_ruido = re.sub(r"\b\d+(?:[.,]\d+)?\s*%", " ", norm)
+            sin_ruido = re.sub(
+                r"\b(?:en\s+)?\d{1,3}\s+(?:cuotas?|pagos?)\b", " ", sin_ruido
+            )
+            sin_ruido = re.sub(r"\buna\s+cuota\b", " ", sin_ruido)
+            val_m, mon_m = _extraer_monto_perm(sin_ruido)
             if val_m and val_m > 0:
                 precio = val_m
-                break
-
-        # Si no hay ninguno: buscar números sueltos (con o sin sufijo) que no sean cuotas ni %
-        if precio is None:
-            suf_num = rf"(?:{monedas_pesos_rx()}|{sufijo_multiplicador_rx()})"
-            pat_num = rf"\b\d+(?:[\.,]\d+)*(?:\s*{suf_num})?\b"
-            candidatos_num = []
-            for m in re.finditer(pat_num, norm):
-                num_token = m.group(0)
-                end_pos = m.end()
-                resto = norm[end_pos:].lstrip()
-
-                # Es porcentaje
-                if resto.startswith("%"):
-                    continue
-
-                # Es la mención de cuotas (ej: "6 cuotas")
-                if re.match(r"^cuotas?\b", resto, flags=re.IGNORECASE):
-                    continue
-
-                candidatos_num.append(num_token)
-
-            if len(candidatos_num) == 1:
-                val_suelto = _parsear_monto_argentino(candidatos_num[0])
-                if val_suelto and val_suelto > 0:
-                    precio = val_suelto
+                if mon_m == "USD":
+                    moneda = "USD"
 
     # f) Interés
     tiene_interes: bool = False
@@ -380,6 +380,8 @@ def _responder_consulta(ctx: ContextoMensaje, consulta: dict) -> bool:
             )
             msg_resp = armar_respuesta_permitirse(resultado, consulta)
             calculado = True
+        except CotizacionNoDisponibleError as exc:
+            msg_resp = str(exc)
         except Exception as e:
             logger.warning("Error calculando si puede permitirse", error=str(e), exc_info=True)
             msg_resp = "No pude calcularlo en este momento. Probá de nuevo en unos minutos."

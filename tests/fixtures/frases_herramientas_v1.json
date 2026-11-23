@@ -1,0 +1,2199 @@
+{
+ "version": 1,
+ "autor": "Claude 23/11/2026",
+ "frases": [
+  {
+   "id": "HC001",
+   "texto": "¿me conviene 500 mil contado o 12 de 50 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC002",
+   "texto": "que me conviene 500 lucas de contado o 12 cuotas de 50 lucas",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC003",
+   "texto": "¿me conviene 500.000 contado o 12 cuotas de 50.000?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC004",
+   "texto": "500 mil contado o 12 cuotas de 50 mil, que me conviene",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC005",
+   "texto": "me conviene pagar 1,5 palos de contado o 18 cuotas de 100 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 18,
+    "valor_cuota": 100000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC006",
+   "texto": "conviene 600 mil en efectivo o 6 cuotas sin interes",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 600000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 100000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC007",
+   "texto": "conviene 300 mil contado o 3 sin interés",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 300000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 100000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC008",
+   "texto": "me conviene 6 csi o 300 mil contado",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 300000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC009",
+   "texto": "me conviene un palo de contado o 10 cuotas de 120 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 10,
+    "valor_cuota": 120000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC010",
+   "texto": "me conviene medio palo contado o 6 de 90 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 90000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC011",
+   "texto": "me conviene palo y medio al contado o 12 de 150 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 150000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC012",
+   "texto": "500k contado o 12x50k? que conviene",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC013",
+   "texto": "me conviene 500k contado o 12 x 50k",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC014",
+   "texto": "me conviene de una 500 mil o 12 cuotas de 50 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC015",
+   "texto": "me conviene pagarlo de una, 800 mil, o en 12 de 80 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 800000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 80000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC016",
+   "texto": "me conviene en un pago 400 mil o 6 pagos de 75 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 400000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 75000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC017",
+   "texto": "me conviene 400 mil en 1 pago o 6 cuotas de 75 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 400000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 75000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC018",
+   "texto": "que conviene, 250 mil cash o 3 cuotas de 90 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 250000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 90000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC019",
+   "texto": "me conviene 900 mil efectivo o 12 cuotas de 95 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 900000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 95000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC020",
+   "texto": "me conviene comprar la heladera a 900 mil de contado o en 12 cuotas de 95 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 900000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 95000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC021",
+   "texto": "la tele sale 700 mil contado o 18 cuotas de 55 mil, que me conviene?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 700000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 18,
+    "valor_cuota": 55000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC022",
+   "texto": "conviene más 12 cuotas de 50 mil o 500 mil contado?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC023",
+   "texto": "12 cuotas de 50 mil o 500 mil de contado, qué conviene",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC024",
+   "texto": "12 cuotas sin interés de 50 mil o 550 mil de contado, que me conviene?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 550000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC025",
+   "texto": "me conviene en 6 cuotas sin interés o contado 300 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 300000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC026",
+   "texto": "me conviene contado 300 mil o 6 cuotas s/i",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 300000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC027",
+   "texto": "me conviene 2 palos contado o 24 cuotas de 110 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 2000000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 24,
+    "valor_cuota": 110000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC028",
+   "texto": "me conviene 2.000.000 de contado o 24 de 110.000",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 2000000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 24,
+    "valor_cuota": 110000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC029",
+   "texto": "me conviene 120 mil contado o 3 de 45 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 120000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 45000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC030",
+   "texto": "conviene 45 lucas de contado o 3 cuotas de 16 lucas?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 45000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 16000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC031",
+   "texto": "me conviene 1200000 contado o 12 cuotas de 115000?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1200000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 115000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC032",
+   "texto": "me conviene $500.000 contado o 12 cuotas de $50.000?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC033",
+   "texto": "me conviene $ 500.000 de contado o 12 cuotas de $ 48.500?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 48500,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC034",
+   "texto": "contado 500 mil o 12 cuotas de 50 mil, cual conviene",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC035",
+   "texto": "q me conviene 500 mil contado o 12 d 50 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC036",
+   "texto": "me conviene mas 3 cuotas sin interes o 90 mil de contado",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 90000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 30000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC037",
+   "texto": "me conviene 1 millon contado o 10 cuotas de 115 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 10,
+    "valor_cuota": 115000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC038",
+   "texto": "conviene pagar 350 mil en efectivo o 4 cuotas de 95 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 350000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 4,
+    "valor_cuota": 95000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC039",
+   "texto": "CONVIENE 500 MIL CONTADO O 12 DE 50 MIL",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC040",
+   "texto": "me conviene 499.999 contado o 12 de 41.666,66?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 499999,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 41666.66,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC041",
+   "texto": "me conviene 10 mil contado o 2 de 5 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 10000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 2,
+    "valor_cuota": 5000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC042",
+   "texto": "me conviene 150 mil contado o 1 cuota de 150 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 150000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 1,
+    "valor_cuota": 150000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC043",
+   "texto": "me conviene 5 palos contado o 36 cuotas de 200 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 5000000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 36,
+    "valor_cuota": 200000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC044",
+   "texto": "me conviene 80 mil contado o 3 sin interes",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 80000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 26666.67,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC045",
+   "texto": "me conviene 100 mil contado o 3 cuotas sin interés",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 100000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 33333.33,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC046",
+   "texto": "me conviene US$1000 de contado o 12 cuotas de 130 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 130000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC047",
+   "texto": "me conviene 1000 dolares contado o 12 de 130 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 130000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC048",
+   "texto": "me conviene 1000 dólares de contado o 12 cuotas de 130 mil pesos?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 130000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC049",
+   "texto": "me conviene u$s 800 contado o 6 cuotas de 210 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 800,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 210000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC050",
+   "texto": "la notebook sale 1200 usd de contado o 18 cuotas de 110 mil, me conviene?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1200,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 18,
+    "valor_cuota": 110000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC051",
+   "texto": "me conviene 1000 dólares contado o 12 cuotas de 90 dólares?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 90,
+    "moneda_cuotas": "USD",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC052",
+   "texto": "me conviene US$1000 de contado o 12 de US$90",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 90,
+    "moneda_cuotas": "USD",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC053",
+   "texto": "me conviene 10 cuotas de 100 dolares o 1000 dolares contado",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 10,
+    "valor_cuota": 100,
+    "moneda_cuotas": "USD",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC054",
+   "texto": "me conviene 1.450.000 de contado o 12 cuotas de 100 dólares?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1450000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 100,
+    "moneda_cuotas": "USD",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC055",
+   "texto": "me conviene mil dólares contado o 12 de 130 lucas",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 130000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC056",
+   "texto": "me conviene 700 lucas cash o 12 de 70 lucas?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 700000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 70000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC057",
+   "texto": "conviene 1,2 palos contado o 6 cuotas de 220 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1200000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 220000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC058",
+   "texto": "qué me conviene: 360 mil de contado o 3 cuotas de 130 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 360000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 130000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC059",
+   "texto": "me conviene el aire a 850 mil de contado o 12 cuotas sin interés?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 850000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 70833.33,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC060",
+   "texto": "me conviene 18 cuotas de 60 mil o 900 mil de contado?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 900000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 18,
+    "valor_cuota": 60000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC061",
+   "texto": "me conviene 24 de 45 mil o 800 mil contado",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 800000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 24,
+    "valor_cuota": 45000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC062",
+   "texto": "conviene 3 csi o 150 mil de contado?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 150000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 50000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC063",
+   "texto": "me conviene 200 mil contado o 2 cuotas de 100 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 200000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 2,
+    "valor_cuota": 100000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC064",
+   "texto": "me conviene 2,5 palos contado o 12 cuotas de 250 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 2500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 250000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC065",
+   "texto": "me conviene 950 mil de una o 10 de 105 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 950000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 10,
+    "valor_cuota": 105000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC066",
+   "texto": "me conviene 300 lucas en efectivo o 6 de 55 lucas?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 300000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 55000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC067",
+   "texto": "me conviene pagar 60 mil contado o 3 de 21 mil",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 60000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": 21000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC068",
+   "texto": "me conviene 1.000.000 contado o 12 cuotas sin interés",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": 83333.33,
+    "moneda_cuotas": "ARS",
+    "sin_interes": true,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC069",
+   "texto": "me conviene 500 dólares contado o 6 cuotas de 90 dólares?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 6,
+    "valor_cuota": 90,
+    "moneda_cuotas": "USD",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC070",
+   "texto": "me conviene usd 2000 contado o 24 cuotas de 140 mil?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 2000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 24,
+    "valor_cuota": 140000,
+    "moneda_cuotas": "ARS",
+    "sin_interes": false,
+    "falta": null
+   }
+  },
+  {
+   "id": "HC071",
+   "texto": "me conviene 650 mil contado o 12 cuotas?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 650000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": null,
+    "moneda_cuotas": null,
+    "sin_interes": false,
+    "falta": "cuota"
+   }
+  },
+  {
+   "id": "HC072",
+   "texto": "conviene 90 lucas de contado o 3 cuotas",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 90000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": null,
+    "moneda_cuotas": null,
+    "sin_interes": false,
+    "falta": "cuota"
+   }
+  },
+  {
+   "id": "HC073",
+   "texto": "¿me conviene 500 mil contado o 12 cuotas?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 500000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 12,
+    "valor_cuota": null,
+    "moneda_cuotas": null,
+    "sin_interes": false,
+    "falta": "cuota"
+   }
+  },
+  {
+   "id": "HC074",
+   "texto": "me conviene 300 mil de contado o en 6 cuotas?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 300000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 6,
+    "valor_cuota": null,
+    "moneda_cuotas": null,
+    "sin_interes": false,
+    "falta": "cuota"
+   }
+  },
+  {
+   "id": "HC075",
+   "texto": "que conviene 1 palo contado o 10 cuotas",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 10,
+    "valor_cuota": null,
+    "moneda_cuotas": null,
+    "sin_interes": false,
+    "falta": "cuota"
+   }
+  },
+  {
+   "id": "HC076",
+   "texto": "me conviene US$1000 contado o 12 cuotas?",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 1000,
+    "moneda_contado": "USD",
+    "cantidad_cuotas": 12,
+    "valor_cuota": null,
+    "moneda_cuotas": null,
+    "sin_interes": false,
+    "falta": "cuota"
+   }
+  },
+  {
+   "id": "HC077",
+   "texto": "me conviene 250 mil de una o en 3 cuotas",
+   "espera": {
+    "herramienta": "conveniencia",
+    "precio_contado": 250000,
+    "moneda_contado": "ARS",
+    "cantidad_cuotas": 3,
+    "valor_cuota": null,
+    "moneda_cuotas": null,
+    "sin_interes": false,
+    "falta": "cuota"
+   }
+  },
+  {
+   "id": "HP001",
+   "texto": "me puedo permitir una tele de 500 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 500000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP002",
+   "texto": "me da para una tele de 500 lucas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 500000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP003",
+   "texto": "me puedo dar el gusto de unas zapatillas de 150 lucas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 150000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP004",
+   "texto": "llego a comprarme una tele de 500 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 500000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP005",
+   "texto": "tengo para comprarme una bici de 400 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 400000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP006",
+   "texto": "me sale 250 mil, me lo compro?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 250000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP007",
+   "texto": "me alcanza la plata para un viaje de 2 palos?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 2000000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP008",
+   "texto": "me alcanza para unas zapas de 150 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 150000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP009",
+   "texto": "me puedo comprar una play de 900k?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 900000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP010",
+   "texto": "me conviene comprar una heladera de 900 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 900000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP011",
+   "texto": "puedo comprarme un celu de un palo?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1000000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP012",
+   "texto": "me puedo permitir algo de medio palo?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 500000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP013",
+   "texto": "me puedo permitir un auto de 20 palos?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 20000000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP014",
+   "texto": "me puedo permitir un celular de $1.200.000?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1200000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP015",
+   "texto": "me puedo permitir gastar 80 mil en una cena?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 80000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP016",
+   "texto": "puedo darme el gusto de una campera de 200 lucas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 200000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP017",
+   "texto": "ME PUEDO PERMITIR UNA TELE DE 500 MIL?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 500000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP018",
+   "texto": "me puedo permitir una compu de 1,5 palos en 12 cuotas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1500000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 12,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP019",
+   "texto": "me puedo permitir algo de 300 mil en 6 cuotas sin interes",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 300000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 6,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP020",
+   "texto": "me puedo permitir 12 cuotas de 50 lucas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 600000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 12,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP021",
+   "texto": "me puedo permitir una moto de 3 palos en 24 cuotas de 200 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 4800000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 24,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP022",
+   "texto": "me da para un celu en 12 cuotas de 100 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1200000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 12,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP023",
+   "texto": "puedo comprarme una heladera de 900 mil en 6 cuotas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 900000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 6,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP024",
+   "texto": "me alcanza para una tele de 600 mil en 3 cuotas sin interés?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 600000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 3,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP025",
+   "texto": "me puedo permitir un viaje de 2 palos en 18 cuotas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 2000000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 18,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP026",
+   "texto": "me puedo permitir una notebook de 1 millon en 12 x 90 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1080000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 12,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP027",
+   "texto": "me da para 6 csi de 50 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 300000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 6,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP028",
+   "texto": "me puedo permitir pagar el gimnasio de 40 mil por mes?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 40000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP029",
+   "texto": "puedo gastar 15 mil al mes en netflix?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 15000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP030",
+   "texto": "me puedo permitir un alquiler de 600 mil por mes?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 600000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP031",
+   "texto": "me alcanza para pagar 30 lucas todos los meses de clases?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 30000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP032",
+   "texto": "me puedo permitir una prepaga de 150 mil mensual?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 150000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP033",
+   "texto": "me da para 20 mil cada mes de spotify y otras apps?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 20000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP034",
+   "texto": "me puedo permitir un viaje de 1000 dólares?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP035",
+   "texto": "me puedo permitir un viaje de US$1000?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP036",
+   "texto": "me da para una notebook de 1200 usd?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1200,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP037",
+   "texto": "me puedo permitir algo que sale u$s 500?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 500,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP038",
+   "texto": "puedo comprarme un celu de mil dólares?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP039",
+   "texto": "me alcanza para un pasaje de 800 dolares?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 800,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP040",
+   "texto": "me puedo permitir un curso de 100 dolares por mes?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 100,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP041",
+   "texto": "me puedo permitir una compu de 1500 dólares en 12 cuotas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1500,
+    "modo": "cuotas",
+    "cantidad_cuotas": 12,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP042",
+   "texto": "me puedo permitir un sillón de 700 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 700000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP043",
+   "texto": "me da para irme de vacaciones con 1,5 palos?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1500000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP044",
+   "texto": "llego a comprar un lavarropas de 800 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 800000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP045",
+   "texto": "tengo para comprar una cama de 450 lucas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 450000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP046",
+   "texto": "me la compro? sale 120 mil",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 120000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP047",
+   "texto": "me puedo permitir unos auriculares de 90 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 90000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP048",
+   "texto": "me alcanza la plata para una bici de 350k?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 350000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP049",
+   "texto": "puedo comprarme un perfume de 85 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 85000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP050",
+   "texto": "me puedo permitir un celular de 1,2 palos en 6 cuotas sin interés?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1200000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 6,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP051",
+   "texto": "me da para una tele de 900 mil en 12 cuotas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 900000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 12,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP052",
+   "texto": "me puedo permitir 18 cuotas de 40 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 720000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 18,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP053",
+   "texto": "me puedo permitir un auto de 15 palos en 48 cuotas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 15000000,
+    "modo": "cuotas",
+    "cantidad_cuotas": 48,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP054",
+   "texto": "me puedo permitir pagar 50 mil al mes de cochera?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 50000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP055",
+   "texto": "me alcanza para 12 mil por mes de streaming?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 12000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP056",
+   "texto": "me puedo permitir una cuota de 200 mil por mes?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 200000,
+    "modo": "mensual",
+    "cantidad_cuotas": 1,
+    "moneda": "ARS"
+   }
+  },
+  {
+   "id": "HP057",
+   "texto": "me puedo permitir unas vacaciones de 2000 dolares?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 2000,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP058",
+   "texto": "me da para un iphone de 1300 usd?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": null,
+    "precio": 1300,
+    "modo": "contado",
+    "cantidad_cuotas": 1,
+    "moneda": "USD"
+   }
+  },
+  {
+   "id": "HP059",
+   "texto": "me lo puedo comprar?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": "precio"
+   }
+  },
+  {
+   "id": "HP060",
+   "texto": "¿me lo puedo permitir?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": "precio"
+   }
+  },
+  {
+   "id": "HP061",
+   "texto": "me puedo permitir algo?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": "precio"
+   }
+  },
+  {
+   "id": "HP062",
+   "texto": "me da para darme un gusto?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": "precio"
+   }
+  },
+  {
+   "id": "HP063",
+   "texto": "me puedo permitir algo en cuotas de 300 mil?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": "cuotas"
+   }
+  },
+  {
+   "id": "HP064",
+   "texto": "me alcanza para una tele de 500 mil en cuotas?",
+   "espera": {
+    "herramienta": "permitirse",
+    "falta": "cuotas"
+   }
+  },
+  {
+   "id": "HN001",
+   "texto": "compré una tele en 12 cuotas de 50 mil",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN002",
+   "texto": "pagué 500 mil de contado la heladera",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN003",
+   "texto": "compré una heladera en 12 cuotas de 80 mil, de contado 800 mil",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN004",
+   "texto": "gasté 120 mil en efectivo en el super",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN005",
+   "texto": "pagué la cuota 3 de 12 de 50 mil",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN006",
+   "texto": "me alcanza para comprar 100 dólares?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN007",
+   "texto": "compré 100 dólares a 1500",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN008",
+   "texto": "comprar 200 dolares",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN009",
+   "texto": "vendí 300 dólares",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN010",
+   "texto": "¿llego a fin de mes?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN011",
+   "texto": "cuanto gasté este mes?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN012",
+   "texto": "cuántas cuotas me quedan?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN013",
+   "texto": "cuanto debo de la tarjeta?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN014",
+   "texto": "transferí 500 mil de galicia a macro",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN015",
+   "texto": "pasé 20k de galicia a macro",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN016",
+   "texto": "cobré 500 mil de contado por un trabajo",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN017",
+   "texto": "me pagaron 300 lucas en efectivo",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN018",
+   "texto": "hola",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN019",
+   "texto": "gracias!",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN020",
+   "texto": "cuánto está el dólar?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN021",
+   "texto": "anotá 50 mil de nafta",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN022",
+   "texto": "12 cuotas de 50 mil de la tele",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN023",
+   "texto": "pagué 3 cuotas sin interés de 30 mil en farmacity",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN024",
+   "texto": "me conviene ahorrar en dólares o en pesos?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN025",
+   "texto": "me conviene un plazo fijo?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN026",
+   "texto": "conviene pagar la tarjeta completa o el mínimo?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN027",
+   "texto": "el mes que viene me conviene comprar dólares?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN028",
+   "texto": "puse 100 mil en la meta del viaje",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN029",
+   "texto": "di de baja netflix",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN030",
+   "texto": "netflix ahora sale 15 mil por mes",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN031",
+   "texto": "agregá spotify 5 mil por mes",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN032",
+   "texto": "me cobraron 2 mil de comisión",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN033",
+   "texto": "cuánto tengo en mercado pago?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN034",
+   "texto": "deposité 200 mil en efectivo en el banco",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN035",
+   "texto": "saqué 50 mil del cajero",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN036",
+   "texto": "gasté 1000 dólares en el viaje",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN037",
+   "texto": "pagué 1200 usd de la notebook de contado",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN038",
+   "texto": "devolución de 30 mil en 3 cuotas",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN039",
+   "texto": "como vengo este mes?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN040",
+   "texto": "cuanto me sobra por mes?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN041",
+   "texto": "compré un sillón de 700 mil en 6 cuotas",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN042",
+   "texto": "pagué con efectivo 30 lucas",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN043",
+   "texto": "puse 500 mil en un plazo fijo",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN044",
+   "texto": "cobré 1000 dólares",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN045",
+   "texto": "me compré unas zapatillas de 150 mil",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN046",
+   "texto": "me debe 50 mil juan",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN047",
+   "texto": "cuánto pago por mes de cuotas?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN048",
+   "texto": "cuánto tengo libre?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN049",
+   "texto": "me quedan 3 cuotas de 50 mil de la tele",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN050",
+   "texto": "gasté 12 mil en netflix",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN051",
+   "texto": "compré la heladera de contado",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN052",
+   "texto": "cuanto me queda del presupuesto de comida?",
+   "espera": {
+    "herramienta": null
+   }
+  },
+  {
+   "id": "HN053",
+   "texto": "el aire salía 850 mil, lo pagué en 12 cuotas sin interés",
+   "espera": {
+    "herramienta": null
+   }
+  }
+ ]
+}

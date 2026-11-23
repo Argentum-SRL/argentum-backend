@@ -1,14 +1,24 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.limiter import limiter
 from app.models.usuario import Usuario
-from app.schemas.tools import InstallmentConvenienceRequest, CanAffordRequest, CanAffordResponse, FinancialContextResponse, InflacionEsperadaResponse
+from app.schemas.tools import (
+    CanAffordRequest,
+    CanAffordResponse,
+    FinancialContextResponse,
+    InflacionEsperadaResponse,
+    InstallmentConvenienceRequest,
+)
 from app.services import tools_service
+from app.services.cotizacion_reciente import (
+    TEXTO_SIN_DOLAR,
+    CotizacionNoDisponibleError,
+)
 from app.services.uso_service import registrar_evento
 
 router = APIRouter()
@@ -52,11 +62,14 @@ def calculate_convenience_endpoint(
     """
     Calcula si conviene pagar en cuotas o de contado bajo la inflación provista.
     """
-    result = tools_service.calcular_conveniencia_cuotas(body, db=db)
+    try:
+        result = tools_service.calcular_conveniencia_cuotas(body, db=db)
+    except CotizacionNoDisponibleError as exc:
+        raise HTTPException(status_code=422, detail=TEXTO_SIN_DOLAR) from exc
     registrar_evento(db, current_user.id, "calculadora_cuotas")
     return {
         "success": True,
-        "data": result
+        "data": result,
     }
 
 
@@ -86,17 +99,20 @@ def can_afford_endpoint(
     """
     Calcula si el usuario puede permitirse una compra y con qué impacto.
     """
-    result = tools_service.calcular_puede_permitirse(
-        user_id=current_user.id,
-        precio_total=body.precio_total,
-        modo=body.modo,
-        cantidad_cuotas=body.cantidad_cuotas,
-        tiene_interes=body.tiene_interes,
-        tna=body.tna,
-        ingreso_manual=body.ingreso_manual,
-        db=db,
-        moneda=body.moneda,
-    )
+    try:
+        result = tools_service.calcular_puede_permitirse(
+            user_id=current_user.id,
+            precio_total=body.precio_total,
+            modo=body.modo,
+            cantidad_cuotas=body.cantidad_cuotas,
+            tiene_interes=body.tiene_interes,
+            tna=body.tna,
+            ingreso_manual=body.ingreso_manual,
+            db=db,
+            moneda=body.moneda,
+        )
+    except CotizacionNoDisponibleError as exc:
+        raise HTTPException(status_code=422, detail=TEXTO_SIN_DOLAR) from exc
     registrar_evento(db, current_user.id, "permitirse")
     return {
         "success": True,

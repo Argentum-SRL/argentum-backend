@@ -10,11 +10,10 @@ import math
 from typing import Any, Set
 from uuid import UUID
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
-from app.models.cotizacion_dolar import CotizacionDolar
 from app.models.cuota import Cuota
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.meta import EstadoMeta, Meta
@@ -27,9 +26,13 @@ from app.services.compromisos_service import (
     gastos_variables_por_ciclo,
     normalizar_moneda,
 )
+from app.services.cotizacion_reciente import (
+    TEXTO_SIN_DOLAR,
+    CotizacionNoDisponibleError,
+    cotizacion_oficial_reciente,
+)
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import condicion_ingreso
-from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.fin_de_mes_service import calcular_fin_de_mes, redondear_mil
 from app.services.inflacion_esperada_service import inflacion_esperada
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
@@ -192,6 +195,31 @@ def compensar_tope_50(monto_x: Decimal, mediana_rubro: Decimal) -> bool:
     return monto_x <= (Decimal("0.5") * mediana_rubro)
 
 
+CERO_FB = Decimal("0.00")
+
+
+def faltantes_contado(
+    precio: Decimal,
+    libre: Decimal,
+    finales: tuple[Decimal, ...] | None,
+) -> tuple[Decimal, Decimal]:
+    """
+    Los dos faltantes de una compra de contado: el de hoy (precio menos lo libre)
+    y el de la historia (precio menos la mediana de fin de mes, solo si en la mayoría
+    de los meses no habría alcanzado). Cada uno es 0 si no falta nada. Pura.
+    """
+    precio_dec = Decimal(str(precio))
+    libre_dec = Decimal(str(libre))
+    hoy = precio_dec - libre_dec if precio_dec > libre_dec else CERO_FB
+    hist = CERO_FB
+    if finales:
+        veces = sum(1 for f in finales if (f - precio_dec) < CERO_FB)
+        if veces * 2 > len(finales):
+            hist = max(CERO_FB, precio_dec - mediana(finales))
+    return hoy, hist
+
+
+# Una compra más cara nunca da mejor respuesta: falta = el mayor de los dos faltantes.
 def evaluar_contado(
     precio: Decimal,
     libre: Decimal,
@@ -207,34 +235,38 @@ def evaluar_contado(
     libre_dec = Decimal(str(libre))
     ahorros_dec = Decimal(str(ahorros_total))
 
-    # a. precio > libre
-    if precio_dec > libre_dec:
-        falta = precio_dec - libre_dec
-        if falta <= ahorros_dec:
-            return ("ahorros", 0, 0, falta.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    faltante_hoy = precio_dec - libre_dec if precio_dec > libre_dec else Decimal("0.00")
+
+    if finales:
+        n = len(finales)
+        veces = sum(1 for f in finales if (f - precio_dec) < Decimal("0"))
+        if veces * 2 > n:
+            med = mediana(finales)
+            faltante_hist = precio_dec - med
         else:
-            falta_neta = falta - ahorros_dec if ahorros_dec > Decimal("0") else falta
-            return ("no_alcanza", 0, 0, falta_neta.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
-    # b. finales None o vacío (estado distinto de "completo")
-    if not finales:
-        return ("justo", 0, 0, Decimal("0.00"))
-
-    # c. finales presentes
-    n = len(finales)
-    veces = sum(1 for f in finales if (f - precio_dec) < Decimal("0"))
-    if veces == 0:
-        return ("bien", veces, n, Decimal("0.00"))
-    elif veces * 2 <= n:
-        return ("justo", veces, n, Decimal("0.00"))
+            faltante_hist = Decimal("0.00")
     else:
-        med = mediana(finales)
-        falta = precio_dec - med
+        n = 0
+        veces = 0
+        faltante_hist = Decimal("0.00")
+
+    falta = max(faltante_hoy, faltante_hist)
+    if falta > Decimal("0"):
         if falta <= ahorros_dec:
             return ("ahorros", veces, n, falta.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-        else:
-            falta_neta = falta - ahorros_dec if ahorros_dec > Decimal("0") else falta
-            return ("no_alcanza", veces, n, falta_neta.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        falta_neta = falta - ahorros_dec if ahorros_dec > Decimal("0") else falta
+        return (
+            "no_alcanza",
+            veces,
+            n,
+            falta_neta.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        )
+
+    if not finales:
+        return ("justo", 0, 0, Decimal("0.00"))
+    if veces == 0:
+        return ("bien", veces, n, Decimal("0.00"))
+    return ("justo", veces, n, Decimal("0.00"))
 
 
 def evaluar_mensual(
@@ -313,7 +345,7 @@ class DatosPermitirse:
     sobrante: Decimal | None = None
     sin_sobrante: bool = False
     usa_dolares: bool = False
-    cotizacion_venta: Decimal = Decimal("1.00")
+    cotizacion_venta: Decimal | None = None
 
 
 def _ids_de_fijos(
@@ -467,27 +499,31 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     else:
         gasto_variable = calcular_gasto_variable_tipico(db, usuario, hoy=ref_hoy, moneda=Moneda.ARS, streams_c=[])
 
-    # 4. Cotizaciones dólar oficial (venta para pesificar cuotas, compra para pesificar ahorros)
-    cot_obj = obtener_cotizacion_por_fecha(db, "oficial", ref_hoy)
-    if cot_obj and cot_obj.venta is not None:
-        cot_oficial_venta = Decimal(str(cot_obj.venta))
-    else:
-        last_c = db.execute(
-            select(CotizacionDolar)
-            .where(CotizacionDolar.tipo == "oficial", CotizacionDolar.venta.isnot(None))
-            .order_by(desc(CotizacionDolar.fecha))
-        ).scalars().first()
-        cot_oficial_venta = Decimal(str(last_c.venta)) if (last_c and last_c.venta) else Decimal("1.00")
+    # 4. Cotizaciones dólar oficial reciente (hoy o hasta 7 días atrás)
+    cot_obj = cotizacion_oficial_reciente(db, ref_hoy)
+    cot_oficial_venta = (
+        Decimal(str(cot_obj.venta))
+        if cot_obj is not None and cot_obj.venta is not None
+        else None
+    )
+    cot_oficial_compra = (
+        Decimal(str(cot_obj.compra))
+        if cot_obj is not None and cot_obj.compra is not None
+        else None
+    )
 
-    if cot_obj and cot_obj.compra is not None:
-        cot_oficial_compra = Decimal(str(cot_obj.compra))
-    else:
-        last_c = db.execute(
-            select(CotizacionDolar)
-            .where(CotizacionDolar.tipo == "oficial", CotizacionDolar.compra.isnot(None))
-            .order_by(desc(CotizacionDolar.fecha))
-        ).scalars().first()
-        cot_oficial_compra = Decimal(str(last_c.compra)) if (last_c and last_c.compra) else Decimal("1.00")
+    bill_usd_nonzero = (
+        db.execute(
+            select(func.count(Billetera.id)).where(
+                Billetera.usuario_id == usuario.id,
+                Billetera.estado == EstadoBilletera.ACTIVA,
+                Billetera.moneda == Moneda.USD,
+                Billetera.saldo_actual != Decimal("0"),
+            )
+        ).scalar()
+        or 0
+    )
+    tiene_billetera_usd = bill_usd_nonzero > 0
 
     # Calendario de cuotas existentes hijas no pagadas que vencen después del fin de ciclo actual
     tx_cuotas = db.execute(
@@ -500,12 +536,23 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
         )
     ).all()
 
+    tiene_cuotas_usd = any(
+        (mon.value if hasattr(mon, "value") else str(mon)).upper() == "USD"
+        for _, _, mon in tx_cuotas
+    )
+    if (usa_dolares or tiene_billetera_usd or tiene_cuotas_usd) and (
+        cot_oficial_venta is None or cot_oficial_compra is None
+    ):
+        raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
+
     cuotas_futuras: list[tuple[date, Decimal]] = []
     for f_venc, m_proy, mon in tx_cuotas:
         m_dec = Decimal(str(m_proy))
         mon_str = mon.value if hasattr(mon, "value") else str(mon).upper()
-        if mon_str == "USD":
-            m_dec = (m_dec * cot_oficial_venta).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if mon_str == "USD" and cot_oficial_venta is not None:
+            m_dec = (m_dec * cot_oficial_venta).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
         cuotas_futuras.append((f_venc, m_dec))
 
     # Ciclos futuros k = 1..H (al menos 36 ciclos para horizonte amplio)
@@ -526,6 +573,8 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
 
     # 6b. Quien cobra en dólares: su ingreso sale de ahí y fin de mes se arma con sus gastos
     if ingreso is None and info_dolares.ingreso_usd is not None:
+        if cot_oficial_compra is None:
+            raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
         ingreso = (info_dolares.ingreso_usd * cot_oficial_compra).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
@@ -536,8 +585,15 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
 
     # 6c. Lo que le sobra por mes (decisión 4A) y margen de cada ciclo futuro
     ids_fijos = _ids_de_fijos(db, usuario, ref_hoy, es_admin)
+    compra_para_ciclos = cot_oficial_compra if cot_oficial_compra is not None else Decimal("0")
     netos = _netos_por_ciclo(
-        db, usuario, ref_hoy, gastos_ciclos, usa_dolares, cot_oficial_compra, ids_fijos["USD"]
+        db,
+        usuario,
+        ref_hoy,
+        gastos_ciclos,
+        usa_dolares,
+        compra_para_ciclos,
+        ids_fijos["USD"],
     )
     sobrante = sobrante_prudente(netos)
     if ingreso is not None:
@@ -565,12 +621,21 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     for b in billeteras_inv:
         s = Decimal(str(b.saldo_actual))
         mon_b = b.moneda.value if hasattr(b.moneda, "value") else str(b.moneda).upper()
-        if mon_b == "USD":
+        if mon_b == "USD" and s != Decimal("0"):
+            if cot_oficial_compra is None:
+                raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
             s = (s * cot_oficial_compra).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         inversiones_total += s
 
     dolares_usd = max(fdm.libre_usd, Decimal("0.00"))
-    dolares_en_pesos = (dolares_usd * cot_oficial_compra).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if dolares_usd > Decimal("0"):
+        if cot_oficial_compra is None:
+            raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
+        dolares_en_pesos = (dolares_usd * cot_oficial_compra).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    else:
+        dolares_en_pesos = Decimal("0.00")
 
     metas_activas = db.execute(
         select(Meta).where(
@@ -583,7 +648,9 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     for m in metas_activas:
         m_act = Decimal(str(m.monto_actual))
         mon_m = m.moneda.value if hasattr(m.moneda, "value") else str(m.moneda).upper()
-        if mon_m == "USD":
+        if mon_m == "USD" and m_act != Decimal("0"):
+            if cot_oficial_compra is None:
+                raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
             m_act = (m_act * cot_oficial_compra).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         metas_total += m_act
 
@@ -693,6 +760,8 @@ def resolver_consulta(
     moneda_precio = _moneda_del_precio(moneda, usuario)
     precio_ingresado = Decimal(str(precio_total))
     if moneda_precio == "USD":
+        if datos.cotizacion_venta is None:
+            raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
         # Un precio en dólares se pasa a pesos con el oficial venta de hoy
         precio_dec = (precio_ingresado * datos.cotizacion_venta).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
@@ -737,6 +806,7 @@ def resolver_consulta(
     n = 0
     falta = Decimal("0.00")
     falta_bruta: Decimal | None = None
+    falta_desde_libre = False
     min_finales: Decimal | None = None
     max_finales: Decimal | None = None
     r_min = Decimal("0.00")
@@ -758,10 +828,10 @@ def resolver_consulta(
         if finales_c:
             min_finales = min(finales_c)
             max_finales = max(finales_c)
-        if precio_dec > libre_c:
-            falta_bruta = precio_dec - libre_c
-        elif finales_c:
-            falta_bruta = precio_dec - mediana(finales_c)
+        # Lo que falta antes de ahorros: el mayor de los dos faltantes, igual que evaluar_contado
+        falta_hoy, falta_hist = faltantes_contado(precio_dec, libre_c, finales_c)
+        falta_desde_libre = falta_hoy > CERO_FB and falta_hoy >= falta_hist
+        falta_bruta = max(falta_hoy, falta_hist)
 
     # 2. MODO CUOTAS O MENSUAL
     else:
@@ -912,6 +982,7 @@ def resolver_consulta(
         "meses_total": meses_total,
         "sobrante": datos.sobrante,
         "falta_bruta": falta_bruta,
+        "falta_desde_libre": falta_desde_libre,
         "reintegro": reintegro,
     }
 
