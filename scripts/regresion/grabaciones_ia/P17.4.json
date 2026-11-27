@@ -37,6 +37,40 @@
         ],
         "respuesta_usuario": "¿A qué billetera?"
       }
+    },
+    {
+      "call_idx": 1,
+      "mensaje": "ese ingreso es del 27/09",
+      "respuesta": {
+        "intent": "corregir",
+        "entidades": {
+          "monto": null,
+          "moneda": null,
+          "tipo": "ingreso",
+          "categoria": null,
+          "descripcion": null,
+          "servicio": null,
+          "frecuencia": null,
+          "billetera": null,
+          "billetera_origen": null,
+          "billetera_destino": null,
+          "cantidad_cuotas": null,
+          "fecha": "2026-09-27",
+          "destinatario": null,
+          "persona": null,
+          "tasa_cambio": null,
+          "monto_destino": null,
+          "monto_comision": null,
+          "confirmado": null,
+          "tarjeta": null,
+          "meta": null,
+          "transacciones_adicionales": []
+        },
+        "confianza": 0.98,
+        "slot_filling": false,
+        "datos_faltantes": [],
+        "respuesta_usuario": "Listo, corrijo la fecha de ese ingreso al 27/09/2026."
+      }
     }
   ]
 }
