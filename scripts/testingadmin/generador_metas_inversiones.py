@@ -52,7 +52,6 @@ from app.schemas.transaccion import TransaccionCreate
 from app.schemas.transferencia_interna import TransferenciaInternaCreate
 from app.services import (
     meta_service,
-    perfil_financiero_service,
     presupuesto_service,
     rendimiento_billetera_service,
     transaccion_service,
@@ -447,10 +446,6 @@ def generar_metas_e_inversiones(
         ).filter(MovimientoMeta.meta_id == meta.id).scalar()
         meta.monto_actual = tot_calc
 
-    db.commit()
-
-    # Recalcular perfil financiero y calibración de testingadmin
-    perfil_financiero_service.calcular_y_persistir_perfil(db, cat.user.id)
     db.commit()
 
     return {

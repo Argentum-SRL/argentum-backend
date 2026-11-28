@@ -233,36 +233,6 @@ def test_confirmar_transaccion_ia_aviso_saldo_cero_registra_warning(db_session, 
     assert _tiene_warning_con_exc_info(caplog)
 
 
-def test_confirmar_transaccion_ia_perfil_registra_warning(db_session, monkeypatch, caplog):
-    """Decisión 5.b: confirmar_transaccion_ia registra WARNING con exc_info si falla recalcular_perfil_tras_confirmacion."""
-    usuario, billetera, cat = _crear_base_usuario(db_session, saldo_inicial=Decimal("5000.00"))
-    tx = Transaccion(
-        id=uuid4(),
-        usuario_id=usuario.id,
-        billetera_id=billetera.id,
-        categoria_id=cat.id,
-        tipo=TipoTransaccion.EGRESO,
-        monto=Decimal("500.00"),
-        moneda=Moneda.ARS,
-        fecha=date(2026, 10, 10),
-        descripcion="Gasto IA perfil",
-        metodo_pago=MetodoPago.DEBITO,
-        origen=OrigenTransaccion.IA_WPP,
-        estado_verificacion=EstadoVerificacionTransaccion.PENDIENTE,
-        saldo_aplicado=False,
-    )
-    db_session.add(tx)
-    db_session.commit()
-
-    monkeypatch.setattr(
-        "app.services.perfil_financiero_service.recalcular_perfil_tras_confirmacion",
-        MagicMock(side_effect=RuntimeError("fallo recalculo perfil")),
-    )
-    caplog.set_level(logging.WARNING)
-    transaccion_service.confirmar_transaccion_ia(db_session, usuario.id, tx.id, commit=True)
-    assert _tiene_warning_con_exc_info(caplog)
-
-
 def test_calcular_tasas_cuotas_invalida_registra_warning(caplog):
     """Decisión 5.b: calcular_tasas_cuotas registra WARNING con exc_info ante tasa inválida."""
     caplog.set_level(logging.WARNING)

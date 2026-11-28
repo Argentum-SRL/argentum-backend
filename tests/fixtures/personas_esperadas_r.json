@@ -1,0 +1,350 @@
+{
+ "PA": {
+  "mostrar": true,
+  "moneda": "ARS",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": "Tus últimos 6 meses terminados",
+  "resumen": "Venís bien en 2 de 4.",
+  "aviso": null,
+  "filas": [
+   {
+    "id": "sobra",
+    "titulo": "¿Te sobra plata?",
+    "estado": "bien",
+    "texto": "Te sobró en 5 de 6 meses: unos $133.000 por mes (11% de lo que entra).",
+    "notas": [],
+    "accion": null
+   },
+   {
+    "id": "bancas",
+    "titulo": "Si un mes no entrara plata",
+    "estado": "atencion",
+    "texto": "Te bancás 2 meses. Recortando lo que no es imprescindible, 3 meses.",
+    "notas": [
+     "Sin contar $900.000 que tenés invertidos."
+    ],
+    "accion": {
+     "tipo": "crear_meta",
+     "texto_boton": "Crear meta",
+     "nombre": "Imprevistos",
+     "monto": 3075000,
+     "moneda": "ARS"
+    }
+   },
+   {
+    "id": "cuotas",
+    "titulo": "Lo que ya está atado a cuotas",
+    "estado": "bien",
+    "texto": "$152.500 por mes: el 13% de lo que entra.",
+    "notas": [
+     "Los bancos ponen el límite en el 25%.",
+     "En abril de 2027 terminás de pagar «Heladera» y baja a $72.500."
+    ],
+    "accion": null
+   },
+   {
+    "id": "inflacion",
+    "titulo": "Contra la inflación",
+    "estado": "atencion",
+    "texto": "Lo que te entra hoy compra un 4% menos que hace un año.",
+    "notas": [
+     "Con datos del INDEC hasta octubre."
+    ],
+    "accion": null
+   }
+  ],
+  "mostrar_modal_bienvenida": true
+ },
+ "PA80": {
+  "mostrar": true,
+  "moneda": "ARS",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": "Tus últimos 6 meses terminados",
+  "resumen": "Venís bien en 1 de 4.",
+  "aviso": null,
+  "filas": [
+   {
+    "id": "sobra",
+    "titulo": "¿Te sobra plata?",
+    "estado": "atencion",
+    "texto": "Te sobró en 5 de 6 meses: unos $133.000 por mes (11% de lo que entra).",
+    "notas": [
+     "Como puede faltar algo por cargar, puede que te sobre menos."
+    ],
+    "accion": null
+   },
+   {
+    "id": "bancas",
+    "titulo": "Si un mes no entrara plata",
+    "estado": "atencion",
+    "texto": "Te bancás 1 mes. Recortando lo que no es imprescindible, 2 meses.",
+    "notas": [
+     "Sin contar $900.000 que tenés invertidos.",
+     "Como puede faltar algo por cargar, calculé tus gastos un poco más altos."
+    ],
+    "accion": {
+     "tipo": "crear_meta",
+     "texto_boton": "Crear meta",
+     "nombre": "Imprevistos",
+     "monto": 3844000,
+     "moneda": "ARS"
+    }
+   },
+   {
+    "id": "cuotas",
+    "titulo": "Lo que ya está atado a cuotas",
+    "estado": "bien",
+    "texto": "$152.500 por mes: el 13% de lo que entra.",
+    "notas": [
+     "Los bancos ponen el límite en el 25%.",
+     "En abril de 2027 terminás de pagar «Heladera» y baja a $72.500."
+    ],
+    "accion": null
+   },
+   {
+    "id": "inflacion",
+    "titulo": "Contra la inflación",
+    "estado": "atencion",
+    "texto": "Lo que te entra hoy compra un 4% menos que hace un año.",
+    "notas": [
+     "Con datos del INDEC hasta octubre."
+    ],
+    "accion": null
+   }
+  ],
+  "mostrar_modal_bienvenida": true
+ },
+ "PG": {
+  "mostrar": true,
+  "moneda": "ARS",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": "Tus últimos 6 meses terminados",
+  "resumen": "Venís bien en 2 de 4.",
+  "aviso": null,
+  "filas": [
+   {
+    "id": "sobra",
+    "titulo": "¿Te sobra plata?",
+    "estado": "bien",
+    "texto": "Te sobró en 5 de 6 meses: unos $133.000 por mes (11% de lo que entra).",
+    "notas": [],
+    "accion": null
+   },
+   {
+    "id": "bancas",
+    "titulo": "Si un mes no entrara plata",
+    "estado": "atencion",
+    "texto": "Te bancás 2 meses. Recortando lo que no es imprescindible, 3 meses.",
+    "notas": [
+     "Contando $600.000 que apartaste para imprevistos.",
+     "Sin contar $900.000 que tenés invertidos."
+    ],
+    "accion": null
+   },
+   {
+    "id": "cuotas",
+    "titulo": "Lo que ya está atado a cuotas",
+    "estado": "bien",
+    "texto": "$152.500 por mes: el 13% de lo que entra.",
+    "notas": [
+     "Los bancos ponen el límite en el 25%.",
+     "En abril de 2027 terminás de pagar «Heladera» y baja a $72.500."
+    ],
+    "accion": null
+   },
+   {
+    "id": "inflacion",
+    "titulo": "Contra la inflación",
+    "estado": "atencion",
+    "texto": "Lo que te entra hoy compra un 4% menos que hace un año.",
+    "notas": [
+     "Con datos del INDEC hasta octubre."
+    ],
+    "accion": null
+   }
+  ],
+  "mostrar_modal_bienvenida": true
+ },
+ "PB": {
+  "mostrar": true,
+  "moneda": "USD",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": "Tus últimos 6 meses terminados",
+  "resumen": "Venís bien en 2 de 3.",
+  "aviso": null,
+  "filas": [
+   {
+    "id": "sobra",
+    "titulo": "¿Te sobra plata?",
+    "estado": "bien",
+    "texto": "Te sobró en 3 de 4 meses: unos US$350 por mes (18% de lo que entra).",
+    "notas": [],
+    "accion": null
+   },
+   {
+    "id": "bancas",
+    "titulo": "Si un mes no entrara plata",
+    "estado": "atencion",
+    "texto": "Te bancás 2 meses.",
+    "notas": [],
+    "accion": {
+     "tipo": "crear_meta",
+     "texto_boton": "Crear meta",
+     "nombre": "Imprevistos",
+     "monto": 4650,
+     "moneda": "USD"
+    }
+   },
+   {
+    "id": "cuotas",
+    "titulo": "Lo que ya está atado a cuotas",
+    "estado": "bien",
+    "texto": "No tenés compras en cuotas.",
+    "notas": [],
+    "accion": null
+   }
+  ],
+  "mostrar_modal_bienvenida": true
+ },
+ "PC": {
+  "mostrar": true,
+  "moneda": "ARS",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": null,
+  "resumen": null,
+  "aviso": null,
+  "filas": [
+   {
+    "id": "cuotas",
+    "titulo": "Lo que ya está atado a cuotas",
+    "estado": "neutral",
+    "texto": "$30.000 por mes.",
+    "notas": [
+     "En marzo de 2027 terminás de pagar «Zapatillas» y no te queda nada en cuotas."
+    ],
+    "accion": null
+   }
+  ],
+  "mostrar_modal_bienvenida": true
+ },
+ "PD": {
+  "mostrar": false,
+  "moneda": "ARS",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": null,
+  "resumen": null,
+  "aviso": null,
+  "filas": [],
+  "mostrar_modal_bienvenida": false
+ },
+ "PM": {
+  "mostrar": true,
+  "moneda": "ARS",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": "Tus últimos 6 meses terminados",
+  "resumen": "Venís bien en 2 de 3.",
+  "aviso": null,
+  "filas": [
+   {
+    "id": "sobra",
+    "titulo": "¿Te sobra plata?",
+    "estado": "bien",
+    "texto": "Te sobró los 3 meses: unos $160.000 por mes (16% de lo que entra).",
+    "notas": [],
+    "accion": null
+   },
+   {
+    "id": "bancas",
+    "titulo": "Si un mes no entrara plata",
+    "estado": "atencion",
+    "texto": "Te bancás 1 mes.",
+    "notas": [],
+    "accion": {
+     "tipo": "crear_meta",
+     "texto_boton": "Crear meta",
+     "nombre": "Imprevistos",
+     "monto": 2520000,
+     "moneda": "ARS"
+    }
+   },
+   {
+    "id": "cuotas",
+    "titulo": "Lo que ya está atado a cuotas",
+    "estado": "bien",
+    "texto": "No tenés compras en cuotas.",
+    "notas": [],
+    "accion": null
+   }
+  ],
+  "mostrar_modal_bienvenida": true
+ },
+ "PH": {
+  "mostrar": true,
+  "moneda": "ARS",
+  "titulo": "Tu perfil financiero",
+  "subtitulo": "Tus últimos 6 meses terminados",
+  "resumen": "Venís bien en 3 de 4.",
+  "aviso": null,
+  "filas": [
+   {
+    "id": "sobra",
+    "titulo": "¿Te sobra plata?",
+    "estado": "bien",
+    "texto": "Te sobró los 6 meses: unos $250.000 por mes (24% de lo que entra).",
+    "notas": [],
+    "accion": null
+   },
+   {
+    "id": "bancas",
+    "titulo": "Si un mes no entrara plata",
+    "estado": "atencion",
+    "texto": "Te bancás unos 18 días.",
+    "notas": [],
+    "accion": {
+     "tipo": "crear_meta",
+     "texto_boton": "Crear meta",
+     "nombre": "Imprevistos",
+     "monto": 2400000,
+     "moneda": "ARS"
+    }
+   },
+   {
+    "id": "cuotas",
+    "titulo": "Lo que ya está atado a cuotas",
+    "estado": "bien",
+    "texto": "No tenés compras en cuotas.",
+    "notas": [],
+    "accion": null
+   },
+   {
+    "id": "inflacion",
+    "titulo": "Contra la inflación",
+    "estado": "bien",
+    "texto": "Lo que te entra hoy compra un 4% más que hace 3 meses.",
+    "notas": [
+     "Con datos del INDEC hasta octubre."
+    ],
+    "accion": null
+   }
+  ],
+  "mostrar_modal_bienvenida": true
+ },
+ "PE_parcial": {
+  "aviso": "Hace 46 días que no cargás movimientos: estos números pueden no estar al día.",
+  "estado_sobra": "atencion",
+  "estado_bancas": "atencion"
+ },
+ "PH2_parcial": {
+  "fila_inflacion": {
+   "id": "inflacion",
+   "titulo": "Contra la inflación",
+   "estado": "bien",
+   "texto": "Lo que te entra hoy compra un 4% más que hace 3 meses.",
+   "notas": [
+    "Con datos del INDEC hasta octubre."
+   ],
+   "accion": null
+  }
+ },
+ "PA_texto_ia": "PERFIL FINANCIERO DEL USUARIO:\nVenís bien en 2 de 4.\n- ¿Te sobra plata? Te sobró en 5 de 6 meses: unos $133.000 por mes (11% de lo que entra).\n- Si un mes no entrara plata: Te bancás 2 meses. Recortando lo que no es imprescindible, 3 meses. Sin contar $900.000 que tenés invertidos.\n- Lo que ya está atado a cuotas: $152.500 por mes: el 13% de lo que entra. Los bancos ponen el límite en el 25%. En abril de 2027 terminás de pagar «Heladera» y baja a $72.500.\n- Contra la inflación: Lo que te entra hoy compra un 4% menos que hace un año. Con datos del INDEC hasta octubre."
+}

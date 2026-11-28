@@ -439,53 +439,6 @@ def job_notificaciones_facturas():
     _job_notificaciones_facturas(SessionLocal)
 
 
-def _job_actualizar_perfiles():
-    """Tarea programada: Recalcula el perfil financiero de todos los usuarios activos a las 02:00 UTC."""
-    from sqlalchemy import select
-    from app.models.usuario import Usuario, EstadoUsuario
-    from app.services.perfil_financiero_service import calcular_y_persistir_perfil
-
-    db = SessionLocal()
-    lock_adquirido = False
-    try:
-        if not intentar_tomar_lock_job(db, "_job_actualizar_perfiles"):
-            struct_logger.info(
-                "Job omitido: ya se está ejecutando en otra instancia",
-                job="_job_actualizar_perfiles",
-            )
-            return
-        lock_adquirido = True
-        usuarios_activos = db.execute(
-            select(Usuario.id).where(Usuario.estado == EstadoUsuario.ACTIVO)
-        ).scalars().all()
-
-        total_usuarios = len(usuarios_activos)
-        fallados = 0
-        cant_actualizados = 0
-
-        for uid in usuarios_activos:
-            db_sub = SessionLocal()
-            try:
-                calcular_y_persistir_perfil(db_sub, uid)
-                cant_actualizados += 1
-            except Exception as e:
-                fallados += 1
-                logger.error(f"Error actualizando perfil {uid}: {e}")
-            finally:
-                db_sub.close()
-
-        logger.info(f"Se actualizaron {cant_actualizados} perfiles financieros en el job programado.")
-        if fallados > 0:
-            raise RuntimeError(f"Perfiles: {fallados} de {total_usuarios} con error")
-    except Exception:
-        logger.exception("Error en job _job_actualizar_perfiles")
-        raise
-    finally:
-        if lock_adquirido:
-            liberar_lock_job(db, "_job_actualizar_perfiles")
-        db.close()
-
-
 def _job_consejos_diarios():
     """Tarea programada diaria: elige el consejo del día de cada usuario activo, marca vencidos y mide."""
     from sqlalchemy import select
@@ -864,16 +817,6 @@ async def lifespan(app: FastAPI):
             minutes=2,
             id="rescatar_mensajes_wpp",
             misfire_grace_time=60,
-            max_instances=1,
-            replace_existing=True,
-        )
-        scheduler.add_job(
-            registrar_ejecucion("actualizar_perfiles_financieros", _job_actualizar_perfiles),
-            "cron",
-            hour=2,
-            minute=0,
-            id="actualizar_perfiles_financieros",
-            misfire_grace_time=300,
             max_instances=1,
             replace_existing=True,
         )

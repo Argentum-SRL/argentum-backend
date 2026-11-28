@@ -453,13 +453,12 @@ def _construir_contexto_financiero_uncached(usuario: Usuario, db: Session) -> di
     }
 
     try:
-        from app.services.perfil_financiero_service import _obtener_perfil_sync, generar_texto_contexto_ia
+        from app.services.perfil_financiero_service import tarjeta_perfil
+        from app.services.perfil_financiero_textos import texto_ia
 
-        perfil = _obtener_perfil_sync(db, usuario.id)
-        if perfil:
-            texto_contexto = generar_texto_contexto_ia(perfil)
-            if texto_contexto:
-                res["perfil_financiero"] = texto_contexto
+        texto_contexto = texto_ia(tarjeta_perfil(db, usuario))
+        if texto_contexto:
+            res["perfil_financiero"] = texto_contexto
     except Exception as e:
         logger.error(f"Error al inyectar perfil financiero en el AI bootstrap: {str(e)}", exc_info=True)
 

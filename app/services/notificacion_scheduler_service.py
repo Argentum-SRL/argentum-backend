@@ -646,14 +646,6 @@ def _job_resumen_cierre_ciclo(db_session_factory):
                 if fecha_fin != ayer:
                     continue
 
-                # Guardar snapshot del historial financiero del usuario para el ciclo cerrado
-                try:
-                    from app.services.perfil_financiero_service import guardar_snapshot_historial
-                    guardar_snapshot_historial(db, usuario.id, fecha_inicio, fecha_fin)
-                except Exception as e:
-                    logger.error("Error al guardar snapshot historial para usuario %s: %s", usuario.id, e)
-
-
                 # Verificar que no mandamos este resumen ya hoy
                 ya_enviado = db.query(Notificacion).filter(
                     Notificacion.usuario_id == usuario.id,

@@ -144,18 +144,6 @@ def test_r1_main_job_entrega_whatsapp_batched():
     assert len(alertas) == 1
 
 
-def test_r1_main_actualizar_perfiles():
-    mock_db = MagicMock()
-    mock_db.execute.side_effect = RuntimeError("falla simulada")
-    locks_liberados = []
-    with patch("app.main.SessionLocal", return_value=mock_db), \
-         patch("app.main.intentar_tomar_lock_job", return_value=True), \
-         patch("app.main.liberar_lock_job", side_effect=lambda db, name: locks_liberados.append(name)):
-        with pytest.raises(RuntimeError, match="falla simulada"):
-            app_main._job_actualizar_perfiles()
-    assert "_job_actualizar_perfiles" in locks_liberados
-
-
 def test_r1_main_consejos_diarios():
     mock_db = MagicMock()
     locks_liberados = []
@@ -374,39 +362,6 @@ def test_registrar_ejecucion_sin_falla_guarda_ok():
 # 2. R2: JOBS QUE RECORREN PERSONAS O PRESUPUESTOS
 # ==============================================================================
 
-def test_r2_actualizar_perfiles(db_session: Session, monkeypatch):
-    u1 = _crear_usuario(db_session, "u1")
-    u2 = _crear_usuario(db_session, "u2")
-    u3 = _crear_usuario(db_session, "u3")
-
-    engine = db_session.get_bind()
-    TestSessionMaker = sessionmaker(bind=engine)
-    monkeypatch.setattr("app.main.SessionLocal", TestSessionMaker)
-    monkeypatch.setattr("app.main.intentar_tomar_lock_job", lambda *a, **kw: True)
-    monkeypatch.setattr("app.main.liberar_lock_job", lambda *a, **kw: None)
-
-    calculados = []
-
-    def fake_calcular(db, uid):
-        if uid == u2.id:
-            raise RuntimeError("Fallo perfil u2")
-        calculados.append(uid)
-
-    monkeypatch.setattr("app.services.perfil_financiero_service.calcular_y_persistir_perfil", fake_calcular)
-
-    with pytest.raises(RuntimeError, match=r"^Perfiles: 1 de 3 con error$"):
-        app_main._job_actualizar_perfiles()
-
-    assert u1.id in calculados
-    assert u3.id in calculados
-    assert u2.id not in calculados
-
-    # Sin fallas -> no lanza
-    calculados.clear()
-    monkeypatch.setattr("app.services.perfil_financiero_service.calcular_y_persistir_perfil", lambda db, uid: calculados.append(uid))
-    app_main._job_actualizar_perfiles()
-    assert len(calculados) == 3
-
 
 def test_r2_notificaciones_presupuestos(db_session: Session, monkeypatch):
     u = _crear_usuario(db_session)
@@ -617,7 +572,6 @@ def test_ast_control_raise_en_21_funciones():
         ("app/main.py", "_job_renovar_presupuestos"),
         ("app/main.py", "_job_cobros_suscripciones"),
         ("app/main.py", "job_entrega_whatsapp_batched"),
-        ("app/main.py", "_job_actualizar_perfiles"),
         ("app/main.py", "_job_consejos_diarios"),
         ("app/main.py", "_job_refresh_feriados"),
         ("app/main.py", "_job_guardar_cotizaciones_diarias"),
@@ -638,7 +592,7 @@ def test_ast_control_raise_en_21_funciones():
         ("app/services/notificacion_despacho_service.py", "_job_reintentar_inmediatas"),
     ]
 
-    assert len(funciones_objetivo) == 21
+    assert len(funciones_objetivo) == 20
 
     for rel_path, fn_name in funciones_objetivo:
         file_path = backend_dir / rel_path

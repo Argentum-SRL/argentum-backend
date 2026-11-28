@@ -1,46 +1,58 @@
-from uuid import uuid4
-from app.models.usuario import Usuario, AuthProvider, EstadoUsuario, RolUsuario, CicloTipo
-from app.core.database import SessionLocal
-from app.services.perfil_financiero_service import calcular_perfil_nuevo
+# -*- coding: utf-8 -*-
+"""
+tests/test_modal_bienvenida.py — Verificación de mostrar_modal_bienvenida con tarjeta_perfil.
+"""
+from __future__ import annotations
 
-def test_modal_bienvenida_flag_en_usuario_sin_historia():
-    """Usuario nuevo o con < 3 ciclos: el perfil da mostrar_card=False y el flag queda False."""
-    db = SessionLocal()
+import pytest
+
+from app.core.database import Base
+from app.services.perfil_financiero_service import tarjeta_perfil
+from tests.personas_r import (
+    HOY_R,
+    armar_pc,
+    armar_pd,
+    configurar_sqlite_compat,
+    crear_sesion_sqlite,
+    limpiar_sqlite_compat,
+    parchear_hoy,
+)
+
+
+@pytest.fixture(autouse=True)
+def _entorno_mb(monkeypatch):
+    had_sqlite = configurar_sqlite_compat(monkeypatch)
+    parchear_hoy(monkeypatch, HOY_R)
+    yield
+    limpiar_sqlite_compat(had_sqlite)
+
+
+@pytest.fixture(name="db")
+def db_fixture():
+    engine, db = crear_sesion_sqlite()
     try:
-        user = Usuario(
-            id=uuid4(),
-            email=f"test_novato_{uuid4().hex[:6]}@argentum.test",
-            auth_provider=AuthProvider.EMAIL,
-            estado=EstadoUsuario.ACTIVO,
-            rol=RolUsuario.USUARIO,
-            ciclo_tipo=CicloTipo.DIA_FIJO,
-            ciclo_valor="1",
-            modal_bienvenida_financiera_visto=False,
-        )
-        db.add(user)
-        db.flush()
-
-        perfil = calcular_perfil_nuevo(db, user)
-
-        assert perfil.get("mostrar_card") is False
-
-        # El trigger de primera vez no debe dispararse
-        mostrar_modal_bienvenida = bool(perfil.get("mostrar_card") and not user.modal_bienvenida_financiera_visto)
-        assert mostrar_modal_bienvenida is False
+        yield db
     finally:
-        db.rollback()
         db.close()
-
-def test_modal_bienvenida_calificacion_momentos_distintos():
-    """Si el modal ya fue visto (modal_bienvenida_financiera_visto=True), aunque califique, mostrar_modal_bienvenida es False."""
-    usuario_visto = Usuario(
-        id=uuid4(),
-        email="test_ya_visto@argentum.test",
-        auth_provider=AuthProvider.EMAIL,
-        modal_bienvenida_financiera_visto=True,
-    )
-    # Si perfil califica:
-    perfil_mostrar_card = True
-    assert bool(perfil_mostrar_card and not usuario_visto.modal_bienvenida_financiera_visto) is False
+        Base.metadata.drop_all(bind=engine)
 
 
+def test_modal_bienvenida_pd_sin_datos(db):
+    pd = armar_pd(db)
+    res = tarjeta_perfil(db, pd, hoy=HOY_R)
+    assert res["mostrar"] is False
+    assert res["mostrar_modal_bienvenida"] is False
+
+
+def test_modal_bienvenida_pc_primera_vez(db):
+    pc = armar_pc(db, modal_visto=False)
+    res = tarjeta_perfil(db, pc, hoy=HOY_R)
+    assert res["mostrar"] is True
+    assert res["mostrar_modal_bienvenida"] is True
+
+
+def test_modal_bienvenida_pc_ya_visto(db):
+    pc = armar_pc(db, modal_visto=True)
+    res = tarjeta_perfil(db, pc, hoy=HOY_R)
+    assert res["mostrar"] is True
+    assert res["mostrar_modal_bienvenida"] is False

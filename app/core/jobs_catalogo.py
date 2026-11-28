@@ -132,13 +132,6 @@ JOBS_CATALOGO: list[JobCatalogoItem] = [
         puede_correr_ahora=False,
     ),
     JobCatalogoItem(
-        job_id="actualizar_perfiles_financieros",
-        nombre="Cálculo de perfiles financieros",
-        que_hace="Actualiza los patrones de ahorro y salud financiera de los usuarios activos.",
-        periodo_esperado_minutos=1440,
-        puede_correr_ahora=False,
-    ),
-    JobCatalogoItem(
         job_id="refresh_feriados_argentina",
         nombre="Actualización de feriados",
         que_hace="Consulta y guarda el calendario oficial de feriados de Argentina.",

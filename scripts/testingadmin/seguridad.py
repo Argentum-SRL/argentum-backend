@@ -25,7 +25,6 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.historial_suscripcion import HistorialSuscripcion
 from app.models.meta import Meta
 from app.models.movimiento_meta import MovimientoMeta
-from app.models.perfil_financiero import PerfilFinanciero
 from app.models.periodo_presupuesto import PeriodoPresupuesto
 from app.models.presupuesto import Presupuesto
 from app.models.presupuesto_categoria import PresupuestoCategoria
@@ -204,7 +203,6 @@ def snapshot_cuentas_ajenas(db: Session) -> Dict[str, int]:
         .count()
     )
     snap["billeteras"] = db.query(Billetera).filter(Billetera.usuario_id.in_(otros_uids)).count()
-    snap["perfiles"] = db.query(PerfilFinanciero).filter(PerfilFinanciero.usuario_id.in_(otros_uids)).count()
 
     tarjetas_ajenas = [t.id for t in db.query(TarjetaCredito.id).filter(TarjetaCredito.usuario_id.in_(otros_uids)).all()]
     if tarjetas_ajenas:
@@ -327,8 +325,7 @@ def ejecutar_borrado_testingadmin(db: Session, user: Usuario) -> Dict[str, int]:
     conteos["rendimientos_billetera"] = cant_rend
     conteos["ajustes_saldo"] = cant_ajustes
 
-    # 10. Perfil Financiero y Memoria de Comercios
-    cant_perf = db.query(PerfilFinanciero).filter(PerfilFinanciero.usuario_id == uid).delete(synchronize_session=False)
+    # 10. Memoria de Comercios
     from app.models.memoria_comercio import MemoriaComercio
     cant_memoria = db.query(MemoriaComercio).filter(MemoriaComercio.usuario_id == uid).delete(synchronize_session=False)
     from app.models.factura import Factura
@@ -336,7 +333,6 @@ def ejecutar_borrado_testingadmin(db: Session, user: Usuario) -> Dict[str, int]:
     from app.models.decision_patron import DecisionPatron
     cant_decisiones = db.query(DecisionPatron).filter(DecisionPatron.usuario_id == uid).delete(synchronize_session=False)
     db.flush()
-    conteos["perfiles_financieros"] = cant_perf
     conteos["memoria_comercios"] = cant_memoria
     conteos["facturas"] = cant_facturas
     conteos["decisiones_patrones"] = cant_decisiones

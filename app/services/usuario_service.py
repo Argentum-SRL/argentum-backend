@@ -17,8 +17,6 @@ from app.models.suscripcion import Suscripcion
 from app.models.notificacion import Notificacion
 from app.models.conversacion_wpp import ConversacionWpp
 from app.models.refresh_token import RefreshToken
-from app.models.perfil_financiero import PerfilFinanciero
-from app.models.historial_perfil_financiero import HistorialPerfilFinanciero
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.categoria_excluida import CategoriaExcluida
@@ -548,7 +546,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             Presupuesto, Meta, GrupoCuotas, 
             TransferenciaInterna, CategoriaExcluida, ConfiguracionNotificacion,
             Transaccion, ImportacionResumen, TarjetaCredito, Billetera,
-            PerfilFinanciero, HistorialPerfilFinanciero, MemoriaComercio, Factura, DecisionPatron,
+            MemoriaComercio, Factura, DecisionPatron,
             ConsejoEmitido, ConsejoSilenciado
         ]
         

@@ -85,7 +85,7 @@ def test_3_jobs_catalogo_sin_jobs_proyeccion():
     job_ids = [j.job_id for j in JOBS_CATALOGO]
     assert "proyeccion_negativa" not in job_ids
     assert "recalcular_calibraciones_nocturno" not in job_ids
-    assert len(JOBS_CATALOGO) == 25
+    assert len(JOBS_CATALOGO) == 24
 
 
 def test_4_main_y_scheduler_sin_funciones_jobs_eliminados():

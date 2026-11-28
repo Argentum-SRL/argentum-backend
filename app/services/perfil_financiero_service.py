@@ -1,496 +1,425 @@
+# -*- coding: utf-8 -*-
 """
-Servicio de perfil financiero de Argentum.
+app/services/perfil_financiero_service.py — Cálculo al vuelo del perfil financiero.
 
-Administra el cálculo, persistencia y consulta del perfil financiero del usuario.
+Solo lectura: sin tablas propias, sin commit y sin flush.
 """
 from __future__ import annotations
 
-import logging
-from datetime import date, datetime, timezone
-from uuid import UUID
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.models.perfil_financiero import PerfilFinanciero
-from app.models.historial_perfil_financiero import HistorialPerfilFinanciero
-from app.models.usuario import Usuario
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
-from app.models.transaccion import TipoTransaccion, Transaccion
-from app.models.usuario import Moneda
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from app.models.billetera import Billetera, EstadoBilletera
+from app.models.grupo_cuotas import EstadoGrupoCuotas, GrupoCuotas
+from app.models.meta import Meta
+from app.models.transaccion import Transaccion
+from app.models.usuario import Usuario
+from app.services.analisis_resumen_service import obtener_resumen_analisis
+from app.services.contrato_numero_service import cobertura_usuario
+from app.services.cotizacion_reciente import cotizacion_oficial_reciente
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.datos_motor_service import cargar_datos_motor, ciclos_anteriores
-from app.services.definiciones_service import ContextoDefiniciones, es_gasto, es_ingreso
-from app.utils.fecha import hoy_argentina
-from app.utils.formato import formatear_monto
-from app.services.compromisos_service import calcular_compromisos_memoria
-from app.services.ingreso_habitual_service import obtener_ingreso_habitual
-from app.utils.finanzas import (
-    ONE,
-    ZERO,
-    _indice_por_mes,
-    clasificar_gastos,
-    deflactar_monto,
-    gasto_ciclo,
-    mad,
-    mediana,
-    monto_mensual_deflactado_stream,
-    posicion_relativa,
+from app.services.definiciones_service import condicion_ingreso
+from app.services.dolar_service import obtener_cotizaciones_por_fechas
+from app.services.frescura_service import calcular_frescura
+from app.services.gasto_filas import indices_ipc
+from app.services.ingreso_habitual_service import (
+    es_movimiento_aguinaldo,
+    obtener_ingreso_habitual,
 )
-
-logger = logging.getLogger(__name__)
-
-
-def _calcular_y_persistir_perfil_sync(db: Session, usuario_id: UUID) -> PerfilFinanciero | None:
-    
-    usuario = db.get(Usuario, usuario_id)
-    if not usuario:
-        raise ValueError(f"Usuario {usuario_id} no encontrado")
-
-    nuevo = calcular_perfil_nuevo(db, usuario)
-    perfil = db.execute(
-        select(PerfilFinanciero).where(PerfilFinanciero.usuario_id == usuario_id)
-    ).scalar_one_or_none()
-    if perfil is None:
-        perfil = PerfilFinanciero(usuario_id=usuario_id)
-        db.add(perfil)
-    perfil.tasa_ahorro_ars = nuevo["capacidad_ahorro"]
-    perfil.tasa_ahorro_usd = None
-    perfil.ratio_cuotas_ars = nuevo["gasto_comprometido_ratio"]
-    perfil.ratio_cuotas_usd = None
-    perfil.consistencia_registro = nuevo["cobertura_registro"]
-    perfil.ultima_actualizacion = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(perfil)
-    return perfil
+from app.services.perfil_financiero_textos import (
+    CERO,
+    armar,
+    calcular_cuotas,
+    es_meta_imprevistos,
+    fila_bancas,
+    fila_cuotas,
+    fila_inflacion,
+    fila_sobra,
+    mediana,
+    mes_de_ciclo,
+)
+from app.services.permitirse_dolares import datos_dolares
+from app.services.permitirse_rubros import medianas_recortables
+from app.utils.cuotas import monto_efectivo_cuota
+from app.utils.fecha import hoy_argentina
 
 
-def _obtener_perfil_sync(db: Session, usuario_id: UUID) -> PerfilFinanciero | None:
-    perfil = db.execute(
-        select(PerfilFinanciero).where(PerfilFinanciero.usuario_id == usuario_id)
-    ).scalar_one_or_none()
-
-    if perfil:
-        return perfil
-
-    perfil = _calcular_y_persistir_perfil_sync(db, usuario_id)
-    return perfil
+def _moneda_str(valor: Any) -> str:
+    if hasattr(valor, "value"):
+        return str(valor.value).upper()
+    return str(valor or "ARS").upper()
 
 
-def calcular_y_persistir_perfil(db: Session, usuario_id: UUID) -> PerfilFinanciero | None:
-    res = _calcular_y_persistir_perfil_sync(db, usuario_id)
-    if res is None:
-        usuario = db.get(Usuario, usuario_id)
-        if not usuario:
-            from fastapi import HTTPException
-            raise HTTPException(
-                status_code=404,
-                detail="Usuario no encontrado."
-            )
-        from uuid import uuid4
-        return PerfilFinanciero(
-            id=uuid4(),
-            usuario_id=usuario_id,
-            tasa_ahorro_ars=None,
-            tasa_ahorro_usd=None,
-            ratio_cuotas_ars=None,
-            ratio_cuotas_usd=None,
-            consistencia_registro=None,
-            ultima_actualizacion=None,
-            fecha_creacion=datetime.now(timezone.utc)
-        )
-    return res
+def _convertir_stock(
+    monto: Decimal,
+    mon_origen: str,
+    mon_destino: str,
+    compra: Decimal | None,
+    venta: Decimal | None,
+) -> Decimal | None:
+    if mon_origen == mon_destino:
+        return monto
+    if monto == CERO:
+        return CERO
+    if mon_destino == "ARS":
+        return None if compra is None else monto * compra
+    return None if venta is None else monto / venta
 
 
-def obtener_perfil(db: Session, usuario_id: UUID) -> PerfilFinanciero | None:
-    res = _obtener_perfil_sync(db, usuario_id)
-    if res is None:
-        usuario = db.get(Usuario, usuario_id)
-        if not usuario:
-            from fastapi import HTTPException
-            raise HTTPException(
-                status_code=404,
-                detail="Usuario no encontrado."
-            )
-        from uuid import uuid4
-        return PerfilFinanciero(
-            id=uuid4(),
-            usuario_id=usuario_id,
-            tasa_ahorro_ars=None,
-            tasa_ahorro_usd=None,
-            ratio_cuotas_ars=None,
-            ratio_cuotas_usd=None,
-            consistencia_registro=None,
-            ultima_actualizacion=None,
-            fecha_creacion=datetime.now(timezone.utc)
-        )
-    return res
-
-
-def generar_texto_contexto_ia(perfil: PerfilFinanciero) -> str:
-    """Genera texto de perfil para el contexto IA con métricas financieras objetivas y sin juicios de conducta."""
-    lineas = []
-    
-    # Capacidad de ahorro
-    if perfil.tasa_ahorro_ars is not None:
-        lineas.append(f"- Capacidad de ahorro típica en pesos: {float(perfil.tasa_ahorro_ars)*100:.1f}%")
-        
-    # Gasto comprometido sobre ingreso
-    if perfil.ratio_cuotas_ars is not None:
-        lineas.append(f"- Gasto comprometido sobre ingreso en pesos: {float(perfil.ratio_cuotas_ars)*100:.1f}%")
-
-    if perfil.tasa_ahorro_ars is None and perfil.ratio_cuotas_ars is None:
-        lineas.append("- Ingresos: no sabemos cuánto cobra el usuario. Debe cargar sus cobros para habilitar métricas de ahorro y compromisos sobre ingreso.")
-        
-    # Cobertura de registro
-    if perfil.consistencia_registro is not None:
-        lineas.append(f"- Cobertura de registro activo: {float(perfil.consistencia_registro)*100:.1f}%")
-        
-    if not lineas:
-        return ""
-    
-    return "PERFIL FINANCIERO DEL USUARIO:\n" + "\n".join(lineas)
-
-
-def guardar_snapshot_historial(
-    db: Session, 
-    usuario_id: UUID, 
-    periodo_inicio: date, 
-    periodo_fin: date
-) -> HistorialPerfilFinanciero | None:
-    """
-    Toma el perfil actual del usuario y lo guarda como snapshot histórico.
-    Solo guarda si no existe ya un snapshot para el mismo periodo_inicio.
-    """
-    # Verificar si ya existe snapshot para este período
-    existente = db.execute(
-        select(HistorialPerfilFinanciero).where(
-            HistorialPerfilFinanciero.usuario_id == usuario_id,
-            HistorialPerfilFinanciero.periodo_inicio == periodo_inicio
-        )
-    ).scalar_one_or_none()
-    
-    if existente:
-        return existente
-    
-    # Obtener perfil actual
-    perfil = db.execute(
-        select(PerfilFinanciero).where(
-            PerfilFinanciero.usuario_id == usuario_id
-        )
-    ).scalar_one_or_none()
-    
-    if not perfil:
+def _convertir_cuota(
+    monto: Decimal,
+    mon_origen: str,
+    mon_destino: str,
+    venta: Decimal | None,
+) -> Decimal | None:
+    if mon_origen == mon_destino:
+        return monto
+    if monto == CERO:
+        return CERO
+    if venta is None:
         return None
-    
-    snapshot = HistorialPerfilFinanciero(
-        usuario_id=usuario_id,
-        periodo_inicio=periodo_inicio,
-        periodo_fin=periodo_fin,
-        tasa_ahorro_ars=perfil.tasa_ahorro_ars,
-        tasa_ahorro_usd=perfil.tasa_ahorro_usd,
-        ratio_cuotas_ars=perfil.ratio_cuotas_ars,
-        ratio_cuotas_usd=perfil.ratio_cuotas_usd,
-        consistencia_registro=perfil.consistencia_registro,
-        fecha_snapshot=datetime.now(timezone.utc)
-    )
-    db.add(snapshot)
-    db.commit()
-    db.refresh(snapshot)
-    return snapshot
+    if mon_destino == "ARS":
+        return monto * venta
+    return monto / venta
 
 
-def recalcular_perfil_tras_confirmacion(db: Session, usuario_id: UUID) -> None:
-    """
-    Trigger síncrono para recalcular el perfil cuando se confirma una transacción.
-    Se llama desde el endpoint de confirmación (síncrono).
-    Falla silenciosamente para no interrumpir el flujo principal.
-    """
-    try:
-        _calcular_y_persistir_perfil_sync(db, usuario_id)
-    except Exception as e:
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.warning(f"No se pudo recalcular perfil tras confirmación para {usuario_id}: {e}")
+def _fmt_num_valor(val: Decimal | None) -> str:
+    if val is None:
+        return "null"
+    return f"{val:.2f}"
 
 
-def _suma_deflactada(txs: list[Any], ipc: Any, destino: date, moneda: Moneda, tipo: TipoTransaccion | None = None, *, ctx: ContextoDefiniciones) -> Decimal:
-    ipc_map = ipc if isinstance(ipc, dict) else _indice_por_mes(ipc)
-    if tipo == TipoTransaccion.EGRESO:
-        return gasto_ciclo(txs, min((tx.fecha for tx in txs), default=destino), max((tx.fecha for tx in txs), default=destino), destino, ipc_map, moneda, ctx=ctx).deflactado
-    total = ZERO
-    for tx in txs:
-        if tx.moneda != moneda:
-            continue
-        if tipo == TipoTransaccion.INGRESO:
-            if not es_ingreso(tx, ctx):
-                continue
-        elif tipo == TipoTransaccion.EGRESO:
-            if not es_gasto(tx, ctx):
-                continue
-        else:
-            if not (es_gasto(tx, ctx) or es_ingreso(tx, ctx)):
-                continue
-        ajuste = deflactar_monto(tx.monto, tx.fecha, destino, ipc_map, moneda)
-        total += ajuste.monto
-    return total
-
-
-
-def _ciclos_montos(txs: list[Any], ciclos: list[tuple[date, date]], ipc: list[Any], destino: date, moneda: Moneda, tipo: TipoTransaccion, *, ctx: ContextoDefiniciones) -> list[Decimal]:
-    return [
-        _suma_deflactada([tx for tx in txs if inicio <= tx.fecha <= fin], ipc, destino, moneda, tipo, ctx=ctx)
-        for inicio, fin in ciclos
-    ]
-
-
-
-def _determinar_confianza_perfil(
-    cant_ciclos: int,
-    continuidad: Decimal,
-    densidad: Decimal,
-    tiene_ingresos: bool,
-) -> str:
-    """Evalúa la confiabilidad estadística del perfil financiero combinando historia, continuidad y densidad."""
-    if cant_ciclos == 0:
-        return "sin_datos"
-    if cant_ciclos < 3:
-        return "insuficiente"
-    if not tiene_ingresos or densidad < Decimal("5") or continuidad < Decimal("0.60"):
-        return "baja"
-    if cant_ciclos < 6 or continuidad < Decimal("0.80") or densidad < Decimal("10"):
-        return "media"
-    return "alta"
-
-
-
-def calcular_perfil_nuevo(db: Session, usuario: Usuario, data: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Calcula el perfil financiero objetivo basado en el marco FinHealth Score (Spend, Save, Borrow, Plan).
-
-    Métricas calculadas sobre montos deflactados a moneda actual (IPC):
-    1. Capacidad de ahorro: (Ingreso típico - Gasto típico) / Ingreso típico.
-    2. Gasto comprometido sobre ingreso: Obligaciones ineludibles / Ingreso típico.
-    3. Gasto en hábitos sobre ingreso: Consumos frecuentes discrecionales / Ingreso típico.
-    4. Meses de cobertura (Runway): Saldo líquido en billeteras / Gasto mensual típico.
-    5. Volatilidad del gasto variable: MAD(gasto variable) / Mediana(gasto variable).
-    6. Ingreso típico mensual: Mediana histórica deflactada de ingresos.
-
-    Puertas de historia:
-    - < 3 ciclos: Datos insuficientes. No se emiten métricas cuantitativas para evitar falsas precisiones.
-    - >= 3 ciclos: Perfil activo con estimadores no paramétricos robustos (mediana, MAD).
-    - Interpretaciones relativas a la propia historia del usuario, sin etiquetas morales ni umbrales fijos.
-    """
-    data = data or cargar_datos_motor(db, usuario)
-    hoy = data["hoy"]
-    txs = data["txs"]
-    ipc = data["ipc"]
-    ciclos = ciclos_anteriores(usuario, hoy, 12)
-    ciclos_con_datos = [c for c in ciclos if any(c[0] <= tx.fecha <= c[1] for tx in txs)]
-    cant_ciclos = len(ciclos_con_datos)
-
-    # 1. Puerta estadística por cantidad de historia
-    datos_suficientes = cant_ciclos >= 3
-    if not datos_suficientes:
-        if cant_ciclos == 0:
-            mensaje_insuficiente = (
-                "Tu perfil financiero requiere al menos 3 ciclos mensuales completos para generar métricas estadísticas confiables. "
-                "Hoy no contás con ciclos registrados. Registrá tus movimientos mes a mes para comenzar."
-            )
-        elif cant_ciclos == 1:
-            mensaje_insuficiente = (
-                "Tu perfil financiero requiere al menos 3 ciclos mensuales completos para generar métricas estadísticas confiables. "
-                "Hoy contás con 1 de 3 ciclos necesarios (te faltan 2 ciclos con registro)."
-            )
-        else:
-            mensaje_insuficiente = (
-                "Tu perfil financiero requiere al menos 3 ciclos mensuales completos para generar métricas estadísticas confiables. "
-                "Hoy contás con 2 de 3 ciclos necesarios (te falta 1 ciclo con registro)."
-            )
-    else:
-        mensaje_insuficiente = None
-
-    # 2. Estimación honesta de continuidad activa y densidad de registro
-    primer_idx = next((i for i, c in enumerate(ciclos) if any(c[0] <= tx.fecha <= c[1] for tx in txs)), None)
-    if primer_idx is not None:
-        ciclos_desde_inicio = len(ciclos) - primer_idx
-        continuidad = Decimal(cant_ciclos) / Decimal(max(1, ciclos_desde_inicio))
-    else:
-        continuidad = ZERO
-
-    total_txs_periodo = sum(1 for tx in txs if ciclos and ciclos[0][0] <= tx.fecha <= ciclos[-1][1])
-    densidad = Decimal(total_txs_periodo) / Decimal(max(1, cant_ciclos))
-
-    comprometidos_externos = [
-        *(cuota for cuota, _ in data["cuotas"] if not cuota.pagada and cuota.fecha_vencimiento >= hoy),
-        *data["suscripciones"],
-    ]
-    ctx = data["ctx"]
-    clasificacion = clasificar_gastos(txs, ciclos, ipc, hoy, comprometidos_externos, ctx=ctx)
-
-    ingresos = _ciclos_montos(txs, ciclos, ipc, hoy, Moneda.ARS, TipoTransaccion.INGRESO, ctx=ctx)
-    ingresos_con_datos = [v for v in ingresos if v > ZERO]
-    tiene_ingresos = len(ingresos_con_datos) > 0
-
-    gastos = []
-    variables = []
-    for inicio, fin in ciclos:
-        ciclo_txs = [tx for tx in txs if inicio <= tx.fecha <= fin]
-        gastos.append(_suma_deflactada([tx for tx in ciclo_txs if tx in list(clasificacion.comprometidos) or tx in list(clasificacion.habitos) or tx in list(clasificacion.variables)], ipc, hoy, Moneda.ARS, TipoTransaccion.EGRESO, ctx=ctx))
-        variables.append(_suma_deflactada([tx for tx in ciclo_txs if tx in list(clasificacion.variables)], ipc, hoy, Moneda.ARS, TipoTransaccion.EGRESO, ctx=ctx))
-
-    nivel_confianza = _determinar_confianza_perfil(cant_ciclos, continuidad, densidad, tiene_ingresos)
-
-    # Advertencias metodológicas de calidad de datos
-    advertencias = []
-    if not tiene_ingresos and cant_ciclos >= 3:
-        advertencias.append("No se registran ingresos en tus ciclos cerrados. No se pueden calcular ratios de ahorro ni de compromisos sobre ingreso.")
-    if cant_ciclos >= 3 and densidad < Decimal("5"):
-        advertencias.append("Densidad de registro baja (menos de 5 movimientos por mes). Los totales pueden subestimar tus gastos reales.")
-    if cant_ciclos >= 3 and continuidad < Decimal("0.70"):
-        advertencias.append("Existen meses sin registro intercalados en tu historial.")
-
-    calidad_advertencia = " ".join(advertencias) if advertencias else None
-
-    # Estimadores centrales sobre observaciones con datos
-    inicio_actual, fin_actual = get_ciclo_fechas(usuario, hoy)
-    actual_ingreso = _suma_deflactada([tx for tx in txs if inicio_actual <= tx.fecha <= hoy], ipc, hoy, Moneda.ARS, TipoTransaccion.INGRESO, ctx=ctx)
-    actual_gasto = _suma_deflactada([tx for tx in txs if inicio_actual <= tx.fecha <= hoy], ipc, hoy, Moneda.ARS, TipoTransaccion.EGRESO, ctx=ctx)
-
-    observaciones_completas = [(ingreso, gasto) for ingreso, gasto in zip(ingresos, gastos) if ingreso > ZERO and gasto > ZERO]
-    ingresos_completos = [ingreso for ingreso, _ in observaciones_completas]
-    gastos_completos = [gasto for _, gasto in observaciones_completas]
-
-    if datos_suficientes:
-        res_hab = obtener_ingreso_habitual(db, usuario, hoy=hoy, ctx=ctx, txs_previa=txs, moneda=Moneda.ARS)
-        ingreso_tipico = res_hab.monto
-        gasto_tipico = mediana(gastos_completos or [g for g in gastos if g > ZERO])
-        variable_tipico = mediana([v for v in variables if v > ZERO])
-        variable_mad = mad([v for v in variables if v > ZERO])
-    else:
-        ingreso_tipico = None
-        gasto_tipico = None
-        variable_tipico = None
-        variable_mad = None
-
-    # Capacidad de ahorro (Pilar Gastar/Ahorrar)
-    ahorros_historicos = [((i - g) / i) for i, g in observaciones_completas]
-    if datos_suficientes and ingreso_tipico and ingreso_tipico > ZERO and gasto_tipico is not None:
-        ahorro = (ingreso_tipico - gasto_tipico) / ingreso_tipico
-        ahorro_min = min(ahorros_historicos) if ahorros_historicos else ahorro
-        ahorro_max = max(ahorros_historicos) if ahorros_historicos else ahorro
-        posicion_ahorro = posicion_relativa(ahorro, ahorros_historicos) if len(ahorros_historicos) >= 3 else None
-    else:
-        ahorro = None
-        ahorro_min = None
-        ahorro_max = None
-        posicion_ahorro = None
-
-    # Gasto comprometido (Pilar Endeudarse/Gastar) - Fase 2c
-    res_comp = calcular_compromisos_memoria(
-        data["cuotas"], data["suscripciones"], data["historial_subs"],
-        clasificacion.streams, hoy, Moneda.ARS,
-    )
-    comprometido = res_comp.total
-    comprometido_ratio = (comprometido / ingreso_tipico) if (ingreso_tipico and ingreso_tipico > ZERO) else None
-
-    # Gasto en hábitos (Pilar Gastar)
-    if datos_suficientes:
-        habitos = sum(
-            (monto_mensual_deflactado_stream(s) for s in clasificacion.streams if s.clase == "HABITO" and s.moneda == Moneda.ARS and s.estado == "MADURO"),
-            ZERO,
-        )
-        habitos_ratio = (habitos / ingreso_tipico) if (ingreso_tipico and ingreso_tipico > ZERO) else None
-    else:
-        habitos = ZERO
-        habitos_ratio = None
-
-    # Runway / Cobertura líquida (Pilar Ahorrar)
-    from app.models.billetera import Billetera, EstadoBilletera
-    from app.models.meta import Meta
-    saldo_ars = sum(
-        (
-            b.saldo_actual
-            for b in db.execute(
-                select(Billetera).where(
-                    Billetera.usuario_id == usuario.id,
-                    Billetera.moneda == Moneda.ARS,
-                    Billetera.estado == EstadoBilletera.ACTIVA,
-                    Billetera.es_inversion == False,
-                )
-            ).scalars()
-        ),
-        ZERO,
-    )
-    saldo_metas_ars = sum((m.monto_actual for m in db.execute(select(Meta).where(Meta.usuario_id == usuario.id, Meta.moneda == Moneda.ARS)).scalars()), ZERO)
-    saldo_runway_ars = saldo_ars + saldo_metas_ars
-    if datos_suficientes and gasto_tipico and gasto_tipico > ZERO:
-        runway = max(ZERO, saldo_runway_ars / gasto_tipico)
-    else:
-        runway = None
-
-    # Volatilidad del gasto variable (Pilar Planificar)
-    if datos_suficientes and variable_tipico and variable_tipico > ZERO and variable_mad is not None:
-        volatilidad = variable_mad / variable_tipico
-    else:
-        volatilidad = None
-
-    posicion_ingreso = posicion_relativa(actual_ingreso, ingresos_con_datos) if (datos_suficientes and ingresos_con_datos and actual_ingreso > ZERO) else None
-    posicion_gasto = posicion_relativa(actual_gasto, [v for v in gastos if v > ZERO]) if (datos_suficientes and actual_gasto > ZERO) else None
-
-    # Interpretaciones relativas sin umbrales fijos
-    interp_relativas: dict[str, str] = {}
-    if ahorro is not None:
-        rango_str = f"Rango histórico observado: {round(ahorro_min*100, 1)}% a {round(ahorro_max*100, 1)}% ({len(ahorros_historicos)} ciclos)" if ahorros_historicos else ""
-        if posicion_ahorro is not None and len(ahorros_historicos) >= 6:
-            interp_relativas["capacidad_ahorro"] = f"Percentil {round(posicion_ahorro*100)}% de tu serie histórica. {rango_str}"
-        else:
-            interp_relativas["capacidad_ahorro"] = f"Tasa de ahorro típica sobre ingresos deflactados. {rango_str}"
-
-    if comprometido_ratio is not None:
-        pct_comp = round(comprometido_ratio * Decimal("100"), 1)
-        interp_relativas["gasto_comprometido"] = f"Demanda el {pct_comp}% de tu ingreso típico mensual ({formatear_monto(comprometido, Moneda.ARS, con_decimales=False)} / mes en cuotas, suscripciones y gastos fijos)."
-
-    if habitos_ratio is not None:
-        pct_hab = round(habitos_ratio * Decimal("100"), 1)
-        interp_relativas["gasto_habitos"] = f"Representa el {pct_hab}% de tu ingreso típico mensual ({formatear_monto(habitos, Moneda.ARS, con_decimales=False)} / mes en consumos habituales elegibles)."
-
-    if runway is not None:
-        interp_relativas["runway"] = f"Tu liquidez actual ({formatear_monto(saldo_runway_ars, Moneda.ARS, con_decimales=False)}) cubre {runway:.1f} meses de tu gasto típico mensual deflactado ({formatear_monto(gasto_tipico, Moneda.ARS, con_decimales=False)}/mes)."
-
-    if volatilidad is not None:
-        pct_vol = round(volatilidad * Decimal("100"), 1)
-        interp_relativas["volatilidad"] = f"Tus gastos variables fluctúan típicamente un ±{pct_vol}% respecto de tu mediana mensual ({formatear_monto(variable_tipico, Moneda.ARS, con_decimales=False)})."
-
-    if ingreso_tipico is not None:
-        interp_relativas["ingreso_tipico"] = "Ingreso habitual estimado en pesos."
-
-    return {
-        "mostrar_card": datos_suficientes,
-        "datos_suficientes": datos_suficientes,
-        "mensaje_insuficiente": mensaje_insuficiente,
-        "calidad_registro_advertencia": calidad_advertencia,
-        "ciclos_con_datos": cant_ciclos,
-        "ciclos_observados": len(ciclos),
-        "nivel_confianza": nivel_confianza,
-        "cobertura_registro": continuidad,
-        "ingreso_tipico_ars": ingreso_tipico,
-        "estabilidad_ingreso_mad": (mad(ingresos_con_datos) / ingreso_tipico if (datos_suficientes and ingreso_tipico) else None),
-        "ingreso_actual_percentil": posicion_ingreso,
-        "gasto_comprometido_ars": comprometido,
-        "gasto_comprometido_ratio": comprometido_ratio,
-        "gasto_habitos_ars": habitos,
-        "gasto_habitos_ratio": habitos_ratio,
-        "capacidad_ahorro": ahorro,
-        "capacidad_ahorro_min": ahorro_min,
-        "capacidad_ahorro_max": ahorro_max,
-        "capacidad_ahorro_percentil": posicion_ahorro,
-        "gasto_tipico_ars": gasto_tipico,
-        "saldo_disponible_ars": saldo_ars,
-        "runway_meses": runway,
-        "volatilidad_gasto_variable": volatilidad,
-        "gasto_actual_percentil": posicion_gasto,
-        "consistencia_registro": continuidad,
-        "interpretaciones_relativas": interp_relativas,
-        "metodo": "mediana_MAD_percentiles_IPC_finhealth",
+def _recolectar_bancas(
+    db: Session,
+    usuario: Usuario,
+    hoy_ref: date,
+    moneda: str,
+    compra_hoy: Decimal | None,
+    venta_hoy: Decimal | None,
+    gastos_serie: list[Decimal],
+    cobertura: int | None,
+    datos_viejos: bool,
+) -> tuple[dict | None, dict[str, Decimal | None]]:
+    info: dict[str, Decimal | None] = {
+        "plata": None,
+        "metas_imprevistos": None,
+        "invertido": None,
+        "gasto_tipico": None,
+        "recorte": None,
     }
+    if not gastos_serie:
+        return None, info
 
+    billeteras = db.execute(
+        select(Billetera).where(
+            Billetera.usuario_id == usuario.id,
+            Billetera.estado == EstadoBilletera.ACTIVA,
+        )
+    ).scalars().all()
+
+    plata_cuentas = CERO
+    invertido = CERO
+    for b in billeteras:
+        saldo = Decimal(str(b.saldo_actual or 0))
+        conv = _convertir_stock(
+            saldo, _moneda_str(b.moneda), moneda, compra_hoy, venta_hoy
+        )
+        if conv is None:
+            return None, info
+        if b.es_inversion:
+            invertido += conv
+        else:
+            plata_cuentas += conv
+
+    metas = db.execute(
+        select(Meta).where(Meta.usuario_id == usuario.id)
+    ).scalars().all()
+    metas_imp = [m for m in metas if es_meta_imprevistos(m.nombre)]
+    tiene_meta_imp = bool(metas_imp)
+    total_metas_imp = CERO
+    for meta in metas_imp:
+        conv_m = _convertir_stock(
+            Decimal(str(meta.monto_actual or 0)),
+            _moneda_str(meta.moneda),
+            moneda,
+            compra_hoy,
+            venta_hoy,
+        )
+        if conv_m is None:
+            return None, info
+        total_metas_imp += conv_m
+
+    gasto_tipico = mediana(gastos_serie)
+    recorte_ars = sum(medianas_recortables(db, usuario, hoy_ref).values(), CERO)
+    if moneda == "USD":
+        recorte = recorte_ars / venta_hoy if venta_hoy is not None else CERO
+    else:
+        recorte = recorte_ars
+
+    info["plata"] = plata_cuentas
+    info["metas_imprevistos"] = total_metas_imp
+    info["invertido"] = invertido
+    info["gasto_tipico"] = gasto_tipico
+    info["recorte"] = recorte
+
+    fila = fila_bancas(
+        plata_cuentas=plata_cuentas,
+        metas_imprevistos=total_metas_imp,
+        invertido=invertido,
+        gasto_tipico=gasto_tipico,
+        recorte=recorte,
+        cobertura=cobertura,
+        moneda=moneda,
+        tiene_meta_imprevistos=tiene_meta_imp,
+        datos_viejos=datos_viejos,
+    )
+    return fila, info
+
+
+def _recolectar_cuotas(
+    db: Session,
+    usuario: Usuario,
+    hoy_ref: date,
+    moneda: str,
+    compra_hoy: Decimal | None,
+    venta_hoy: Decimal | None,
+    cant_ciclos_datos: int,
+) -> tuple[dict | None, Decimal | None, Decimal | None]:
+    grupos = db.execute(
+        select(GrupoCuotas)
+        .options(
+            selectinload(GrupoCuotas.cuotas),
+            selectinload(GrupoCuotas.transaccion_padre),
+        )
+        .where(
+            GrupoCuotas.usuario_id == usuario.id,
+            GrupoCuotas.cantidad_cuotas > 1,
+            GrupoCuotas.estado == EstadoGrupoCuotas.ACTIVO,
+        )
+    ).scalars().all()
+
+    planes: list[dict] = []
+    for g in grupos:
+        tp = g.transaccion_padre
+        if tp is not None and tp.suscripcion_id is not None:
+            continue
+        mon_g = _moneda_str(g.moneda)
+        cuotas_conv: list[tuple[date, Decimal]] = []
+        for c in g.cuotas:
+            monto_c = monto_efectivo_cuota(c)
+            conv_c = _convertir_cuota(monto_c, mon_g, moneda, venta_hoy)
+            if conv_c is None:
+                return None, None, None
+            cuotas_conv.append((c.fecha_vencimiento, conv_c))
+        planes.append({
+            "nombre": g.descripcion,
+            "cuotas": cuotas_conv,
+        })
+
+    ciclos_futuros: list[tuple[date, date]] = []
+    ini_c, fin_c = get_ciclo_fechas(usuario, hoy_ref)
+    ciclos_futuros.append((ini_c, fin_c))
+    for _ in range(36):
+        ini_c, fin_c = get_ciclo_fechas(usuario, fin_c + timedelta(days=1))
+        ciclos_futuros.append((ini_c, fin_c))
+
+    hay_planes, por_mes, baja = calcular_cuotas(planes, ciclos_futuros)
+
+    hab_ars = obtener_ingreso_habitual(db, usuario, hoy=hoy_ref, moneda="ARS")
+    hab_usd = obtener_ingreso_habitual(db, usuario, hoy=hoy_ref, moneda="USD")
+    m_ars = Decimal(str(hab_ars.monto)) if hab_ars.monto is not None else None
+    m_usd = Decimal(str(hab_usd.monto)) if hab_usd.monto is not None else None
+
+    ingreso_ref: Decimal | None = None
+    if m_ars is not None or m_usd is not None:
+        acum = CERO
+        valido = True
+        if m_ars is not None:
+            conv_a = _convertir_stock(m_ars, "ARS", moneda, compra_hoy, venta_hoy)
+            if conv_a is None:
+                valido = False
+            else:
+                acum += conv_a
+        if m_usd is not None and valido:
+            conv_u = _convertir_stock(m_usd, "USD", moneda, compra_hoy, venta_hoy)
+            if conv_u is None:
+                valido = False
+            else:
+                acum += conv_u
+        if valido:
+            ingreso_ref = acum
+
+    if not hay_planes and cant_ciclos_datos < 1:
+        return None, por_mes, ingreso_ref
+
+    fila = fila_cuotas(hay_planes, por_mes, ingreso_ref, baja, moneda, hoy_ref)
+    return fila, por_mes, ingreso_ref
+
+
+def _recolectar_inflacion(
+    db: Session,
+    usuario: Usuario,
+    hoy_ref: date,
+    compra_hoy: Decimal | None,
+) -> dict | None:
+    ini_act, _ = get_ciclo_fechas(usuario, hoy_ref)
+    ciclos_inf: list[tuple[date, date]] = []
+    puntero = ini_act - timedelta(days=1)
+    for _ in range(15):
+        c_ini, c_fin = get_ciclo_fechas(usuario, puntero)
+        ciclos_inf.append((c_ini, c_fin))
+        puntero = c_ini - timedelta(days=1)
+
+    desde_inf = ciclos_inf[-1][0]
+    hasta_inf = ciclos_inf[0][1]
+    cond_ing = condicion_ingreso(
+        usuario.id, desde=desde_inf, hasta=hasta_inf, moneda=None, hoy=hoy_ref
+    )
+    txs_raw = db.execute(
+        select(Transaccion)
+        .options(joinedload(Transaccion.subcategoria))
+        .where(cond_ing)
+    ).scalars().all()
+    txs = [tx for tx in txs_raw if not es_movimiento_aguinaldo(tx)]
+
+    fechas_usd = {tx.fecha for tx in txs if _moneda_str(tx.moneda) == "USD"}
+    cots_usd = (
+        obtener_cotizaciones_por_fechas(db, "oficial", fechas_usd)
+        if fechas_usd
+        else {}
+    )
+
+    ingresos_inf: list[Decimal | None] = []
+    meses_inf: list[str] = []
+    for c_ini, c_fin in ciclos_inf:
+        meses_inf.append(mes_de_ciclo(c_ini, c_fin))
+        txs_c = [tx for tx in txs if c_ini <= tx.fecha <= c_fin]
+        if not txs_c:
+            ingresos_inf.append(None)
+            continue
+        suma_c = CERO
+        for tx in txs_c:
+            monto_tx = Decimal(str(tx.monto))
+            if _moneda_str(tx.moneda) == "USD":
+                cot = cots_usd.get(tx.fecha)
+                tasa = (
+                    Decimal(str(cot.compra))
+                    if cot is not None and cot.compra is not None and cot.compra > 0
+                    else compra_hoy
+                )
+                if tasa is None:
+                    return None
+                suma_c += monto_tx * tasa
+            else:
+                suma_c += monto_tx
+        ingresos_inf.append(suma_c)
+
+    ipc = indices_ipc(db)
+    return fila_inflacion(ingresos_inf, meses_inf, ipc, hoy_ref)
+
+
+def tarjeta_perfil(
+    db: Session,
+    usuario: Usuario,
+    hoy: date | None = None,
+) -> dict[str, Any]:
+    """Calcula en el momento y en solo lectura la tarjeta de perfil financiero."""
+    hoy_ref = hoy or hoy_argentina()
+
+    principal_str = _moneda_str(usuario.moneda_principal)
+    if principal_str == "USD":
+        modo = "dolares"
+    elif datos_dolares(db, usuario, hoy_ref).usa:
+        modo = "mixto"
+    else:
+        modo = "pesos"
+    moneda = "USD" if modo == "dolares" else "ARS"
+
+    cot_hoy = cotizacion_oficial_reciente(db, hoy_ref)
+    compra_hoy = (
+        Decimal(str(cot_hoy.compra))
+        if cot_hoy is not None and cot_hoy.compra is not None and cot_hoy.compra > 0
+        else None
+    )
+    venta_hoy = (
+        Decimal(str(cot_hoy.venta))
+        if cot_hoy is not None and cot_hoy.venta is not None and cot_hoy.venta > 0
+        else None
+    )
+
+    modo_analisis = (
+        "solo_ars"
+        if modo == "pesos"
+        else ("consolidado_ars" if modo == "mixto" else "consolidado_usd")
+    )
+    res_analisis = obtener_resumen_analisis(
+        db, usuario, moneda_modo=modo_analisis, cantidad_ciclos=7, hoy=hoy_ref
+    )
+    serie = res_analisis.get("serie_ciclos", [])
+    terminados = [c for c in serie if not c.get("es_actual")][-6:]
+    ciclos_datos = [c for c in terminados if not c.get("sin_datos")]
+    balances = [
+        Decimal(str(c["balance"])) for c in ciclos_datos if c.get("balance") is not None
+    ]
+    ingresos_serie = [
+        Decimal(str(c["ingresos"])) for c in ciclos_datos if c.get("ingresos") is not None
+    ]
+    gastos_serie = [
+        Decimal(str(c["gastos"])) for c in ciclos_datos if c.get("gastos") is not None
+    ]
+    movs_sin_cot = int(res_analisis.get("movimientos_sin_cotizacion") or 0)
+
+    cobertura = cobertura_usuario(db, usuario.id, hoy_ref)
+    frescura = calcular_frescura(db, usuario.id, hoy_ref)
+    datos_viejos = frescura.datos_viejos
+    dias_sin_cargar = frescura.dias_sin_cargar
+
+    sobra: dict | None = None
+    if (
+        movs_sin_cot == 0
+        and len(ciclos_datos) >= 3
+        and len(balances) == len(ciclos_datos)
+        and len(ingresos_serie) == len(ciclos_datos)
+    ):
+        sobra = fila_sobra(balances, ingresos_serie, moneda, cobertura, datos_viejos)
+
+    bancas, info_bancas = _recolectar_bancas(
+        db,
+        usuario,
+        hoy_ref,
+        moneda,
+        compra_hoy,
+        venta_hoy,
+        gastos_serie,
+        cobertura,
+        datos_viejos,
+    )
+
+    cuotas, por_mes, ingreso_ref = _recolectar_cuotas(
+        db, usuario, hoy_ref, moneda, compra_hoy, venta_hoy, len(ciclos_datos)
+    )
+
+    inflacion = _recolectar_inflacion(db, usuario, hoy_ref, compra_hoy)
+
+    tarjeta = armar(
+        sobra, bancas, cuotas, inflacion, moneda, datos_viejos, dias_sin_cargar
+    )
+    tarjeta["mostrar_modal_bienvenida"] = bool(
+        tarjeta["mostrar"] and not bool(usuario.modal_bienvenida_financiera_visto)
+    )
+    tarjeta["valores"] = {
+        "modo": modo,
+        "ciclos_con_datos": str(len(ciclos_datos)),
+        "plata": _fmt_num_valor(info_bancas["plata"]),
+        "metas_imprevistos": _fmt_num_valor(info_bancas["metas_imprevistos"]),
+        "invertido": _fmt_num_valor(info_bancas["invertido"]),
+        "gasto_tipico": _fmt_num_valor(info_bancas["gasto_tipico"]),
+        "recorte": _fmt_num_valor(info_bancas["recorte"]),
+        "por_mes": _fmt_num_valor(por_mes),
+        "ingreso_ref": _fmt_num_valor(ingreso_ref),
+    }
+    return tarjeta

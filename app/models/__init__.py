@@ -12,8 +12,6 @@ from app.models.meta import Meta
 from app.models.movimiento_meta import MovimientoMeta
 from app.models.notificacion import Notificacion
 from app.models.periodo_presupuesto import PeriodoPresupuesto
-from app.models.perfil_financiero import PerfilFinanciero
-from app.models.historial_perfil_financiero import HistorialPerfilFinanciero
 from app.models.presupuesto import Presupuesto
 
 from app.models.presupuesto_categoria import PresupuestoCategoria
@@ -81,8 +79,6 @@ __all__ = [
     "MovimientoMeta",
     "Notificacion",
     "PeriodoPresupuesto",
-    "PerfilFinanciero",
-    "HistorialPerfilFinanciero",
     "Presupuesto",
     "PresupuestoCategoria",
     "RefreshToken",

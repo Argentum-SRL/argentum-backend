@@ -990,16 +990,8 @@ def confirmar_transaccion_ia(
     if commit:
         db.commit()
         db.refresh(transaccion)
-
-        # Trigger: recalcular perfil financiero en background
-        try:
-            from app.services.perfil_financiero_service import recalcular_perfil_tras_confirmacion
-            recalcular_perfil_tras_confirmacion(db, usuario_id)
-        except Exception:
-            logger.warning("No se pudo recalcular el perfil financiero tras confirmar la transacción", exc_info=True)
     else:
         db.flush()
-        # con commit=False, el perfil lo recalcula quien hace el commit
 
     return transaccion
 

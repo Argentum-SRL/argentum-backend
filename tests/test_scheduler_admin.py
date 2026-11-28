@@ -360,7 +360,7 @@ def test_6_get_admin_scheduler(client, admin_user, regular_user):
 
     data = res_admin.json()
     assert data["scheduler_activo"] is False
-    assert len(data["jobs"]) == 25
+    assert len(data["jobs"]) == 24
     assert all(j["proxima_corrida"] is None for j in data["jobs"])
 
     # Validar que los 25 jobs correspondan exactamente al catálogo

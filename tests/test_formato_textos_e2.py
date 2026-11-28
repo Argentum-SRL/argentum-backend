@@ -4,9 +4,8 @@ tests/test_formato_textos_e2.py
 Verifica el formato exacto de los textos modificados en la Fase 3 E2:
 1. Detalle de error de cotización en meta_service.registrar_movimiento.
 2. Descripción de pago en pesificación en pago_resumen_service.pagar_resumen_tarjeta.
-3. Las cuatro interpretaciones de calcular_perfil_nuevo (usando parámetro data).
 """
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -19,10 +18,9 @@ from app.models.cotizacion_dolar import CotizacionDolar
 from app.models.meta import EstadoMeta, Meta
 from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
 from app.models.transaccion import TipoTransaccion, Transaccion
-from app.models.usuario import AuthProvider, CicloTipo, EstadoUsuario, Moneda, RolUsuario, Usuario
+from app.models.usuario import Moneda
 from app.schemas.movimiento_meta import MovimientoMetaCreate
-from app.services import meta_service, pago_resumen_service, perfil_financiero_service
-from app.services.definiciones_service import ContextoDefiniciones
+from app.services import meta_service, pago_resumen_service
 
 
 def test_meta_service_error_cotizacion_formato():
@@ -183,145 +181,3 @@ def test_pago_resumen_descripcion_pesificacion_formato():
         args, kwargs = primera_llamada
         tx_data = kwargs.get("data") or args[2]
         assert tx_data.descripcion == "Pago resumen 1234 (US$150)"
-
-
-def test_calcular_perfil_nuevo_cuatro_interpretaciones_formato():
-    """Verifica las cuatro interpretaciones relativas de calcular_perfil_nuevo con data."""
-    usuario = Usuario(
-        id=uuid4(),
-        email="test_perfil_formato@argentum.com",
-        auth_provider=AuthProvider.EMAIL,
-        rol=RolUsuario.USUARIO,
-        estado=EstadoUsuario.ACTIVO,
-        ciclo_tipo=CicloTipo.REGLA,
-        ciclo_valor="dia_1",
-    )
-
-    hoy = date(2026, 4, 1)
-
-    txs = []
-    fechas_ciclos = [
-        date(2025, 12, 10),
-        date(2026, 1, 10),
-        date(2026, 2, 10),
-        date(2026, 3, 10),
-    ]
-
-    for f in fechas_ciclos:
-        tx_ing = Transaccion(
-            id=uuid4(),
-            usuario_id=usuario.id,
-            fecha=f,
-            tipo=TipoTransaccion.INGRESO,
-            monto=Decimal("1000000"),
-            moneda=Moneda.ARS,
-            descripcion="Sueldo",
-        )
-        tx_egr = Transaccion(
-            id=uuid4(),
-            usuario_id=usuario.id,
-            fecha=f,
-            tipo=TipoTransaccion.EGRESO,
-            monto=Decimal("500000"),
-            moneda=Moneda.ARS,
-            descripcion="Gastos del mes",
-        )
-        txs.extend([tx_ing, tx_egr])
-
-    ipc_dict = {
-        "2025-12": Decimal("100"),
-        "2026-01": Decimal("100"),
-        "2026-02": Decimal("100"),
-        "2026-03": Decimal("100"),
-        "2026-04": Decimal("100"),
-    }
-
-    billetera = Billetera(
-        id=uuid4(),
-        usuario_id=usuario.id,
-        nombre="Banco",
-        moneda=Moneda.ARS,
-        saldo_actual=Decimal("1500000"),
-        es_inversion=False,
-        estado=EstadoBilletera.ACTIVA,
-    )
-
-    cuota_mock = MagicMock()
-    cuota_mock.monto_proyectado = Decimal("50000")
-    cuota_mock.moneda = Moneda.ARS
-    cuota_mock.fecha_vencimiento = date(2026, 5, 1)
-    cuota_mock.pagada = False
-
-    ctx = ContextoDefiniciones(
-        grupos_cuotas_cantidades={},
-        billeteras_inversion_ids=set(),
-        categoria_ahorro_ids=set(),
-        subcategoria_tarjeta_id=None,
-        subcategoria_tarjeta_ids=set(),
-        hoy=hoy,
-    )
-
-    data = {
-        "hoy": hoy,
-        "txs": txs,
-        "ipc": ipc_dict,
-        "cuotas": [(cuota_mock, None)],
-        "suscripciones": [],
-        "historial_subs": [],
-        "billeteras": [billetera],
-        "ctx": ctx,
-    }
-
-    mock_db = MagicMock()
-
-    def mock_execute(stmt):
-        s = str(stmt)
-        res = MagicMock()
-        if "meta" in s.lower():
-            res.scalars.return_value = []
-        else:
-            res.scalars.return_value = [billetera]
-        return res
-
-    mock_db.execute.side_effect = mock_execute
-
-    mock_stream = MagicMock(clase="HABITO", moneda=Moneda.ARS, estado="MADURO")
-
-    with patch("app.services.perfil_financiero_service.ciclos_anteriores", return_value=[
-        (date(2025, 12, 1), date(2025, 12, 31)),
-        (date(2026, 1, 1), date(2026, 1, 31)),
-        (date(2026, 2, 1), date(2026, 2, 28)),
-        (date(2026, 3, 1), date(2026, 3, 31)),
-    ]), \
-         patch("app.services.perfil_financiero_service.obtener_ingreso_habitual", return_value=MagicMock(monto=Decimal("1000000"))), \
-         patch("app.services.perfil_financiero_service.calcular_compromisos_memoria", return_value=MagicMock(total=Decimal("50000"))), \
-         patch("app.services.perfil_financiero_service.clasificar_gastos") as mock_clasif, \
-         patch("app.services.perfil_financiero_service.monto_mensual_deflactado_stream", return_value=Decimal("30000")), \
-         patch("app.services.perfil_financiero_service.mad", return_value=Decimal("100000")):
-
-        mock_clasif.return_value = MagicMock(
-            comprometidos=set(),
-            habitos=set(),
-            variables=set(txs),
-            streams=[mock_stream],
-        )
-
-        perfil = perfil_financiero_service.calcular_perfil_nuevo(mock_db, usuario, data=data)
-
-    interp = perfil["interpretaciones_relativas"]
-
-    # 1. Gasto comprometido
-    assert "gasto_comprometido" in interp
-    assert interp["gasto_comprometido"] == "Demanda el 5.0% de tu ingreso típico mensual ($50.000 / mes en cuotas, suscripciones y gastos fijos)."
-
-    # 2. Gasto en hábitos
-    assert "gasto_habitos" in interp
-    assert interp["gasto_habitos"] == "Representa el 3.0% de tu ingreso típico mensual ($30.000 / mes en consumos habituales elegibles)."
-
-    # 3. Runway
-    assert "runway" in interp
-    assert interp["runway"] == "Tu liquidez actual ($1.500.000) cubre 3.0 meses de tu gasto típico mensual deflactado ($500.000/mes)."
-
-    # 4. Volatilidad
-    assert "volatilidad" in interp
-    assert interp["volatilidad"] == "Tus gastos variables fluctúan típicamente un ±20.0% respecto de tu mediana mensual ($500.000)."

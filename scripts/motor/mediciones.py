@@ -21,7 +21,6 @@ from app.models.cotizacion_dolar import CotizacionDolar
 from app.models.cuota import Cuota
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.meta import Meta
-from app.models.perfil_financiero import PerfilFinanciero
 from app.models.presupuesto import Presupuesto
 from app.models.suscripcion import Suscripcion
 from app.models.tools import IPCCache
@@ -51,9 +50,6 @@ from app.services import (
 )
 from app.services.datos_motor_service import cargar_datos_motor, ciclos_anteriores
 from app.utils.finanzas import clasificar_gastos
-from app.services.perfil_financiero_service import (
-    calcular_perfil_nuevo,
-)
 from app.services.definiciones_service import cargar_contexto, es_gasto
 from app.services.ingreso_habitual_service import (
     calcular_ingreso_esperado_ciclo,
@@ -372,11 +368,6 @@ def medir_bloque_e(
         ctx_fin.get("ingreso_es_estimacion_parcial")
     )
 
-    perf_calc = calcular_perfil_nuevo(db, usuario)
-    res["ingreso.perfil.ingreso_tipico_mensual_ars"] = _fmt_monto(
-        perf_calc.get("ingreso_tipico_ars")
-    )
-
     bal = dashboard_service.calcular_balance_ciclo(db, usuario)
     res["ingreso.dashboard_balance.ars_ingresos"] = _fmt_monto(
         bal["ars"]["ingresos"]
@@ -429,72 +420,17 @@ def medir_bloque_e(
 
 
 def medir_bloque_f(db: Session, usuario: Usuario) -> dict[str, str]:
-    """Bloque F: Perfil financiero calculado, fila guardada y texto IA."""
-    res = {}
-    p = calcular_perfil_nuevo(db, usuario)
-    metricas = [
-        "ingreso_tipico_ars",
-        "estabilidad_ingreso_mad",
-        "ingreso_actual_percentil",
-        "gasto_comprometido_ars",
-        "gasto_comprometido_ratio",
-        "gasto_habitos_ars",
-        "gasto_habitos_ratio",
-        "capacidad_ahorro",
-        "capacidad_ahorro_min",
-        "capacidad_ahorro_max",
-        "capacidad_ahorro_percentil",
-        "gasto_tipico_ars",
-        "saldo_disponible_ars",
-        "runway_meses",
-        "volatilidad_gasto_variable",
-        "gasto_actual_percentil",
-        "consistencia_registro",
-        "cobertura_registro",
-        "ciclos_con_datos",
-        "ciclos_observados",
-    ]
-    for m in metricas:
-        if m in p:
-            res[f"perfil.calculado.{m}"] = _fmt_monto(p[m])
-    res["perfil.calculado.nivel_confianza"] = _fmt_val(
-        p.get("nivel_confianza")
-    )
-    res["perfil.calculado.datos_suficientes"] = _fmt_val(
-        p.get("datos_suficientes")
-    )
-
-    perf_row = (
-        db.query(PerfilFinanciero)
-        .filter(PerfilFinanciero.usuario_id == usuario.id)
-        .first()
-    )
-    if perf_row:
-        res["perfil.guardado.id"] = str(perf_row.id)
-        res["perfil.guardado.tasa_ahorro_ars"] = _fmt_monto(
-            perf_row.tasa_ahorro_ars
-        )
-        res["perfil.guardado.tasa_ahorro_usd"] = _fmt_monto(
-            perf_row.tasa_ahorro_usd
-        )
-        res["perfil.guardado.ratio_cuotas_ars"] = _fmt_monto(
-            perf_row.ratio_cuotas_ars
-        )
-        res["perfil.guardado.ratio_cuotas_usd"] = _fmt_monto(
-            perf_row.ratio_cuotas_usd
-        )
-        res["perfil.guardado.consistencia_registro"] = _fmt_monto(
-            perf_row.consistencia_registro
-        )
-        res["perfil.guardado.ultima_actualizacion"] = _fmt_val(
-            perf_row.ultima_actualizacion
-        )
-        res["perfil.texto_contexto_ia"] = (
-            perfil_financiero_service.generar_texto_contexto_ia(perf_row)
-        )
-    else:
-        res["perfil.guardado.estado"] = "NO_EXISTE_FILA"
-        res["perfil.texto_contexto_ia"] = ""
+    """Bloque F: Tarjeta de perfil financiero calculada al vuelo."""
+    res: dict[str, str] = {}
+    tarjeta = perfil_financiero_service.tarjeta_perfil(db, usuario)
+    res["perfil.mostrar"] = _fmt_val(tarjeta.get("mostrar"))
+    res["perfil.resumen"] = _fmt_val(tarjeta.get("resumen"))
+    for fila in tarjeta.get("filas", []):
+        fid = fila["id"]
+        res[f"perfil.fila.{fid}.estado"] = _fmt_val(fila.get("estado"))
+        res[f"perfil.fila.{fid}.texto"] = _fmt_val(fila.get("texto"))
+    for clave, valor in sorted((tarjeta.get("valores") or {}).items()):
+        res[f"perfil.valores.{clave}"] = _fmt_val(valor)
     return res
 
 

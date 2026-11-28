@@ -861,7 +861,7 @@ def test_job_consejos_diarios_aviso_fin_de_mes(db: Session, monkeypatch):
         "Elige el consejo del día de cada persona (tarjeta «Un dato para vos» del inicio), "
         "marca los vencidos, mide si sirvieron y avisa una vez por ciclo si lo que tiene no alcanza para lo que vence."
     )
-    assert len(JOBS_CATALOGO) == 25
+    assert len(JOBS_CATALOGO) == 24
 
 
 def test_aislamiento_estatico_aviso_fin_de_mes_y_scheduler():

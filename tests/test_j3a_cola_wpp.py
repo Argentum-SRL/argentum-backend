@@ -432,7 +432,7 @@ def test_q12_estaticos_cola_wpp():
 
 
 def test_j1_jobs_catalogo_rescatar_mensajes_wpp():
-    assert len(JOBS_CATALOGO) == 25
+    assert len(JOBS_CATALOGO) == 24
     ids = [j.job_id for j in JOBS_CATALOGO]
     idx_reintento = ids.index("reintentar_avisos_inmediatos")
     assert ids[idx_reintento + 1] == "rescatar_mensajes_wpp"
