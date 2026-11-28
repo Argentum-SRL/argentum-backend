@@ -1,7 +1,6 @@
 """
 app/routers/whatsapp/registro.py — Registro directo y confirmación de propuestas de transacciones y cuotas para WhatsApp.
 """
-import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -17,7 +16,6 @@ from app.core.catalogo_suscripciones import (
     resolver_categoria_sugerida,
 )
 from app.core.constants import MAX_MONTO_INTEGRIDAD
-from app.core.jerga import sufijo_multiplicador_rx
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
@@ -52,7 +50,10 @@ from app.routers.whatsapp.detectors import (
     _es_senial_gasto_suelto,
 )
 from app.core.reglas_texto_wpp import fecha_corta_wpp, nombre_tarjeta_wpp
-from app.routers.whatsapp.montos_palabras import buscar_monto
+from app.routers.whatsapp.precio_contado_lote import (
+    _extraer_precio_contado,
+    formatear_renglon_tarjeta_lote,
+)
 from app.routers.whatsapp.parsers import (
     _nombre_corto_categoria,
     _parsear_monto_argentino,
@@ -83,39 +84,7 @@ from app.services.transaccion_service import (
     eliminar_transaccion,
 )
 from app.utils.formato import formatear_monto
-from app.utils.texto import normalizar_texto
 
-
-
-def _extraer_precio_contado(texto: str | None) -> Decimal | None:
-    """
-    Lee el precio de contado opcional desde el mensaje ('de contado N',
-    'contado N' o 'N de contado') usando montos_palabras.buscar_monto.
-    """
-    if not texto:
-        return None
-    norm = normalizar_texto(texto)
-    m_desp = re.search(r"\b(?:de\s+)?contado\s+(.+)$", norm)
-    if m_desp:
-        cola = re.sub(r"^(?:es|sale|salia|era|a)\s+", "", m_desp.group(1).strip())
-        if cola and not re.match(r"^(?:en|o|y|con)\b", cola):
-            monto, sobrante = buscar_monto(cola)
-            if monto is not None and monto > 0:
-                if not sobrante or cola.find(sobrante) > 0:
-                    return Decimal(str(monto))
-    m_antes = re.search(r"(.+?)\s+de\s+contado\b", norm)
-    if m_antes:
-        pre = re.split(r"[,;.]", m_antes.group(1))[-1].strip()
-        pre = re.sub(
-            rf"^.*?\bcuotas?\b(?:\s+de\s+\S+(?:\s+{sufijo_multiplicador_rx()})?)?",
-            "",
-            pre,
-        ).strip()
-        if pre:
-            monto, _ = buscar_monto(pre)
-            if monto is not None and monto > 0:
-                return Decimal(str(monto))
-    return None
 
 
 def _registrar_item_batch(
@@ -330,7 +299,19 @@ def _formatear_confirmacion_lote_unificada(
         elif t.metodo_pago == MetodoPago.CREDITO:
             t_obj = t_map.get(t.tarjeta_id)
             t_nom = nombre_tarjeta_wpp(t_obj) if t_obj else "tarjeta"
-            items_str.append(f"{m_fmt} en {cat_d}, en un pago · {t_nom}{f_suf}")
+            cant_c = int((it_d or {}).get("cantidad_cuotas") or 0)
+            if cant_c < 1 and t.es_padre_cuotas:
+                gc_cant = db.execute(
+                    select(GrupoCuotas.cantidad_cuotas).where(
+                        GrupoCuotas.transaccion_padre_id == t.id
+                    )
+                ).scalar_one_or_none()
+                cant_c = int(gc_cant or 1)
+            items_str.append(
+                formatear_renglon_tarjeta_lote(
+                    t.monto, t.moneda, cant_c or 1, cat_d, t_nom, f_suf
+                )
+            )
         else:
             b_obj = b_map.get(t.billetera_id)
             b_nom = b_obj.nombre if b_obj else ""

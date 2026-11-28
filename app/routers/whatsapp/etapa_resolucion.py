@@ -31,6 +31,10 @@ from app.routers.whatsapp.db_lookups import (
     _resolver_categoria_y_subcategoria,
 )
 from app.routers.whatsapp.detectors import _debe_bloquear_mezcla_lote
+from app.routers.whatsapp.precio_contado_lote import (
+    ajustar_propuesta_lote_cuotas,
+    quitar_precio_contado_de_lote,
+)
 from app.routers.whatsapp.regla_registro import confianza_ia_baja, montos_del_texto
 from app.routers.whatsapp.parsers import (
     _interpretar_cuotas,
@@ -372,13 +376,16 @@ def _resolver_lote_movimientos(
                     entidades_actuales["confianza_baja"] = True
                 resultado_ia["confianza"] = max(float(resultado_ia.get("confianza", 0.0)), 0.85)
                 resultado_ia["_asumio_principal"] = bool(operaciones[0].get("se_asumio_principal", False))
-                resultado_ia["respuesta_usuario"] = _construir_propuesta_transaccion(
+                propuesta_lote = _construir_propuesta_transaccion(
                     entidades_actuales,
                     billetera_nombre=operaciones[0].get("billetera"),
                     se_asumio_principal=operaciones[0].get("se_asumio_principal", False),
                     billeteras_usuario=billeteras_todas,
                     db=db,
                     usuario_id=usuario.id,
+                )
+                resultado_ia["respuesta_usuario"] = ajustar_propuesta_lote_cuotas(
+                    propuesta_lote, entidades_actuales
                 )
                 if "No pude anotar ninguno." in resultado_ia["respuesta_usuario"]:
                     resultado_ia["intent"] = "desconocido"
@@ -955,6 +962,14 @@ def procesar_resolucion_billetera_y_propuestas(ctx: ContextoMensaje) -> None:
     if resultado_ia.get("intent") in ("registrar_transaccion", "slot_filling") or entidades_actuales.get("monto") is not None:
         tarjetas_usuario = _obtener_tarjetas_activas(ctx.usuario.id, ctx.db)
         m_norm = normalizar_texto(ctx.mensaje_texto)
+
+        entidades_actuales = quitar_precio_contado_de_lote(
+            ctx.mensaje_texto, entidades_actuales
+        )
+        resultado_ia["entidades"] = entidades_actuales
+        tipo_act = entidades_actuales.get("tipo") or "egreso"
+        clave_bill = "billetera_destino" if tipo_act == "ingreso" else "billetera_origen"
+        clave_otra = "billetera_origen" if tipo_act == "ingreso" else "billetera_destino"
 
         adicionales = entidades_actuales.get("transacciones_adicionales")
         es_lote = bool(adicionales and isinstance(adicionales, list) and len(adicionales) > 0)

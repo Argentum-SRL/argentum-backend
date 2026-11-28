@@ -20,6 +20,7 @@ from app.routers.whatsapp.conveniencia_flujo import (
     leer_respuesta_pendiente,
 )
 from app.routers.whatsapp.montos_palabras import buscar_monto
+from app.routers.whatsapp.precio_contado_lote import RX_CONTADO_PASADO
 from app.services import whatsapp_service
 from app.services.conveniencia_motor import resolver_conveniencia
 from app.services.cotizacion_reciente import CotizacionNoDisponibleError
@@ -37,8 +38,10 @@ TRIGGERS_CONVENIENCIA = (
 )
 
 _RX_USD = re.compile(r"(?:us\$|u\$s|\busd\b|\bdolar(?:es)?\b|\bverdes?\b)")
+# Verbos en pasado que indican compra ya hecha (salvo que diga "conviene")
 _RX_PASADO_NO_CONSULTA = re.compile(
-    r"\b(?:compre|pague|gaste|cobre|deposite|transferi|devolucion)\b"
+    r"\b(?:compre|pague|gaste|cobre|deposite|transferi|devolucion|"
+    r"salio|saque|sacamos|compramos|pagamos|gastamos|costo)\b"
 )
 _RX_MARCAS_CONTADO = re.compile(
     r"\b(?:de\s+contado|al\s+contado|contado|en\s+efectivo|"
@@ -132,7 +135,9 @@ def analizar_consulta_conveniencia(texto: str) -> dict | None:
         return None
 
     tiene_conviene = "conviene" in norm
-    if not tiene_conviene and _RX_PASADO_NO_CONSULTA.search(norm):
+    if not tiene_conviene and (
+        _RX_PASADO_NO_CONSULTA.search(norm) or RX_CONTADO_PASADO.search(norm)
+    ):
         return None
 
     dispara = any(t in norm for t in TRIGGERS_CONVENIENCIA) or (
