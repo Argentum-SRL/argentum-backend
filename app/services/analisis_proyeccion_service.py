@@ -16,6 +16,7 @@ from app.services import dolar_service
 from app.services.analisis_ciclos_service import MESES_CORTOS
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.excel_estilos import mes_corto
+from app.services.perfil_financiero_textos import mes_de_ciclo, mes_txt
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
 
@@ -47,15 +48,17 @@ def _armar_buckets_proyeccion(
     for _ in range(horizonte):
         ini, fin = get_ciclo_fechas(usuario, cursor)
         punto_medio = ini + (fin - ini) // 2
-        mes_txt = MESES_CORTOS.get(punto_medio.month, str(punto_medio.month))
+        mes_abrev = MESES_CORTOS.get(punto_medio.month, str(punto_medio.month))
         anio_corto = str(punto_medio.year)[-2:]
-        etiqueta = f"{mes_txt} {anio_corto}"
+        etiqueta = f"{mes_abrev} {anio_corto}"
+        mes_texto = mes_txt(mes_de_ciclo(ini, fin), ref_hoy)
         rango_texto = f"{ini.strftime('%d/%m')} al {fin.strftime('%d/%m')}"
         clave = f"{punto_medio.year}-{punto_medio.month:02d}-{ini.isoformat()}"
 
         ciclos.append({
             "clave": clave,
             "etiqueta": etiqueta,
+            "mes_texto": mes_texto,
             "rango_texto": rango_texto,
             "fecha_inicio": ini,
             "fecha_fin": fin,
@@ -85,6 +88,46 @@ def _resolver_nombre_plan(grupo: GrupoCuotas) -> str:
         if cat and (getattr(cat, "nombre", "") or "").strip():
             return cat.nombre.strip()
     return "Compra en cuotas"
+
+
+def _armar_plan_activo(
+    grupo: GrupoCuotas,
+    cuotas_restantes: int,
+    monto_cuota_ref_dec: Decimal,
+    saldo_plan_dec: Decimal,
+    venc_ult: date,
+    ref_hoy: date,
+) -> Dict[str, Any]:
+    """Serializa un plan de cuotas activo con sus etiquetas y texto de último mes."""
+    cuotas_pagadas_cnt = max(0, grupo.cantidad_cuotas - cuotas_restantes)
+    progreso_pct = (
+        round((cuotas_pagadas_cnt / grupo.cantidad_cuotas) * 100.0, 1)
+        if grupo.cantidad_cuotas > 0
+        else 0.0
+    )
+    nombre_plan = _resolver_nombre_plan(grupo)
+    return {
+        "id": str(grupo.id),
+        "nombre": nombre_plan,
+        "descripcion": nombre_plan,
+        "tarjeta_nombre": grupo.tarjeta.nombre if grupo.tarjeta else "Tarjeta",
+        "cuotas_restantes": cuotas_restantes,
+        "cantidad_cuotas": grupo.cantidad_cuotas,
+        "monto_cuota": round(float(monto_cuota_ref_dec), 2),
+        "saldo_pendiente": round(float(saldo_plan_dec), 2),
+        "ultimo_vencimiento": venc_ult.isoformat(),
+        "ultimo_mes_etiqueta": (
+            f"{MESES_CORTOS[venc_ult.month]} {str(venc_ult.year)[-2:]}"
+        ),
+        "ultimo_mes_texto": mes_txt(
+            f"{venc_ult.year:04d}-{venc_ult.month:02d}",
+            ref_hoy,
+        ),
+        "ultimo_mes_nombre_corto": mes_corto(
+            f"{MESES_CORTOS[venc_ult.month]} {venc_ult.year}"
+        ),
+        "progreso_pct": progreso_pct,
+    }
 
 
 def _procesar_planes_cuotas(
@@ -205,34 +248,16 @@ def _procesar_planes_cuotas(
                 b["liberacion_dec"] += monto_cuota_ref_dec
                 break
 
-        cuotas_pagadas_cnt = max(0, g.cantidad_cuotas - len(cuotas_pend))
-        progreso_pct = (
-            round((cuotas_pagadas_cnt / g.cantidad_cuotas) * 100.0, 1)
-            if g.cantidad_cuotas > 0
-            else 0.0
+        planes_activos.append(
+            _armar_plan_activo(
+                g,
+                len(cuotas_pend),
+                monto_cuota_ref_dec,
+                saldo_plan_dec,
+                venc_ult,
+                ref_hoy,
+            )
         )
-        nombre_plan = _resolver_nombre_plan(g)
-
-        planes_activos.append({
-            "id": str(g.id),
-            "nombre": nombre_plan,
-            "descripcion": nombre_plan,
-            "tarjeta_nombre": g.tarjeta.nombre if g.tarjeta else "Tarjeta",
-            "cuotas_restantes": len(cuotas_pend),
-            "cantidad_cuotas": g.cantidad_cuotas,
-            "monto_cuota": round(float(monto_cuota_ref_dec), 2),
-            "saldo_pendiente": round(float(saldo_plan_dec), 2),
-            "ultimo_vencimiento": ultima_cuota.fecha_vencimiento.isoformat(),
-            "ultimo_mes_etiqueta": (
-                f"{MESES_CORTOS[ultima_cuota.fecha_vencimiento.month]} "
-                f"{str(ultima_cuota.fecha_vencimiento.year)[-2:]}"
-            ),
-            "ultimo_mes_nombre_corto": mes_corto(
-                f"{MESES_CORTOS[ultima_cuota.fecha_vencimiento.month]} "
-                f"{ultima_cuota.fecha_vencimiento.year}"
-            ),
-            "progreso_pct": progreso_pct,
-        })
 
     planes_activos.sort(key=lambda p: -p["saldo_pendiente"])
     return planes_activos, total_cuotas_pendientes_dec
@@ -380,6 +405,7 @@ def obtener_proyeccion_compromisos(
             max_liberacion = lib_dec
             mes_mayor_alivio = {
                 "etiqueta": b["etiqueta"],
+                "mes_texto": b["mes_texto"],
                 "rango_texto": b["rango_texto"],
                 "monto_liberado": round(float(lib_dec), 2),
                 "planes_finalizados": b["planes_que_finalizan"],
@@ -388,6 +414,7 @@ def obtener_proyeccion_compromisos(
         serie_mensual.append({
             "clave": b["clave"],
             "etiqueta": b["etiqueta"],
+            "mes_texto": b["mes_texto"],
             "nombre_corto": mes_corto(b["etiqueta"]),
             "rango_texto": b["rango_texto"],
             "monto_cuotas": round(float(c_dec), 2),

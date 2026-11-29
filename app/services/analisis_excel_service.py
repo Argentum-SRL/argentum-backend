@@ -25,6 +25,7 @@ from app.services.analisis_excel_hojas import (
     armar_hoja_kpis,
 )
 from app.services.analisis_excel_hojas_b import (
+    armar_hoja_comercios,
     armar_hoja_comparativa,
     armar_hoja_proyeccion,
 )
@@ -34,12 +35,15 @@ from app.services.analisis_excel_movimientos import (
 )
 from app.services.analisis_proyeccion_service import obtener_proyeccion_compromisos
 from app.services.analisis_resumen_service import obtener_resumen_analisis
+from app.services.gasto_filas import indices_ipc
+from app.services.perfil_financiero_textos import mes_txt
 from app.utils.fecha import hoy_argentina
 
 NOMBRES_HOJAS: Dict[str, str] = {
     "kpis": "Números principales",
     "evolucion_ciclos": "Evolución",
     "desglose_categorias": "Categorías",
+    "desglose_comercios": "Comercios",
     "comparativa_ciclos": "Comparación",
     "proyeccion_cuotas": "Proyección",
 }
@@ -53,6 +57,7 @@ def _armar_linea_filtros(
     billetera_id: Optional[UUID],
     tarjeta_id: Optional[UUID],
     naturaleza: Optional[str],
+    mes_indec_hoy: Optional[str] = None,
 ) -> str:
     """Construye la oración descriptiva para A2 según las reglas de diseño unificado."""
     f_ini = ventana_ciclos[0]["fecha_inicio"] if ventana_ciclos else date(2026, 1, 1)
@@ -67,11 +72,23 @@ def _armar_linea_filtros(
     if modo == "solo_usd":
         moneda_part = "Montos en dólares."
     elif modo == "consolidado_ars":
-        moneda_part = "Todo pasado a pesos."
+        if mes_indec_hoy:
+            moneda_part = (
+                f"Todo pasado a pesos de hoy "
+                f"(con datos del INDEC hasta {mes_indec_hoy})."
+            )
+        else:
+            moneda_part = "Todo pasado a pesos."
     elif modo == "consolidado_usd":
         moneda_part = "Todo pasado a dólares."
     else:
-        moneda_part = "Montos en pesos."
+        if mes_indec_hoy:
+            moneda_part = (
+                f"Montos en pesos de hoy "
+                f"(con datos del INDEC hasta {mes_indec_hoy})."
+            )
+        else:
+            moneda_part = "Montos en pesos."
 
     if billetera_id:
         b = db.query(Billetera).filter(Billetera.id == billetera_id, Billetera.usuario_id == usuario_id).first()
@@ -111,10 +128,17 @@ def _cargar_datos_bloques(
     ciclo_b: Optional[str],
     meses: int,
     ref_hoy: date,
+    pesos_de_hoy: bool = False,
 ) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     """Carga bajo demanda los datos requeridos por los bloques del informe."""
     resumen_data: Optional[Dict[str, Any]] = None
-    if any(b in ("kpis", "evolucion_ciclos", "desglose_categorias") for b in bloques_lista):
+    bloques_resumen = (
+        "kpis",
+        "evolucion_ciclos",
+        "desglose_categorias",
+        "desglose_comercios",
+    )
+    if any(b in bloques_resumen for b in bloques_lista):
         resumen_data = obtener_resumen_analisis(
             db=db,
             usuario=usuario,
@@ -125,6 +149,7 @@ def _cargar_datos_bloques(
             categoria_id=categoria_id,
             naturaleza=naturaleza,
             hoy=ref_hoy,
+            pesos_de_hoy=pesos_de_hoy,
         )
 
     comparativa_data: Optional[Dict[str, Any]] = None
@@ -139,6 +164,7 @@ def _cargar_datos_bloques(
             tarjeta_id=tarjeta_id,
             naturaleza=naturaleza,
             hoy=ref_hoy,
+            pesos_de_hoy=pesos_de_hoy,
         )
 
     proyeccion_data: Optional[Dict[str, Any]] = None
@@ -154,6 +180,76 @@ def _cargar_datos_bloques(
         )
 
     return resumen_data, comparativa_data, proyeccion_data
+
+
+def _escribir_hoja_bloque(
+    ws: Any,
+    b_tipo: str,
+    titulo_contenido: str,
+    linea_filtros: str,
+    moneda_modo: str,
+    resumen_data: Optional[Dict[str, Any]],
+    comparativa_data: Optional[Dict[str, Any]],
+    proyeccion_data: Optional[Dict[str, Any]],
+) -> None:
+    """Despacha la construcción de una hoja de datos según el tipo de bloque."""
+    if b_tipo == "kpis" and resumen_data is not None:
+        armar_hoja_kpis(ws, resumen_data, titulo_contenido, linea_filtros, moneda_modo)
+    elif b_tipo == "evolucion_ciclos" and resumen_data is not None:
+        armar_hoja_evolucion(ws, resumen_data, titulo_contenido, linea_filtros, moneda_modo)
+    elif b_tipo == "desglose_categorias" and resumen_data is not None:
+        armar_hoja_categorias(ws, resumen_data, titulo_contenido, linea_filtros, moneda_modo)
+    elif b_tipo == "desglose_comercios" and resumen_data is not None:
+        armar_hoja_comercios(ws, resumen_data, titulo_contenido, linea_filtros, moneda_modo)
+    elif b_tipo == "comparativa_ciclos" and comparativa_data is not None:
+        armar_hoja_comparativa(
+            ws, comparativa_data, titulo_contenido, linea_filtros, moneda_modo
+        )
+    elif b_tipo == "proyeccion_cuotas" and proyeccion_data is not None:
+        armar_hoja_proyeccion(ws, proyeccion_data, titulo_contenido, linea_filtros, moneda_modo)
+
+
+def _resolver_lineas_filtros(
+    db: Session,
+    usuario_id: UUID,
+    moneda_modo: str,
+    ventana_ciclos: List[Dict[str, Any]],
+    billetera_id: Optional[UUID],
+    tarjeta_id: Optional[UUID],
+    naturaleza: Optional[str],
+    ref_hoy: date,
+    pesos_de_hoy: bool,
+) -> tuple[str, str]:
+    """Devuelve (linea_filtros_datos, linea_filtros_movimientos)."""
+    mes_indec_hoy: Optional[str] = None
+    modo_norm = (moneda_modo or "solo_ars").lower()
+    if pesos_de_hoy and modo_norm in ("solo_ars", "consolidado_ars"):
+        ipc = indices_ipc(db)
+        if ipc:
+            mes_indec_hoy = mes_txt(max(ipc), ref_hoy)
+
+    linea_movs = _armar_linea_filtros(
+        db=db,
+        usuario_id=usuario_id,
+        moneda_modo=moneda_modo,
+        ventana_ciclos=ventana_ciclos,
+        billetera_id=billetera_id,
+        tarjeta_id=tarjeta_id,
+        naturaleza=naturaleza,
+    )
+    if not mes_indec_hoy:
+        return linea_movs, linea_movs
+    linea_datos = _armar_linea_filtros(
+        db=db,
+        usuario_id=usuario_id,
+        moneda_modo=moneda_modo,
+        ventana_ciclos=ventana_ciclos,
+        billetera_id=billetera_id,
+        tarjeta_id=tarjeta_id,
+        naturaleza=naturaleza,
+        mes_indec_hoy=mes_indec_hoy,
+    )
+    return linea_datos, linea_movs
 
 
 def generar_excel_analisis(
@@ -172,6 +268,7 @@ def generar_excel_analisis(
     ciclo_b: Optional[str] = None,
     meses: int = 6,
     hoy: Optional[date] = None,
+    pesos_de_hoy: bool = False,
 ) -> bytes:
     """
     Genera un archivo Excel (.xlsx) estructurado por partes según los bloques solicitados,
@@ -179,7 +276,6 @@ def generar_excel_analisis(
     """
     ref_hoy = hoy or hoy_argentina()
 
-    # Normalización de bloques
     if not bloques:
         bloques_lista = ["kpis", "evolucion_ciclos", "desglose_categorias"]
     elif isinstance(bloques, str):
@@ -187,7 +283,6 @@ def generar_excel_analisis(
     else:
         bloques_lista = list(bloques)
 
-    # Normalización de títulos personalizados
     if isinstance(titulos, str):
         titulos_lista = [t.strip() for t in titulos.split("|")]
     elif isinstance(titulos, list):
@@ -196,15 +291,16 @@ def generar_excel_analisis(
         titulos_lista = []
 
     ventana_ciclos = generar_ventana_ciclos(usuario, ref_hoy, cantidad_ciclos)
-
-    linea_filtros = _armar_linea_filtros(
-        db=db,
-        usuario_id=usuario.id,
-        moneda_modo=moneda_modo,
-        ventana_ciclos=ventana_ciclos,
-        billetera_id=billetera_id,
-        tarjeta_id=tarjeta_id,
-        naturaleza=naturaleza,
+    linea_filtros, linea_filtros_movs = _resolver_lineas_filtros(
+        db,
+        usuario.id,
+        moneda_modo,
+        ventana_ciclos,
+        billetera_id,
+        tarjeta_id,
+        naturaleza,
+        ref_hoy,
+        pesos_de_hoy,
     )
 
     resumen_data, comparativa_data, proyeccion_data = _cargar_datos_bloques(
@@ -221,6 +317,7 @@ def generar_excel_analisis(
         ciclo_b=ciclo_b,
         meses=meses,
         ref_hoy=ref_hoy,
+        pesos_de_hoy=pesos_de_hoy,
     )
 
     wb = Workbook()
@@ -239,8 +336,14 @@ def generar_excel_analisis(
         conteo_hojas[nombre_base] = conteo
         titulo_tab = nombre_base if conteo == 1 else f"{nombre_base} ({conteo})"
 
-        tit_custom = titulos_lista[idx] if idx < len(titulos_lista) and titulos_lista[idx] else None
-        titulo_contenido = tit_custom or (titulo_informe if idx == 0 and titulo_informe else nombre_base)
+        tit_custom = (
+            titulos_lista[idx]
+            if idx < len(titulos_lista) and titulos_lista[idx]
+            else None
+        )
+        titulo_contenido = tit_custom or (
+            titulo_informe if idx == 0 and titulo_informe else nombre_base
+        )
 
         if not primer_hoja_usada:
             ws = wb.active
@@ -249,18 +352,17 @@ def generar_excel_analisis(
         else:
             ws = wb.create_sheet(title=titulo_tab)
 
-        if b_tipo == "kpis" and resumen_data is not None:
-            armar_hoja_kpis(ws, resumen_data, titulo_contenido, linea_filtros, moneda_modo)
-        elif b_tipo == "evolucion_ciclos" and resumen_data is not None:
-            armar_hoja_evolucion(ws, resumen_data, titulo_contenido, linea_filtros, moneda_modo)
-        elif b_tipo == "desglose_categorias" and resumen_data is not None:
-            armar_hoja_categorias(ws, resumen_data, titulo_contenido, linea_filtros, moneda_modo)
-        elif b_tipo == "comparativa_ciclos" and comparativa_data is not None:
-            armar_hoja_comparativa(ws, comparativa_data, titulo_contenido, linea_filtros, moneda_modo)
-        elif b_tipo == "proyeccion_cuotas" and proyeccion_data is not None:
-            armar_hoja_proyeccion(ws, proyeccion_data, titulo_contenido, linea_filtros, moneda_modo)
+        _escribir_hoja_bloque(
+            ws,
+            b_tipo,
+            titulo_contenido,
+            linea_filtros,
+            moneda_modo,
+            resumen_data,
+            comparativa_data,
+            proyeccion_data,
+        )
 
-    # Hoja 'Movimientos'
     if not primer_hoja_usada:
         ws_mov = wb.active
         ws_mov.title = "Movimientos"
@@ -274,7 +376,7 @@ def generar_excel_analisis(
         usuario=usuario,
         ventana_ciclos=ventana_ciclos,
         ref_hoy=ref_hoy,
-        linea_filtros=linea_filtros,
+        linea_filtros=linea_filtros_movs,
         billetera_id=billetera_id,
         tarjeta_id=tarjeta_id,
         categoria_id=categoria_id,

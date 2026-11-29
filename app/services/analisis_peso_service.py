@@ -7,6 +7,7 @@ para vistas de Análisis con filtros de gasto (categoría, tarjeta, naturaleza).
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -32,6 +33,7 @@ def calcular_gasto_referencia(
     gastos_filtrados: float,
     fechas_con_tx: Optional[set[date]],
     consultar_ventana_fn: Any,
+    ipc_hoy: Optional[Dict[str, Decimal]] = None,
 ) -> tuple[Optional[float], Optional[float]]:
     """Calcula (gasto_total_referencia, peso_sobre_gasto_total_pct)
 
@@ -43,7 +45,15 @@ def calcular_gasto_referencia(
         modo, billetera_id, None, None, None, True,
     )
     serie_raw_ref, _, _ = calcular_serie_ciclos(
-        ciclos, ref_hoy, modo, True, rows_g_ref, [], cots_map_ref, fechas_con_tx,
+        ciclos,
+        ref_hoy,
+        modo,
+        True,
+        rows_g_ref,
+        [],
+        cots_map_ref,
+        fechas_con_tx,
+        ipc_hoy=ipc_hoy,
     )
     _, _, _, _, serie_ciclos_ref = calcular_promedios_y_tasa(
         serie_raw_ref, ref_hoy, True,

@@ -19,6 +19,7 @@ from app.services.excel_estilos import (
     FMT_ARS,
     FMT_ARS_DIF,
     FMT_ARS_VAR,
+    FMT_PCT,
     FMT_PCT_VAR,
     FMT_USD,
     FMT_USD_DIF,
@@ -334,6 +335,115 @@ def armar_hoja_proyeccion(
     modo = (moneda_modo or "solo_ars").lower()
     if modo.startswith("consolidado"):
         c_nota = ws.cell(row=ws.max_row + 2, column=1, value="Cada movimiento se pasó con el dólar oficial del día en que se hizo.")
+        c_nota.font = FONT_NOTA_SEC
+
+    ws.freeze_panes = "A5"
+    ajustar_ancho_columnas(ws)
+
+
+def armar_hoja_comercios(
+    ws: Any,
+    resumen: Dict[str, Any],
+    titulo: str,
+    linea_filtros: str,
+    moneda_modo: str = "solo_ars",
+) -> None:
+    """Arma la hoja 'Comercios' con el desglose por comercio y fila de total."""
+    _configurar_cabecera_hoja(ws, titulo, linea_filtros)
+    fmt_monto, _, _ = _fmt_moneda(moneda_modo)
+
+    headers = [
+        "Comercio",
+        "Gastos",
+        "% de todo lo que gastaste",
+        "Cantidad",
+        "Este ciclo",
+    ]
+    ws.row_dimensions[4].height = 22
+    for col_i, h_text in enumerate(headers, start=1):
+        cell = ws.cell(row=4, column=col_i, value=h_text)
+        cell.font = FONT_ENCABEZADO
+        cell.fill = FILL_ENCABEZADO
+        cell.alignment = ALIGN_LEFT_INDENT if col_i == 1 else ALIGN_CENTER
+
+    comercios = resumen.get("desglose_comercios", [])
+    tot_r = 5 + len(comercios)
+
+    for idx, item in enumerate(comercios):
+        r = 5 + idx
+        ws.row_dimensions[r].height = 18
+
+        c1 = ws.cell(row=r, column=1, value=item.get("nombre", ""))
+        c1.font = FONT_BASE
+        c1.border = BORDE_DATOS
+        c1.alignment = ALIGN_LEFT_INDENT
+
+        c2 = ws.cell(row=r, column=2, value=item.get("monto", 0.0))
+        c2.font = FONT_BASE
+        c2.border = BORDE_DATOS
+        c2.number_format = fmt_monto
+        c2.alignment = ALIGN_RIGHT_INDENT
+
+        c3 = ws.cell(row=r, column=3, value=f'=IF(B{tot_r}=0,"",B{r}/B{tot_r})')
+        c3.font = FONT_BASE
+        c3.border = BORDE_DATOS
+        c3.number_format = FMT_PCT
+        c3.alignment = ALIGN_RIGHT_INDENT
+
+        c4 = ws.cell(row=r, column=4, value=item.get("cantidad_movimientos", 0))
+        c4.font = FONT_BASE
+        c4.border = BORDE_DATOS
+        c4.alignment = ALIGN_RIGHT_INDENT
+
+        c5 = ws.cell(row=r, column=5, value=item.get("detalle") or "")
+        c5.font = FONT_BASE
+        c5.border = BORDE_DATOS
+        c5.alignment = ALIGN_LEFT_INDENT
+
+    ws.row_dimensions[tot_r].height = 20
+
+    t1 = ws.cell(row=tot_r, column=1, value="Total")
+    t1.font = FONT_TOTAL
+    t1.fill = FILL_TOTAL
+    t1.border = BORDE_TOTAL
+    t1.alignment = ALIGN_LEFT_INDENT
+
+    last_r = tot_r - 1
+    formula_g = f"=SUM(B5:B{last_r})" if comercios else 0.0
+    formula_c = f"=SUM(D5:D{last_r})" if comercios else 0
+
+    t2 = ws.cell(row=tot_r, column=2, value=formula_g)
+    t2.font = FONT_TOTAL
+    t2.fill = FILL_TOTAL
+    t2.border = BORDE_TOTAL
+    t2.number_format = fmt_monto
+    t2.alignment = ALIGN_RIGHT_INDENT
+
+    t3 = ws.cell(row=tot_r, column=3, value=f'=IF(B{tot_r}=0,"",1)')
+    t3.font = FONT_TOTAL
+    t3.fill = FILL_TOTAL
+    t3.border = BORDE_TOTAL
+    t3.number_format = FMT_PCT
+    t3.alignment = ALIGN_RIGHT_INDENT
+
+    t4 = ws.cell(row=tot_r, column=4, value=formula_c)
+    t4.font = FONT_TOTAL
+    t4.fill = FILL_TOTAL
+    t4.border = BORDE_TOTAL
+    t4.alignment = ALIGN_RIGHT_INDENT
+
+    t5 = ws.cell(row=tot_r, column=5, value="")
+    t5.font = FONT_TOTAL
+    t5.fill = FILL_TOTAL
+    t5.border = BORDE_TOTAL
+
+    modo = (moneda_modo or "solo_ars").lower()
+    if modo.startswith("consolidado"):
+        c_nota = ws.cell(
+            row=tot_r + 2,
+            column=1,
+            value="Cada movimiento se pasó con el dólar oficial del día en que se hizo.",
+        )
         c_nota.font = FONT_NOTA_SEC
 
     ws.freeze_panes = "A5"

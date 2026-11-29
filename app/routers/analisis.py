@@ -48,6 +48,7 @@ def get_resumen_analisis(
     tarjeta_id: str | None = Query(None),
     categoria_id: str | None = Query(None),
     naturaleza: str | None = Query("todos", description="todos | variables | fijos | cuotas"),
+    pesos_de_hoy: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ) -> Any:
@@ -64,6 +65,7 @@ def get_resumen_analisis(
         tarjeta_id=t_uuid,
         categoria_id=c_uuid,
         naturaleza=naturaleza,
+        pesos_de_hoy=pesos_de_hoy,
     )
 
 
@@ -106,6 +108,7 @@ def get_comparativa_ciclos(
     billetera_id: str | None = Query(None),
     tarjeta_id: str | None = Query(None),
     naturaleza: str | None = Query("todos"),
+    pesos_de_hoy: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ) -> Any:
@@ -121,6 +124,7 @@ def get_comparativa_ciclos(
         billetera_id=b_uuid,
         tarjeta_id=t_uuid,
         naturaleza=naturaleza,
+        pesos_de_hoy=pesos_de_hoy,
     )
 
 
@@ -269,6 +273,7 @@ def exportar_excel(
     ciclo_b: str | None = Query(None),
     meses: int = Query(6),
     hoy: date | None = Query(None),
+    pesos_de_hoy: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ) -> StreamingResponse:
@@ -300,6 +305,7 @@ def exportar_excel(
         "kpis",
         "evolucion_ciclos",
         "desglose_categorias",
+        "desglose_comercios",
         "comparativa_ciclos",
         "proyeccion_cuotas",
         "tabla_movimientos",
@@ -319,7 +325,7 @@ def exportar_excel(
     if ciclo_a or ciclo_b:
         from app.services.analisis_ciclos_service import generar_ventana_ciclos
 
-        ciclos_disp = generar_ventana_ciclos(current_user, ref_hoy, 12)
+        ciclos_disp = generar_ventana_ciclos(current_user, ref_hoy, 24)
 
         if ciclo_a:
             c_match_a = next(
@@ -373,6 +379,7 @@ def exportar_excel(
         ciclo_b=ciclo_b_clave or ciclo_b,
         meses=meses,
         hoy=ref_hoy,
+        pesos_de_hoy=pesos_de_hoy,
     )
 
     nombre_archivo = _armar_nombre_archivo_excel(titulo, ref_hoy)

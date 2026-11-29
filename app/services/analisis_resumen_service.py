@@ -8,11 +8,9 @@ from uuid import UUID
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
-from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services.analisis_ciclos_service import (
@@ -27,13 +25,16 @@ from app.services.analisis_ciclos_service import (
     obtener_mapa_cotizaciones,
     sumar_periodo,
 )
-from app.services.analisis_insights_service import armar_frase_resumen, armar_insights
-from app.services.analisis_peso_service import (
-    calcular_gasto_referencia,
-    resolver_textos_auxiliares,
+from app.services.analisis_comercios_service import desglose_comercios
+from app.services.analisis_filtros_service import (
+    armar_respuesta_resumen,
+    obtener_filtros_disponibles,
 )
+from app.services.analisis_inflacion_textos import armar_pesos_de_hoy
+from app.services.analisis_peso_service import calcular_gasto_referencia
 from app.services.analisis_totales_service import calcular_totales_reporte
 from app.services.definiciones_service import condicion_gasto, condicion_ingreso
+from app.services.gasto_filas import indices_ipc
 from app.utils.fecha import hoy_argentina
 
 
@@ -121,6 +122,7 @@ def _variacion_vs_anterior(
     categoria_id: Optional[UUID],
     naturaleza: Optional[str],
     solo_gastos: bool,
+    ipc_hoy: Optional[Dict[str, Decimal]] = None,
 ) -> tuple[Optional[float], Optional[float], Optional[str], bool]:
     variacion_gasto_vs_ant: Optional[float] = None
     variacion_ingreso_vs_ant: Optional[float] = None
@@ -144,8 +146,18 @@ def _variacion_vs_anterior(
         ingreso_actual = serie_ciclos_raw[-1]["_ingreso_dec"]
 
         gasto_ant, ingreso_ant = sumar_periodo(
-            db, usuario.id, ant_ini, ant_fin, ref_hoy, modo,
-            billetera_id, tarjeta_id, categoria_id, naturaleza, solo_gastos
+            db,
+            usuario.id,
+            ant_ini,
+            ant_fin,
+            ref_hoy,
+            modo,
+            billetera_id,
+            tarjeta_id,
+            categoria_id,
+            naturaleza,
+            solo_gastos,
+            ipc_hoy=ipc_hoy,
         )
 
         if gasto_ant > 0:
@@ -167,6 +179,8 @@ def _desglose_categorias(
     db: Session,
     cond_ventana_gasto: Any,
     modo: str,
+    ref_hoy: Optional[date] = None,
+    ipc_hoy: Optional[Dict[str, Decimal]] = None,
 ) -> List[Dict[str, Any]]:
     stmt_desglose = (
         select(
@@ -199,7 +213,15 @@ def _desglose_categorias(
     for r in rows_desglose:
         f_tx, mon_tx, cat_id, cnombre, sub_id, snombre, monto_tx, cant_tx = r
         m_code = mon_tx.value if hasattr(mon_tx, "value") else str(mon_tx)
-        m_conv, _ = convertir_movimiento(Decimal(str(monto_tx)), m_code, f_tx, modo, cots_desglose)
+        m_conv, _ = convertir_movimiento(
+            Decimal(str(monto_tx)),
+            m_code,
+            f_tx,
+            modo,
+            cots_desglose,
+            ipc_hoy=ipc_hoy,
+            ref_hoy=ref_hoy,
+        )
         if m_conv is None:
             continue
 
@@ -273,50 +295,6 @@ def _desglose_categorias(
     return desglose_categorias
 
 
-def _filtros_disponibles(db: Session, usuario_id: UUID) -> Dict[str, Any]:
-    billeteras_activas = (
-        db.execute(
-            select(Billetera)
-            .where(
-                Billetera.usuario_id == usuario_id,
-                Billetera.estado == EstadoBilletera.ACTIVA,
-                Billetera.es_inversion.is_(False),
-            )
-            .order_by(Billetera.es_principal.desc(), Billetera.nombre.asc())
-        )
-        .scalars()
-        .all()
-    )
-    tarjetas_usuario = (
-        db.execute(
-            select(TarjetaCredito)
-            .where(TarjetaCredito.usuario_id == usuario_id)
-            .order_by(TarjetaCredito.nombre.asc())
-        )
-        .scalars()
-        .all()
-    )
-    return {
-        "billeteras": [
-            {
-                "id": str(b.id),
-                "nombre": b.nombre,
-                "moneda": b.moneda.value if hasattr(b.moneda, "value") else str(b.moneda),
-            }
-            for b in billeteras_activas
-        ],
-        "tarjetas": [
-            {
-                "id": str(t.id),
-                "nombre": t.nombre,
-                "red": t.red.value if hasattr(t.red, "value") else str(t.red),
-                "ultimos_4": t.apodo or (t.red.value.upper() if hasattr(t.red, "value") else str(t.red).upper()),
-            }
-            for t in tarjetas_usuario
-        ],
-    }
-
-
 def obtener_resumen_analisis(
     db: Session,
     usuario: Usuario,
@@ -327,6 +305,7 @@ def obtener_resumen_analisis(
     categoria_id: Optional[UUID] = None,
     naturaleza: Optional[str] = None,
     hoy: Optional[date] = None,
+    pesos_de_hoy: bool = False,
 ) -> Dict[str, Any]:
     """Orquesta la construcción del resumen completo de Análisis financiero."""
     ref_hoy = hoy or hoy_argentina()
@@ -336,6 +315,9 @@ def obtener_resumen_analisis(
 
     moneda_visual = "USD" if modo in ("solo_usd", "consolidado_usd") else "ARS"
     solo_gastos = es_vista_solo_gastos(categoria_id, tarjeta_id, naturaleza)
+    ipc = indices_ipc(db)
+    pesos_info = armar_pesos_de_hoy(moneda_visual, ipc, pesos_de_hoy, ref_hoy)
+    ipc_aplicado = ipc if pesos_info["aplicado"] else None
 
     ciclos_con_prev = generar_ventana_ciclos(usuario, ref_hoy, max(2, cantidad_ciclos + 1))
     cant_n = max(1, min(24, cantidad_ciclos))
@@ -353,7 +335,15 @@ def obtener_resumen_analisis(
     )
 
     serie_raw, movs_sin_cot, cant_ops = calcular_serie_ciclos(
-        ciclos, ref_hoy, modo, solo_gastos, rows_g, rows_i, cotizaciones_map, fechas_con_tx
+        ciclos,
+        ref_hoy,
+        modo,
+        solo_gastos,
+        rows_g,
+        rows_i,
+        cotizaciones_map,
+        fechas_con_tx,
+        ipc_hoy=ipc_aplicado,
     )
 
     ciclos_comp, prom_gasto, prom_ingreso, tasa_ventana, serie_ciclos = calcular_promedios_y_tasa(
@@ -361,11 +351,42 @@ def obtener_resumen_analisis(
     )
 
     var_gasto, var_ingreso, var_texto, es_ult_en_curso = _variacion_vs_anterior(
-        db, usuario, ciclos, ciclos_con_prev, serie_raw, ref_hoy,
-        modo, billetera_id, tarjeta_id, categoria_id, naturaleza, solo_gastos
+        db,
+        usuario,
+        ciclos,
+        ciclos_con_prev,
+        serie_raw,
+        ref_hoy,
+        modo,
+        billetera_id,
+        tarjeta_id,
+        categoria_id,
+        naturaleza,
+        solo_gastos,
+        ipc_hoy=ipc_aplicado,
     )
 
-    desglose = _desglose_categorias(db, cond_gasto, modo)
+    desglose = _desglose_categorias(
+        db,
+        cond_gasto,
+        modo,
+        ref_hoy=ref_hoy,
+        ipc_hoy=ipc_aplicado,
+    )
+    comercios = desglose_comercios(
+        db=db,
+        usuario_id=usuario.id,
+        cond_gasto=cond_gasto,
+        modo=modo,
+        moneda_visual=moneda_visual,
+        ciclos_con_prev=ciclos_con_prev,
+        ref_hoy=ref_hoy,
+        billetera_id=billetera_id,
+        tarjeta_id=tarjeta_id,
+        categoria_id=categoria_id,
+        naturaleza=naturaleza,
+        ipc_hoy=ipc_aplicado,
+    )
     totales_terminados, total_desglose = calcular_totales_reporte(
         serie_ciclos, desglose, solo_gastos
     )
@@ -389,81 +410,41 @@ def obtener_resumen_analisis(
             gastos_filtrados=round(suma_gastos_kpi, 2),
             fechas_con_tx=fechas_con_tx,
             consultar_ventana_fn=_consultar_ventana,
+            ipc_hoy=ipc_aplicado,
         )
 
-    frase_resumen = armar_frase_resumen(
-        solo_gastos=solo_gastos,
-        alcance=alcance,
-        es_ult_en_curso=es_ult_en_curso,
-        dias_transcurridos=ciclos[-1]["dias_transcurridos"],
-        dias_totales=ciclos[-1]["dias_totales"],
-        variacion_gasto_vs_anterior_pct=var_gasto,
-    )
-
-    insights = armar_insights(
-        desglose_categorias=desglose,
-        variacion_gasto_vs_ant=var_gasto,
-        es_ult_en_curso=es_ult_en_curso,
-        ciclos_completos=ciclos_comp,
-        tasa_ahorro_ventana=tasa_ventana,
+    filtros = obtener_filtros_disponibles(db, usuario.id)
+    return armar_respuesta_resumen(
         modo=modo,
-        solo_gastos=solo_gastos,
-    )
-
-    filtros = _filtros_disponibles(db, usuario.id)
-
-    aviso_cotizacion, tasa_ahorro_texto = resolver_textos_auxiliares(
-        modo=modo,
+        moneda_visual=moneda_visual,
+        pesos_info=pesos_info,
         movs_sin_cot=movs_sin_cot,
         solo_gastos=solo_gastos,
-        cant_ciclos=len(ciclos),
+        ciclos=ciclos,
+        fecha_inicio_global=fecha_inicio_global,
+        fecha_fin_global=fecha_fin_global,
+        alcance=alcance,
+        suma_gastos_kpi=suma_gastos_kpi,
+        suma_ingresos_kpi=suma_ingresos_kpi,
+        balance_kpi=balance_kpi,
         tasa_ventana=tasa_ventana,
+        prom_gasto=prom_gasto,
+        prom_ingreso=prom_ingreso,
+        var_gasto=var_gasto,
+        var_ingreso=var_ingreso,
+        var_texto=var_texto,
+        cant_ops=cant_ops,
         es_ult_en_curso=es_ult_en_curso,
+        ciclos_comp=ciclos_comp,
+        gasto_total_referencia=gasto_total_referencia,
+        peso_sobre_gasto_total_pct=peso_sobre_gasto_total_pct,
+        serie_ciclos=serie_ciclos,
+        desglose=desglose,
+        comercios=comercios,
+        totales_terminados=totales_terminados,
+        total_desglose=total_desglose,
+        filtros=filtros,
     )
-
-    return {
-        "moneda_modo": modo,
-        "moneda_visual": moneda_visual,
-        "movimientos_sin_cotizacion": movs_sin_cot,
-        "aviso_cotizacion": aviso_cotizacion,
-        "cotizacion_referencia": {
-            "texto": "Pasamos cada movimiento con el dólar oficial del día en que se hizo.",
-        },
-        "periodo_seleccionado": {
-            "cantidad_ciclos": len(ciclos),
-            "fecha_inicio": fecha_inicio_global.isoformat(),
-            "fecha_fin": fecha_fin_global.isoformat(),
-            "etiqueta": (
-                f"Ciclo actual ({ciclos[-1]['rango_texto']})"
-                if len(ciclos) == 1
-                else f"Últimos {len(ciclos)} ciclos ({ciclos[0]['etiqueta']} — {ciclos[-1]['etiqueta']})"
-            ),
-        },
-        "kpis": {
-            "ingresos_totales": round(suma_ingresos_kpi, 2) if suma_ingresos_kpi is not None else None,
-            "gastos_totales": round(suma_gastos_kpi, 2),
-            "balance_neto": balance_kpi,
-            "tasa_ahorro_pct": tasa_ventana,
-            "tasa_ahorro_texto": tasa_ahorro_texto,
-            "promedio_gasto_ciclo": prom_gasto,
-            "promedio_ingreso_ciclo": prom_ingreso,
-            "variacion_gasto_vs_anterior_pct": var_gasto,
-            "variacion_ingreso_vs_anterior_pct": var_ingreso,
-            "variacion_texto": var_texto,
-            "cantidad_operaciones": cant_ops,
-            "alcance": alcance,
-            "frase_resumen": frase_resumen,
-            "solo_gastos": solo_gastos,
-            "gasto_total_referencia": gasto_total_referencia,
-            "peso_sobre_gasto_total_pct": peso_sobre_gasto_total_pct,
-        },
-        "insights": insights,
-        "serie_ciclos": serie_ciclos,
-        "desglose_categorias": desglose,
-        "totales_terminados": totales_terminados,
-        "total_desglose": total_desglose,
-        "filtros_disponibles": filtros,
-    }
 
 
 def obtener_movimientos_drilldown(

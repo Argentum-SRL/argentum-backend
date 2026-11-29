@@ -9,11 +9,12 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.transaccion import OrigenTransaccion, Transaccion
-from app.models.usuario import Usuario
+from app.models.usuario import Moneda, Usuario
 from app.services import dolar_service
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import condicion_gasto, condicion_ingreso
 from app.services.excel_estilos import mes_corto
+from app.utils.finanzas import deflactar_monto
 
 MESES_CORTOS = {
     1: "Ene",
@@ -117,39 +118,57 @@ def convertir_movimiento(
     fecha: date,
     modo: str,
     cotizaciones: Dict[date, Optional[Decimal]],
+    *,
+    ipc_hoy: Optional[Dict[str, Decimal]] = None,
+    ref_hoy: Optional[date] = None,
 ) -> tuple[Optional[Decimal], bool]:
     """
     Convierte el monto de una transacción a la moneda visual requerida.
+    Si recibe ipc_hoy y ref_hoy en modos en pesos, ajusta a pesos de hoy.
     Retorna (monto_convertido, falta_cotizacion).
     """
     mon = moneda_str.upper()
+    monto_conv: Optional[Decimal]
+    falta_cot = False
+
     if modo == "solo_ars":
+        monto_conv = monto if mon == "ARS" else None
+    elif modo == "solo_usd":
+        monto_conv = monto if mon == "USD" else None
+    elif modo == "consolidado_ars":
         if mon == "ARS":
-            return monto, False
-        return None, False
-
-    if modo == "solo_usd":
+            monto_conv = monto
+        else:
+            tc = cotizaciones.get(fecha)
+            if tc is None or tc <= 0:
+                return None, True
+            monto_conv = monto * tc
+    elif modo == "consolidado_usd":
         if mon == "USD":
-            return monto, False
-        return None, False
+            monto_conv = monto
+        else:
+            tc = cotizaciones.get(fecha)
+            if tc is None or tc <= 0:
+                return None, True
+            monto_conv = monto / tc
+    else:
+        monto_conv = monto
 
-    if modo == "consolidado_ars":
-        if mon == "ARS":
-            return monto, False
-        tc = cotizaciones.get(fecha)
-        if tc is None or tc <= 0:
-            return None, True
-        return monto * tc, False
+    if (
+        monto_conv is not None
+        and ipc_hoy
+        and ref_hoy is not None
+        and modo in ("solo_ars", "consolidado_ars")
+    ):
+        monto_conv = deflactar_monto(
+            monto_conv,
+            fecha,
+            ref_hoy,
+            ipc_hoy,
+            Moneda.ARS,
+        ).monto
 
-    if modo == "consolidado_usd":
-        if mon == "USD":
-            return monto, False
-        tc = cotizaciones.get(fecha)
-        if tc is None or tc <= 0:
-            return None, True
-        return monto / tc, False
-
-    return monto, False
+    return monto_conv, falta_cot
 
 
 def aplicar_filtros_extra(
@@ -206,6 +225,7 @@ def sumar_periodo(
     categoria_id: Optional[UUID],
     naturaleza: Optional[str],
     solo_gastos: bool,
+    ipc_hoy: Optional[Dict[str, Decimal]] = None,
 ) -> tuple[Decimal, Optional[Decimal]]:
     """
     Calcula los gastos e ingresos de un período acotado (para variaciones comparativas).
@@ -231,7 +251,15 @@ def sumar_periodo(
     gasto_tot = Decimal("0")
     for f_tx, mon_tx, monto_tx in rows_g:
         m_code = mon_tx.value if hasattr(mon_tx, "value") else str(mon_tx)
-        m_conv, _ = convertir_movimiento(Decimal(str(monto_tx)), m_code, f_tx, modo, cots_g)
+        m_conv, _ = convertir_movimiento(
+            Decimal(str(monto_tx)),
+            m_code,
+            f_tx,
+            modo,
+            cots_g,
+            ipc_hoy=ipc_hoy,
+            ref_hoy=ref_hoy,
+        )
         if m_conv is not None:
             gasto_tot += m_conv
 
@@ -257,7 +285,15 @@ def sumar_periodo(
         cots_i = obtener_mapa_cotizaciones(db, modo, fechas_i)
         for f_tx, mon_tx, monto_tx in rows_i:
             m_code = mon_tx.value if hasattr(mon_tx, "value") else str(mon_tx)
-            m_conv, _ = convertir_movimiento(Decimal(str(monto_tx)), m_code, f_tx, modo, cots_i)
+            m_conv, _ = convertir_movimiento(
+                Decimal(str(monto_tx)),
+                m_code,
+                f_tx,
+                modo,
+                cots_i,
+                ipc_hoy=ipc_hoy,
+                ref_hoy=ref_hoy,
+            )
             if m_conv is not None:
                 ingreso_tot += m_conv
 
@@ -296,6 +332,7 @@ def calcular_serie_ciclos(
     rows_i_diarios: List[Any],
     cotizaciones_map: Dict[date, Optional[Decimal]],
     fechas_con_transacciones: Optional[set[date]] = None,
+    ipc_hoy: Optional[Dict[str, Decimal]] = None,
 ) -> tuple[List[Dict[str, Any]], int, int]:
     serie_ciclos_raw: List[Dict[str, Any]] = []
     movimientos_sin_cotizacion = 0
@@ -310,7 +347,10 @@ def calcular_serie_ciclos(
         ingreso_ciclo = Decimal("0") if not solo_gastos else None
 
         if fechas_con_transacciones is not None:
-            tiene_datos = any(c["fecha_inicio"] <= f <= c["fecha_fin"] for f in fechas_con_transacciones)
+            tiene_datos = any(
+                c["fecha_inicio"] <= f <= c["fecha_fin"]
+                for f in fechas_con_transacciones
+            )
             sin_datos = not tiene_datos
         else:
             sin_datos = False
@@ -320,7 +360,15 @@ def calcular_serie_ciclos(
                 if c_ini <= f_tx <= c_fin:
                     m_code = mon_tx.value if hasattr(mon_tx, "value") else str(mon_tx)
                     m_dec = Decimal(str(monto_tx))
-                    m_conv, sin_cot = convertir_movimiento(m_dec, m_code, f_tx, modo, cotizaciones_map)
+                    m_conv, sin_cot = convertir_movimiento(
+                        m_dec,
+                        m_code,
+                        f_tx,
+                        modo,
+                        cotizaciones_map,
+                        ipc_hoy=ipc_hoy,
+                        ref_hoy=ref_hoy,
+                    )
                     if sin_cot:
                         movimientos_sin_cotizacion += int(cant_tx)
                         continue
@@ -342,7 +390,15 @@ def calcular_serie_ciclos(
                     if c_ini <= f_tx <= c_fin:
                         m_code = mon_tx.value if hasattr(mon_tx, "value") else str(mon_tx)
                         m_dec = Decimal(str(monto_tx))
-                        m_conv, sin_cot = convertir_movimiento(m_dec, m_code, f_tx, modo, cotizaciones_map)
+                        m_conv, sin_cot = convertir_movimiento(
+                            m_dec,
+                            m_code,
+                            f_tx,
+                            modo,
+                            cotizaciones_map,
+                            ipc_hoy=ipc_hoy,
+                            ref_hoy=ref_hoy,
+                        )
                         if sin_cot:
                             movimientos_sin_cotizacion += int(cant_tx)
                             continue
