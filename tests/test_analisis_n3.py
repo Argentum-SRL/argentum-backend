@@ -351,14 +351,17 @@ def test_tn25_frase_resumen(db: Session):
 
 
 # ── TN26: Compatibilidad con N2 y Excel ──────────────────────────────────────
-def test_tn26_compatibilidad_y_excel(db: Session):
+def test_tn26_compatibilidad_y_excel(db: Session, monkeypatch):
     """
     TN26:
     - tasa_ahorro_texto y variacion_texto conservan los valores del N2 con los mismos datos (TN20 sigue verde sin cambios).
     - Excel: la hoja de resumen muestra los kpis nuevos (gastos 1.300.000 con los datos base).
     """
+    from tests.reloj import fijar_hoy
+
     user, _, _, _ = _cargar_datos_base(db)
     hoy = date(2026, 11, 13)
+    fijar_hoy(monkeypatch, hoy)
 
     res_6 = obtener_resumen_analisis(db, user, moneda_modo="solo_ars", cantidad_ciclos=6, hoy=hoy)
     assert res_6["kpis"]["tasa_ahorro_texto"] == "Sin contar el ciclo en curso."

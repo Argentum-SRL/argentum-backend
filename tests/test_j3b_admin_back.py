@@ -698,14 +698,14 @@ def test_m1_m2_monitor_wpp_resumen(db_session: Session, client: TestClient, monk
     u_cero = _crear_usuario(db_session, nombre="Cero", apellido="Costo")
     _agregar_uso_ia(db_session, u_cero.id, Decimal("0"), f_mes)
 
-    ahora_real = datetime.now(timezone.utc)
-    delta_dentro = (
-        timedelta(hours=1)
-        if datetime.now(TZ_ARGENTINA).hour >= 1
-        else timedelta(minutes=1)
+    from tests.reloj import fijar_hoy
+
+    fijar_hoy(monkeypatch, HOY)
+    ahora_fijo = datetime(
+        HOY.year, HOY.month, HOY.day, 12, 0, tzinfo=TZ_ARGENTINA
     )
-    dentro = ahora_real - delta_dentro
-    fuera = ahora_real - timedelta(days=2)
+    dentro = ahora_fijo - timedelta(hours=1)
+    fuera = ahora_fijo - timedelta(days=2)
 
     for idx, st in enumerate([
         cola_wpp_service.FALLO,

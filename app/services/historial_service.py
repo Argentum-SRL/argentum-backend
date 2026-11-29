@@ -51,8 +51,11 @@ from app.services.historial_presentacion import (
     iconos_movimiento,
 )
 from app.services.definiciones_service import (
+    Naturaleza,
     cargar_contexto,
+    es_espejo,
     etiqueta_movimiento,
+    naturaleza,
     visible_en_historial,
 )
 from app.services.saldo_billetera_service import (
@@ -281,7 +284,7 @@ def listar_movimientos(
         # Descripción y cuota texto
         cuota_texto = None
         descripcion = tx.descripcion or "Transacción"
-        if tx.es_cuota_hija:
+        if naturaleza(tx) is Naturaleza.CUOTA_HIJA:
             c_info = cuotas_info_map.get(tx.id)
             if c_info:
                 n, m = c_info
@@ -292,11 +295,11 @@ def listar_movimientos(
             else:
                 cuota_texto = None
 
-        es_espejo = getattr(tx, "reintegro_de_id", None) is not None
+        es_espejo_tx = es_espejo(tx)
         monto_dec = abs(Decimal(str(tx.monto)))
         moneda_str = tx.moneda.value if hasattr(tx.moneda, "value") else str(tx.moneda)
         tipo_str = tx.tipo.value if hasattr(tx.tipo, "value") else str(tx.tipo)
-        if es_espejo:
+        if es_espejo_tx:
             sentido = "entra"
         else:
             sentido = "entra" if tipo_str == "ingreso" else "sale"
@@ -316,7 +319,7 @@ def listar_movimientos(
         cuenta_en_saldo = aplicado and not es_credito and not ant
 
         reintegro_info = None
-        if not es_espejo and getattr(tx, "reintegro", None):
+        if not es_espejo_tx and getattr(tx, "reintegro", None):
             reintegro_info = tx.reintegro
 
         raw_movimientos.append({
@@ -344,7 +347,7 @@ def listar_movimientos(
             "transaccion": None,
             "reintegro": reintegro_info,
             "reintegro_de_id": tx.reintegro_de_id,
-            "es_reintegro_standalone": es_espejo,
+            "es_reintegro_standalone": es_espejo_tx,
             "prioridad_saldo_inicial": 1,
             "entity": tx,
         })
@@ -804,13 +807,11 @@ def listar_movimientos(
         for m in raw_movimientos:
             if m["moneda"] == mon and m["fecha"] <= ref_hoy and m.get("clase") == "transaccion":
                 ent = m.get("entity")
-                if ent is not None and getattr(ent, "movimiento_meta_id", None) is not None:
-                    tipo_tx = getattr(ent, "tipo", None)
-                    tipo_val = tipo_tx.value if hasattr(tipo_tx, "value") else str(tipo_tx)
-                    if tipo_val == "egreso":
-                        neto_metas += m["monto"]
-                    elif tipo_val == "ingreso":
-                        neto_metas -= m["monto"]
+                nat_ent = naturaleza(ent) if ent is not None else None
+                if nat_ent is Naturaleza.APORTE_META:
+                    neto_metas += m["monto"]
+                elif nat_ent is Naturaleza.RETIRO_META:
+                    neto_metas -= m["monto"]
         tot.linea_metas = linea_metas(tot.balance, neto_metas, mon)
 
     # ==========================================================================

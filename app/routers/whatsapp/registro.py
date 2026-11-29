@@ -34,6 +34,7 @@ from app.models.transaccion import (
     Transaccion,
 )
 from app.models.usuario import Moneda, Usuario
+from app.services.definiciones_service import Naturaleza, naturaleza
 from app.routers.whatsapp.constantes import MESES_ES_GEN, logger
 from app.routers.whatsapp.db_lookups import (
     PLAZO_EXPIRACION_ESTADO_MINUTOS,
@@ -300,7 +301,7 @@ def _formatear_confirmacion_lote_unificada(
             t_obj = t_map.get(t.tarjeta_id)
             t_nom = nombre_tarjeta_wpp(t_obj) if t_obj else "tarjeta"
             cant_c = int((it_d or {}).get("cantidad_cuotas") or 0)
-            if cant_c < 1 and t.es_padre_cuotas:
+            if cant_c < 1 and naturaleza(t) is Naturaleza.PADRE_CUOTAS:
                 gc_cant = db.execute(
                     select(GrupoCuotas.cantidad_cuotas).where(
                         GrupoCuotas.transaccion_padre_id == t.id

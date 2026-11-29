@@ -25,6 +25,7 @@ from app.routers.whatsapp.parsers import _resolver_y_validar_fecha
 from app.routers.whatsapp.propuestas import _construir_propuesta_transaccion
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
 from app.services import duplicados_service
+from app.services.definiciones_service import cond_billetera_inversion
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto
@@ -222,7 +223,7 @@ def preparar_rendimientos(
             Billetera.usuario_id == usuario_id,
             Billetera.estado == EstadoBilletera.ACTIVA,
             or_(
-                Billetera.es_inversion == True,
+                cond_billetera_inversion(),
                 Billetera.tna.isnot(None),
             ),
         ).order_by(Billetera.nombre.asc(), Billetera.id.asc())

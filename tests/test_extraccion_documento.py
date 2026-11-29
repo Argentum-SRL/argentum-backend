@@ -458,9 +458,12 @@ def test_ilegible_solo_si_no_hay_nada():
         assert err == "ILEGIBLE"
 
 
-def test_textos_exactos_decision_9_camino_b():
+def test_textos_exactos_decision_9_camino_b(monkeypatch):
     """D1: Verifica los textos exactos de la decisión 9 (camino B)."""
     from app.routers.whatsapp.lote_documento import preparar_rendimientos
+    from tests.reloj import fijar_hoy
+
+    fijar_hoy(monkeypatch, date(2026, 10, 15))
 
     uid = uuid4()
     mock_db = MagicMock()
@@ -968,9 +971,12 @@ def test_normalizar_anio_documento_casos_exactos():
     assert normalizar_anio_documento(date(2025, 10, 6), hoy_fijo) == date(2026, 10, 6)
 
 
-def test_extraer_movimientos_normalizacion_fechas_y_prompt():
+def test_extraer_movimientos_normalizacion_fechas_y_prompt(monkeypatch):
     """C1: extraer_movimientos_de_imagen normaliza fechas con OpenAI mockeado y envía regla de año en el prompt."""
-    hoy = hoy_argentina()
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 10, 15)
+    fijar_hoy(monkeypatch, hoy)
     mock_content = {
         "legible": True,
         "documento_tipo": "captura_actividad",
@@ -1072,9 +1078,14 @@ def test_esquema_con_categorias():
     assert esquema_con_categorias(None) == ESQUEMA_EXTRACCION
 
 
-def test_extraer_movimientos_de_texto_pdf_argumentos_y_vencimiento_fiscal():
+def test_extraer_movimientos_de_texto_pdf_argumentos_y_vencimiento_fiscal(
+    monkeypatch,
+):
     """C3: extraer_movimientos_de_texto_pdf valida temperature=0, enum de categorías y descarte de vencimiento fiscal."""
     import json
+    from tests.reloj import fijar_hoy
+
+    fijar_hoy(monkeypatch, date(2026, 10, 10))
     from unittest.mock import MagicMock, patch
     from app.routers.whatsapp.extraccion_documento import extraer_movimientos_de_texto_pdf
 

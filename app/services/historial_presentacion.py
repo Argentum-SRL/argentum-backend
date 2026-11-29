@@ -13,6 +13,12 @@ from typing import Any, List, Optional
 from uuid import UUID
 
 from app.models.transaccion import MetodoPago
+from app.services.definiciones_service import (
+    Naturaleza,
+    es_devolucion_parte,
+    es_espejo,
+    naturaleza,
+)
 
 
 @dataclass
@@ -92,8 +98,8 @@ def titulo_movimiento(tx: Any, ctx_titulos: Any = None) -> str:
     4. Pago de resumen (pago_resumen_vencimiento no nulo) con descripción vacía: 'Pago de tarjeta'.
     5. Si no: titulo_base(...).
     """
-    reintegro_de_id = getattr(tx, "reintegro_de_id", None)
-    if reintegro_de_id is not None:
+    if es_espejo(tx):
+        reintegro_de_id = tx.reintegro_de_id
         compras_map = _obtener_mapa(ctx_titulos, "titulos_base_compras")
         if reintegro_de_id in compras_map and compras_map[reintegro_de_id]:
             return compras_map[reintegro_de_id]
@@ -105,8 +111,9 @@ def titulo_movimiento(tx: Any, ctx_titulos: Any = None) -> str:
                 break
         return desc.strip() if desc.strip() else _extraer_titulo_base_tx(tx)
 
-    movimiento_meta_id = getattr(tx, "movimiento_meta_id", None)
-    if movimiento_meta_id is not None:
+    nat = naturaleza(tx)
+    if nat in (Naturaleza.APORTE_META, Naturaleza.RETIRO_META):
+        movimiento_meta_id = tx.movimiento_meta_id
         metas_map = _obtener_mapa(ctx_titulos, "nombres_metas")
         nom_meta = metas_map.get(movimiento_meta_id)
         if nom_meta and str(nom_meta).strip():
@@ -124,8 +131,7 @@ def titulo_movimiento(tx: Any, ctx_titulos: Any = None) -> str:
                 break
         return desc.strip() if desc.strip() else "Meta"
 
-    es_cuota_hija = getattr(tx, "es_cuota_hija", False)
-    if es_cuota_hija:
+    if nat is Naturaleza.CUOTA_HIJA:
         tx_id = getattr(tx, "id", None)
         cuotas_info_map = _obtener_mapa(ctx_titulos, "cuotas_info")
         c_info = cuotas_info_map.get(tx_id) if tx_id is not None else None
@@ -137,8 +143,7 @@ def titulo_movimiento(tx: Any, ctx_titulos: Any = None) -> str:
             base = padre_desc.strip() if (padre_desc and padre_desc.strip()) else _extraer_titulo_base_tx(tx)
             return f"{base} {n}/{m}"
 
-    pago_resumen_vencimiento = getattr(tx, "pago_resumen_vencimiento", None)
-    if pago_resumen_vencimiento is not None:
+    if nat is Naturaleza.PAGO_RESUMEN:
         tarjeta_id = getattr(tx, "tarjeta_id", None)
         tarjetas_map = _obtener_mapa(ctx_titulos, "nombres_tarjetas")
         if tarjeta_id is not None and tarjeta_id in tarjetas_map:
@@ -150,8 +155,7 @@ def titulo_movimiento(tx: Any, ctx_titulos: Any = None) -> str:
             return "Pago de tarjeta"
         return str(desc).strip()
 
-    pago_origen_id = getattr(tx, "pago_origen_id", None)
-    if pago_origen_id is not None:
+    if nat is Naturaleza.CARGO_DE_PAGO:
         tarjeta_id = getattr(tx, "tarjeta_id", None)
         tarjetas_map = _obtener_mapa(ctx_titulos, "nombres_tarjetas")
         if tarjeta_id is not None and tarjeta_id in tarjetas_map:
@@ -176,15 +180,12 @@ def iconos_movimiento(tx: Any, etiqueta: Optional[str] = None) -> List[str]:
     """
     codigos: List[str] = []
 
-    es_espejo = getattr(tx, "reintegro_de_id", None) is not None
-    tipo_espejo = getattr(tx, "tipo_espejo", None)
-
     # 1. Reintegro
-    if es_espejo and tipo_espejo == "reintegro":
+    if es_espejo(tx) and not es_devolucion_parte(tx):
         codigos.append("reintegro")
 
     # 2. Devolución
-    if es_espejo and tipo_espejo == "parte":
+    if es_devolucion_parte(tx):
         codigos.append("devolucion")
 
     # 3. Pasó por mi cuenta

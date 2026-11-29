@@ -63,10 +63,14 @@ FERIADOS_2026 = [
 ]
 
 @pytest.fixture(name="db_session", scope="function")
-def db_session_fixture():
+def db_session_fixture(monkeypatch):
     """Inicializa la DB de prueba y puebla feriados_ar y cache."""
     import app.models
     Base.metadata.create_all(bind=engine)
+    monkeypatch.setattr(
+        "app.core.database.SessionLocal",
+        TestingSessionLocal,
+    )
     session = TestingSessionLocal()
 
     fechas_2026 = []
@@ -195,7 +199,9 @@ def test_calcular_fechas_periodo_quincenal_y_semanal_invariables(db_session):
 # 2. Tests de integración: Crear y renovar presupuestos con ciclo custom
 # ==============================================================================
 
-def test_crear_presupuesto_mensual_con_ciclo_custom(db_session):
+def test_crear_presupuesto_mensual_con_ciclo_custom(
+    db_session, monkeypatch
+):
     """Al crear un presupuesto MENSUAL, su primer PeriodoPresupuesto debe respetar el ciclo custom del usuario."""
     usuario = Usuario(
         id=uuid4(),
@@ -226,16 +232,22 @@ def test_crear_presupuesto_mensual_con_ciclo_custom(db_session):
         categorias=[PresupuestoCategoriaInput(categoria_id=cat.id)]
     )
 
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 11, 20)
+    fijar_hoy(monkeypatch, hoy)
     presu = crear_presupuesto(db_session, usuario.id, presu_create)
 
     assert len(presu.periodos) == 1
     periodo = presu.periodos[0]
 
-    inicio_esperado, fin_esperado = get_ciclo_fechas(usuario, date.today())
+    inicio_esperado, fin_esperado = get_ciclo_fechas(usuario, hoy)
     assert periodo.fecha_inicio == inicio_esperado
     assert periodo.fecha_fin == fin_esperado
 
-def test_renovar_presupuestos_mensual_con_ciclo_custom(db_session):
+def test_renovar_presupuestos_mensual_con_ciclo_custom(
+    db_session, monkeypatch
+):
     """renovar_presupuestos debe crear el nuevo PeriodoPresupuesto con fechas del ciclo custom del usuario."""
     usuario = Usuario(
         id=uuid4(),
@@ -269,11 +281,15 @@ def test_renovar_presupuestos_mensual_con_ciclo_custom(db_session):
     db_session.add(presu)
     db_session.flush()
 
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 11, 20)
+    fijar_hoy(monkeypatch, hoy)
     # Periodo anterior ya vencido
     periodo_vencido = PeriodoPresupuesto(
         presupuesto_id=presu.id,
-        fecha_inicio=date.today() - timedelta(days=60),
-        fecha_fin=date.today() - timedelta(days=31),
+        fecha_inicio=hoy - timedelta(days=60),
+        fecha_fin=hoy - timedelta(days=31),
         monto_limite=Decimal("50000"),
         monto_usado=Decimal("20000"),
         superado=False
@@ -288,11 +304,13 @@ def test_renovar_presupuestos_mensual_con_ciclo_custom(db_session):
     assert len(presu.periodos) == 2
 
     nuevo_periodo = max(presu.periodos, key=lambda p: p.fecha_inicio)
-    inicio_esperado, fin_esperado = get_ciclo_fechas(usuario, date.today())
+    inicio_esperado, fin_esperado = get_ciclo_fechas(usuario, hoy)
     assert nuevo_periodo.fecha_inicio == inicio_esperado
     assert nuevo_periodo.fecha_fin == fin_esperado
 
-def test_renovar_presupuesto_manual_crea_periodo_actual(db_session):
+def test_renovar_presupuesto_manual_crea_periodo_actual(
+    db_session, monkeypatch
+):
     """renovar_presupuesto_manual debe crear el periodo actual para un presupuesto manual vencido."""
     usuario = Usuario(
         id=uuid4(),
@@ -319,10 +337,14 @@ def test_renovar_presupuesto_manual_crea_periodo_actual(db_session):
     db_session.add(presu)
     db_session.flush()
 
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 11, 20)
+    fijar_hoy(monkeypatch, hoy)
     periodo_vencido = PeriodoPresupuesto(
         presupuesto_id=presu.id,
-        fecha_inicio=date.today() - timedelta(days=60),
-        fecha_fin=date.today() - timedelta(days=31),
+        fecha_inicio=hoy - timedelta(days=60),
+        fecha_fin=hoy - timedelta(days=31),
         monto_limite=Decimal("100000"),
         monto_usado=Decimal("45000"),
         superado=False,
@@ -334,9 +356,11 @@ def test_renovar_presupuesto_manual_crea_periodo_actual(db_session):
     presu_renovado = renovar_presupuesto_manual(db_session, usuario.id, presu.id)
     assert len(presu_renovado.periodos) == 2
     periodo_activo = max(presu_renovado.periodos, key=lambda p: p.fecha_inicio)
-    assert periodo_activo.fecha_inicio <= date.today() <= periodo_activo.fecha_fin
+    assert periodo_activo.fecha_inicio <= hoy <= periodo_activo.fecha_fin
 
-def test_self_healing_obtener_presupuestos_automatica(db_session):
+def test_self_healing_obtener_presupuestos_automatica(
+    db_session, monkeypatch
+):
     """obtener_presupuestos debe generar bajo demanda el periodo activo si el presupuesto es automatico."""
     usuario = Usuario(
         id=uuid4(),
@@ -363,10 +387,14 @@ def test_self_healing_obtener_presupuestos_automatica(db_session):
     db_session.add(presu)
     db_session.flush()
 
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 11, 20)
+    fijar_hoy(monkeypatch, hoy)
     periodo_vencido = PeriodoPresupuesto(
         presupuesto_id=presu.id,
-        fecha_inicio=date.today() - timedelta(days=60),
-        fecha_fin=date.today() - timedelta(days=31),
+        fecha_inicio=hoy - timedelta(days=60),
+        fecha_fin=hoy - timedelta(days=31),
         monto_limite=Decimal("200000"),
         monto_usado=Decimal("80000"),
         superado=False,
@@ -379,5 +407,5 @@ def test_self_healing_obtener_presupuestos_automatica(db_session):
     assert len(presupuestos) == 1
     p = presupuestos[0]
     periodo_activo = max(p.periodos, key=lambda x: x.fecha_inicio)
-    assert periodo_activo.fecha_inicio <= date.today() <= periodo_activo.fecha_fin
+    assert periodo_activo.fecha_inicio <= hoy <= periodo_activo.fecha_fin
 

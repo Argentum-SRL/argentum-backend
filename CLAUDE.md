@@ -132,7 +132,12 @@ Plan vigente (único): Project de Claude.ai, claude/PLAN_VIGENTE_12-11.md (versi
 - Tests que cuidan reglas (nunca se les agregan excepciones): test_atomicidad_operaciones, test_cobros_suscripciones_aislados, test_formato_montos, test_whatsapp_motor_unico, test_verificacion_texto_ia, test_permitirse_whatsapp, test_herramienta_paso, test_ajustes_saldo, test_whatsapp_webhook_http.
 - Después de separar_produccion.py, el .env apunta a la copia local. Producción va solo con scripts/local/con_produccion.py y las migraciones nuevas se aplican solo en la copia local. Suite, foto, personas y verificador se corren sobre la copia local con scripts/local/con_base_local.py <comando> o con scripts/local/verificar_todo.py. Cada paso de trabajo empieza y termina con scripts/local/paso.py inicio|cierre <paso>.
 - Carpeta de auditorías (crudos, copias, fotos): D:\Argentum\auditorias, desde el paso fase_a_rutas (la ruta sale de scripts/local/rutas.py y de la variable ARGENTUM_AUDITORIAS_DIR). Nunca C:\...\GitHub\auditorias.
-- CI (.github/workflows/ci.yml): carga el esquema real de producción en a3d4e5f6a7b8 (scripts/ci/esquema_a3d4e5f6a7b8.sql, sin datos; scripts/ci/cargar_esquema.py solo corre contra argentum_ci o argentum_ci_prueba en localhost), hace stamp a3d4e5f6a7b8, upgrade head, downgrade -1, upgrade head y corre pytest con tests/pg (ARGENTUM_PG_TESTS_CI=1). alembic check queda afuera a propósito: hay diferencias conocidas entre los modelos y producción (tabla analisis_ia, columna transacciones.es_reintegro, varios índices) que se arreglan en un paso propio.
+- CI (.github/workflows/ci.yml): carga el esquema real de producción en a3d4e5f6a7b8
+  (scripts/ci/esquema_a3d4e5f6a7b8.sql, sin datos; scripts/ci/cargar_esquema.py solo corre
+  contra argentum_ci o argentum_ci_prueba en localhost), hace stamp a3d4e5f6a7b8, upgrade
+  head, downgrade -1, upgrade head y corre pytest con tests/pg (ARGENTUM_PG_TESTS_CI=1).
+  Desde fase_j4a_reglas_unicas la CI corre alembic check después de upgrade head: todo
+  cambio de modelo va con su migración.
 - Pruebas de saldo en PostgreSQL: tests/pg (corren con con_base_local.py o en la CI; usan la base aparte argentum_pruebas_saldo del mismo servidor y nunca argentum_local ni argentum_ci). Importar tests/pg/conftest.py con una URL de PostgreSQL que no sea la local ni la de la CI da RuntimeError: nunca se importan tests desde scripts propios. TD.7 es el generador de invariantes con oráculo (ARGENTUM_INVARIANTES_COMPLETO=1 para la corrida larga).
 - Suite de WhatsApp: scripts/regresion/suite_regresion_whatsapp.py (escenarios en scripts/regresion/suite/). Las grabaciones de la IA en scripts/regresion/grabaciones_ia/ nunca se editan a mano. Comparación de salidas: scripts/regresion/comparar_salidas.py. Paridad web/WhatsApp: scripts/regresion/paridad_web_whatsapp.py.
 - Foto del motor: scripts/motor/foto_motor.py. Personas: scripts/motor/evaluar_personas.py. Verificador: scripts/testingadmin/verificar_testingadmin.py.
@@ -276,3 +281,30 @@ tests/test_reglas_texto_web*.py en backend, y reglasTextoWeb.ts y textosCartelit
 4. Comparar conteos tabla por tabla contra la base de referencia.
 5. Recién entonces apuntar la app a la base restaurada.
 - En la PC, la prueba de restauración (TJ.8) se corre con `venv\Scripts\python.exe scripts\local\con_base_local.py venv\Scripts\python.exe scripts\local\probar_restauracion.py`: restaura `argentum_prod.dump` en `argentum_restauracion_prueba`, compara tablas contra `argentum_local`, corre humo sobre `/salud` y borra la base temporal (última línea esperada: `RESTAURACIÓN: BIEN`).
+
+### Naturaleza, billeteras de inversión y reloj de prueba (fase_j4a_reglas_unicas)
+- **Naturaleza única (`app/services/definiciones_service.py`)**: `Naturaleza` y
+  `naturaleza(tx)` clasifican cualquier movimiento en orden estricto:
+  1. `TransferenciaInterna` -> `TRANSFERENCIA`
+  2. `es_padre_cuotas` -> `PADRE_CUOTAS`
+  3. `es_cuota_hija` -> `CUOTA_HIJA`
+  4. `reintegro_de_id` no vacío (`tipo_espejo == "parte"` -> `DEVOLUCION_PARTE`, si no
+     `REINTEGRO`)
+  5. `pago_origen_id` no vacío -> `CARGO_DE_PAGO`
+  6. `pago_resumen_vencimiento` no vacío -> `PAGO_RESUMEN`
+  7. `movimiento_meta_id` no vacío (`egreso` -> `APORTE_META`, `ingreso` -> `RETIRO_META`)
+  8. `suscripcion_id` no vacío -> `COBRO_SUSCRIPCION`
+  9. `tipo` `egreso` -> `EGRESO`; `ingreso` -> `INGRESO`.
+- **Rasgos aparte**: `es_espejo(tx)` (`reintegro_de_id` no vacío) y
+  `es_devolucion_parte(tx)` (`reintegro_de_id` no vacío y `tipo_espejo == "parte"`).
+- **Billeteras de inversión (`definiciones_service.py`)**: puerta única mediante
+  `es_billetera_de_inversion(b)`, `cond_billetera_inversion()`,
+  `cond_billetera_operativa()` e `ids_billeteras_inversion(db, usuario_id)`.
+- **Topes estáticos (`tests/test_j4a_estaticos.py`, solo pueden bajar)**:
+  - TS.1 (MÉTODO C fuera de modelos, schemas y dueños): `FILA <= 9` (`TOPE_FILA = 9`),
+    `SQL <= 63`.
+  - TS.2 (`es_inversion` fuera de archivos exentos): `0`.
+- **Reloj de prueba y guardián**: `tests/reloj.fijar_hoy(monkeypatch, fecha)` fija
+  `hoy_argentina` y `ahora_argentina` en `app.*`; `ARGENTUM_HOY_PRUEBA=AAAA-MM-DD`
+  permite detectar tests que dependen de la fecha real; el guardián en `tests/conftest.py`
+  bloquea `SessionLocal` real en todos los tests fuera de `tests/pg`.

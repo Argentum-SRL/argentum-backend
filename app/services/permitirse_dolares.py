@@ -21,7 +21,12 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import MetodoPago, Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_gasto, condicion_ingreso
+from app.services.definiciones_service import (
+    Naturaleza,
+    condicion_gasto,
+    condicion_ingreso,
+    naturaleza,
+)
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.fin_de_mes_service import rango_fin_de_mes
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
@@ -146,7 +151,10 @@ def movimientos_dolares_en_pesos(
     )
     gastos_variables = [
         t for t in gastos
-        if not (t.es_cuota_hija and t.grupo_cuotas_id in grupos_varias_cuotas)
+        if not (
+            naturaleza(t) is Naturaleza.CUOTA_HIJA
+            and t.grupo_cuotas_id in grupos_varias_cuotas
+        )
         and t.suscripcion_id is None
         and t.id not in excluidos
     ]

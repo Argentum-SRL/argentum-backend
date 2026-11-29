@@ -20,7 +20,12 @@ from typing import Any, Iterable
 
 from dateutil.relativedelta import relativedelta
 
-from app.services.definiciones_service import es_gasto
+from app.services.definiciones_service import (
+    Naturaleza,
+    es_espejo,
+    es_gasto,
+    naturaleza,
+)
 from app.services.memoria_comercio_service import clave_comercio
 from app.utils.finanzas import (
     _distancia_circular_dias,
@@ -163,11 +168,11 @@ def movimientos_elegibles(transacciones: Iterable[Any], ctx: Any) -> list[Any]:
     for tx in transacciones:
         if not es_gasto(tx, ctx):
             continue
-        if getattr(tx, "es_cuota_hija", False):
+        if naturaleza(tx) is Naturaleza.CUOTA_HIJA:
             continue
         if getattr(tx, "suscripcion_id", None) is not None:
             continue
-        if getattr(tx, "reintegro_de_id", None) is not None:
+        if es_espejo(tx):
             continue
         elegibles.append(tx)
     return elegibles

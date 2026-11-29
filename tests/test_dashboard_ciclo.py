@@ -45,6 +45,7 @@ from app.models.suscripcion import EstadoSuscripcion, FrecuenciaSuscripcion, Sus
 from app.models.historial_suscripcion import HistorialSuscripcion
 from app.models.factura import Factura
 from app.schemas.transaccion import InfoCuotas, TransaccionCreate
+from tests.reloj import fijar_hoy
 from app.services import (
     dashboard_service,
     pagos_proximos_service,
@@ -89,7 +90,7 @@ def setup_sqlite_compat(monkeypatch):
 
 
 @pytest.fixture(name="db_session", scope="function")
-def db_session_fixture():
+def db_session_fixture(monkeypatch):
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -98,8 +99,18 @@ def db_session_fixture():
     import app.models
     _ = app.models
     Base.metadata.create_all(bind=engine)
+    from types import SimpleNamespace
+
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSession()
+    proxy = SimpleNamespace(
+        execute=session.execute,
+        query=session.query,
+        scalar=session.scalar,
+        scalars=session.scalars,
+        close=lambda: None,
+    )
+    monkeypatch.setattr("app.core.database.SessionLocal", lambda: proxy)
     try:
         yield session
     finally:
@@ -272,9 +283,7 @@ def _crear_factura(
 
 def test_caso_01_caso_real_hoy_2026_10_08(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 1: Con hoy 2026-10-08: proximos_pagos ARS vacío; saldo_total = saldo_disponible = 1778545.80; compromisos vacío; periodo.fecha_fin 2026-10-27."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     resumen = dashboard_service.get_dashboard_resumen(db_session, usuario)
@@ -295,9 +304,7 @@ def test_caso_01_caso_real_hoy_2026_10_08(db_session: Session, fixtures_caso_rea
 
 def test_caso_02_caso_real_hoy_2026_10_28(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 2: Con hoy 2026-10-28: proximos_pagos ARS tiene resumen_tarjeta 2026-11-03 $833.33; saldo_disponible 1777712.47 y compromisos = ese ítem."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 28))
+    fijar_hoy(monkeypatch, date(2026, 10, 28))
 
     usuario = fixtures_caso_real["usuario"]
     resumen = dashboard_service.get_dashboard_resumen(db_session, usuario)
@@ -320,9 +327,7 @@ def test_caso_02_caso_real_hoy_2026_10_28(db_session: Session, fixtures_caso_rea
 
 def test_caso_03_suscripcion_limite_ciclo(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 3: Suscripción último día del ciclo entra; otra un día después no entra."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     # Fin del ciclo: 2026-10-27
@@ -337,9 +342,7 @@ def test_caso_03_suscripcion_limite_ciclo(db_session: Session, fixtures_caso_rea
 
 def test_caso_04_suscripcion_vencida_ayer(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 4: Suscripción con próximo cobro ayer entra como vencida y se resta."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     sub_vencida = _crear_suscripcion(db_session, usuario.id, "Sub Ayer", Decimal("5000.00"), date(2026, 10, 7))
@@ -357,9 +360,7 @@ def test_caso_04_suscripcion_vencida_ayer(db_session: Session, fixtures_caso_rea
 
 def test_caso_05_siete_suscripciones_recorte_y_compromisos(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 5: 7 suscripciones ARS dentro del ciclo ($1k a $7k): proximos_pagos trae 5, compromisos trae 7, saldo_disponible = saldo_total - 28.000."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     for i in range(1, 8):
@@ -378,9 +379,7 @@ def test_caso_05_siete_suscripciones_recorte_y_compromisos(db_session: Session, 
 
 def test_caso_06_facturas_reglas(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 6: Facturas: pendiente dentro del ciclo se resta; pagada aparece como pagada y no se resta; pendiente después del ciclo no aparece."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     # 1. Pendiente dentro del ciclo (vence 2026-10-15)
@@ -411,9 +410,7 @@ def test_caso_06_facturas_reglas(db_session: Session, fixtures_caso_real, monkey
 
 def test_caso_07_multimoneda(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 7: Suscripción de US$10 y otra de $5.000 dentro del ciclo: en usd se restan 10 y en ars 5.000."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     # Agregar billetera USD con $100
@@ -445,9 +442,7 @@ def test_caso_07_multimoneda(db_session: Session, fixtures_caso_real, monkeypatc
 
 def test_caso_08_filtro_billeteras(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 8: Con billetera_ids=[Banco Nación] y hoy 2026-10-28 se resta el resumen •••• 1111. Con [Mercado Pago] no se resta y saldo_total es solo Mercado Pago."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 28))
+    fijar_hoy(monkeypatch, date(2026, 10, 28))
 
     usuario = fixtures_caso_real["usuario"]
     b_nacion = fixtures_caso_real["b_nacion"]
@@ -470,9 +465,7 @@ def test_caso_08_filtro_billeteras(db_session: Session, fixtures_caso_real, monk
 
 def test_caso_09_consistencia_total_compromisos_y_unicidad(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 9: Con casos 2 a 7 juntos: saldo_total - saldo_disponible = suma de compromisos; cada ítem no pagado está en compromisos una sola vez."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 28))
+    fijar_hoy(monkeypatch, date(2026, 10, 28))
 
     usuario = fixtures_caso_real["usuario"]
     # Agregar suscripciones
@@ -501,9 +494,7 @@ def test_caso_09_consistencia_total_compromisos_y_unicidad(db_session: Session, 
 
 def test_caso_10_compra_en_un_pago_dentro_del_resumen(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 10: Compra en 1 pago que vence dentro del ciclo aparece solo dentro del resumen, no como cuota suelta."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 28))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 28))
+    fijar_hoy(monkeypatch, date(2026, 10, 28))
 
     usuario = fixtures_caso_real["usuario"]
     tarjeta = fixtures_caso_real["tarjeta_1111"]
@@ -540,10 +531,7 @@ def test_caso_10_compra_en_un_pago_dentro_del_resumen(db_session: Session, fixtu
 
 def test_caso_11_deuda_vencida_resumen_y_pago_cubierto(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 11: Cuota vencida el mes pasado sin pagar y sin pago de resumen aparece como 'Resumen •••• XXXX' vencido. Cubierta por pago no aparece ni se resta."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.resumen_tarjeta_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     b_nacion = fixtures_caso_real["b_nacion"]
@@ -620,9 +608,7 @@ def test_caso_11_deuda_vencida_resumen_y_pago_cubierto(db_session: Session, fixt
 
 def test_caso_12_cards_decision_6_filtro_ciclo(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 12: Un movimiento un día antes del inicio y otro un día después del fin quedan afuera; uno dentro entra."""
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: date(2026, 10, 8))
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: date(2026, 10, 8))
+    fijar_hoy(monkeypatch, date(2026, 10, 8))
 
     usuario = fixtures_caso_real["usuario"]
     b_efectivo = fixtures_caso_real["b_efectivo"]
@@ -692,10 +678,7 @@ def test_caso_12_cards_decision_6_filtro_ciclo(db_session: Session, fixtures_cas
 def test_caso_13_calcular_saldo_disponible_sync_nuevo_ciclo(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 13: Hoy 2026-10-28, _calcular_saldo_disponible_sync coincide con disponible libre del dashboard."""
     d = date(2026, 10, 28)
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.contexto_financiero_service.hoy_argentina", lambda: d)
+    fijar_hoy(monkeypatch, d)
 
     usuario = fixtures_caso_real["usuario"]
     from app.services.contexto_financiero_service import _calcular_saldo_disponible_sync
@@ -713,10 +696,7 @@ def test_caso_13_calcular_saldo_disponible_sync_nuevo_ciclo(db_session: Session,
 def test_caso_14_factura_vencida_mas_30_dias(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 14: Hoy 2026-10-08, factura vencida el 2026-08-20 sigue restando en disponible libre."""
     d = date(2026, 10, 8)
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.contexto_financiero_service.hoy_argentina", lambda: d)
+    fijar_hoy(monkeypatch, d)
 
     usuario = fixtures_caso_real["usuario"]
     factura = Factura(
@@ -748,10 +728,7 @@ def test_caso_14_factura_vencida_mas_30_dias(db_session: Session, fixtures_caso_
 def test_caso_15_wallets_override_mismo_resultado(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 15: Hoy 2026-10-08, _calcular_saldo_disponible_sync con wallets_override da el mismo resultado."""
     d = date(2026, 10, 8)
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.contexto_financiero_service.hoy_argentina", lambda: d)
+    fijar_hoy(monkeypatch, d)
 
     usuario = fixtures_caso_real["usuario"]
     billeteras = [
@@ -772,10 +749,7 @@ def test_caso_15_wallets_override_mismo_resultado(db_session: Session, fixtures_
 def test_caso_16_enriquecer_consultar_saldo_texto(db_session: Session, fixtures_caso_real, monkeypatch):
     """Caso 16: Hoy 2026-10-08, enriquecer_respuesta_por_intent con consultar_saldo genera texto exacto."""
     d = date(2026, 10, 8)
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.dashboard_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.pagos_proximos_service.hoy_argentina", lambda: d)
-    monkeypatch.setattr("app.services.contexto_financiero_service.hoy_argentina", lambda: d)
+    fijar_hoy(monkeypatch, d)
 
     usuario = fixtures_caso_real["usuario"]
     from app.routers.whatsapp.enriquecedores import enriquecer_respuesta_por_intent

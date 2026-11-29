@@ -66,7 +66,7 @@ def setup_sqlite_compat(monkeypatch):
 
 
 @pytest.fixture(name="db", scope="function")
-def db_fixture():
+def db_fixture(monkeypatch):
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -85,8 +85,18 @@ def db_fixture():
     import app.models
     _ = app.models
     Base.metadata.create_all(bind=engine)
+    from types import SimpleNamespace
+
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSession()
+    proxy = SimpleNamespace(
+        execute=session.execute,
+        query=session.query,
+        scalar=session.scalar,
+        scalars=session.scalars,
+        close=lambda: None,
+    )
+    monkeypatch.setattr("app.core.database.SessionLocal", lambda: proxy)
     try:
         yield session
     finally:
@@ -316,8 +326,10 @@ def test_tarjeta_s_fechas_resumen_override_y_cuotas(db: Session, usuario_base):
 
 def test_edicion_tarjeta_recalculo_cuotas(db: Session, usuario_base, monkeypatch):
     usuario, billetera, categoria = usuario_base
+    from tests.reloj import fijar_hoy
+
     hoy_fijo = date(2026, 10, 15)
-    monkeypatch.setattr("app.utils.fecha.hoy_argentina", lambda: hoy_fijo)
+    fijar_hoy(monkeypatch, hoy_fijo)
 
     # Tarjeta "dia_fijo" 22/4
     data_create = TarjetaCreditoCreate(

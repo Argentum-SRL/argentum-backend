@@ -227,13 +227,18 @@ def test_caso_a_billetera_con_fecha_saldo(db_session: Session):
     assert calcular_saldo_teorico(db_session, b.id) == b.saldo_actual
 
 
-def test_caso_b_billetera_sin_fecha_saldo(db_session: Session):
+def test_caso_b_billetera_sin_fecha_saldo(db_session: Session, monkeypatch):
     """
     Caso B: billetera creada hoy sin fecha_saldo, egreso 7.000 con fecha hoy menos 3:
     saldo_actual sin cambio, saldo_inicial sube 7.000 (igual que antes del paso).
     """
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 10, 15)
+    fijar_hoy(monkeypatch, hoy)
+    from app.utils.fecha import ahora_argentina
+
     u, c = _crear_usuario_y_categoria(db_session)
-    hoy = hoy_argentina()
 
     b = Billetera(
         id=uuid4(),
@@ -243,7 +248,7 @@ def test_caso_b_billetera_sin_fecha_saldo(db_session: Session):
         saldo_inicial=Decimal("50000.00"),
         saldo_actual=Decimal("50000.00"),
         fecha_saldo=None,
-        fecha_creacion=datetime.now(timezone.utc),
+        fecha_creacion=ahora_argentina(),
         estado=EstadoBilletera.ACTIVA,
     )
     db_session.add(b)

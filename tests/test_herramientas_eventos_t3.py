@@ -74,21 +74,9 @@ def _compat_y_fecha(monkeypatch):
     monkeypatch.setattr(types.Uuid, "bind_processor", _safe_uuid)
     sqlite3.register_adapter(uuid.UUID, lambda u: u.hex)
 
-    for mod in (
-        "app.utils.fecha",
-        "app.services.uso_service",
-        "app.services.permitirse_service",
-        "app.services.fin_de_mes_service",
-        "app.services.frescura_service",
-        "app.services.compromisos_service",
-        "app.services.ingreso_habitual_service",
-        "app.services.definiciones_service",
-        "app.services.pagos_proximos_service",
-        "app.services.dolar_service",
-        "app.services.tools_service",
-        "app.services.inflacion_esperada_service",
-    ):
-        monkeypatch.setattr(f"{mod}.hoy_argentina", lambda: HOY_FIJO, raising=False)
+    from tests.reloj import fijar_hoy
+
+    fijar_hoy(monkeypatch, HOY_FIJO)
 
     yield
 

@@ -26,7 +26,7 @@ from app.services.importacion import persistencia_service
 
 
 @pytest.fixture(name="db")
-def db_fixture():
+def db_fixture(monkeypatch):
     """
     Inicializa una base de datos SQLite en memoria con el esquema completo y semillas
     para realizar pruebas de integración de base de datos aisladas.
@@ -35,6 +35,9 @@ def db_fixture():
     Base.metadata.create_all(bind=engine)
     
     Session = sessionmaker(bind=engine)
+    monkeypatch.setattr(
+        "app.core.database.SessionLocal", Session
+    )
     session = Session()
     
     # 1. Crear Usuario Semilla

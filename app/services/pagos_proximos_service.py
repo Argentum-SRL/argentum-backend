@@ -29,6 +29,7 @@ from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
 from app.models.transaccion import TipoTransaccion, Transaccion, EstadoVerificacionTransaccion
 from app.models.usuario import Usuario
 from app.services import factura_service
+from app.services.definiciones_service import cond_billetera_operativa
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
 from app.utils.cuotas import monto_efectivo_cuota_sql
@@ -437,7 +438,7 @@ def calcular_disponible_libre(
         b_stmt = select(Billetera.moneda, func.sum(Billetera.saldo_actual)).where(
             Billetera.usuario_id == usuario.id,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            Billetera.es_inversion == False,
+            cond_billetera_operativa(),
         )
         if billetera_ids:
             b_stmt = b_stmt.where(Billetera.id.in_(billetera_ids))

@@ -20,6 +20,7 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import Usuario
 from app.services import ajuste_saldo_service
 from app.services.dashboard_service import get_ciclo_fechas
+from app.services.definiciones_service import cond_billetera_operativa
 from app.services.frescura_service import Frescura
 
 
@@ -60,7 +61,7 @@ def cobertura_usuario(db: Session, usuario_id: UUID, hoy: date) -> int | None:
     stmt = select(Billetera).where(
         Billetera.usuario_id == usuario_id,
         Billetera.estado == EstadoBilletera.ACTIVA,
-        Billetera.es_inversion == False,
+        cond_billetera_operativa(),
     )
     billeteras = db.execute(stmt).scalars().all()
 

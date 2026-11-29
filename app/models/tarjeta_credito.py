@@ -85,7 +85,6 @@ class TarjetaCredito(Base):
         nullable=False,
         default=Decimal("30.00"),
         server_default="30.00",
-        comment="Porcentaje de percepción sobre consumos en moneda extranjera (ej. 30 para 30%)"
     )
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)

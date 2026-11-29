@@ -29,8 +29,11 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 
 
 @pytest.fixture(name="db_session", scope="function")
-def db_session_fixture():
+def db_session_fixture(monkeypatch):
     Base.metadata.create_all(bind=engine)
+    monkeypatch.setattr(
+        "app.services.email_service.SessionLocal", TestingSessionLocal
+    )
     session = TestingSessionLocal()
     try:
         yield session

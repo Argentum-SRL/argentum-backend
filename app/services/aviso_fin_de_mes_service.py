@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.notificacion import NivelNotificacion, TipoNotificacion
 from app.services import notificacion_service
+from app.services.definiciones_service import cond_billetera_operativa
 from app.services.fin_de_mes_service import calcular_fin_de_mes
 from app.services.notificacion_service import crear_notificacion, resolver_canales_notificacion
 from app.utils.formato import formatear_monto
@@ -82,7 +83,7 @@ def monedas_con_saldo(db: Session, usuario_id: Any) -> frozenset[str]:
         .where(
             Billetera.usuario_id == usuario_id,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            Billetera.es_inversion == False,
+            cond_billetera_operativa(),
             or_(
                 Billetera.tiene_punto_partida == True,
                 Billetera.fecha_ultimo_control != None,

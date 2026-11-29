@@ -30,7 +30,10 @@ from app.services.consejos_extra import (
     SaldoArrastradoDato,
 )
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_ingreso
+from app.services.definiciones_service import (
+    cond_billetera_operativa,
+    condicion_ingreso,
+)
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
@@ -101,7 +104,7 @@ def recolectar_extra(
             Billetera.usuario_id == usuario.id,
             Billetera.moneda == Moneda.USD,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            Billetera.es_inversion.is_(False),
+            cond_billetera_operativa(),
         )
         .all()
     )

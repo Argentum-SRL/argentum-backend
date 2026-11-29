@@ -22,7 +22,10 @@ from app.services.analisis_resumen_service import obtener_resumen_analisis
 from app.services.contrato_numero_service import cobertura_usuario
 from app.services.cotizacion_reciente import cotizacion_oficial_reciente
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_ingreso
+from app.services.definiciones_service import (
+    condicion_ingreso,
+    es_billetera_de_inversion,
+)
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.frescura_service import calcular_frescura
 from app.services.gasto_filas import indices_ipc
@@ -130,7 +133,7 @@ def _recolectar_bancas(
         )
         if conv is None:
             return None, info
-        if b.es_inversion:
+        if es_billetera_de_inversion(b):
             invertido += conv
         else:
             plata_cuentas += conv

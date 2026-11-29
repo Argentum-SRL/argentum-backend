@@ -25,7 +25,7 @@ from app.routers.whatsapp_ia import _procesar_mensaje_whatsapp_background
 
 
 @pytest.fixture(name="db_session", scope="function")
-def db_session_fixture():
+def db_session_fixture(monkeypatch):
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -34,6 +34,14 @@ def db_session_fixture():
     import app.models  # noqa: F401
     Base.metadata.create_all(bind=engine)
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    for target in (
+        "app.core.database.SessionLocal",
+        "app.services.rate_limit_service.SessionLocal",
+        "app.services.uso_ia_service.SessionLocal",
+        "app.services.cola_wpp_service.SessionLocal",
+        "app.services.salientes_wpp_service.SessionLocal",
+    ):
+        monkeypatch.setattr(target, TestingSession, raising=False)
     session = TestingSession()
     with patch("app.routers.whatsapp_ia.SessionLocal", side_effect=TestingSession):
         try:

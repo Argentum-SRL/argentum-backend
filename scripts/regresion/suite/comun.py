@@ -11,7 +11,8 @@ import copy
 import argparse
 import threading
 from decimal import Decimal
-from datetime import datetime, date, timezone, timedelta
+from contextlib import ExitStack, contextmanager
+from datetime import datetime, date, time as dt_time, timezone, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -465,6 +466,30 @@ obtener_metricas_envio = lambda: (
     ),
     _lock_metricas_envio.release(),
 )[1]
+
+
+@contextmanager
+def hoy_fijo(fecha: date, hora: dt_time = dt_time(12, 0)):
+    """Parchea hoy_argentina y ahora_argentina en app.* y revierte al salir."""
+    from app.utils.fecha import TZ_ARGENTINA
+
+    dt_fijo = datetime.combine(fecha, hora, tzinfo=TZ_ARGENTINA)
+    fn_hoy = lambda: fecha
+    fn_ahora = lambda: dt_fijo
+    with ExitStack() as stack:
+        stack.enter_context(patch("app.utils.fecha.hoy_argentina", fn_hoy))
+        stack.enter_context(patch("app.utils.fecha.ahora_argentina", fn_ahora))
+        for nombre, mod in list(sys.modules.items()):
+            if not nombre.startswith("app.") or mod is None:
+                continue
+            if hasattr(mod, "hoy_argentina"):
+                stack.enter_context(patch.object(mod, "hoy_argentina", fn_hoy))
+            if hasattr(mod, "ahora_argentina"):
+                stack.enter_context(patch.object(mod, "ahora_argentina", fn_ahora))
+        mod_tx = sys.modules.get("app.services.transaccion_service")
+        if mod_tx is not None and hasattr(mod_tx, "_hoy_argentina"):
+            stack.enter_context(patch.object(mod_tx, "_hoy_argentina", fn_hoy))
+        yield
 
 
 def run_isolated(fn):

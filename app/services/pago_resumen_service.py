@@ -40,6 +40,7 @@ from app.services.tarjeta_service import (
     get_info_transaccion,
 )
 from app.services import calendario_tarjeta_service
+from app.services.definiciones_service import cond_billetera_operativa
 from app.services.pesificacion_service import cotizacion_pesificacion
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
@@ -300,7 +301,7 @@ def pagar_resumen_tarjeta(
                     Billetera.usuario_id == usuario_id,
                     Billetera.moneda == Moneda.USD,
                     Billetera.estado == "activa",
-                    Billetera.es_inversion == False
+                    cond_billetera_operativa(),
                 ).all()
                 if not billeteras_usd:
                     raise HTTPException(

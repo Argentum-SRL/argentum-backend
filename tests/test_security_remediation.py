@@ -86,7 +86,15 @@ def test_setear_y_limpiar_cookies_auth():
 # 3. Tests de Redirección Segura en Email Verification Link (routers/auth.py)
 # ---------------------------------------------------------------------------
 
-def test_verificar_email_link_redireccion_segura_codigo_invalido():
+def test_verificar_email_link_redireccion_segura_codigo_invalido(
+    monkeypatch,
+):
+    from app.core.database import get_db
+
+    mock_session = MagicMock()
+    monkeypatch.setitem(
+        app.dependency_overrides, get_db, lambda: mock_session
+    )
     client = TestClient(app)
     
     with patch("app.routers.auth.verificar_codigo_email", return_value=(False, "Código inválido o expirado")):
@@ -114,14 +122,16 @@ def test_verificar_email_link_redireccion_segura_codigo_invalido():
 
 
 def test_verificar_email_link_redireccion_segura_usuario_no_encontrado():
+    from app.core.database import get_db
+
     client = TestClient(app)
 
-    with patch("app.routers.auth.verificar_codigo_email", return_value=(True, None)), \
-         patch("app.routers.auth.get_db") as mock_db:
-        
+    with patch(
+        "app.routers.auth.verificar_codigo_email", return_value=(True, None)
+    ):
         mock_session = MagicMock()
         mock_session.execute.return_value.scalar_one_or_none.return_value = None
-        app.dependency_overrides[app.dependency_overrides.get("get_db") or mock_db] = lambda: mock_session
+        app.dependency_overrides[get_db] = lambda: mock_session
 
         resp = client.get(
             "/auth/email/verificar-link?email=inexistente@test.com&codigo=123456",

@@ -45,7 +45,10 @@ def _crear_usuario_billetera(db, email: str = "test@argentum.com"):
     return u, b
 
 
-def test_actualizacion_categoria_herencia_cobros(db_session):
+def test_actualizacion_categoria_herencia_cobros(db_session, monkeypatch):
+    from tests.reloj import fijar_hoy
+
+    fijar_hoy(monkeypatch, date(2026, 8, 15))
     u, b = _crear_usuario_billetera(db_session)
     cat_ent = Categoria(id=uuid4(), nombre="Entretenimiento", tipo=TipoCategoria.EGRESO)
     cat_sal = Categoria(id=uuid4(), nombre="Salud", tipo=TipoCategoria.EGRESO)

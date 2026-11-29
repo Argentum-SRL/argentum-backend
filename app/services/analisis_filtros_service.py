@@ -17,6 +17,7 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.tarjeta_credito import TarjetaCredito
 from app.services.analisis_insights_service import armar_frase_resumen, armar_insights
 from app.services.analisis_peso_service import resolver_textos_auxiliares
+from app.services.definiciones_service import cond_billetera_operativa
 
 
 def obtener_filtros_disponibles(db: Session, usuario_id: UUID) -> Dict[str, Any]:
@@ -27,7 +28,7 @@ def obtener_filtros_disponibles(db: Session, usuario_id: UUID) -> Dict[str, Any]
             .where(
                 Billetera.usuario_id == usuario_id,
                 Billetera.estado == EstadoBilletera.ACTIVA,
-                Billetera.es_inversion.is_(False),
+                cond_billetera_operativa(),
             )
             .order_by(Billetera.es_principal.desc(), Billetera.nombre.asc())
         )

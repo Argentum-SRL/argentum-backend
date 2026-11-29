@@ -20,7 +20,10 @@ from app.models.usuario import Usuario
 from app.services import gasto_filas, presupuesto_sugerencias
 from app.services.consejos_extra_datos import recolectar_extra
 from app.services.consejos_reglas import DatosConsejos
-from app.services.definiciones_service import condicion_ingreso
+from app.services.definiciones_service import (
+    condicion_ingreso,
+    es_billetera_de_inversion,
+)
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.fin_de_mes_service import calcular_fin_de_mes
 from app.services.inflacion_esperada_service import InflacionEsperada, MESES
@@ -125,7 +128,7 @@ def recolectar(
         saldo = Decimal(str(b.saldo_actual))
         b_moneda = b.moneda.value if hasattr(b.moneda, "value") else str(b.moneda)
         if b_moneda == "ARS":
-            if b.es_inversion:
+            if es_billetera_de_inversion(b):
                 inversiones_ars += saldo
                 if saldo > Decimal("0"):
                     bils_inv_ars_pos.append(b)

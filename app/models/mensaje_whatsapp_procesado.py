@@ -3,7 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, DateTime, Index, Integer, String
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -47,6 +54,13 @@ class MensajeWhatsappProcesado(Base):
 
     __table_args__ = (
         Index("ix_mensajes_wpp_procesados_estado_fecha", "estado", "fecha_recepcion"),
+        Index(
+            "ix_mensajes_whatsapp_procesados_fecha_recepcion",
+            "fecha_recepcion",
+        ),
+        UniqueConstraint(
+            "wamid", name="uq_mensajes_whatsapp_procesados_wamid"
+        ),
     )
 
     def __repr__(self) -> str:

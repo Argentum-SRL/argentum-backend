@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from enum import Enum
 from typing import Any, Optional, Set, Dict
 from uuid import UUID
 
@@ -39,8 +40,114 @@ from app.models.transaccion import (
     TipoTransaccion,
     Transaccion,
 )
+from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda, Usuario
 from app.utils.fecha import hoy_argentina
+
+
+# ==============================================================================
+# 4.0 NATURALEZA DE MOVIMIENTOS Y BILLETERAS DE INVERSIÓN (FUENTE ÚNICA)
+# ==============================================================================
+
+class Naturaleza(str, Enum):
+    """Clasificación única de qué clase de movimiento es una fila."""
+
+    EGRESO = "egreso"
+    INGRESO = "ingreso"
+    PADRE_CUOTAS = "padre_cuotas"
+    CUOTA_HIJA = "cuota_hija"
+    REINTEGRO = "reintegro"
+    DEVOLUCION_PARTE = "devolucion_parte"
+    CARGO_DE_PAGO = "cargo_de_pago"
+    PAGO_RESUMEN = "pago_resumen"
+    APORTE_META = "aporte_meta"
+    RETIRO_META = "retiro_meta"
+    COBRO_SUSCRIPCION = "cobro_suscripcion"
+    TRANSFERENCIA = "transferencia"
+
+
+def _tipo_movimiento_valor(tx: Any) -> str:
+    """Devuelve 'ingreso' o 'egreso' en minúsculas según el tipo del movimiento."""
+    if not hasattr(tx, "tipo") or tx.tipo is None:
+        return ""
+    tipo = tx.tipo
+    return tipo.value if hasattr(tipo, "value") else str(tipo)
+
+
+def naturaleza(tx: Any) -> Naturaleza:
+    """
+    Devuelve la naturaleza única de un movimiento siguiendo el orden de prioridad:
+    1. TransferenciaInterna -> TRANSFERENCIA
+    2. es_padre_cuotas -> PADRE_CUOTAS
+    3. es_cuota_hija -> CUOTA_HIJA
+    4. reintegro_de_id no vacío -> DEVOLUCION_PARTE (si tipo_espejo == 'parte') o REINTEGRO
+    5. pago_origen_id no vacío -> CARGO_DE_PAGO
+    6. pago_resumen_vencimiento no vacío -> PAGO_RESUMEN
+    7. movimiento_meta_id no vacío -> APORTE_META (egreso) o RETIRO_META (ingreso)
+    8. suscripcion_id no vacío -> COBRO_SUSCRIPCION
+    9. tipo egreso -> EGRESO; ingreso -> INGRESO
+    """
+    if isinstance(tx, TransferenciaInterna):
+        return Naturaleza.TRANSFERENCIA
+    if hasattr(tx, "es_padre_cuotas") and bool(tx.es_padre_cuotas):
+        return Naturaleza.PADRE_CUOTAS
+    if hasattr(tx, "es_cuota_hija") and bool(tx.es_cuota_hija):
+        return Naturaleza.CUOTA_HIJA
+    if hasattr(tx, "reintegro_de_id") and tx.reintegro_de_id is not None:
+        if hasattr(tx, "tipo_espejo") and tx.tipo_espejo == "parte":
+            return Naturaleza.DEVOLUCION_PARTE
+        return Naturaleza.REINTEGRO
+    if hasattr(tx, "pago_origen_id") and tx.pago_origen_id is not None:
+        return Naturaleza.CARGO_DE_PAGO
+    if hasattr(tx, "pago_resumen_vencimiento") and tx.pago_resumen_vencimiento is not None:
+        return Naturaleza.PAGO_RESUMEN
+    if hasattr(tx, "movimiento_meta_id") and tx.movimiento_meta_id is not None:
+        if _tipo_movimiento_valor(tx) == "ingreso":
+            return Naturaleza.RETIRO_META
+        return Naturaleza.APORTE_META
+    if hasattr(tx, "suscripcion_id") and tx.suscripcion_id is not None:
+        return Naturaleza.COBRO_SUSCRIPCION
+    if _tipo_movimiento_valor(tx) == "ingreso":
+        return Naturaleza.INGRESO
+    return Naturaleza.EGRESO
+
+
+def es_espejo(tx: Any) -> bool:
+    """Indica si una fila es espejo de reintegro o devolución (reintegro_de_id no vacío)."""
+    return hasattr(tx, "reintegro_de_id") and tx.reintegro_de_id is not None
+
+
+def es_devolucion_parte(tx: Any) -> bool:
+    """Indica si una fila es espejo de devolución parcial ('parte')."""
+    return es_espejo(tx) and hasattr(tx, "tipo_espejo") and tx.tipo_espejo == "parte"
+
+
+def es_billetera_de_inversion(b: Any) -> bool:
+    """Puerta única en memoria para saber si una billetera es de inversión."""
+    if b is None:
+        return False
+    return bool(b.es_inversion)
+
+
+def cond_billetera_inversion() -> BinaryExpression:
+    """Condición SQLAlchemy para billeteras de inversión."""
+    return Billetera.es_inversion.is_(True)
+
+
+def cond_billetera_operativa() -> BinaryExpression:
+    """Condición SQLAlchemy para billeteras operativas (no de inversión)."""
+    return Billetera.es_inversion.is_(False)
+
+
+def ids_billeteras_inversion(db: Session, usuario_id: UUID) -> set[UUID]:
+    """Devuelve los IDs de las billeteras de inversión del usuario."""
+    filas = db.execute(
+        select(Billetera.id).where(
+            Billetera.usuario_id == usuario_id,
+            cond_billetera_inversion(),
+        )
+    ).scalars().all()
+    return set(filas)
 
 
 # ==============================================================================
@@ -83,7 +190,7 @@ def condicion_gasto(
     ref_hoy = hoy or hoy_argentina()
 
     billeteras_validas_sq = (
-        select(Billetera.id).where(Billetera.es_inversion.is_(False))
+        select(Billetera.id).where(cond_billetera_operativa())
     )
     cat_ahorro_sq = (
         select(Categoria.id).where(func.lower(Categoria.nombre) == "ahorro")
@@ -171,7 +278,7 @@ def condicion_ingreso(
     """
     ref_hoy = hoy or hoy_argentina()
     billeteras_validas_sq = (
-        select(Billetera.id).where(Billetera.es_inversion.is_(False))
+        select(Billetera.id).where(cond_billetera_operativa())
     )
     cat_ahorro_sq = (
         select(Categoria.id).where(func.lower(Categoria.nombre) == "ahorro")
@@ -258,13 +365,7 @@ def cargar_contexto(
     grupos_map = {g[0]: g[1] for g in grupos}
 
     # 2. Billeteras de inversión
-    b_inv = db.execute(
-        select(Billetera.id).where(
-            Billetera.usuario_id == usuario_id,
-            Billetera.es_inversion.is_(True),
-        )
-    ).scalars().all()
-    b_inv_set = set(b_inv)
+    b_inv_set = ids_billeteras_inversion(db, usuario_id)
 
     # 3. Categorías excluidas del catálogo
     # Si la base de datos no tiene catálogo cargado (ej. tests unitarios aislados),

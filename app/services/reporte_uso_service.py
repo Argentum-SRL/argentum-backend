@@ -27,6 +27,7 @@ from app.models.mensaje_saliente_wpp import MensajeSalienteWpp
 from app.models.transaccion import OrigenTransaccion, Transaccion
 from app.models.uso_ia import UsoIA
 from app.models.usuario import Usuario
+from app.services.definiciones_service import Naturaleza, es_espejo, naturaleza
 from app.services.email_service import _enviar_email
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
@@ -295,8 +296,8 @@ def calcular_reporte(db: Session, hoy: date) -> dict[str, Any]:
             d_tx
             and semana_inicio <= d_tx <= semana_fin
             and tx.origen in (OrigenTransaccion.IA_WPP, OrigenTransaccion.IA_PDF)
-            and tx.reintegro_de_id is None
-            and not tx.es_cuota_hija
+            and not es_espejo(tx)
+            and naturaleza(tx) is not Naturaleza.CUOTA_HIJA
         ):
             txs_wpp_semana.append(tx)
 

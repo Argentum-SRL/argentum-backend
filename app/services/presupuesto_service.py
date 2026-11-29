@@ -19,7 +19,7 @@ from app.models.notificacion import Notificacion, TipoNotificacion, NivelNotific
 from app.models.usuario import Usuario, Moneda
 from app.schemas.presupuesto import PresupuestoCreate, PresupuestoUpdate
 from app.core.politica_notificaciones import puede_salir_por_whatsapp
-from app.services.definiciones_service import condicion_gasto
+from app.services.definiciones_service import Naturaleza, condicion_gasto, naturaleza
 from app.services.notificacion_service import crear_notificacion, obtener_configuracion
 from app.services.presupuesto_alertas import (
     alertas_por_defecto,
@@ -845,12 +845,13 @@ def registrar_impacto_presupuesto(
         return
     if transaccion.tipo != TipoTransaccion.EGRESO:
         return
-    if transaccion.movimiento_meta_id is not None:
+    nat_tx = naturaleza(transaccion)
+    if nat_tx in (Naturaleza.APORTE_META, Naturaleza.RETIRO_META):
         return
     hoy = hoy_argentina()
     if transaccion.fecha > hoy:
         return
-    if not transaccion.es_cuota_hija and transaccion.estado_verificacion not in [
+    if nat_tx is not Naturaleza.CUOTA_HIJA and transaccion.estado_verificacion not in [
         EstadoVerificacionTransaccion.CONFIRMADA,
         None,
     ]:

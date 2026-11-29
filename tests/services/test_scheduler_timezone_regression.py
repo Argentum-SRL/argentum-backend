@@ -24,6 +24,7 @@ from app.models.cuota import Cuota
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.transaccion import Transaccion, TipoTransaccion, OrigenTransaccion
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina, ahora_argentina
+from tests.reloj import restaurar_reloj
 from app.services.notificacion_scheduler_service import (
     _job_notificaciones_cuotas,
     _job_notificaciones_suscripciones,
@@ -43,7 +44,7 @@ def scheduler_engine():
     Base.metadata.drop_all(bind=engine)
 
 
-def test_borde_de_dia_timezone_calculo_argentina_vs_utc():
+def test_borde_de_dia_timezone_calculo_argentina_vs_utc(monkeypatch):
     """
     Verifica que a las 23:30 ART (02:30 UTC del día siguiente),
     ahora_argentina() y hoy_argentina() mantengan el día argentino
@@ -51,6 +52,8 @@ def test_borde_de_dia_timezone_calculo_argentina_vs_utc():
     """
     # 28 de Agosto de 2026 a las 23:30 en Buenos Aires (UTC-3)
     # Corresponde a 29 de Agosto de 2026 a las 02:30 UTC
+    # Este test prueba la conversión real de zona horaria
+    restaurar_reloj(monkeypatch)
     dt_argentina_borde = datetime(2026, 8, 28, 23, 30, 0, tzinfo=TZ_ARGENTINA)
 
     with patch("app.utils.fecha.datetime") as mock_dt:

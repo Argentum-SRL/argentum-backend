@@ -42,7 +42,7 @@ from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import AuthProvider, CicloTipo, EstadoUsuario, Moneda, RolUsuario, Usuario
 from app.services import historial_service
 from app.services.exportacion_datos_service import formatear_monto_csv
-from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
+from app.utils.fecha import TZ_ARGENTINA
 
 
 @pytest.fixture(autouse=True)
@@ -144,11 +144,17 @@ def test_formatear_monto_negativo():
     assert formatear_monto_csv(None) == ""
 
 
-def test_exportar_datos_zip_completo(client: TestClient, db: Session, usuario_test: Usuario):
+def test_exportar_datos_zip_completo(
+    client: TestClient, db: Session, usuario_test: Usuario, monkeypatch
+):
     """
     Escenario completo de exportación de datos con datos de usuario_test y datos de segundo usuario ajeno.
     """
-    hoy = hoy_argentina()
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 11, 15)
+    fijar_hoy(monkeypatch, hoy)
+    ahora_fijo = datetime(2026, 11, 15, 12, 0, tzinfo=TZ_ARGENTINA)
 
     # Categorías
     cat_gral = Categoria(id=uuid4(), nombre="General", tipo=TipoCategoria.EGRESO)
@@ -476,7 +482,7 @@ def test_exportar_datos_zip_completo(client: TestClient, db: Session, usuario_te
     conv_10d = ConversacionWpp(
         id=uuid4(),
         usuario_id=usuario_test.id,
-        fecha=datetime.now(TZ_ARGENTINA) - timedelta(days=10),
+        fecha=ahora_fijo - timedelta(days=10),
         mensaje_usuario="gaste 1000 en cafe",
         transcripcion="gaste mil en cafe",
         mensaje_bot="Listo, anoté $1.000 en Café.",
@@ -485,7 +491,7 @@ def test_exportar_datos_zip_completo(client: TestClient, db: Session, usuario_te
     conv_100d = ConversacionWpp(
         id=uuid4(),
         usuario_id=usuario_test.id,
-        fecha=datetime.now(TZ_ARGENTINA) - timedelta(days=100),
+        fecha=ahora_fijo - timedelta(days=100),
         mensaje_usuario="mensaje muy viejo",
         mensaje_bot="Respuesta vieja",
         tipo_mensaje=TipoMensajeWpp.TEXTO,
@@ -534,7 +540,7 @@ def test_exportar_datos_zip_completo(client: TestClient, db: Session, usuario_te
     conv_ajena = ConversacionWpp(
         id=uuid4(),
         usuario_id=usuario_ajeno.id,
-        fecha=datetime.now(TZ_ARGENTINA) - timedelta(days=5),
+        fecha=ahora_fijo - timedelta(days=5),
         mensaje_usuario="charla ajena",
         mensaje_bot="bot ajeno",
         tipo_mensaje=TipoMensajeWpp.TEXTO,

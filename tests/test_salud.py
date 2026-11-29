@@ -13,10 +13,19 @@ from app.core.database import get_db
 
 def test_salud_ok():
     """Prueba 1: GET /salud responde 200 con estado ok cuando la base funciona."""
-    client = TestClient(app)
-    response = client.get("/salud")
-    assert response.status_code == 200
-    assert response.json() == {"estado": "ok"}
+    mock_db = MagicMock()
+
+    def _override_get_db():
+        yield mock_db
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        client = TestClient(app)
+        response = client.get("/salud")
+        assert response.status_code == 200
+        assert response.json() == {"estado": "ok"}
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_salud_db_error():
@@ -39,7 +48,17 @@ def test_salud_db_error():
 
 def test_salud_origin_cualquiera():
     """Prueba 3: GET /salud con un Origin cualquiera responde 200 (es GET)."""
-    client = TestClient(app)
-    response = client.get("/salud", headers={"Origin": "https://sitio-desconocido.ejemplo.com"})
-    assert response.status_code == 200
-    assert response.json() == {"estado": "ok"}
+    mock_db = MagicMock()
+
+    def _override_get_db():
+        yield mock_db
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        client = TestClient(app)
+        headers = {"Origin": "https://sitio-desconocido.ejemplo.com"}
+        response = client.get("/salud", headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {"estado": "ok"}
+    finally:
+        app.dependency_overrides.pop(get_db, None)

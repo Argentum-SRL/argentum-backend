@@ -21,6 +21,7 @@ from app.services.cuotas_service import (
     texto_detalle_precio_contado,
 )
 from app.services import idempotencia_service
+from app.services.definiciones_service import es_espejo
 from app.utils.cuotas import monto_efectivo_cuota, calcular_plan_cuotas
 from app.utils.tasas import tna_a_mensual
 
@@ -158,7 +159,7 @@ def get_grupos_cuotas(
     resumenes = []
     for g in grupos:
         # D5: El grupo del espejo NO aparece en la pestaña Cuotas
-        if g.transaccion_padre and g.transaccion_padre.reintegro_de_id is not None:
+        if g.transaccion_padre and es_espejo(g.transaccion_padre):
             continue
         resumenes.append(mapear_grupo_resumen(db, g))
         

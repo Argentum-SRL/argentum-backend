@@ -89,6 +89,10 @@ jobs:
       - name: Reaplicar migraciones
         run: python -m alembic upgrade head
 
+      # Verificar que los modelos ORM coinciden con el esquema migrado
+      - name: Verificar modelos contra el esquema
+        run: python -m alembic check
+
       # Ejecucion de pruebas con pytest (incluyendo tests/pg)
       - name: Ejecutar pruebas con pytest
         run: python -m pytest

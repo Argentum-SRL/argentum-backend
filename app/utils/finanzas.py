@@ -9,7 +9,13 @@ import unicodedata
 
 from app.models.transaccion import EstadoVerificacionTransaccion, MetodoPago, TipoTransaccion
 from app.models.usuario import Moneda
-from app.services.definiciones_service import ContextoDefiniciones, es_gasto
+from app.services.definiciones_service import (
+    ContextoDefiniciones,
+    Naturaleza,
+    es_espejo,
+    es_gasto,
+    naturaleza,
+)
 
 
 ZERO = Decimal("0")
@@ -566,8 +572,8 @@ def clasificar_gastos(
     txs = [
         tx for tx in txs_todos
         if es_gasto(tx, ctx)
-        and not getattr(tx, "es_cuota_hija", False)
-        and getattr(tx, "reintegro_de_id", None) is None
+        and naturaleza(tx) is not Naturaleza.CUOTA_HIJA
+        and not es_espejo(tx)
     ]
     if not txs:
         return ClasificacionGasto(tuple(recurrentes_declarados), (), (), frozenset(), ())

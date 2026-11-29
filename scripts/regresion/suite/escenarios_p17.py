@@ -41,6 +41,7 @@ from app.utils.fecha import hoy_argentina
 from scripts.regresion.suite.comun import (
     USUARIO_PRUEBAS_EMAIL,
     TELEFONO_TEST,
+    hoy_fijo,
     make_payload,
     run_isolated,
     _normalizar_accion_ejecutada,
@@ -80,7 +81,8 @@ def p17_caso_1(datos):
         anterior_intacto = prev_actual is not None and prev_actual.monto == prev_monto and len(txs) >= 2
 
         return f"No correccion: {no_propuesta_corregir} | Nuevo monto 5456: {monto_ok} | Subcat Taxi/Apps: {subcat_ok} | Fecha 23/09: {fecha_ok} | Anterior intacto: {anterior_intacto}"
-    return run_isolated(test)
+    with hoy_fijo(date(2026, 11, 20)):
+        return run_isolated(test)
 
 
 def p17_caso_2(datos):
@@ -115,7 +117,8 @@ def p17_caso_2(datos):
         fechas_ok = all(t.fecha.day == 27 and t.fecha.month == 9 for t in txs)
 
         return f"Lote 3 txs: {cant_ok} | 2 egresos 1 ingreso: {tipos_ok} | Todas 27/09: {fechas_ok}"
-    return run_isolated(test)
+    with hoy_fijo(date(2026, 11, 20)):
+        return run_isolated(test)
 
 
 def p17_caso_3(datos):
@@ -148,7 +151,8 @@ def p17_caso_3(datos):
         fechas_ok = all(t.fecha.day == 27 and t.fecha.month == 9 for t in txs)
 
         return f"Lote 2 txs: {cant_ok} | 2 egresos: {egresos_ok} | Ambas 27/09: {fechas_ok}"
-    return run_isolated(test)
+    with hoy_fijo(date(2026, 11, 20)):
+        return run_isolated(test)
 
 
 def p17_caso_4(datos):
@@ -183,7 +187,8 @@ def p17_caso_4(datos):
         fecha_ok = tx is not None and tx.fecha.day == 27 and tx.fecha.month == 9
 
         return f"Propuesta visible fecha: {prop_visible_fecha} | Confirmado ok: {conf_ok} | Fecha actualizada: {fecha_ok}"
-    return run_isolated(test)
+    with hoy_fijo(date(2026, 11, 20)):
+        return run_isolated(test)
 
 
 def p17_caso_5(datos):
@@ -486,4 +491,5 @@ def p17_caso_15(datos):
         )
 
         return f"Lote 3 txs: {cant_ok} | Fechas 25/09 25/09 27/09: {fechas_ok}"
-    return run_isolated(test)
+    with hoy_fijo(date(2026, 11, 20)):
+        return run_isolated(test)

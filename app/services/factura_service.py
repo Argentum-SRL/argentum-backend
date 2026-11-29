@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.models.factura import Factura
 from app.models.transaccion import TipoTransaccion, Transaccion
 from app.models.usuario import Moneda
+from app.services.definiciones_service import Naturaleza, naturaleza
 from app.services.memoria_comercio_service import clave_comercio
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
@@ -144,7 +145,7 @@ def marcar_pagada_por_coincidencia(
     """
     if transaccion.tipo != TipoTransaccion.EGRESO and str(transaccion.tipo) != "egreso":
         return None
-    if getattr(transaccion, "es_cuota_hija", False):
+    if naturaleza(transaccion) is Naturaleza.CUOTA_HIJA:
         return None
 
     stmt = (

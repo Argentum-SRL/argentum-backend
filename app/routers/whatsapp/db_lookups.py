@@ -31,6 +31,11 @@ from app.models.transaccion import (
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import EstadoUsuario, Moneda, Usuario
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
+from app.services.definiciones_service import (
+    Naturaleza,
+    cond_billetera_operativa,
+    naturaleza,
+)
 from app.services.rate_limit_service import verificar_rate_limit
 from app.utils.fecha import hoy_argentina
 from app.utils.telefono import normalizar_telefono_ar
@@ -325,7 +330,7 @@ def _obtener_billeteras_activas(usuario_id: UUID, db: Session, moneda: Moneda | 
     query = select(Billetera).where(
         Billetera.usuario_id == usuario_id,
         Billetera.estado == EstadoBilletera.ACTIVA,
-        Billetera.es_inversion == False,
+        cond_billetera_operativa(),
     )
     if moneda:
         query = query.where(Billetera.moneda == moneda)
@@ -686,11 +691,16 @@ def _buscar_ultimo_movimiento_whatsapp(usuario_id: UUID, db: Session) -> tuple[T
     # Restricciones (2.8 y Decisiones de Producto)
     if tx.origen != OrigenTransaccion.IA_WPP:
         return None, "ORIGEN_INVALIDO"
-    if tx.es_cuota_hija:
+    nat = naturaleza(tx)
+    if nat is Naturaleza.CUOTA_HIJA:
         return None, "ES_CUOTA"
-    if tx.pago_resumen_vencimiento is not None or tx.pago_origen_id is not None:
+    if nat in (Naturaleza.PAGO_RESUMEN, Naturaleza.CARGO_DE_PAGO):
         return None, "ES_RESUMEN"
-    if tx.movimiento_meta_id is not None or tx.descripcion.startswith("Aporte a la meta:") or tx.descripcion.startswith("Retiro de la meta:"):
+    if (
+        nat in (Naturaleza.APORTE_META, Naturaleza.RETIRO_META)
+        or tx.descripcion.startswith("Aporte a la meta:")
+        or tx.descripcion.startswith("Retiro de la meta:")
+    ):
         return None, "ES_META"
     if tx.suscripcion_id is not None:
         return None, "ES_SUSCRIPCION"

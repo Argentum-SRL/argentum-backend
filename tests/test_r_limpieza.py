@@ -66,7 +66,13 @@ def test_r_limpieza_textos_no_importa_oraculo():
 
 
 def test_r_limpieza_alembic_head_unico():
+    # Decisión D-J4H: verifica un único head y que b7c8d9e0f1a2 siga en su cadena.
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["b7c8d9e0f1a2"]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    ancestros = {
+        rev.revision for rev in script.walk_revisions(head=heads[0], base="base")
+    }
+    assert "b7c8d9e0f1a2" in ancestros

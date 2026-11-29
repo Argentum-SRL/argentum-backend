@@ -55,6 +55,12 @@ from app.services import (
     transferencia_service,
     whatsapp_service,
 )
+from app.services.definiciones_service import (
+    Naturaleza,
+    es_devolucion_parte,
+    es_espejo,
+    naturaleza,
+)
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services.transaccion_service import (
     actualizar_transaccion,
@@ -337,7 +343,7 @@ def _confirmar_propuesta_deshacer(
         db.commit()
         return None, "No hay nada para borrar.", False
 
-    if tx.movimiento_meta_id is not None:
+    if naturaleza(tx) in (Naturaleza.APORTE_META, Naturaleza.RETIRO_META):
         mov = db.get(MovimientoMeta, tx.movimiento_meta_id)
         if mov:
             try:
@@ -747,9 +753,9 @@ def _construir_propuesta_deshacer(
             Transaccion.es_cuota_hija == False,
         ).all()
         reintegros = [
-            e for e in espejos_lote if getattr(e, "tipo_espejo", None) in ("reintegro", None)
+            e for e in espejos_lote if es_espejo(e) and not es_devolucion_parte(e)
         ]
-        partes = [e for e in espejos_lote if getattr(e, "tipo_espejo", None) == "parte"]
+        partes = [e for e in espejos_lote if es_devolucion_parte(e)]
         lineas_extra: list[str] = []
         if reintegros:
             suma_r = sum((abs(e.monto) for e in reintegros), Decimal("0"))
@@ -782,8 +788,8 @@ def _construir_propuesta_deshacer(
         )
         return f"¿Borro el pase de {monto_fmt} de {bill_orig_nom} a {bill_dest_nom}?"
 
-    if hasattr(tx_actual, "movimiento_meta_id") and (
-        tx_actual.movimiento_meta_id is not None
+    if (
+        naturaleza(tx_actual) in (Naturaleza.APORTE_META, Naturaleza.RETIRO_META)
         or (tx_actual.descripcion and tx_actual.descripcion.startswith("Aporte a la meta:"))
     ):
         meta_nom = (
@@ -794,7 +800,7 @@ def _construir_propuesta_deshacer(
         monto_fmt = formatear_monto(float(tx_actual.monto), tx_actual.moneda, con_decimales=False)
         return f"¿Borro el aporte de {monto_fmt} a tu meta {meta_nom}?"
 
-    if getattr(tx_actual, "reintegro_de_id", None) is not None:
+    if es_espejo(tx_actual):
         compra_padre = db.get(Transaccion, tx_actual.reintegro_de_id)
         desc_padre = compra_padre.descripcion if compra_padre else "ese gasto"
         monto_fmt = formatear_monto(
@@ -821,9 +827,9 @@ def _construir_propuesta_deshacer(
         Transaccion.es_cuota_hija == False,
     ).all()
     reintegros = [
-        e for e in espejos_compra if getattr(e, "tipo_espejo", None) in ("reintegro", None)
+        e for e in espejos_compra if es_espejo(e) and not es_devolucion_parte(e)
     ]
-    partes = [e for e in espejos_compra if getattr(e, "tipo_espejo", None) == "parte"]
+    partes = [e for e in espejos_compra if es_devolucion_parte(e)]
     lineas_espejos: list[str] = []
     if reintegros:
         suma_r = sum((abs(e.monto) for e in reintegros), Decimal("0"))

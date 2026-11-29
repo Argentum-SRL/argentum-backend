@@ -67,11 +67,30 @@ FERIADOS_2026 = [
     (date(2026, 12, 25), "Navidad"),
 ]
 
+@pytest.fixture(autouse=True)
+def _parchear_session_local_feriados(monkeypatch):
+    """Evita SessionLocal real en tests unitarios sin db_session."""
+    import app.models
+
+    _ = app.models
+    Base.metadata.create_all(bind=engine)
+    monkeypatch.setattr(
+        "app.core.database.SessionLocal", TestingSessionLocal
+    )
+    monkeypatch.setattr(
+        "app.main.SessionLocal", TestingSessionLocal, raising=False
+    )
+
+
 @pytest.fixture(name="db_session", scope="function")
-def db_session_fixture():
+def db_session_fixture(monkeypatch):
     """Inicializa la DB de prueba y puebla feriados_ar y cache en memoria."""
     import app.models
     Base.metadata.create_all(bind=engine)
+    monkeypatch.setattr(
+        "app.core.database.SessionLocal",
+        TestingSessionLocal,
+    )
     session = TestingSessionLocal()
 
     # Cargar feriados 2026 en DB y cache
@@ -485,7 +504,9 @@ async def test_job_refresh_feriados_falla_api_sin_crashear(db_session, monkeypat
     db_session.query(FeriadoAR).delete()
     db_session.commit()
 
-    monkeypatch.setattr("app.core.database.SessionLocal", lambda: TestingSessionLocal())
+    monkeypatch.setattr(
+        "app.core.database.SessionLocal", TestingSessionLocal
+    )
 
     mock_client = AsyncMock()
     mock_client.__aenter__.return_value.get.side_effect = httpx.ConnectTimeout("Timeout conectando a API externa")
@@ -512,7 +533,9 @@ async def test_job_refresh_feriados_recuperacion_al_dia_siguiente(db_session, mo
     db_session.query(FeriadoAR).delete()
     db_session.commit()
 
-    monkeypatch.setattr("app.core.database.SessionLocal", lambda: TestingSessionLocal())
+    monkeypatch.setattr(
+        "app.core.database.SessionLocal", TestingSessionLocal
+    )
 
     hoy_anio = date.today().year
     fake_api_data = [
@@ -543,15 +566,20 @@ async def test_job_refresh_feriados_recuperacion_al_dia_siguiente(db_session, mo
     assert date(hoy_anio, 1, 1) in _feriados_cache[hoy_anio]
 
 
-def test_timezone_argentina_en_ventana_nocturna(client, admin_user):
+def test_timezone_argentina_en_ventana_nocturna(
+    client, admin_user, monkeypatch
+):
     """
     Prueba que a las 22:30 hora Argentina (01:30 UTC del día siguiente),
     hoy_argentina() y /dashboard/periodo-actual operen con la fecha de Argentina y no con la de UTC.
     """
     from datetime import datetime, timezone
     from unittest.mock import patch
-    from app.utils.fecha import hoy_argentina
+    from tests.reloj import restaurar_reloj
 
+    # Restaurar reloj real para probar la conversión de zona horaria
+    restaurar_reloj(monkeypatch)
+    from app.utils.fecha import hoy_argentina
     # Simular momento exacto: 2026-08-11 01:30:00 UTC -> 2026-08-10 22:30:00 en UTC-3
     utc_moment = datetime(2026, 8, 11, 1, 30, 0, tzinfo=timezone.utc)
 

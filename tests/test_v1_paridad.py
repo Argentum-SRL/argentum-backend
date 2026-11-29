@@ -39,6 +39,7 @@ from app.routers.whatsapp.etapa_handlers import (
 )
 from app.routers.whatsapp.handlers_permitirse import armar_respuesta_permitirse
 from app.utils.fecha import TZ_ARGENTINA
+from tests.reloj import fijar_hoy
 from tests.test_permitirse_personas_t1 import (
     CICLOS_CERRADOS,
     _agregar_tx,
@@ -83,22 +84,7 @@ def _compat_y_fecha(monkeypatch):
     sqlite3.register_adapter(uuid.UUID, lambda u: u.hex)
     monkeypatch.setattr(limiter, "enabled", False)
 
-    for mod in (
-        "app.utils.fecha",
-        "app.services.tools_service",
-        "app.services.inflacion_esperada_service",
-        "app.services.conveniencia_motor",
-        "app.services.cotizacion_reciente",
-        "app.services.permitirse_service",
-        "app.services.fin_de_mes_service",
-        "app.services.frescura_service",
-        "app.services.compromisos_service",
-        "app.services.ingreso_habitual_service",
-        "app.services.definiciones_service",
-        "app.services.pagos_proximos_service",
-        "app.services.dolar_service",
-    ):
-        monkeypatch.setattr(f"{mod}.hoy_argentina", lambda: HOY_FIJO, raising=False)
+    fijar_hoy(monkeypatch, HOY_FIJO)
 
     yield
 

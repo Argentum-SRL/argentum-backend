@@ -43,6 +43,7 @@ from app.routers.whatsapp.transferencias_texto import (
 from app.schemas.transferencia_interna import TransferenciaInternaCreate
 from app.services import transferencia_service, whatsapp_service
 from app.services.billetera_alta_service import crear_billetera_sin_saldo
+from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services.saldo_billetera_service import movimiento_anterior_al_saldo
 from app.utils.fecha import hoy_argentina
@@ -328,8 +329,10 @@ def _ejecutar_tabla_flujo(
 
         if st_orig == "ambigua" and cands_orig:
             cands = [
-                c for c in cands_orig
-                if not c.es_inversion and (excluir is None or c.id != excluir)
+                c
+                for c in cands_orig
+                if not es_billetera_de_inversion(c)
+                and (excluir is None or c.id != excluir)
             ]
         else:
             cands = candidatas_menu(
@@ -381,8 +384,10 @@ def _ejecutar_tabla_flujo(
 
         if st_dest == "ambigua" and cands_dest:
             cands = [
-                c for c in cands_dest
-                if not c.es_inversion and (excluir is None or c.id != excluir)
+                c
+                for c in cands_dest
+                if not es_billetera_de_inversion(c)
+                and (excluir is None or c.id != excluir)
             ]
         else:
             cands = candidatas_menu(

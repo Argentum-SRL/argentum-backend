@@ -297,6 +297,8 @@ def test_d4_ya_anotado_cancelado_vencido(db: Session, enviados, monkeypatch):
     _, msg_nada, _ = _confirmar_propuesta_transaccion(u, db)
     assert msg_nada == "No tengo nada pendiente para confirmar."
 
+    from app.utils.fecha import ahora_argentina
+
     conv_dir = ConversacionWpp(
         usuario_id=u.id,
         mensaje_usuario="gasté 5000",
@@ -306,7 +308,7 @@ def test_d4_ya_anotado_cancelado_vencido(db: Session, enviados, monkeypatch):
         entidades={"registro_directo": True},
         accion_ejecutada=str(uuid4()),
         confianza=Decimal("1.000"),
-        fecha=datetime.now(timezone.utc),
+        fecha=ahora_argentina(),
     )
     db.add(conv_dir)
     db.commit()

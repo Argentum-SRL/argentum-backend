@@ -25,7 +25,12 @@ from app.services.consejos_reglas import (
     tickets_90,
 )
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_gasto
+from app.services.definiciones_service import (
+    Naturaleza,
+    condicion_gasto,
+    es_espejo,
+    naturaleza,
+)
 from app.utils.finanzas import _indice_por_mes
 
 
@@ -95,8 +100,8 @@ def filas_gasto(
                 moneda=moneda_tx,
                 categoria=cat_nombre,
                 subcategoria=subcat_nombre,
-                es_espejo=(tx.reintegro_de_id is not None),
-                es_cuota=bool(tx.es_cuota_hija),
+                es_espejo=es_espejo(tx),
+                es_cuota=(naturaleza(tx) is Naturaleza.CUOTA_HIJA),
             )
         )
 

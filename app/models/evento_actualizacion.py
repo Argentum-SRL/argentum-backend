@@ -12,7 +12,12 @@ class EventoActualizacion(Base):
     __tablename__ = "eventos_actualizacion"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    usuario_id = Column(UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False, index=True)
+    usuario_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("usuarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     entidad = Column(String(50), nullable=False)
     created_at = Column(
         DateTime(timezone=True),

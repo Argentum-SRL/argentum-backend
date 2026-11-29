@@ -13,6 +13,7 @@ from app.core.entidades import ALIAS_ENTIDADES, entidad_de_texto
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import Moneda
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
+from app.services.definiciones_service import es_billetera_de_inversion
 from app.utils.texto import normalizar_texto
 
 
@@ -163,7 +164,7 @@ def candidatas_menu(
     m_str = _moneda_str(moneda)
     cands = []
     for b in billeteras:
-        if b.es_inversion:
+        if es_billetera_de_inversion(b):
             continue
         if _moneda_str(b.moneda) != m_str:
             continue

@@ -105,9 +105,8 @@ def setup_sqlite_compat(monkeypatch):
         if hasattr(JSONB, "_compiler_dispatcher") and hasattr(JSONB._compiler_dispatcher, "specs"):
             JSONB._compiler_dispatcher.specs.pop("sqlite", None)
 
-
 @pytest.fixture(name="db")
-def db_fixture():
+def db_fixture(monkeypatch):
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -117,6 +116,7 @@ def db_fixture():
     _ = app.models
     Base.metadata.create_all(bind=engine)
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    monkeypatch.setattr("app.core.database.SessionLocal", TestingSession)
     session = TestingSession()
     try:
         yield session

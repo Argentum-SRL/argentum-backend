@@ -3,6 +3,7 @@ tests/test_ci_guardas.py — Pruebas de guardas de seguridad para scripts de CI 
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 from pathlib import Path
 import uuid
@@ -11,6 +12,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 PATH_CARGAR_ESQUEMA = ROOT / "scripts" / "ci" / "cargar_esquema.py"
 PATH_CONFTEST_PG = ROOT / "tests" / "pg" / "conftest.py"
+PATH_CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
+PATH_ALEMBIC_ENV = ROOT / "alembic" / "env.py"
 
 
 def _cargar_modulo(prefijo: str, ruta: Path):
@@ -88,3 +91,51 @@ def test_conftest_guarda_permite_ci_con_variable(monkeypatch):
     monkeypatch.setenv("ARGENTUM_PG_TESTS_CI", "1")
     mod = _cargar_modulo("mod_conftest_pg", PATH_CONFTEST_PG)
     assert mod is not None
+
+
+def test_ci_corre_alembic_check():
+    """En ci.yml, alembic check corre después del último upgrade head y antes de pytest."""
+    texto = PATH_CI_YML.read_text(encoding="utf-8")
+    pos_upgrade = texto.rfind("python -m alembic upgrade head")
+    pos_check = texto.find("python -m alembic check")
+    pos_pytest = texto.find("python -m pytest")
+
+    assert pos_upgrade != -1, "Falta 'python -m alembic upgrade head' en ci.yml"
+    assert pos_check != -1, "Falta 'python -m alembic check' en ci.yml"
+    assert pos_pytest != -1, "Falta 'python -m pytest' en ci.yml"
+    assert pos_upgrade < pos_check < pos_pytest
+
+
+def test_env_ignora_solo_respaldos_conocidos():
+    """Decisión D-J3R: alembic/env.py ignora únicamente las 3 tablas exactas."""
+    arbol = ast.parse(PATH_ALEMBIC_ENV.read_text(encoding="utf-8"))
+    constante = None
+    for nodo in arbol.body:
+        if isinstance(nodo, ast.AnnAssign) and isinstance(nodo.target, ast.Name):
+            if nodo.target.id == "TABLAS_IGNORADAS_ALEMBIC":
+                constante = nodo.value
+                break
+        if isinstance(nodo, ast.Assign):
+            for tgt in nodo.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "TABLAS_IGNORADAS_ALEMBIC":
+                    constante = nodo.value
+                    break
+    assert constante is not None, "Falta TABLAS_IGNORADAS_ALEMBIC en alembic/env.py"
+
+    # Extraer los literales del frozenset({...}) o set({...}) sin ejecutar el módulo
+    if isinstance(constante, ast.Call) and len(constante.args) == 1:
+        coleccion = constante.args[0]
+    else:
+        coleccion = constante
+    assert isinstance(coleccion, (ast.Set, ast.Tuple, ast.List))
+    valores = set()
+    for elem in coleccion.elts:
+        assert isinstance(elem, ast.Constant) and isinstance(elem.value, str)
+        valores.add(elem.value)
+
+    esperadas = {
+        "alembic_version",
+        "respaldo_categorias_a5f6",
+        "respaldo_periodos_a6b7",
+    }
+    assert valores == esperadas

@@ -24,6 +24,10 @@ from app.models.transaccion import (
 )
 from app.models.usuario import Moneda
 from app.services import presupuesto_service
+from app.services.definiciones_service import (
+    cond_billetera_operativa,
+    es_billetera_de_inversion,
+)
 from app.services.transaccion_service import obtener_transaccion
 
 
@@ -73,7 +77,7 @@ def gastos_para_vincular(
             Transaccion.es_cuota_hija.is_(False),
             Transaccion.pago_resumen_vencimiento.is_(None),
             Transaccion.movimiento_meta_id.is_(None),
-            Billetera.es_inversion.is_(False),
+            cond_billetera_operativa(),
             or_(
                 Transaccion.estado_verificacion.is_(None),
                 Transaccion.estado_verificacion == EstadoVerificacionTransaccion.CONFIRMADA,
@@ -173,7 +177,7 @@ def responder(
     tx = obtener_transaccion(db, usuario_id, transaccion_id)
 
     billetera = tx.billetera or db.get(Billetera, tx.billetera_id)
-    es_billetera_inv = billetera is not None and getattr(billetera, "es_inversion", False)
+    es_billetera_inv = es_billetera_de_inversion(billetera)
 
     es_ingreso_valido = (
         tx.tipo == TipoTransaccion.INGRESO
@@ -247,7 +251,7 @@ def responder(
             raise HTTPException(status_code=400, detail="Ese movimiento no es un gasto.")
 
         gasto_billetera = gasto.billetera or db.get(Billetera, gasto.billetera_id)
-        es_gasto_inv = gasto_billetera is not None and getattr(gasto_billetera, "es_inversion", False)
+        es_gasto_inv = es_billetera_de_inversion(gasto_billetera)
 
         cat_gasto = gasto.categoria or (db.get(Categoria, gasto.categoria_id) if gasto.categoria_id else None)
         subcat_gasto = gasto.subcategoria or (db.get(Subcategoria, gasto.subcategoria_id) if gasto.subcategoria_id else None)

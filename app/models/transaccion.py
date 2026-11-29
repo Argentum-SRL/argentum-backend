@@ -67,6 +67,11 @@ class Transaccion(Base):
     __tablename__ = "transacciones"
     __table_args__ = (
         Index("ix_transacciones_usuario_id", "usuario_id"),
+        Index(
+            "ix_transacciones_usuario_fecha_creacion",
+            "usuario_id",
+            text("fecha_creacion DESC"),
+        ),
         Index("ix_transacciones_usuario_fecha", "usuario_id", "fecha"),
         Index("ix_transacciones_usuario_tipo_fecha", "usuario_id", "tipo", "fecha"),
         Index("ix_transacciones_billetera_id", "billetera_id"),

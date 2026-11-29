@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.transaccion import MetodoPago, Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
+from app.services.definiciones_service import cond_billetera_operativa
 from app.services.reporte_uso_service import dia_ar
 
 DIAS_SIN_CONTROL = 30
@@ -39,7 +40,7 @@ def elegir_billetera_pregunta(db: Session, usuario_id: UUID, hoy: date) -> Bille
     stmt = select(Billetera).where(
         Billetera.usuario_id == usuario_id,
         Billetera.estado == EstadoBilletera.ACTIVA,
-        Billetera.es_inversion == False,
+        cond_billetera_operativa(),
         or_(
             Billetera.pregunta_saldo_pospuesta_hasta.is_(None),
             Billetera.pregunta_saldo_pospuesta_hasta <= hoy,

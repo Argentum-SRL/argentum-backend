@@ -38,7 +38,14 @@ from app.services.consejos_reglas import (
     fuera_de_consejos,
 )
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_gasto, condicion_ingreso
+from app.services.definiciones_service import (
+    Naturaleza,
+    cond_billetera_inversion,
+    condicion_gasto,
+    condicion_ingreso,
+    es_espejo,
+    naturaleza,
+)
 from app.services.inflacion_esperada_service import InflacionEsperada
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
@@ -255,7 +262,7 @@ def consejo_cumplido(
             .filter(
                 Billetera.usuario_id == usuario.id,
                 Billetera.estado == EstadoBilletera.ACTIVA,
-                Billetera.es_inversion.is_(True),
+                cond_billetera_inversion(),
             )
             .all()
         )
@@ -526,13 +533,39 @@ def medir_pendientes(
             )
 
             g1 = sum(
-                (Decimal(str(tx.monto)) for tx, c_nom, s_nom in txs_c1
-                 if not fuera_de_consejos(FilaGasto(fecha=tx.fecha, monto=Decimal(str(tx.monto)), moneda=consejo.moneda or "ARS", categoria=c_nom, subcategoria=s_nom, es_espejo=(tx.reintegro_de_id is not None), es_cuota=bool(tx.es_cuota_hija)))),
+                (
+                    Decimal(str(tx.monto))
+                    for tx, c_nom, s_nom in txs_c1
+                    if not fuera_de_consejos(
+                        FilaGasto(
+                            fecha=tx.fecha,
+                            monto=Decimal(str(tx.monto)),
+                            moneda=consejo.moneda or "ARS",
+                            categoria=c_nom,
+                            subcategoria=s_nom,
+                            es_espejo=es_espejo(tx),
+                            es_cuota=(naturaleza(tx) is Naturaleza.CUOTA_HIJA),
+                        )
+                    )
+                ),
                 Decimal("0"),
             )
             g2 = sum(
-                (Decimal(str(tx.monto)) for tx, c_nom, s_nom in txs_c2
-                 if not fuera_de_consejos(FilaGasto(fecha=tx.fecha, monto=Decimal(str(tx.monto)), moneda=consejo.moneda or "ARS", categoria=c_nom, subcategoria=s_nom, es_espejo=(tx.reintegro_de_id is not None), es_cuota=bool(tx.es_cuota_hija)))),
+                (
+                    Decimal(str(tx.monto))
+                    for tx, c_nom, s_nom in txs_c2
+                    if not fuera_de_consejos(
+                        FilaGasto(
+                            fecha=tx.fecha,
+                            monto=Decimal(str(tx.monto)),
+                            moneda=consejo.moneda or "ARS",
+                            categoria=c_nom,
+                            subcategoria=s_nom,
+                            es_espejo=es_espejo(tx),
+                            es_cuota=(naturaleza(tx) is Naturaleza.CUOTA_HIJA),
+                        )
+                    )
+                ),
                 Decimal("0"),
             )
             despues = (g1 + g2) / Decimal("2")
@@ -566,7 +599,7 @@ def medir_pendientes(
                     Billetera.usuario_id == usuario.id,
                     Billetera.estado == EstadoBilletera.ACTIVA,
                     Billetera.moneda == Moneda.ARS,
-                    Billetera.es_inversion == True,
+                    cond_billetera_inversion(),
                 )
                 .all()
             )

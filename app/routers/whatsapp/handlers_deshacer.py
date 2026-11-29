@@ -44,6 +44,7 @@ from app.routers.whatsapp.detectors import (
     _bloquear_mezcla_en_handlers,
 )
 from app.services import suscripcion_service, whatsapp_service
+from app.services.definiciones_service import es_devolucion_parte, es_espejo
 
 
 def manejar_deshacer(
@@ -109,12 +110,17 @@ def manejar_deshacer(
             entidades_undo = {"lote_ids": [str(t.id) for t in tx_last]}
     elif isinstance(tx_last, TransferenciaInterna):
         entidades_undo = {"transferencia_id": str(tx_last.id)}
-    elif isinstance(tx_last, Transaccion) and tx_last.reintegro_de_id and tx_last.tipo_espejo == "reintegro":
+    elif (
+        isinstance(tx_last, Transaccion)
+        and es_espejo(tx_last)
+        and not es_devolucion_parte(tx_last)
+    ):
+        compra_id = tx_last.reintegro_de_id
         conv_reint = db.execute(
             select(ConversacionWpp)
             .where(
                 ConversacionWpp.usuario_id == usuario.id,
-                ConversacionWpp.accion_ejecutada == f"reintegro:{tx_last.reintegro_de_id}",
+                ConversacionWpp.accion_ejecutada == f"reintegro:{compra_id}",
             )
             .order_by(ConversacionWpp.fecha.desc(), ConversacionWpp.id.desc())
         ).scalars().first()
@@ -122,7 +128,7 @@ def manejar_deshacer(
             previo = (conv_reint.entidades or {}).get("reintegro_esperado_previo")
             entidades_undo = {
                 "transaccion_id": str(tx_last.id),
-                "reintegro_compra_id": str(tx_last.reintegro_de_id),
+                "reintegro_compra_id": str(compra_id),
                 "reintegro_esperado_previo": previo,
             }
         else:
@@ -167,7 +173,7 @@ def manejar_corregir(
     tx_last_corr, motivo_corr = _buscar_ultimo_movimiento_whatsapp(usuario.id, db)
     if tx_last_corr and isinstance(tx_last_corr, Transaccion):
         # Guarda espejo (Decisión 4.b, fase_f2a)
-        if getattr(tx_last_corr, "reintegro_de_id", None) is not None:
+        if es_espejo(tx_last_corr):
             if _parece_intento_correccion(mensaje_texto):
                 msg_esp = "Ese movimiento es un reintegro. Para cambiarlo, entrá a miargentum.com"
                 nueva_conv = ConversacionWpp(
@@ -220,7 +226,9 @@ def manejar_corregir(
                         Transaccion.reintegro_de_id == tx_last_corr.id,
                         Transaccion.es_cuota_hija == False,
                     ).all()
-                    if any(getattr(e, "tipo_espejo", None) in ("reintegro", None) for e in espejos):
+                    if any(
+                        es_espejo(e) and not es_devolucion_parte(e) for e in espejos
+                    ):
                         msg_aviso_reint = (
                             "Primero sacá el reintegro en miargentum.com "
                             "y después cambiá la cuenta."

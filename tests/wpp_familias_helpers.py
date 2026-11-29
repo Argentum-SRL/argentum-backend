@@ -107,31 +107,10 @@ def instalar_enviados(monkeypatch):
 
 
 def _fijar_hoy(monkeypatch, hoy: date) -> None:
-    """Fija hoy_argentina en los módulos de WhatsApp para textos determinísticos."""
-    for mod in (
-        "app.utils.fecha",
-        "app.routers.whatsapp.registro",
-        "app.routers.whatsapp.propuestas",
-        "app.routers.whatsapp.parsers",
-        "app.routers.whatsapp.deshacer_corregir",
-        "app.routers.whatsapp.factura_wpp",
-        "app.routers.whatsapp.lote_documento",
-        "app.routers.whatsapp.reintegro_wpp",
-        "app.routers.whatsapp.que_es_plata_wpp",
-        "app.routers.whatsapp.dolares_desde_pesos",
-        "app.routers.whatsapp.transferencias",
-        "app.routers.whatsapp.transferencias_flujo",
-        "app.routers.whatsapp.transferencias_flujo_b",
-        "app.routers.whatsapp.handlers_menus",
-        "app.routers.whatsapp.handlers_suscripciones",
-        "app.routers.whatsapp.confirmaciones",
-        "app.routers.whatsapp.metas",
-        "app.routers.whatsapp.enriquecedores",
-    ):
-        try:
-            monkeypatch.setattr(f"{mod}.hoy_argentina", lambda h=hoy: h)
-        except AttributeError:
-            pass
+    """Fija hoy_argentina y ahora_argentina en todos los módulos de la app."""
+    from tests.reloj import fijar_hoy
+
+    fijar_hoy(monkeypatch, hoy)
 
 
 def _crear_escenario_base(db: Session, hoy: date):

@@ -255,12 +255,16 @@ def test_billetera_sin_saldo(db_session: Session):
     assert movimiento_anterior_al_saldo(b, hoy - timedelta(days=50), MetodoPago.DEBITO) is False
 
 
-def test_regresion_saldo_sin_fecha(db_session: Session):
+def test_regresion_saldo_sin_fecha(db_session: Session, monkeypatch):
     """
     Regresión (saldo 270.000 sin fecha):
     - egreso 22.000 hoy-10 deja actual 270.000 e inicial 292.000.
     """
-    hoy = hoy_argentina()
+    from tests.reloj import fijar_hoy
+
+    hoy = date(2026, 10, 15)
+    fijar_hoy(monkeypatch, hoy)
+    from app.utils.fecha import ahora_argentina
     u, c = _crear_usuario_y_categoria(db_session)
 
     b = Billetera(
@@ -271,6 +275,7 @@ def test_regresion_saldo_sin_fecha(db_session: Session):
         saldo_inicial=Decimal("270000.00"),
         saldo_actual=Decimal("270000.00"),
         fecha_saldo=None,
+        fecha_creacion=ahora_argentina(),
         tiene_punto_partida=True,
     )
     db_session.add(b)

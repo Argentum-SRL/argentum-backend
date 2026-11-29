@@ -32,7 +32,10 @@ from app.services.cotizacion_reciente import (
     cotizacion_oficial_reciente,
 )
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_ingreso
+from app.services.definiciones_service import (
+    cond_billetera_inversion,
+    condicion_ingreso,
+)
 from app.services.fin_de_mes_service import calcular_fin_de_mes, redondear_mil
 from app.services.inflacion_esperada_service import inflacion_esperada
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
@@ -613,7 +616,7 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
         select(Billetera).where(
             Billetera.usuario_id == usuario.id,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            Billetera.es_inversion.is_(True),
+            cond_billetera_inversion(),
         )
     ).scalars().all()
 

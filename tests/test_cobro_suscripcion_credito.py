@@ -86,7 +86,7 @@ def setup_sqlite_compat(monkeypatch):
 
 
 @pytest.fixture(name="db")
-def db_fixture():
+def db_fixture(monkeypatch):
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -96,8 +96,18 @@ def db_fixture():
     import app.models
     _ = app.models
     Base.metadata.create_all(bind=engine)
+    from types import SimpleNamespace
+
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSession()
+    proxy = SimpleNamespace(
+        execute=session.execute,
+        query=session.query,
+        scalar=session.scalar,
+        scalars=session.scalars,
+        close=lambda: None,
+    )
+    monkeypatch.setattr("app.core.database.SessionLocal", lambda: proxy)
     try:
         yield session
     finally:
