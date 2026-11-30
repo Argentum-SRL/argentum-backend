@@ -137,7 +137,11 @@ def _variacion_vs_anterior(
         if es_ult_en_curso:
             dias_n = (ref_hoy - ciclo_ult_meta["fecha_inicio"]).days + 1
             ant_fin = min(ant_ini + timedelta(days=dias_n - 1), ciclo_ant_meta["fecha_fin"])
-            variacion_texto = f"Comparado con los mismos {dias_n} días del ciclo anterior"
+            variacion_texto = (
+                "Comparado con el primer día del ciclo anterior"
+                if dias_n == 1
+                else f"Comparado con los mismos {dias_n} días del ciclo anterior"
+            )
         else:
             ant_fin = ciclo_ant_meta["fecha_fin"]
             variacion_texto = "Comparado con el ciclo anterior completo"

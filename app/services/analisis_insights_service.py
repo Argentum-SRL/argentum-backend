@@ -24,11 +24,13 @@ def armar_insights(
     # 1. Categoría líder
     if desglose_categorias:
         top_cat = desglose_categorias[0]
+        cant_movs = top_cat["cantidad_movimientos"]
+        mov_txt = "Es 1 movimiento" if cant_movs == 1 else f"Son {cant_movs} movimientos"
         insights.append({
             "id": "top-categoria",
             "tipo": "info",
             "titulo": f"{top_cat['categoria_nombre']} lidera tus gastos ({top_cat['porcentaje_del_total']}%)",
-            "descripcion": f"Son {top_cat['cantidad_movimientos']} movimientos en estos ciclos.",
+            "descripcion": f"{mov_txt} en estos ciclos.",
         })
 
     # 2. Variación de gasto vs. ciclo anterior
@@ -120,12 +122,18 @@ def armar_frase_resumen(
             )
         )
         if es_ult_en_curso:
-            if p == 0:
-                parte2 = f"En estos {dias_transcurridos} días gastaste lo mismo que en los mismos días del ciclo anterior."
-            elif variacion_gasto_vs_anterior_pct > 0:
-                parte2 = f"En estos {dias_transcurridos} días gastaste {p}% más que en los mismos días del ciclo anterior."
+            if dias_transcurridos == 1:
+                inicio = "En este primer día"
+                comp = "en el primer día del ciclo anterior"
             else:
-                parte2 = f"En estos {dias_transcurridos} días gastaste {p}% menos que en los mismos días del ciclo anterior."
+                inicio = f"En estos {dias_transcurridos} días"
+                comp = "en los mismos días del ciclo anterior"
+            if p == 0:
+                parte2 = f"{inicio} gastaste lo mismo que {comp}."
+            elif variacion_gasto_vs_anterior_pct > 0:
+                parte2 = f"{inicio} gastaste {p}% más que {comp}."
+            else:
+                parte2 = f"{inicio} gastaste {p}% menos que {comp}."
         else:
             if p == 0:
                 parte2 = "En el último ciclo gastaste lo mismo que en el anterior."
