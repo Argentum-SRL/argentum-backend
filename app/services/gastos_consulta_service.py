@@ -2,14 +2,12 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, joinedload, aliased
 
 from app.models.categoria import Categoria, EstadoCategoria
 from app.models.subcategoria import Subcategoria, EstadoSubcategoria
 from app.models.transaccion import (
-    EstadoVerificacionTransaccion,
-    MetodoPago,
     TipoTransaccion,
     Transaccion,
 )

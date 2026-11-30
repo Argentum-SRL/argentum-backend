@@ -60,7 +60,6 @@ def _entorno_seguro(monkeypatch):
     monkeypatch.setattr("app.routers.whatsapp.parsers.hoy_argentina", lambda: fijo.date())
     monkeypatch.setattr("app.routers.whatsapp.propuestas.hoy_argentina", lambda: fijo.date())
     monkeypatch.setattr("app.routers.whatsapp.registro.hoy_argentina", lambda: fijo.date())
-    monkeypatch.setattr("app.routers.whatsapp_ia.hoy_argentina", lambda: fijo.date())
 
 
 @pytest.fixture(name="db", scope="function")

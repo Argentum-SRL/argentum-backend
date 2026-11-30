@@ -7,42 +7,18 @@ import hmac
 import json
 import re
 import secrets
-import tempfile
 import time
-from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
-from uuid import UUID
+from datetime import datetime, timezone
 
 import anyio
-import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.core.config import settings
-from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.core.database import SessionLocal
-from app.models.billetera import Billetera, EstadoBilletera
-from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
-from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
-from app.models.grupo_cuotas import GrupoCuotas
-from app.models.historial_suscripcion import HistorialSuscripcion
 from app.models.mensaje_whatsapp_procesado import MensajeWhatsappProcesado
-from app.models.meta import EstadoMeta, Meta
-from app.models.movimiento_meta import MovimientoMeta, TipoMovimientoMeta
-from app.models.subcategoria import EstadoSubcategoria, Subcategoria
-from app.models.suscripcion import EstadoSuscripcion, Suscripcion
-from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
-from app.models.transaccion import (
-    EstadoVerificacionTransaccion,
-    MetodoPago,
-    OrigenTransaccion,
-    TipoTransaccion,
-    Transaccion,
-)
-from app.models.transferencia_interna import TransferenciaInterna
-from app.models.usuario import EstadoUsuario, Moneda
-from app.routers.whatsapp.confirmaciones import _ejecutar_intent
+from app.models.usuario import Moneda
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.etapa_entrada import (
     procesar_entrada_medios_y_texto,
@@ -52,184 +28,27 @@ from app.routers.whatsapp.etapa_handlers import procesar_estados_y_handlers_dete
 from app.routers.whatsapp.etapa_ia import procesar_llamada_ia_y_normalizacion
 from app.routers.whatsapp.etapa_resolucion import procesar_resolucion_billetera_y_propuestas
 from app.routers.whatsapp.etapa_despacho import procesar_despacho_y_respuesta
-from app.routers.whatsapp.constantes import MESES_ES_GEN, logger
+from app.routers.whatsapp.constantes import logger
 from app.routers.whatsapp.db_lookups import (
-    MAX_INTENTOS_VINCULACION_POR_VENTANA,
-    MAX_MEDIOS_POR_MINUTO_REGISTRADO,
-    MAX_MENSAJES_POR_MINUTO_REGISTRADO,
-    PLAZO_DESHACER_CORREGIR_MINUTOS,
-    PLAZO_EXPIRACION_ESTADO_MINUTOS,
-    VENTANA_RATE_LIMIT_WPP_SEGUNDOS,
-    VENTANA_VINCULACION_SEGUNDOS,
-    _buscar_meta_activa_por_nombre,
-    _buscar_propuesta_baja_suscripcion_pendiente,
-    _buscar_propuesta_cambio_precio_pendiente,
-    _buscar_propuesta_confirmable_mas_reciente,
-    _buscar_propuesta_corregir_pendiente,
-    _buscar_propuesta_deshacer_pendiente,
-    _buscar_propuesta_pendiente,
-    _buscar_propuesta_suscripcion_pendiente,
-    _buscar_propuesta_transferencia_pendiente,
-    _buscar_slot_filling_activo,
-    _buscar_slot_filling_vencido,
-    _buscar_suscripcion_activa_por_nombre,
-    _buscar_suscripcion_cobrada_periodo_actual,
-    _buscar_transaccion_duplicada_reciente,
-    _buscar_ultimo_movimiento_whatsapp,
     _buscar_usuario_por_telefono,
     _obtener_billeteras_activas,
-    _obtener_cotizacion_referencia_usuario,
-    _obtener_fallback_otros,
-    _obtener_historial_reciente,
-    _obtener_tarjetas_activas,
-    _resolver_billetera,
-    _resolver_categoria_y_subcategoria,
     _verificar_rate_limit_registrado,
-    _verificar_rate_limit_vinculacion,
 )
-from app.routers.whatsapp.deshacer_corregir import _evaluar_correccion_billetera
-from app.routers.whatsapp.detectors import (
-    COOLDOWN_MINUTOS_NO_REGISTRADO,
-    FRASES_DESHACER,
-    PALABRAS_CANCELACION,
-    PALABRAS_CONFIRMACION,
-    SALUDOS_RIOPLATENSE,
-    _debe_responder_no_registrado,
-    _detectar_ambiguedad_suscripcion,
-    _es_cambio_precio_suscripcion,
-    _es_cancelacion,
-    _es_confirmacion,
-    _es_confirmacion_gasto_aparte,
-    _es_confirmacion_lote_ambos,
-    _es_confirmacion_lote_uno_solo,
-    _es_confirmacion_nuevo_movimiento,
-    _es_consulta_suscripciones,
-    _es_descarte_duplicado,
-    _es_intento_alta_suscripcion,
-    _es_pedido_baja_suscripcion,
-    _es_pedido_deshacer,
-    _es_pedido_pago_resumen,
-    _es_pregunta_billetera,
-    _es_saludo,
-    _es_senial_gasto_suelto,
-    _es_senial_suscripcion,
-    _parece_intento_correccion,
-    _debe_bloquear_mezcla_lote,
-)
-from app.routers.whatsapp.marcas import ajustar_categoria_marcas
-from app.routers.whatsapp.enriquecedores import enriquecer_respuesta_por_intent
-from app.routers.whatsapp.gastos import manejar_consulta_gastos
-from app.routers.whatsapp.handlers_confirmaciones import (
-    manejar_cancelacion,
-    manejar_confirmacion,
-    manejar_saludo,
-)
-from app.routers.whatsapp.handlers_deshacer import (
-    manejar_corregir,
-    manejar_deshacer,
-)
-from app.routers.whatsapp.handlers_menus import (
-    manejar_aclaracion_cuotas,
-    manejar_menu_billetera,
-    manejar_menu_tarjeta,
-    manejar_numero_aislado,
-    manejar_verificaciones_slot_filling,
-)
-from app.routers.whatsapp.handlers_suscripciones import (
-    manejar_alta_suscripcion,
-    manejar_ambiguedad_suscripcion,
-    manejar_baja_suscripcion,
-    manejar_cambio_precio_suscripcion,
-    manejar_consulta_suscripciones,
-)
-from app.routers.whatsapp.handlers_transferencias import (
-    manejar_pago_resumen,
-    manejar_transferencias,
-)
-from app.routers.whatsapp.media import (
-    _descargar_medio_meta,
-    _obtener_duracion_audio_bytes,
-    _transcribir_audio,
-)
-from app.routers.whatsapp.metas import (
-    manejar_aporte_meta,
-    manejar_cancelacion_aporte_meta,
-    manejar_confirmacion_aporte_meta,
-)
-from app.routers.whatsapp.parsers import (
-    _MESES_RIOPLATENSE,
-    _extraer_frecuencia_mencionada,
-    _extraer_monto_y_moneda_suscripcion,
-    _extraer_nombre_servicio,
-    _fmt,
-    _formatear_fecha_natural,
-    _interpretar_cuotas,
-    _nombre_corto_categoria,
-    _parsear_monto_argentino,
-    _parsear_monto_texto_cuota,
-    _resolver_fecha_transaccion,
-    _resolver_y_validar_fecha,
-    montos_de_dinero_en_texto,
-    parsear_monto_marca,
-    propagar_fechas_lote,
-)
-from app.routers.whatsapp.propuestas import (
-    _construir_propuesta_credito,
-    _construir_propuesta_transaccion,
-    _resolver_mencion_tarjeta_en_texto,
-)
-from app.routers.whatsapp.registro import _registrar_directo_si_corresponde
 from app.routers.whatsapp.recordatorio_impago_wpp import agregar_recordatorio_impago
 from app.routers.whatsapp.aviso_personas_wpp import agregar_aviso_personas
 from app.routers.whatsapp.aviso_fin_de_mes_wpp import agregar_aviso_fin_de_mes
 from app.routers.whatsapp.resolvers_cascada import (
-    ALIAS_BANCOS_ARGENTINOS,
-    ALIAS_BILLETERAS,
-    ALIAS_REDES_ARGENTINAS,
-    FORMAS_GENERICAS_TARJETA,
-    _detectar_duplicados_en_lote,
-    _entidades_completas,
-    _generar_menu_billeteras,
-    _generar_menu_tarjetas,
-    _merge_entidades,
-    _validar_item_movimiento,
-    construir_alias_tarjeta,
     resolver_billetera_cascada,
-    resolver_tarjeta_cascada,
 )
-from app.schemas.suscripcion import ActualizarPrecioRequest, SuscripcionCreate
-from app.schemas.transaccion import InfoCuotas, TransaccionCreate, TransaccionUpdate
-from app.schemas.transferencia_interna import TransferenciaInternaCreate
 from app.services import (
     cola_wpp_service,
-    meta_service,
-    presupuesto_service,
     rate_limit_service,
     salientes_wpp_service,
-    suscripcion_service,
-    tarjeta_service,
-    transaccion_service,
-    transferencia_service,
     whatsapp_service,
 )
-from app.services.evento_service import emitir_evento_actualizacion
-from app.services.openai_client import get_openai_client
-from app.services.rate_limit_service import verificar_rate_limit
-from app.services.transaccion_service import (
-    actualizar_transaccion,
-    deducir_metodo_pago,
-    eliminar_transaccion,
-)
 from app.services.whatsapp_service import (
-    buscar_codigo_vinculacion,
-    consumir_codigo_vinculacion,
-    get_meta_http_client,
     marcar_leido_y_escribiendo,
 )
-from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
-from app.utils.formato import formatear_monto
-from app.utils.telefono import normalizar_telefono_ar
-from app.utils.texto import normalizar_texto
 
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp-ia"])

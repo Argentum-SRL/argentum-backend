@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-import structlog
 from app.routers.whatsapp.constantes import logger
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -21,14 +20,12 @@ from app.routers.whatsapp.db_lookups import (
     PLAZO_EXPIRACION_ESTADO_MINUTOS,
     _buscar_meta_activa_por_nombre,
     _buscar_propuesta_confirmable_mas_reciente,
-    _buscar_propuesta_pendiente,
     _obtener_billeteras_activas,
 )
 from app.routers.whatsapp.detectors import _es_cancelacion, _es_confirmacion
 from app.routers.whatsapp.parsers import _parsear_monto_argentino
 from app.routers.whatsapp.resolvers_cascada import (
     _generar_menu_billeteras,
-    resolver_billetera_cascada,
 )
 from app.schemas.movimiento_meta import MovimientoMetaCreate
 from app.services import meta_service, whatsapp_service

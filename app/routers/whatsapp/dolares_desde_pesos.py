@@ -203,6 +203,9 @@ def extraer_monto_pesos(texto: str | None) -> Decimal | None:
     """
     if not texto:
         return None
+    # Un número suelto de 1 o 2 cifras (como respuesta a una lista) no es una corrección de pesos
+    if re.fullmatch(r"\s*\d{1,2}\s*[).]?\s*", texto):
+        return None
     norm = normalizar_texto(texto)
     if not norm:
         return None

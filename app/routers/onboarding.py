@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.core.auth import get_current_user
 from app.core.database import get_db
@@ -43,7 +43,6 @@ def post_datos_personales(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
-    from datetime import date
     if current_user.onboarding_completo:
         return OnboardingStepResponse(completado=True, siguiente_paso=None)
         

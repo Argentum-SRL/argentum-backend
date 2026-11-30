@@ -22,7 +22,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 from enum import Enum
 from typing import Any, Optional, Set, Dict
 from uuid import UUID
@@ -41,7 +40,7 @@ from app.models.transaccion import (
     Transaccion,
 )
 from app.models.transferencia_interna import TransferenciaInterna
-from app.models.usuario import Moneda, Usuario
+from app.models.usuario import Moneda
 from app.utils.fecha import hoy_argentina
 
 

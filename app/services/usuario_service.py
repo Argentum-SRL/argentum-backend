@@ -1,10 +1,9 @@
 import logging
 import os
-import shutil
 import time
 from uuid import UUID, uuid4
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import delete, select, update, func
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.models.usuario import Usuario, AuthProvider, CicloTipo, Moneda
@@ -28,10 +27,8 @@ from app.models.presupuesto_categoria import PresupuestoCategoria
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.importacion import ImportacionResumen, CorreccionImportacion
 from app.core.security import get_password_hash, verify_password, normalizar_email
-from app.services import email_service, whatsapp_service
+from app.services.cambio_email_service import solicitar_cambio_email
 from app.services.storage_service import storage_service
-from app.services.textos_avisos_web import texto_cambio_email
-from app.utils.telefono import normalizar_telefono_ar
 from app.services.auth_service import verify_google_token
 from app.schemas.usuario import (
     EditarDatosPersonales,
@@ -101,58 +98,7 @@ def actualizar_datos_personales(
 def actualizar_email(
     db: Session, usuario: Usuario, datos: EditarEmail
 ) -> dict:
-    if usuario.auth_provider == AuthProvider.GOOGLE:
-        raise HTTPException(
-            status_code=400,
-            detail="Entrás con Google: el email se cambia en tu cuenta de Google.",
-        )
-    
-    email_limpio = normalizar_email(datos.email_nuevo)
-    if not email_limpio or "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
-        raise HTTPException(status_code=400, detail="Revisá el email.")
-    
-    if usuario.email and email_limpio == normalizar_email(usuario.email):
-        raise HTTPException(status_code=400, detail="El email ingresado es igual a tu email actual.")
-    
-    if usuario.password_configurada and usuario.password_hash:
-        if not datos.password_actual or not verify_password(datos.password_actual, usuario.password_hash):
-            raise HTTPException(status_code=400, detail="La contraseña actual no es correcta.")
-    
-    result = db.execute(select(Usuario).where(func.lower(Usuario.email) == email_limpio, Usuario.id != usuario.id))
-    if result.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Ese email ya está siendo usado por otra cuenta.")
-    
-    usuario.email = email_limpio
-    usuario.email_verificado = False
-    db.commit()
-
-    notif = None
-    try:
-        from app.services.notificacion_service import crear_notificacion
-        from app.models.notificacion import TipoNotificacion, NivelNotificacion
-        notif = crear_notificacion(
-            db=db,
-            usuario_id=usuario.id,
-            tipo=TipoNotificacion.CAMBIO_EMAIL,
-            nivel=NivelNotificacion.CRITICA,
-            mensaje=texto_cambio_email(),
-            deep_link="/app/perfil",
-            canal_web=True,
-            canal_whatsapp=True,
-            canal_email=False,
-            datos_template={"email": email_limpio},
-            grupo_agrupacion_override=f"{TipoNotificacion.CAMBIO_EMAIL.value}_{uuid4()}",
-        )
-    except Exception:
-        pass
-
-    if notif:
-        from app.services.notificacion_despacho_service import despachar_inmediata
-        despachar_inmediata(db, notif.id)
-    
-    email_service.generar_y_enviar_verificacion_email(email_limpio)
-    
-    return {"confirmacion": "Email actualizado exitosamente. Verificá tu nueva casilla.", "requiere_verificacion_email": True}
+    return solicitar_cambio_email(db, usuario, datos)
 
 def actualizar_password(
     db: Session, usuario: Usuario, datos: EditarPassword

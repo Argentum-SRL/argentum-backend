@@ -5,28 +5,22 @@ from __future__ import annotations
 
 import logging
 from calendar import monthrange
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
-from uuid import UUID
 
 from dateutil.relativedelta import relativedelta
-from fastapi import HTTPException
 from sqlalchemy.orm import Session, joinedload
 
-from app.models.billetera import Billetera
 from app.models.cuota import Cuota
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.saldo_arrastrado import (
     EstadoSaldoArrastrado,
-    PagoSaldoArrastrado,
     SaldoArrastradoTarjeta,
 )
-from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import Transaccion
-from app.models.usuario import Moneda
 from app.schemas.tarjeta_credito import (
     BloqueResumenMoneda,
-    CuotaPendienteOtraMoneda,
     CuotaResumen,
     ItemSaldoArrastrado,
     ResumenAnterior,
@@ -41,7 +35,6 @@ from app.services import calendario_tarjeta_service
 from app.services.pesificacion_service import cotizacion_pesificacion
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
-from app.utils.formato import formatear_monto
 
 logger = logging.getLogger(__name__)
 

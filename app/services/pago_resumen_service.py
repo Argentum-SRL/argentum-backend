@@ -4,7 +4,7 @@ Servicio para el pago de resúmenes de tarjeta de crédito y simulación de pesi
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID
@@ -24,12 +24,11 @@ from app.models.saldo_arrastrado import (
     SaldoArrastradoTarjeta,
 )
 from app.models.subcategoria import Subcategoria
-from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda
 from app.schemas.tarjeta_credito import (
     CuotaPendienteOtraMoneda,
-    ResultadoPagoTarjeta,
     SimularPesificacionResponse,
 )
 from app.services.resumen_tarjeta_service import (

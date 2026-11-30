@@ -1,7 +1,7 @@
 import logging
 from datetime import date, datetime, timedelta, timezone
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import func, or_
+from sqlalchemy import func
 import structlog
 from app.models.notificacion import TipoNotificacion, NivelNotificacion, Notificacion
 from app.models.configuracion_notificacion import ConfiguracionNotificacion
@@ -617,7 +617,7 @@ def _job_resumen_cierre_ciclo(db_session_factory):
             )
             return
         lock_adquirido = True
-        from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificacionTransaccion
+        from app.models.transaccion import Transaccion
         from app.models.categoria import Categoria
         from app.services.dashboard_service import get_ciclo_fechas
         from app.services.definiciones_service import condicion_gasto, condicion_ingreso
@@ -774,7 +774,7 @@ def _job_resumen_semanal(db_session_factory):
     """
     from sqlalchemy import func as sa_func, select
     from app.models.usuario import EstadoUsuario
-    from app.models.transaccion import Transaccion, TipoTransaccion
+    from app.models.transaccion import Transaccion
     from app.models.categoria import Categoria
 
     hoy = hoy_argentina()

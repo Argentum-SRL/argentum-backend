@@ -52,7 +52,6 @@ from app.services.conciliacion_service import calcular_saldo_teorico
 from app.utils.fecha import hoy_argentina
 
 EMAIL_TESTINGADMIN = "testingadmin@argentum.com"
-DIFERENCIA_CONOCIDA_OTROS = Decimal("-941.00")
 
 
 def verificar_testingadmin(db: Session = None, fecha_corte=None) -> Tuple[bool, List[str]]:
@@ -348,22 +347,23 @@ def _ejecutar_verificacion(db: Session, fecha_corte=None) -> Tuple[bool, List[st
 
     descuadres_inesperados = 0
     for item in diferencias_otros:
-        es_conocida = (item["diferencia"] == DIFERENCIA_CONOCIDA_OTROS)
-        tag = "[DIFERENCIA CONOCIDA BASELINE]" if es_conocida else "[DESCUADRE INESPERADO]"
+        tag = "[DESCUADRE INESPERADO]"
         lineas.append(
             f"    {tag} {item['usuario_alias']} | {item['billetera_alias']} -> "
             f"Guardado={item['guardado']}, Teorico={item['teorico']}, Diff={item['diferencia']}"
         )
-        if not es_conocida:
-            descuadres_inesperados += 1
-            todo_correcto = False
+        descuadres_inesperados += 1
+        todo_correcto = False
 
-    if descuadres_inesperados == 0 and len(diferencias_otros) == 1:
-        lineas.append("  [OK] Todos los demás usuarios concilian exactamente, salvo la diferencia conocida de -941.00.")
-    elif len(diferencias_otros) == 0:
-        lineas.append("  [OK] Todas las billeteras de los demás usuarios concilian al 100%.")
+    if len(diferencias_otros) == 0:
+        lineas.append(
+            "  [OK] Todas las billeteras de los demás usuarios concilian al 100%."
+        )
     else:
-        lineas.append(f"  [FALLO] Existen {descuadres_inesperados} diferencias no esperadas en otros usuarios.")
+        lineas.append(
+            f"  [FALLO] Existen {descuadres_inesperados} "
+            "diferencias no esperadas en otros usuarios."
+        )
     lineas.append("")
 
     # --------------------------------------------------------------------------

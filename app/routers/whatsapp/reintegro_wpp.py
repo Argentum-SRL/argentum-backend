@@ -303,6 +303,7 @@ def registrar_reintegro_wpp(
     monto: Decimal | None,
     mensaje_texto: str,
     wamid: str | None = None,
+    estado_a_cerrar: ConversacionWpp | None = None,
 ) -> str:
     """
     Registra directamente el reintegro de una compra específica en WhatsApp y retorna el texto de confirmación.
@@ -348,12 +349,16 @@ def registrar_reintegro_wpp(
             slot_filling_estado=None,
         )
         db.add(nueva_conv)
+        if estado_a_cerrar is not None:
+            estado_a_cerrar.accion_ejecutada = "respondida"
         emitir_evento_actualizacion(db, usuario.id, "transacciones")
         emitir_evento_actualizacion(db, usuario.id, "billeteras")
         db.commit()
         return texto
     except HTTPException as e:
         db.rollback()
+        if estado_a_cerrar is not None:
+            estado_a_cerrar.accion_ejecutada = "respondida"
         msg_err = str(e.detail)
         nueva_conv = ConversacionWpp(
             usuario_id=usuario.id,

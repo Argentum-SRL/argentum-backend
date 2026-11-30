@@ -5,7 +5,6 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-import structlog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -32,7 +31,7 @@ from app.routers.whatsapp.metas import _confirmar_propuesta_aporte_meta
 from app.routers.whatsapp.registro import _confirmar_propuesta_transaccion
 from app.routers.whatsapp.transferencias import _confirmar_propuesta_transferencia
 from app.schemas.suscripcion import ActualizarPrecioRequest, SuscripcionCreate
-from app.services import suscripcion_service, whatsapp_service
+from app.services import suscripcion_service
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto

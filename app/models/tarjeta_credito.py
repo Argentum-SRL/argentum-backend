@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from app.models.billetera import Billetera
     from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 
-from sqlalchemy import Boolean, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Integer, Index
+from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Integer, Index
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 

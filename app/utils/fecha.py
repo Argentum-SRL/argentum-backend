@@ -6,7 +6,7 @@ logger = logging.getLogger("app.utils.fecha")
 
 try:
     TZ_ARGENTINA = zoneinfo.ZoneInfo("America/Argentina/Buenos_Aires")
-except Exception as e:
+except Exception:
     logger.warning(
         "No se pudo cargar la zona horaria IANA 'America/Argentina/Buenos_Aires'. "
         "Usando fallback a offset fijo UTC-3. Instalar 'tzdata' para soporte completo.",

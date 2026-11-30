@@ -57,14 +57,11 @@ def _obtener_duracion_audio_bytes(audio_bytes: bytes, content_type: str = "") ->
         return None
     try:
         if audio_bytes.startswith(b"RIFF") and b"WAVE" in audio_bytes[:16]:
-            import wave
-            import io
             with wave.open(io.BytesIO(audio_bytes), "rb") as wav:
                 framerate = wav.getframerate()
                 if framerate > 0:
                     return wav.getnframes() / float(framerate)
         if audio_bytes.startswith(b"OggS"):
-            import struct
             idx = audio_bytes.rfind(b"OggS")
             if idx != -1 and idx + 14 <= len(audio_bytes):
                 granule_pos = struct.unpack("<Q", audio_bytes[idx + 6:idx + 14])[0]

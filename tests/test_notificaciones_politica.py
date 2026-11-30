@@ -45,6 +45,8 @@ from app.services.notificacion_scheduler_service import (
     _job_entrega_whatsapp_batched,
     _ultimo_intento_whatsapp,
 )
+from app.services import cambio_email_service, email_service
+from app.services.cambio_email_service import confirmar_cambio_email
 from app.services.usuario_service import actualizar_email, actualizar_password
 from app.services.whatsapp_service import enviar_whatsapp_template
 
@@ -208,8 +210,16 @@ def test_04_reintento_inmediatas_ventana(session_factory, mock_wpp, monkeypatch)
         usuario_id = usuario.id
         mock_wpp["template"].return_value = False
 
+        monkeypatch.setattr(
+            cambio_email_service.secrets,
+            "token_urlsafe",
+            lambda _n=32: "tok_notif_test",
+        )
+        monkeypatch.setattr(email_service, "_enviar_email", lambda *a, **kw: True)
+
         datos = EditarEmail(email_nuevo="nuevo@example.com", password_actual="Password123!")
         actualizar_email(s, usuario, datos)
+        assert confirmar_cambio_email(s, str(usuario_id), "tok_notif_test") == "ok"
 
         notif = s.query(Notificacion).filter(
             Notificacion.usuario_id == usuario_id,
@@ -596,8 +606,16 @@ def test_13_reintento_alerta_admin_con_telefono(session_factory, mock_wpp, monke
         usuario_id = usuario.id
         assert usuario.telefono is not None and usuario.telefono != ""
 
+        monkeypatch.setattr(
+            cambio_email_service.secrets,
+            "token_urlsafe",
+            lambda _n=32: "tok_notif_test",
+        )
+        monkeypatch.setattr(email_service, "_enviar_email", lambda *a, **kw: True)
+
         datos = EditarEmail(email_nuevo="nuevo@example.com", password_actual="Password123!")
         actualizar_email(s, usuario, datos)
+        assert confirmar_cambio_email(s, str(usuario_id), "tok_notif_test") == "ok"
 
         notif = s.query(Notificacion).filter(
             Notificacion.usuario_id == usuario_id,

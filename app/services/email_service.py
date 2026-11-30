@@ -23,6 +23,8 @@ from app.services.email_templates import (
     template_reset_password_email,
     template_bienvenida,
     template_cuenta_existente,
+    template_confirmar_cambio_email,
+    template_intento_uso_email,
 )
 from app.utils.privacidad import enmascarar_email
 
@@ -476,4 +478,40 @@ def enviar_email_telefono_vinculado(destinatario: str, telefono: str, nombre: st
     return _enviar_email(destinatario, asunto, cuerpo, cuerpo_html)
 
 
+def enviar_email_confirmar_cambio(
+    destinatario: str,
+    link: str,
+    nombre: str | None = None,
+) -> bool:
+    """Envía el link de confirmación al email nuevo solicitado desde Perfil."""
+    saludo = f"Hola {nombre}:" if nombre and nombre.strip() else "Hola:"
+    asunto = "Confirmá tu nuevo email en Argentum"
+    cuerpo = (
+        f"{saludo}\n\n"
+        "Pediste usar este mail en tu cuenta de Argentum. "
+        "Para terminar el cambio, tocá este link:\n"
+        f"{link}\n\n"
+        "El link vence en 60 minutos. Hasta que lo toques, "
+        "seguís entrando con tu mail de siempre.\n\n"
+        "Si no fuiste vos, no tenés que hacer nada."
+    )
+    cuerpo_html = template_confirmar_cambio_email(nombre=nombre, link=link)
+    return _enviar_email(destinatario, asunto, cuerpo, cuerpo_html)
+
+
+def enviar_email_intento_uso(
+    destinatario: str,
+    nombre: str | None = None,
+) -> bool:
+    """Avisa al titular de una cuenta que alguien intentó usar su email en otra."""
+    saludo = f"Hola {nombre}:" if nombre and nombre.strip() else "Hola:"
+    asunto = "Alguien quiso usar tu mail en Argentum"
+    cuerpo = (
+        f"{saludo}\n\n"
+        "Alguien quiso poner este mail en otra cuenta de Argentum. "
+        "No cambiamos nada: tu cuenta sigue igual.\n\n"
+        "Si no fuiste vos, no tenés que hacer nada."
+    )
+    cuerpo_html = template_intento_uso_email(nombre=nombre)
+    return _enviar_email(destinatario, asunto, cuerpo, cuerpo_html)
 

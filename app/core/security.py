@@ -36,7 +36,7 @@ def validar_reglas_password(v: str) -> str:
     if len(v) < 8:
         raise ValueError("La contraseña debe tener al menos 8 caracteres.")
     if len(v.encode("utf-8")) > 72:
-        raise ValueError("La contraseña no puede superar los 72 bytes.")
+        raise ValueError("La contraseña es demasiado larga. Probá con una más corta.")
     if len(v) > 128:
         raise ValueError("La contraseña no puede superar los 128 caracteres.")
     if not re.search(r"[A-Z]", v):

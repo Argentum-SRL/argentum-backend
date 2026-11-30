@@ -12,8 +12,6 @@ from app.models.usuario import Usuario
 from app.models.grupo_cuotas import GrupoCuotas, EstadoGrupoCuotas
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.cuota import Cuota
-from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificacionTransaccion, MetodoPago
-from app.models.billetera import Billetera
 from app.schemas.grupos_cuotas import GrupoCuotasResumen, GrupoCuotasUpdate, PlanCuotas, SimularCuotasResponse
 from app.services.transaccion_service import _hoy_argentina
 from app.services.cuotas_service import (

@@ -1,9 +1,8 @@
 import logging
 from uuid import UUID
-from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from typing import List, Dict, Any
-from sqlalchemy import select, func, desc
+from typing import List
+from sqlalchemy import select, desc
 from sqlalchemy.orm import Session, joinedload
 from fastapi import HTTPException
 
@@ -433,7 +432,11 @@ def eliminar_movimiento(
     # 2. Fallback por compatibilidad con movimientos históricos no vinculados
     if not tx:
         desc_exacta = f"Aporte a la meta: {meta.nombre}" if movimiento.tipo == TipoMovimientoMeta.APORTE else f"Retiro de la meta: {meta.nombre}"
-        desc_patron = f"%Aporte a la meta:%" if movimiento.tipo == TipoMovimientoMeta.APORTE else f"%Retiro de la meta:%"
+        desc_patron = (
+            "%Aporte a la meta:%"
+            if movimiento.tipo == TipoMovimientoMeta.APORTE
+            else "%Retiro de la meta:%"
+        )
         
         tx = db.query(Transaccion).filter(
             Transaccion.usuario_id == usuario_id,

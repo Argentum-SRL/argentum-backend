@@ -6,25 +6,15 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException
-import structlog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.catalogo_suscripciones import (
-    buscar_servicio_por_texto,
-    identificar_servicio_en_texto,
-    resolver_categoria_sugerida,
-)
 from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.grupo_cuotas import GrupoCuotas
-from app.models.historial_suscripcion import HistorialSuscripcion
-from app.models.mensaje_whatsapp_procesado import MensajeWhatsappProcesado
-from app.models.movimiento_meta import MovimientoMeta
 from app.models.subcategoria import Subcategoria
-from app.models.suscripcion import Suscripcion
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import (
     EstadoVerificacionTransaccion,
@@ -35,20 +25,13 @@ from app.models.transaccion import (
 )
 from app.models.usuario import Moneda, Usuario
 from app.services.definiciones_service import Naturaleza, naturaleza
-from app.routers.whatsapp.constantes import MESES_ES_GEN, logger
+from app.routers.whatsapp.constantes import MESES_ES_GEN
 from app.routers.whatsapp.db_lookups import (
     PLAZO_EXPIRACION_ESTADO_MINUTOS,
-    _buscar_suscripcion_cobrada_periodo_actual,
-    _buscar_transaccion_duplicada_reciente,
-    _buscar_usuario_por_telefono,
     _obtener_billeteras_activas,
     _obtener_tarjetas_activas,
     _resolver_billetera,
     _resolver_categoria_y_subcategoria,
-)
-from app.routers.whatsapp.detectors import (
-    _detectar_ambiguedad_suscripcion,
-    _es_senial_gasto_suelto,
 )
 from app.core.reglas_texto_wpp import fecha_corta_wpp, nombre_tarjeta_wpp
 from app.routers.whatsapp.precio_contado_lote import (
@@ -57,7 +40,6 @@ from app.routers.whatsapp.precio_contado_lote import (
 )
 from app.routers.whatsapp.parsers import (
     _nombre_corto_categoria,
-    _parsear_monto_argentino,
     _resolver_fecha_transaccion,
     _resolver_y_validar_fecha,
 )
@@ -65,9 +47,7 @@ from app.utils.fecha import hoy_argentina
 from app.routers.whatsapp.propuestas import _unir_items_multilinea
 from app.routers.whatsapp.regla_registro import cumple_regla_registro_directo
 from app.routers.whatsapp.resolvers_cascada import (
-    _detectar_duplicados_en_lote,
     _entidades_completas,
-    _validar_item_movimiento,
     resolver_billetera_cascada,
     resolver_tarjeta_cascada,
 )
@@ -75,14 +55,11 @@ from app.schemas.transaccion import InfoCuotas, TransaccionCreate
 from app.services import (
     ai_service,
     transaccion_service,
-    whatsapp_service,
 )
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services import calendario_tarjeta_service
 from app.services.transaccion_service import (
-    actualizar_transaccion,
     deducir_metodo_pago,
-    eliminar_transaccion,
 )
 from app.utils.formato import formatear_monto
 
@@ -128,7 +105,6 @@ def _registrar_item_batch(
     if tarjeta:
         cant_cuotas = int(datos.get("cantidad_cuotas") or 1)
         monto_total = Decimal(str(datos.get("monto_total", monto_decimal)))
-        monto_cuota = Decimal(str(datos.get("monto_cuota", monto_total / cant_cuotas)))
         cat_id, subcat_id = _resolver_categoria_y_subcategoria(
             datos.get("categoria"), usuario_id, db, tipo="egreso"
         )

@@ -422,4 +422,92 @@ def template_bienvenida(nombre: str, sexo: object = None) -> str:
     )
 
 
+def template_confirmar_cambio_email(nombre: str | None, link: str) -> str:
+    """Template para confirmar un cambio de email mediante link de un solo uso."""
+    saludo = f"Hola {nombre}:" if nombre and nombre.strip() else "Hola:"
+    estilo_p = "font-size: 14px; color: #3a3d42; line-height: 1.6; margin: 0 0 16px 0;"
+    estilo_btn = (
+        "display: inline-block; background-color: #0D2045; color: #ffffff; "
+        "font-size: 14px; font-weight: 600; text-decoration: none; "
+        "padding: 13px 28px; border-radius: 8px;"
+    )
+    estilo_nota = (
+        "background-color: #FFF8F0; border-left: 3px solid #A8905A; "
+        "border-radius: 0 6px 6px 0; padding: 12px 16px; "
+        "font-size: 13px; color: #5F4A2A; line-height: 1.5;"
+    )
+    contenido = f"""
+    <p style="{estilo_p}">
+      {saludo}
+    </p>
+    <p style="{estilo_p}">
+      Pediste usar este mail en tu cuenta de Argentum.
+      Para terminar el cambio, tocá el botón de abajo:
+    </p>
+
+    <div style="text-align: center; margin-bottom: 16px;">
+      <a href="{link}" style="{estilo_btn}">
+        Confirmar nuevo email
+      </a>
+    </div>
+
+    <p style="font-size: 13px; color: #8A95A8; margin: 0 0 8px 0;">
+      Si el botón no funciona, copiá y pegá este link en tu navegador:
+    </p>
+    <p style="font-size: 13px; margin: 0 0 24px 0; word-break: break-all;">
+      <a href="{link}" style="color: #0C447C; text-decoration: underline;">{link}</a>
+    </p>
+
+    <div style="{estilo_nota}">
+      El link vence en 60 minutos. Hasta que lo toques, seguís entrando con tu mail de siempre.
+      Si no fuiste vos, no tenés que hacer nada.
+    </div>
+    """
+    return _generar_html_base(
+        color_header="#0D2045",
+        badge_bg="#E6F1FB",
+        badge_text="#0C447C",
+        badge_label="Cambio de email",
+        titulo="Confirmá tu nuevo email en Argentum",
+        contenido_html=contenido,
+        nota_footer_body="Si no fuiste vos, no tenés que hacer nada.",
+        texto_footer="Este es un mensaje automático de seguridad de Argentum.",
+    )
+
+
+def template_intento_uso_email(nombre: str | None) -> str:
+    """Template de aviso cuando otra cuenta intenta usar un email ya registrado."""
+    saludo = f"Hola {nombre}:" if nombre and nombre.strip() else "Hola:"
+    estilo_p = "font-size: 14px; color: #3a3d42; line-height: 1.6; margin: 0 0 16px 0;"
+    estilo_nota = (
+        "background-color: #FFF8F0; border-left: 3px solid #A8905A; "
+        "border-radius: 0 6px 6px 0; padding: 12px 16px; "
+        "font-size: 13px; color: #5F4A2A; line-height: 1.5;"
+    )
+    contenido = f"""
+    <p style="{estilo_p}">
+      {saludo}
+    </p>
+    <p style="{estilo_p}">
+      Alguien quiso poner este mail en otra cuenta de Argentum.
+      No cambiamos nada: tu cuenta sigue igual.
+    </p>
+
+    <div style="{estilo_nota}">
+      Si no fuiste vos, no tenés que hacer nada.
+    </div>
+    """
+    return _generar_html_base(
+        color_header="#0D2045",
+        badge_bg="#E6F1FB",
+        badge_text="#0C447C",
+        badge_label="Aviso de seguridad",
+        titulo="Alguien quiso usar tu mail en Argentum",
+        contenido_html=contenido,
+        nota_footer_body="Si no fuiste vos, no tenés que hacer nada.",
+        texto_footer="Este es un mensaje automático de seguridad de Argentum.",
+    )
+
+
+
 

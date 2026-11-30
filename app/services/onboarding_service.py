@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
-from app.models.usuario import Usuario, CicloTipo, CicloRegla, Moneda, Sexo
+from app.models.usuario import Usuario, CicloTipo, CicloRegla
 from app.schemas.onboarding import (
     EstadoOnboardingResponse, 
     DatosActuales

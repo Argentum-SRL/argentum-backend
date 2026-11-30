@@ -1,5 +1,5 @@
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 from calendar import monthrange
@@ -12,28 +12,18 @@ logger = logging.getLogger(__name__)
 
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
-from app.utils.formato import formatear_monto
 from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
 from app.models.billetera import Billetera
 from app.models.transaccion import Transaccion
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.cuota import Cuota
-from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, PagoSaldoArrastrado, EstadoSaldoArrastrado
+from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, EstadoSaldoArrastrado
 from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 from app.models.usuario import Moneda
 from app.services import calendario_tarjeta_service
 from app.schemas.tarjeta_credito import (
-    TarjetaCreditoCreate, 
+    TarjetaCreditoCreate,
     TarjetaCreditoUpdate,
-    ResumenTarjeta,
-    CuotaResumen,
-    ResumenFuturo,
-    ResumenAnterior,
-    ItemSaldoArrastrado,
-    BloqueResumenMoneda,
-    SimularPesificacionResponse,
-    CuotaPendienteOtraMoneda,
-    ResultadoPagoTarjeta
 )
 
 MESES_ES = {

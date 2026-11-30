@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import calendar
 from datetime import date, timedelta
-from typing import Optional, Any
+from typing import Any
 import httpx
 import structlog
 from app.utils.fecha import hoy_argentina

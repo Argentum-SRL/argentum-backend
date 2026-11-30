@@ -6,14 +6,12 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-import structlog
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.conversacion_wpp import ConversacionWpp
-from app.models.transaccion import MetodoPago, TipoTransaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda, Usuario
 from app.routers.whatsapp.constantes import (
@@ -32,11 +30,9 @@ from app.routers.whatsapp.parsers import (
     _extraer_frecuencia_mencionada,
     _extraer_nombre_servicio,
     _parsear_monto_argentino,
-    _resolver_y_validar_fecha,
 )
 from app.schemas.transferencia_interna import TransferenciaInternaCreate
-from app.services import transferencia_service, whatsapp_service
-from app.services.evento_service import emitir_evento_actualizacion
+from app.services import transferencia_service
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto

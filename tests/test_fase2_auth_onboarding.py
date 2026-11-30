@@ -271,14 +271,20 @@ def test_passwords_longitud_bytes_utf8_y_verify_seguro():
     assert len(pwd_73.encode("utf-8")) == 73
     with pytest.raises(ValueError) as exc_info:
         validar_reglas_password(pwd_73)
-    assert "72 bytes" in str(exc_info.value)
+    assert (
+        str(exc_info.value)
+        == "La contraseña es demasiado larga. Probá con una más corta."
+    )
 
     # 128 caracteres -> ValueError
     pwd_128 = "Ab" + "a" * 124 + "1!"
     assert len(pwd_128) == 128
     with pytest.raises(ValueError) as exc_128:
         validar_reglas_password(pwd_128)
-    assert "72 bytes" in str(exc_128.value)
+    assert (
+        str(exc_128.value)
+        == "La contraseña es demasiado larga. Probá con una más corta."
+    )
 
     # verify_password con contraseña > 72 bytes devuelve False sin romper con 500
     hashed = get_password_hash("PasswordValida123!")

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
-from typing import List, Dict, Any, Optional
+from typing import List
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 

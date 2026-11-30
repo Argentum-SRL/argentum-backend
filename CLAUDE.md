@@ -308,3 +308,14 @@ tests/test_reglas_texto_web*.py en backend, y reglasTextoWeb.ts y textosCartelit
   `hoy_argentina` y `ahora_argentina` en `app.*`; `ARGENTUM_HOY_PRUEBA=AAAA-MM-DD`
   permite detectar tests que dependen de la fecha real; el guardián en `tests/conftest.py`
   bloquea `SessionLocal` real en todos los tests fuera de `tests/pg`.
+
+### Cambio de email y pyflakes (fase_j4b_chicos_y_email)
+- **Cambio de email por link (`app/services/cambio_email_service.py`)**: el email del usuario
+  no cambia al pedirlo; se envía un link de un solo uso con vigencia de 60 minutos y espera de
+  60 segundos entre solicitudes (`TIPO_CAMBIO_EMAIL = "cambio_email"`, una sola solicitud
+  pendiente por persona). La respuesta es siempre la misma esté o no el email en otra cuenta
+  (si ya existe, se avisa al titular sin crear token). El endpoint
+  `GET /usuarios/email/confirmar-cambio` aplica el cambio y redirige a `/app/perfil` con el
+  parámetro `email_cambio` que lee el frontend.
+- **pyflakes de `app\` en 0**: `tests/test_j4b_pyflakes.py` (`TOPE_PYFLAKES = 0`) no deja
+  subirlo.

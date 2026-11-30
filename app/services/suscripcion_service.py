@@ -1,9 +1,8 @@
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
-from typing import List, Optional
+from typing import List
 from sqlalchemy.orm import Session
-from sqlalchemy import select, desc
 from fastapi import HTTPException
 from sqlalchemy.orm import selectinload, joinedload
 from dateutil.relativedelta import relativedelta

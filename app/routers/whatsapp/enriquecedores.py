@@ -11,7 +11,7 @@ from app.models.usuario import Usuario, Moneda
 from app.models.transferencia_interna import TransferenciaInterna
 from app.utils.formato import formatear_monto
 from app.routers.whatsapp.detectors import _es_pedido_deshacer
-from app.routers.whatsapp.parsers import _fmt, _resolver_y_validar_fecha
+from app.routers.whatsapp.parsers import _resolver_y_validar_fecha
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
 from app.routers.whatsapp.db_lookups import (
     _buscar_ultimo_movimiento_whatsapp,

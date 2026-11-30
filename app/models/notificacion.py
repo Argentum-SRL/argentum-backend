@@ -1,6 +1,5 @@
 import enum
 import uuid
-from datetime import datetime
 from sqlalchemy import (
     Column, String, Boolean, DateTime, ForeignKey,
     Enum as SAEnum, Text, Index

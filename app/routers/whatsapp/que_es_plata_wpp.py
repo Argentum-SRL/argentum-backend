@@ -305,8 +305,15 @@ def manejar_respuesta_numerada(
             if not compra_obj:
                 return False
 
-            estado.accion_ejecutada = "respondida"
-            msg = registrar_reintegro_wpp(db, usuario, compra_obj, monto_dec, mensaje_texto, wamid=wamid)
+            msg = registrar_reintegro_wpp(
+                db,
+                usuario,
+                compra_obj,
+                monto_dec,
+                mensaje_texto,
+                wamid=wamid,
+                estado_a_cerrar=estado,
+            )
             whatsapp_service.enviar_whatsapp(from_number, msg)
             return True
         else:

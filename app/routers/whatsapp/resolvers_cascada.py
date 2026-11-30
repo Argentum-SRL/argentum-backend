@@ -358,9 +358,6 @@ def _merge_entidades(
     cat_nueva = entidades_nuevas.get("categoria")
     desc_nueva = entidades_nuevas.get("descripcion")
 
-    monto_prev = estado_previo.get("monto")
-    cat_prev = estado_previo.get("categoria")
-
     # Si el mensaje nuevo trae monto y categoría/descripción propios, es una operación independiente
     # (incluso si tiene el mismo monto y categoría que la anterior, ej: gasto repetido).
     # Solo se fusiona si el sistema estaba esperando explícitamente que el usuario completara el monto.

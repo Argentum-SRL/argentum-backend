@@ -25,7 +25,8 @@ from app.core.database import Base, get_db
 from app.main import app as fastapi_app
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import AuthProvider, CicloTipo, EstadoUsuario, Moneda, RolUsuario, Usuario
-from app.routers.whatsapp.enriquecedores import _fmt, enriquecer_respuesta_por_intent
+from app.routers.whatsapp.enriquecedores import enriquecer_respuesta_por_intent
+from app.routers.whatsapp.parsers import _fmt
 from app.services.contrato_numero_service import (
     cobertura_usuario,
     contrato_disponible_libre,

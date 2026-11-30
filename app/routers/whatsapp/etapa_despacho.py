@@ -30,7 +30,6 @@ from app.routers.whatsapp.verificacion_texto_ia import (
     TextoIA,
     verificar_texto_ia,
 )
-from app.services import whatsapp_service
 from app.utils.formato import formatear_monto
 
 logger = structlog.get_logger(__name__)
@@ -52,15 +51,12 @@ def procesar_despacho_y_respuesta(ctx: ContextoMensaje) -> None:
     usuario = ctx.usuario
     db = ctx.db
     wamid = ctx.wamid
-    from_number = ctx.from_number
     es_imagen = ctx.es_imagen
     caption_imagen = ctx.caption_imagen
     transcripcion = ctx.transcripcion
     es_credito = ctx.es_credito
     aviso_cambio_tema = ctx.aviso_cambio_tema
     aviso_montos_faltantes = ctx.aviso_montos_faltantes
-    t_inicio = ctx.t_inicio
-    msg_type = ctx.msg_type
 
     # Enriquecer respuesta con datos reales para intents de consulta
     intent_detectado = resultado_ia.get("intent")

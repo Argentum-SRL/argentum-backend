@@ -1,6 +1,6 @@
 import logging
 from uuid import UUID
-from datetime import date, datetime, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Optional
 from fastapi import HTTPException
@@ -550,8 +550,6 @@ def actualizar_transaccion(
         'monto', 'moneda', 'tipo', 'billetera_id',
         'tarjeta_id', 'metodo_pago', 'fecha', 'estado_verificacion'
     }
-
-    CAMPOS_PERMITIDOS_CUOTA = {'descripcion', 'categoria_id', 'subcategoria_id'}
 
     # Si es una transacción de cuotas, verificar que solo se editen campos permitidos
     if transaccion.es_cuota_hija or transaccion.es_padre_cuotas:

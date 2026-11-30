@@ -357,8 +357,6 @@ def _obtener_cotizacion_referencia_usuario(usuario: Usuario, db: Session) -> Dec
     Retorna None si la tabla está vacía o no hay registros disponibles.
     """
     from app.services.dolar_service import obtener_cotizacion_por_fecha
-    from app.models.cotizacion_dolar import CotizacionDolar
-    from sqlalchemy import desc
 
     tipo_pref = getattr(usuario, "tipo_dolar", "blue") or "blue"
     hoy = hoy_argentina()

@@ -109,7 +109,7 @@ TEXTOS_EXCEPCIONES_TAREA_A: list[tuple[str, str]] = [
     ),
     (
         "app/services/usuario_service.py::actualizar_password",
-        "La contraseña no puede superar los 72 bytes.",
+        "La contraseña es demasiado larga. Probá con una más corta.",
     ),
     (
         "app/services/usuario_service.py::actualizar_password",

@@ -19,7 +19,6 @@ from app.schemas.tarjeta_credito import (
     ResumenDeCompraResponse,
     FechasResumenBody,
 )
-from app.schemas.transaccion import TransaccionRead
 from app.services import calendario_tarjeta_service, pago_resumen_service, resumen_tarjeta_service, tarjeta_service, idempotencia_service
 
 router = APIRouter()

@@ -13,7 +13,7 @@ from app.models.categoria import Categoria
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.memoria_comercio import MemoriaComercio
 from app.models.subcategoria import Subcategoria
-from app.models.transaccion import TipoTransaccion, Transaccion
+from app.models.transaccion import Transaccion
 from app.core.reglas_texto_wpp import ejemplo_wpp
 from app.models.usuario import Usuario
 from app.services import memoria_comercio_service, whatsapp_service

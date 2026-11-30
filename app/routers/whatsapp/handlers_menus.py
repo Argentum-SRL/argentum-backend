@@ -10,12 +10,9 @@ from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.usuario import Moneda, Usuario
 from app.routers.whatsapp.db_lookups import (
-    _buscar_propuesta_confirmable_mas_reciente,
     _buscar_slot_filling_activo,
-    _buscar_suscripcion_activa_por_nombre,
     _buscar_suscripcion_cobrada_periodo_actual,
     _buscar_transaccion_duplicada_reciente,
-    _buscar_ultimo_movimiento_whatsapp,
     _obtener_billeteras_activas,
     _obtener_tarjetas_activas,
     _resolver_categoria_y_subcategoria,
@@ -28,32 +25,20 @@ from app.routers.whatsapp.resolvers_cascada import (
     resolver_tarjeta_cascada,
 )
 from app.routers.whatsapp.detectors import (
-    _detectar_ambiguedad_suscripcion,
-    _es_cambio_precio_suscripcion,
     _es_cancelacion,
     _es_confirmacion,
-    _es_consulta_suscripciones,
-    _es_pedido_baja_suscripcion,
-    _es_pedido_deshacer,
-    _es_pedido_pago_resumen,
     _es_pregunta_billetera,
-    _es_saludo,
-    _parece_intento_correccion,
     _es_confirmacion_gasto_aparte,
     _es_confirmacion_lote_ambos,
     _es_confirmacion_lote_uno_solo,
     _es_confirmacion_nuevo_movimiento,
     _es_descarte_duplicado,
-    _es_intento_alta_suscripcion,
-    _bloquear_mezcla_en_handlers,
 )
 from app.routers.whatsapp.parsers import (
     _nombre_corto_categoria,
     _resolver_y_validar_fecha,
     _resolver_fecha_transaccion,
     _extraer_frecuencia_mencionada,
-    _extraer_monto_y_moneda_suscripcion,
-    _extraer_nombre_servicio,
 )
 from app.services import calendario_tarjeta_service, suscripcion_service, whatsapp_service
 from app.core.catalogo_categorias import ARBOL_CATEGORIAS

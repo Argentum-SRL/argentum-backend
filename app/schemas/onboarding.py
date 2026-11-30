@@ -4,7 +4,6 @@ from datetime import date
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self
 from app.models.usuario import CicloTipo, CicloRegla, Moneda, Sexo, CicloAjusteDireccion
-from app.schemas.usuario import UsuarioRead
 
 class DatosActuales(BaseModel):
     nombre: str | None = None

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func
+from sqlalchemy import func
 
 from app.utils.texto import normalizar_texto
 

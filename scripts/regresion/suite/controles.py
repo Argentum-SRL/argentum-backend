@@ -49,17 +49,15 @@ def obtener_saldos_21(db: Session):
     }
 
 
-DIFERENCIAS_RECONCILIACION_BASELINE = {
-    ("mrm291201@gmail.com", "Galicia"): Decimal("-941.00"),
-}
+# Sin diferencias conocidas desde fase_j4b (la de -941 de Galicia ya concilia).
+DIFERENCIAS_RECONCILIACION_BASELINE = {}
 
 
 def verificar_reconciliacion_billeteras(db: Session = None):
     """
     Compara el saldo_actual guardado de cada billetera contra el saldo teórico calculado
     mediante la función oficial calcular_saldo_teorico (app.services.conciliacion_service).
-    Compara contra el baseline conocido de diferencias históricas (-$941 en Galicia de mrm291201@gmail.com)
-    y reporta discrepancias solo si surge una diferencia NUEVA o cambia una existente.
+    Compara contra el baseline conocido y reporta discrepancias si surge una diferencia.
     """
     cerrar_db = False
     if db is None:

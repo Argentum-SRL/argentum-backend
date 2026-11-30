@@ -6,7 +6,6 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-import structlog
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -36,9 +35,6 @@ from app.routers.whatsapp.detectors import (
 )
 from app.core.reglas_texto_wpp import fecha_corta_wpp, nombre_tarjeta_wpp
 from app.routers.whatsapp.parsers import (
-    _extraer_frecuencia_mencionada,
-    _extraer_nombre_servicio,
-    _nombre_corto_categoria,
     _parsear_fecha_texto,
     _parsear_monto_argentino,
     _resolver_y_validar_fecha,
@@ -51,9 +47,7 @@ from app.routers.whatsapp.resolvers_cascada import (
 from app.schemas.transaccion import TransaccionUpdate
 from app.services import (
     meta_service,
-    transaccion_service,
     transferencia_service,
-    whatsapp_service,
 )
 from app.services.definiciones_service import (
     Naturaleza,

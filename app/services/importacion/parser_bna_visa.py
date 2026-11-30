@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 import io
 import re
@@ -148,8 +148,6 @@ def parsear_bna_visa(pdf_bytes: bytes) -> ResultadoParseo:
             if not line_strip:
                 continue
 
-            line_upper = line_strip.upper()
-
             # Extraer metadata de tarjeta y titular
             # Patrón: TARJETA [número] Total Consumos de [nombre] [monto_pesos] [monto_dolar]
             card_match = re.search(
@@ -210,10 +208,8 @@ def parsear_bna_visa(pdf_bytes: bytes) -> ResultadoParseo:
 
             # Extraer opcionalmente el comprobante de la transacción si es un número y viene al inicio de la descripción
             if parts[0].isdigit():
-                comprobante = parts[0]
                 desc_parts = parts[1:-2]
             else:
-                comprobante = None
                 desc_parts = parts[:-2]
 
             # Construir la descripción inicial uniendo las palabras intermedias

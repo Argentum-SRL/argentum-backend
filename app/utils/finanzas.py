@@ -7,7 +7,6 @@ import re
 from typing import Any, Iterable
 import unicodedata
 
-from app.models.transaccion import EstadoVerificacionTransaccion, MetodoPago, TipoTransaccion
 from app.models.usuario import Moneda
 from app.services.definiciones_service import (
     ContextoDefiniciones,

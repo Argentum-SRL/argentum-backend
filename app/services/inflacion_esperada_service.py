@@ -212,7 +212,11 @@ def bajar_rem(db: Session, hoy: date) -> str:
         }
         for rel_periodo, u in urls:
             try:
-                with httpx.Client(timeout=20.0, verify=False, follow_redirects=True, headers=headers) as client:
+                with httpx.Client(
+                    timeout=20.0,
+                    follow_redirects=True,
+                    headers=headers,
+                ) as client:
                     resp = client.get(u)
                     if resp.status_code == 200 and len(resp.content) > 1000:
                         contenido_descargado = resp.content

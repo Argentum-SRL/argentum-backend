@@ -1,8 +1,5 @@
 import httpx
-import smtplib
 import logging
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from app.core.config import settings
 from app.services.email_templates import (
     template_cambio_contrasena,

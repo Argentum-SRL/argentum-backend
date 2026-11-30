@@ -7,43 +7,17 @@ from sqlalchemy.orm import Session
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.transaccion import (
-    EstadoVerificacionTransaccion,
-    OrigenTransaccion,
     Transaccion,
 )
-from app.models.usuario import Moneda, Usuario
+from app.models.usuario import Usuario
 from app.routers.whatsapp.db_lookups import (
-    _buscar_propuesta_confirmable_mas_reciente,
-    _buscar_slot_filling_activo,
-    _buscar_suscripcion_activa_por_nombre,
-    _buscar_suscripcion_cobrada_periodo_actual,
-    _buscar_transaccion_duplicada_reciente,
     _buscar_ultimo_movimiento_whatsapp,
-    _obtener_billeteras_activas,
-    _obtener_tarjetas_activas,
-    _resolver_categoria_y_subcategoria,
 )
 from app.routers.whatsapp.detectors import (
-    _detectar_ambiguedad_suscripcion,
-    _es_cambio_precio_suscripcion,
-    _es_cancelacion,
-    _es_confirmacion,
-    _es_consulta_suscripciones,
-    _es_pedido_baja_suscripcion,
     _es_pedido_deshacer,
-    _es_pedido_pago_resumen,
-    _es_pregunta_billetera,
-    _es_saludo,
     _parece_intento_correccion,
-    _es_confirmacion_gasto_aparte,
-    _es_confirmacion_lote_ambos,
-    _es_confirmacion_lote_uno_solo,
-    _es_confirmacion_nuevo_movimiento,
-    _es_descarte_duplicado,
-    _es_intento_alta_suscripcion,
-    _bloquear_mezcla_en_handlers,
 )
-from app.services import suscripcion_service, whatsapp_service
+from app.services import whatsapp_service
 from app.services.definiciones_service import es_devolucion_parte, es_espejo
 
 

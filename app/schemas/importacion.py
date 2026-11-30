@@ -1,7 +1,6 @@
 from datetime import date
-from decimal import Decimal
 from uuid import UUID
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, field_validator
 
 from app.schemas.tipos import DecimalJSON
 

@@ -1,5 +1,8 @@
+from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, File, UploadFile, Request, Response
-from app.services import exportacion_datos_service
+from fastapi.responses import RedirectResponse
+from app.core.config import settings
+from app.services import cambio_email_service, exportacion_datos_service
 from app.services.uso_service import registrar_evento
 from app.utils.fecha import hoy_argentina
 from sqlalchemy.orm import Session
@@ -25,6 +28,22 @@ from app.schemas.usuario import (
 from app.services import usuario_service
 
 router = APIRouter(prefix="/usuarios", tags=["usuarios"])
+
+
+@router.get("/email/confirmar-cambio")
+@limiter.limit("10/minute")
+def confirmar_cambio_email(
+    request: Request,
+    u: str = "",
+    token: str = "",
+    db: Session = Depends(get_db),
+):
+    """Confirma el cambio de email mediante el link enviado a la casilla nueva."""
+    resultado = cambio_email_service.confirmar_cambio_email(db, u, token)
+    params = urlencode({"email_cambio": resultado})
+    destino = f"{settings.FRONTEND_URL}/app/perfil?{params}"
+    return RedirectResponse(url=destino)
+
 
 @router.get("/me", response_model=UsuarioResponse)
 def get_me(

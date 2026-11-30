@@ -25,7 +25,6 @@ from app.routers.whatsapp.resolvers_cascada import (
     FORMAS_GENERICAS_TARJETA,
     _validar_item_movimiento,
     construir_alias_tarjeta,
-    resolver_tarjeta_cascada,
 )
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto

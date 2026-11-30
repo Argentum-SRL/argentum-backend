@@ -7,10 +7,7 @@ import json
 import logging
 import re
 import time
-from datetime import date
-from decimal import Decimal
 from typing import Any
-from uuid import UUID
 
 from openai import OpenAI
 from sqlalchemy import select
@@ -344,7 +341,6 @@ _MESES_ES = [
 
 
 def _construir_contexto_financiero_uncached(usuario: Usuario, db: Session) -> dict:
-    from app.core.constants import CATEGORIAS_SISTEMA
 
     billeteras = db.execute(
         select(Billetera).where(
