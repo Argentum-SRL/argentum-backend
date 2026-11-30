@@ -129,11 +129,8 @@ def obtener_configuracion(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ):
-    from app.core.politica_notificaciones import calcular_whatsapp_tipos_activos
     cfg = notificacion_service.obtener_configuracion(db, usuario.id)
-    cfg_read = ConfiguracionNotificacionRead.model_validate(cfg)
-    cfg_read.whatsapp_tipos_activos = calcular_whatsapp_tipos_activos()
-    return cfg_read
+    return ConfiguracionNotificacionRead.model_validate(cfg)
 
 
 @router.put("/configuracion", response_model=ConfiguracionNotificacionRead)
@@ -142,12 +139,9 @@ def actualizar_configuracion(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ):
-    from app.core.politica_notificaciones import calcular_whatsapp_tipos_activos
     update_data = data.model_dump(exclude_unset=True)
     cfg = notificacion_service.actualizar_configuracion(db, usuario.id, update_data)
-    cfg_read = ConfiguracionNotificacionRead.model_validate(cfg)
-    cfg_read.whatsapp_tipos_activos = calcular_whatsapp_tipos_activos()
-    return cfg_read
+    return ConfiguracionNotificacionRead.model_validate(cfg)
 
 
 def autenticar_sse(request: Request) -> tuple[UUID, datetime | None]:

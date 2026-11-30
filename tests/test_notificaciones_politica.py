@@ -9,7 +9,6 @@ Pruebas para política de notificaciones de WhatsApp (D2):
 7. RESUMEN_CICLO creada hace 73 horas -> 0 envíos.
 8. Usuario a las 10:00 y ahora 09:03 -> 0 envíos; usuario a las 8:00 y ahora 09:03 -> 0 envíos (pasaron más de 30 minutos).
 9. Con WHATSAPP_PLANTILLAS_ACTIVAS="resumen_ciclo,alerta_cambio_email,alerta_cambio_contrasena,alerta_presupuesto_limite" -> la PRESUPUESTO_LIMITE del caso 6 sale (1 envío "alerta_presupuesto_limite").
-10. GET /notificaciones/configuracion: con la variable por defecto whatsapp_tipos_activos == ["resumen_ciclo"]; con la del caso 9 == ["presupuesto_umbral_1","resumen_ciclo"].
 11. enviar_whatsapp_template con timeout simulado: con max_intentos=1 -> 1 intento; sin el parámetro -> 3.
 """
 
@@ -38,7 +37,6 @@ from app.core.security import get_password_hash
 from app.models.configuracion_notificacion import ConfiguracionNotificacion
 from app.models.notificacion import NivelNotificacion, Notificacion, TipoNotificacion
 from app.models.usuario import AuthProvider, Moneda, Usuario
-from app.routers.notificaciones import obtener_configuracion
 from app.schemas.usuario import EditarEmail, EditarPassword
 from app.services.notificacion_despacho_service import _job_reintentar_inmediatas
 from app.services.notificacion_scheduler_service import (
@@ -485,21 +483,6 @@ def test_09_reactivacion_plantilla_presupuesto(session_factory, mock_wpp, monkey
 
     with session_factory() as s:
         assert s.query(Notificacion).filter_by(id=pres_id).first().enviada_whatsapp is True
-
-
-def test_10_endpoint_configuracion_whatsapp_tipos_activos(db_session, monkeypatch):
-    """10. GET /notificaciones/configuracion: con defecto == ['resumen_ciclo']; con caso 9 == ['presupuesto_umbral_1','resumen_ciclo']."""
-    usuario = _crear_usuario_test(db_session)
-
-    # Por defecto
-    monkeypatch.setattr(settings, "WHATSAPP_PLANTILLAS_ACTIVAS", "resumen_ciclo,alerta_cambio_email,alerta_cambio_contrasena")
-    res_def = obtener_configuracion(db=db_session, usuario=usuario)
-    assert res_def.whatsapp_tipos_activos == ["resumen_ciclo"]
-
-    # Con caso 9
-    monkeypatch.setattr(settings, "WHATSAPP_PLANTILLAS_ACTIVAS", "resumen_ciclo,alerta_cambio_email,alerta_cambio_contrasena,alerta_presupuesto_limite")
-    res_caso9 = obtener_configuracion(db=db_session, usuario=usuario)
-    assert res_caso9.whatsapp_tipos_activos == ["presupuesto_umbral_1", "resumen_ciclo"]
 
 
 def test_11_timeout_reintentos_enviar_whatsapp_template(monkeypatch):

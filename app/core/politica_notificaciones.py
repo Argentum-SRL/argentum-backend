@@ -124,30 +124,3 @@ def componentes(valores: list[str] | list[Any] | None) -> list[dict[str, Any]]:
             "parameters": [{"type": "text", "text": str(v)} for v in valores],
         }
     ]
-
-
-def calcular_whatsapp_tipos_activos() -> list[str]:
-    """
-    Calcula la lista ordenada de prefijos de configuración activos en la web
-    a partir de las plantillas habilitadas en plantillas_activas().
-    """
-    activas = plantillas_activas()
-    res: list[str] = []
-    if "alerta_cuota_vence" in activas or "alerta_resumen_tarjeta" in activas:
-        res.append("cuota_vence")
-    if "alerta_presupuesto_limite" in activas:
-        res.append("presupuesto_umbral_1")
-    if "alerta_presupuesto_agotado" in activas:
-        res.append("presupuesto_umbral_2")
-    if "alerta_suscripcion_cobro" in activas:
-        res.append("suscripcion_hoy")
-        res.append("suscripcion_recordatorio")
-    if "alerta_saldo_cero" in activas:
-        res.append("saldo_cero")
-    if "resumen_semanal" in activas:
-        res.append("resumen_semanal")
-    if "alerta_inactividad" in activas:
-        res.append("inactividad")
-    if "resumen_ciclo" in activas:
-        res.append("resumen_ciclo")
-    return sorted(res)
