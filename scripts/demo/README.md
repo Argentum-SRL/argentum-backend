@@ -63,3 +63,22 @@ python -m scripts.demo.cargar_demo --borrar
 3. **Determinismo**: La generación utiliza una semilla fija para asegurar reproducibilidad exacta.
 4. **Respeto a las reglas de negocio**: Los movimientos se crean mediante los servicios oficiales de la aplicación (`transaccion_service`, `pago_resumen_service`, `meta_service`, etc.), garantizando la integridad de saldos y relaciones.
 
+## Cuadre de saldos
+
+El generador crea transferencias a futuro para mantener los saldos positivos del plan.
+Como la app no aplica transferencias cuando llega su fecha (las personas no pueden
+cargarlas a futuro), el saldo guardado de la demo se desfasa respecto del teórico
+oficial (`conciliacion_service.calcular_saldo_teorico`).
+
+El cuadre corre automáticamente al final de `--ponerse-al-dia` y solo toca billeteras
+de la cuenta demo (sin crear ni borrar movimientos). También puede ejecutarse aparte:
+Antes de aplicar frena si hay movimientos con fecha llegada sin aplicar (--ponerse-al-dia).
+
+```bash
+# Simulación (solo lectura, hace rollback al terminar)
+python -m scripts.demo.cuadre_saldos_demo [--hoy AAAA-MM-DD]
+
+# Aplicar cambios (pide escribir "SI" antes del commit)
+python -m scripts.demo.cuadre_saldos_demo --aplicar [--hoy AAAA-MM-DD]
+```
+

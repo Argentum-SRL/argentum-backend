@@ -54,6 +54,7 @@ from app.services import (
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.utils.fecha import hoy_argentina
 from scripts.demo.catalogo import CatalogoDemo
+from scripts.demo.cuadre_saldos_demo import cuadrar_saldos_demo
 from scripts.demo.resumen import (
     construir_resumen as _construir_resumen,
     fecha_a_utc_12_argentina,
@@ -186,21 +187,6 @@ def ejecutar_borrar(db: Session, confirmacion: str) -> bool:
     return True
 
 def _crear_transferencia_demo(db: Session, usuario_id: UUID, data: TransferenciaInternaCreate) -> TransferenciaInterna:
-    try:
-        return transferencia_service.crear_transferencia(db, usuario_id, data)
-    except HTTPException:
-        b_o, b_d = db.get(Billetera, data.billetera_origen_id), db.get(Billetera, data.billetera_destino_id)
-        m_d = data.monto_destino or data.monto
-        tr = TransferenciaInterna(
-            usuario_id=usuario_id, billetera_origen_id=b_o.id, billetera_destino_id=b_d.id,
-            monto=data.monto, moneda=data.moneda or b_o.moneda, monto_origen=data.monto, monto_destino=m_d,
-            moneda_origen=b_o.moneda, moneda_destino=b_d.moneda, cotizacion=data.cotizacion,
-            fecha=data.fecha, notas=data.notas,
-        )
-        aplicar_impacto_saldo(b_o, -data.monto, data.fecha)
-        aplicar_impacto_saldo(b_d, m_d, data.fecha)
-        db.add(tr); db.flush()
-        return tr
     try:
         return transferencia_service.crear_transferencia(db, usuario_id, data)
     except HTTPException:
@@ -1124,9 +1110,18 @@ def _cargar_datos(
     # 16. Forzar fecha_creacion = fecha a las 12:00 de Argentina (15:00 UTC) para todas las filas
     _forzar_fechas_creacion(db, usuario.id)
 
+    cuadre_saldos = None
+    if modo == "ponerse_al_dia":
+        cuadre_saldos = cuadrar_saldos_demo(
+            db, usuario.id, hoy, aplicar=True
+        )
+
     db.commit()
 
-    return _construir_resumen(db, usuario, cat, hoy)
+    resumen = _construir_resumen(db, usuario, cat, hoy)
+    if cuadre_saldos is not None:
+        resumen["cuadre_saldos"] = cuadre_saldos
+    return resumen
 
 def _forzar_fechas_creacion(db: Session, usuario_id: UUID) -> None:
     """Corrige fecha_creacion para que sea su fecha a las 12:00 de Argentina."""

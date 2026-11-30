@@ -319,3 +319,16 @@ tests/test_reglas_texto_web*.py en backend, y reglasTextoWeb.ts y textosCartelit
   parámetro `email_cambio` que lee el frontend.
 - **pyflakes de `app\` en 0**: `tests/test_j4b_pyflakes.py` (`TOPE_PYFLAKES = 0`) no deja
   subirlo.
+
+### Cuenta demo y cuadre de saldos (fase_j4b3)
+- **Cuadre exclusivo para la demo (`scripts/demo/cuadre_saldos_demo.py`)**:
+  `cuadrar_saldos_demo(db, usuario_id, hoy, aplicar)` compara `saldo_actual` contra
+  `conciliacion_service.calcular_saldo_teorico(db, id, hasta=hoy)` en todas las billeteras
+  de la cuenta demo (incluye inversión y archivadas) y, con `aplicar=True`, alinea
+  `saldo_actual` al teórico sin crear ni borrar movimientos ni hacer commit. Solo opera
+  sobre `EMAIL_DEMO`.
+- **Integración y CLI**: `_cargar_datos` lo ejecuta automáticamente con `aplicar=True` al
+  final de `--ponerse-al-dia` (antes del commit) y agrega la tabla en `resumen["cuadre_saldos"]`.
+  También puede correrse aparte con `python -m scripts.demo.cuadre_saldos_demo` (simulación
+  por defecto; `--aplicar` exige escribir `"SI"`).
+- **Control de pendientes**: devuelve `{"filas", "pendientes"}`; frena con aplicar=True si > 0.
