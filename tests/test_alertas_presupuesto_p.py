@@ -295,14 +295,12 @@ def _notifs_presupuesto(db: Session, usuario_id) -> list[Notificacion]:
 
 
 def test_tp1_alertas_por_defecto():
-    assert alertas_por_defecto(80, True) == [80, 100]
-    assert alertas_por_defecto(70, True) == [70, 100]
-    assert alertas_por_defecto(80, False) == [100]
-    assert alertas_por_defecto(83, True) == [83, 100]
-    assert alertas_por_defecto(82, True) == [82, 100]
-    assert alertas_por_defecto(97, True) == [95, 100]
-    assert alertas_por_defecto(48, True) == [50, 100]
-    assert alertas_por_defecto(83, False) == [100]
+    assert alertas_por_defecto(80) == [80, 100]
+    assert alertas_por_defecto(70) == [70, 100]
+    assert alertas_por_defecto(83) == [83, 100]
+    assert alertas_por_defecto(82) == [82, 100]
+    assert alertas_por_defecto(97) == [95, 100]
+    assert alertas_por_defecto(48) == [50, 100]
 
 
 @pytest.mark.parametrize(
@@ -543,7 +541,7 @@ def test_tp7_perfil_inactivo_solo_afecta_nuevos(
             categorias=[{"categoria_id": cat.id, "subcategoria_id": None}],
         ),
     )
-    assert nuevo.alertas_porcentajes == [100]
+    assert nuevo.alertas_porcentajes == [80, 100]
 
 
 def test_tp8_api_crud_y_defecto(

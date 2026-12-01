@@ -467,7 +467,7 @@ def verificar_recuperacion(
     except Exception as e:
         logger.error("Error al enviar email de cambio de contraseña en recuperación: %s", e)
 
-    return {"detail": "Contraseña actualizada correctamente."}
+    return {"detail": "Contraseña actualizada."}
 
 
 @router.get("/reset-password/validar", response_model=dict)
@@ -876,7 +876,7 @@ def logout(
     if refresh_token:
         revocar_refresh_token(refresh_token, db)
     limpiar_cookies_auth(response)
-    return {"detail": "Sesión cerrada correctamente."}
+    return {"detail": "Sesión cerrada."}
 
 
 @router.post("/logout-all", status_code=status.HTTP_200_OK)

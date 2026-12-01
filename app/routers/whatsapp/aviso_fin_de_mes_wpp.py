@@ -10,6 +10,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
+from app.core.politica_notificaciones import aviso_activo
 from app.models.notificacion import Notificacion, TipoNotificacion
 from app.models.usuario import Usuario
 from app.routers.whatsapp.db_lookups import (
@@ -49,6 +50,9 @@ def agregar_aviso_fin_de_mes(
     """
     try:
         if not usuario:
+            return False
+
+        if not aviso_activo(db, usuario.id, TipoNotificacion.PROYECCION_NEGATIVA):
             return False
 
         buzon = whatsapp_service.buzon_actual()

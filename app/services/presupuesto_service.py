@@ -18,7 +18,10 @@ from app.models.subcategoria import Subcategoria
 from app.models.notificacion import Notificacion, TipoNotificacion, NivelNotificacion
 from app.models.usuario import Usuario, Moneda
 from app.schemas.presupuesto import PresupuestoCreate, PresupuestoUpdate
-from app.core.politica_notificaciones import puede_salir_por_whatsapp
+from app.core.politica_notificaciones import (
+    aviso_activo,
+    puede_salir_por_whatsapp,
+)
 from app.services.definiciones_service import Naturaleza, condicion_gasto, naturaleza
 from app.services.notificacion_service import crear_notificacion, obtener_configuracion
 from app.services.presupuesto_alertas import (
@@ -113,7 +116,7 @@ def calcular_fechas_periodo(
         fecha_fin = fecha_inicio + timedelta(days=6)
         return fecha_inicio, fecha_fin
     
-    raise ValueError(f"Periodo inválido: {periodo}")
+    raise ValueError(f"Periodo no reconocido: {periodo}")
 
 class GastoPresupuesto(Decimal):
     """
@@ -507,10 +510,7 @@ def obtener_presupuestos(db: Session, usuario_id: UUID, estado: Optional[str] = 
 def alertas_por_defecto_usuario(db: Session, usuario_id: UUID) -> list[int]:
     """Devuelve los porcentajes iniciales de aviso según el perfil del usuario."""
     config = obtener_configuracion(db, usuario_id)
-    return alertas_por_defecto(
-        config.presupuesto_umbral_1,
-        config.presupuesto_umbral_1_activo,
-    )
+    return alertas_por_defecto(config.presupuesto_umbral_1)
 
 
 def crear_presupuesto(db: Session, usuario_id: UUID, data: PresupuestoCreate) -> Presupuesto:
@@ -526,10 +526,7 @@ def crear_presupuesto(db: Session, usuario_id: UUID, data: PresupuestoCreate) ->
         alertas = validar_alertas(data.alertas_porcentajes)
     else:
         config = obtener_configuracion(db, usuario_id, commit=False)
-        alertas = alertas_por_defecto(
-            config.presupuesto_umbral_1,
-            config.presupuesto_umbral_1_activo,
-        )
+        alertas = alertas_por_defecto(config.presupuesto_umbral_1)
 
     nombre_limpio = data.nombre.strip()
     nombre_existente = db.execute(
@@ -971,6 +968,9 @@ def verificar_alertas_presupuesto(
             "limite_fmt": limite_fmt,
             "nombre_pres": nombre,
         }
+
+    if not aviso_activo(db, presupuesto.usuario_id, tipo):
+        return
 
     if not canal_web and not canal_whatsapp:
         return

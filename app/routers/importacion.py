@@ -126,7 +126,7 @@ def procesar_archivo(
     return {
         "success": True,
         "data": data,
-        "message": "Archivo de resumen procesado con éxito."
+        "message": "Resumen leído."
     }
 
 
@@ -408,5 +408,5 @@ def confirmar_importacion(
     return {
         "success": True,
         "data": data,
-        "message": "Importación finalizada con éxito."
+        "message": "Importación finalizada."
     }

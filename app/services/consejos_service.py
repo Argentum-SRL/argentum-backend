@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.politica_notificaciones import consejos_activos
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria
 from app.models.consejo import ConsejoEmitido, ConsejoSilenciado
@@ -320,6 +321,8 @@ def emitir_si_corresponde(
     commit: bool = True,
 ) -> ConsejoEmitido | None:
     """Evalúa las reglas y emite un consejo si corresponde."""
+    if not consejos_activos(db, usuario.id):
+        return None
     resolver_cumplidos(db, usuario, hoy, commit=commit)
 
     datos = recolectar(db, usuario, hoy, inflacion)
@@ -390,7 +393,7 @@ def responder(
 ) -> None:
     """Registra la respuesta del usuario a un consejo emitido."""
     if respuesta not in {"sirvio", "no_sirve", "no_avisar"}:
-        raise ValueError(f"Respuesta inválida: {respuesta}")
+        raise ValueError(f"Respuesta desconocida: {respuesta}")
 
     consejo = (
         db.query(ConsejoEmitido)

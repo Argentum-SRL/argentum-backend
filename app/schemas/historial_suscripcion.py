@@ -20,7 +20,7 @@ class HistorialSuscripcionBase(BaseModel):
     @classmethod
     def validar_monto(cls, v: Decimal) -> Decimal:
         if v <= 0:
-            raise ValueError("El monto debe ser mayor a cero.")
+            raise ValueError("El monto tiene que ser mayor a cero.")
         if v.as_tuple().exponent < -2:
             raise ValueError("El monto no puede tener más de 2 decimales.")
         return v
@@ -40,7 +40,7 @@ class HistorialSuscripcionUpdate(BaseModel):
     def validar_monto_update(cls, v: Decimal | None) -> Decimal | None:
         if v is not None:
             if v <= 0:
-                raise ValueError("El monto debe ser mayor a cero.")
+                raise ValueError("El monto tiene que ser mayor a cero.")
             if v.as_tuple().exponent < -2:
                 raise ValueError("El monto no puede tener más de 2 decimales.")
         return v

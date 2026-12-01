@@ -25,7 +25,7 @@ class PresupuestoCategoriaInput(BaseModel):
     @model_validator(mode="after")
     def check_at_least_one(self) -> "PresupuestoCategoriaInput":
         if self.categoria_id is None and self.subcategoria_id is None:
-            raise ValueError("Debe proporcionar al menos una categoría o subcategoría")
+            raise ValueError("Elegí al menos una categoría o subcategoría.")
         return self
 
 
@@ -53,7 +53,7 @@ class PresupuestoCreate(BaseModel):
     def validate_monto(cls, v: Decimal) -> Decimal:
         if v is not None:
             if v <= 0:
-                raise ValueError("El monto límite debe ser mayor a cero")
+                raise ValueError("El monto límite tiene que ser mayor a cero.")
             if v.as_tuple().exponent < -2:
                 raise ValueError("El monto no puede tener más de 2 decimales")
         return v
@@ -62,7 +62,7 @@ class PresupuestoCreate(BaseModel):
     @classmethod
     def validate_categorias(cls, v: List[PresupuestoCategoriaInput]) -> List[PresupuestoCategoriaInput]:
         if not v:
-            raise ValueError("Debe seleccionar al menos una categoría")
+            raise ValueError("Elegí al menos una categoría.")
         seen = set()
         deduped = []
         for cat in v:
@@ -99,7 +99,7 @@ class PresupuestoUpdate(BaseModel):
     def validate_monto_update(cls, v: Optional[Decimal]) -> Optional[Decimal]:
         if v is not None:
             if v <= 0:
-                raise ValueError("El monto límite debe ser mayor a cero")
+                raise ValueError("El monto límite tiene que ser mayor a cero.")
             if v.as_tuple().exponent < -2:
                 raise ValueError("El monto no puede tener más de 2 decimales")
         return v
@@ -110,7 +110,7 @@ class PresupuestoUpdate(BaseModel):
         if v is None:
             return None
         if not v:
-            raise ValueError("Debe seleccionar al menos una categoría")
+            raise ValueError("Elegí al menos una categoría.")
         seen = set()
         deduped = []
         for cat in v:
@@ -197,4 +197,4 @@ class PresupuestoResponse(BaseModel):
 
 class AlertasPorDefectoResponse(BaseModel):
     """Porcentajes iniciales según la configuración del usuario."""
-    alertas_porcentajes: List[int]
+    alertas_porcentajes: List[int]

@@ -66,7 +66,7 @@ def recalcular_acumulado(db: Session, meta: Meta) -> Decimal:
             impacto = monto_mov.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         else:
             if mov.cotizacion_usada is None or Decimal(str(mov.cotizacion_usada)) <= Decimal("0"):
-                raise ValueError("Movimiento de meta entre monedas sin cotización válida.")
+                raise ValueError("Movimiento de meta entre monedas sin cotización mayor a cero.")
             cot = Decimal(str(mov.cotizacion_usada))
             if meta_moneda == "USD":
                 impacto = (monto_mov / cot).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

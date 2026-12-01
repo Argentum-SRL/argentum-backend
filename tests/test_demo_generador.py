@@ -882,3 +882,120 @@ def test_12_oraculo_numeros_demo(db: Session):
         for nombre, b in billeteras.items():
             st = Decimal(str(conciliacion_service.calcular_saldo_teorico(db, b.id, hasta=c_fin)))
             assert st >= Decimal("0.00"), f"Billetera {nombre} saldo negativo {st} en ciclo {c_ini}..{c_fin}"
+
+
+def test_11_tarjeta_demo_formato_ultimos_4_digitos(db: Session):
+    """
+    Parte T: toda tarjeta creada por el generador demo usa el formato
+    canónico de nombreTarjetaAGuardar ('•••• XXXX') con 4 dígitos al final.
+    """
+    from app.models.tarjeta_credito import TarjetaCredito
+
+    ejecutar_crear(db, password="PruebaLocal1234!", hoy=HOY_TEST)
+    usuario = db.execute(
+        select(Usuario).where(Usuario.email == EMAIL_DEMO)
+    ).scalar_one()
+
+    tarjetas = (
+        db.execute(
+            select(TarjetaCredito).where(TarjetaCredito.usuario_id == usuario.id)
+        )
+        .scalars()
+        .all()
+    )
+    assert len(tarjetas) >= 1
+    for tarjeta in tarjetas:
+        assert re.match(r"^•••• \d{4}$", tarjeta.nombre), (
+            f"Nombre de tarjeta demo sin formato canónico: {tarjeta.nombre!r}"
+        )
+    assert tarjetas[0].nombre == "•••• 4521"
+    assert tarjetas[0].apodo == "Visa Galicia"
+
+
+def test_12_ponerse_al_dia_migra_tarjeta_vieja_sin_duplicar(db: Session):
+    """
+    Parte T2 (test_12): con la tarjeta vieja 'Visa Galicia' (sin apodo) y sus
+    cuotas/suscripciones, --ponerse-al-dia deja exactamente 1 tarjeta con nombre
+    '•••• 4521', apodo 'Visa Galicia', el mismo id y todas las referencias intactas.
+    """
+    from app.models.tarjeta_credito import TarjetaCredito
+
+    ejecutar_crear(db, password="PruebaLocal1234!", hoy=HOY_TEST)
+    usuario = db.execute(
+        select(Usuario).where(Usuario.email == EMAIL_DEMO)
+    ).scalar_one()
+
+    tarjeta = db.execute(
+        select(TarjetaCredito).where(TarjetaCredito.usuario_id == usuario.id)
+    ).scalar_one()
+    tarjeta_id_original = tarjeta.id
+
+    # Simular estado previo en producción: nombre 'Visa Galicia' sin apodo
+    tarjeta.nombre = "Visa Galicia"
+    tarjeta.apodo = None
+    db.commit()
+
+    grupos_antes = db.execute(
+        select(GrupoCuotas.id).where(
+            GrupoCuotas.usuario_id == usuario.id,
+            GrupoCuotas.tarjeta_id == tarjeta_id_original,
+        )
+    ).scalars().all()
+    subs_antes = db.execute(
+        select(Suscripcion.id).where(
+            Suscripcion.usuario_id == usuario.id,
+            Suscripcion.tarjeta_id == tarjeta_id_original,
+        )
+    ).scalars().all()
+    assert len(grupos_antes) > 0
+    assert len(subs_antes) > 0
+
+    ejecutar_ponerse_al_dia(db, hoy=HOY_TEST_POST)
+
+    tarjetas = db.execute(
+        select(TarjetaCredito).where(TarjetaCredito.usuario_id == usuario.id)
+    ).scalars().all()
+    assert len(tarjetas) == 1
+    assert tarjetas[0].id == tarjeta_id_original
+    assert tarjetas[0].nombre == "•••• 4521"
+    assert tarjetas[0].apodo == "Visa Galicia"
+
+    grupos_despues = db.execute(
+        select(GrupoCuotas).where(
+            GrupoCuotas.usuario_id == usuario.id,
+            GrupoCuotas.tarjeta_id.isnot(None),
+        )
+    ).scalars().all()
+    subs_despues = db.execute(
+        select(Suscripcion).where(
+            Suscripcion.usuario_id == usuario.id,
+            Suscripcion.tarjeta_id.isnot(None),
+        )
+    ).scalars().all()
+    assert len(grupos_despues) >= len(grupos_antes)
+    assert len(subs_despues) == len(subs_antes)
+    assert all(g.tarjeta_id == tarjeta_id_original for g in grupos_despues)
+    assert all(s.tarjeta_id == tarjeta_id_original for s in subs_despues)
+
+
+def test_13_ponerse_al_dia_dos_veces_no_crea_tarjetas(db: Session):
+    """
+    Parte T2 (test_13): correr --ponerse-al-dia dos veces seguidas no crea
+    tarjetas nuevas.
+    """
+    from app.models.tarjeta_credito import TarjetaCredito
+
+    ejecutar_crear(db, password="PruebaLocal1234!", hoy=HOY_TEST)
+    usuario = db.execute(
+        select(Usuario).where(Usuario.email == EMAIL_DEMO)
+    ).scalar_one()
+
+    ejecutar_ponerse_al_dia(db, hoy=HOY_TEST_POST)
+    ejecutar_ponerse_al_dia(db, hoy=HOY_TEST_POST)
+
+    tarjetas = db.execute(
+        select(TarjetaCredito).where(TarjetaCredito.usuario_id == usuario.id)
+    ).scalars().all()
+    assert len(tarjetas) == 1
+    assert tarjetas[0].nombre == "•••• 4521"
+    assert tarjetas[0].apodo == "Visa Galicia"

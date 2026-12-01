@@ -67,13 +67,14 @@ class CicloFinancieroRequest(BaseModel):
             try:
                 dia = int(self.ciclo_valor)
                 if not (1 <= dia <= 31):
-                    raise ValueError("El día fijo debe ser un número entero entre 1 y 31.")
+                    raise ValueError("El día fijo tiene que ser un número entero entre 1 y 31.")
             except ValueError:
-                raise ValueError("El día fijo debe ser un número entero entre 1 y 31.")
+                raise ValueError("El día fijo tiene que ser un número entero entre 1 y 31.")
         elif self.ciclo_tipo == CicloTipo.REGLA:
             reglas_validas = {e.value for e in CicloRegla}
             if self.ciclo_valor not in reglas_validas:
-                raise ValueError(f"Regla de ciclo no válida. Opciones válidas: {', '.join(sorted(reglas_validas))}")
+                opciones = ", ".join(sorted(reglas_validas))
+                raise ValueError(f"Regla de ciclo desconocida. Opciones: {opciones}.")
         return self
 
 
@@ -93,7 +94,7 @@ class MonedaRequest(BaseModel):
                 tipo = "mep"
             valid_dolares = {"oficial", "blue", "tarjeta", "mep"}
             if tipo not in valid_dolares:
-                raise ValueError("El tipo de dólar seleccionado no es válido.")
+                raise ValueError("Elegí un tipo de dólar de la lista.")
             self.tipo_dolar = tipo
         else:
             if self.tipo_dolar:

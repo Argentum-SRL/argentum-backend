@@ -14,7 +14,7 @@ class CategoriaExcluidaBase(BaseModel):
     @model_validator(mode="after")
     def validate_categoria_or_subcategoria(self) -> "CategoriaExcluidaBase":
         if self.categoria_id is None and self.subcategoria_id is None:
-            raise ValueError("Debe informar categoria_id o subcategoria_id")
+            raise ValueError("Elegí una categoría o subcategoría.")
         return self
 
 
@@ -29,7 +29,7 @@ class CategoriaExcluidaUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_categoria_or_subcategoria(self) -> "CategoriaExcluidaUpdate":
         if self.categoria_id is None and self.subcategoria_id is None:
-            raise ValueError("Debe informar categoria_id o subcategoria_id")
+            raise ValueError("Elegí una categoría o subcategoría.")
         return self
 
 

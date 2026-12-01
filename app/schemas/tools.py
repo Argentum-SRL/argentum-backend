@@ -27,9 +27,9 @@ class InstallmentConvenienceRequest(BaseModel):
     @classmethod
     def precio_contado_positivo(cls, v):
         if v <= 0:
-            raise ValueError('El precio de contado debe ser mayor a 0')
+            raise ValueError('El precio de contado tiene que ser mayor a 0')
         if v > MAX_MONTO:
-            raise ValueError('El precio de contado excede el límite permitido')
+            raise ValueError('El precio de contado es más alto que el máximo que se puede cargar')
         return v
 
     @field_validator('precio_total_cuotas')
@@ -37,9 +37,11 @@ class InstallmentConvenienceRequest(BaseModel):
     def precio_cuotas_positivo(cls, v):
         if v is not None:
             if v <= 0:
-                raise ValueError('El precio en cuotas debe ser mayor a 0')
+                raise ValueError('El precio en cuotas tiene que ser mayor a 0')
             if v > MAX_MONTO:
-                raise ValueError('El precio en cuotas excede el límite permitido')
+                raise ValueError(
+                    'El precio en cuotas es más alto que el máximo que se puede cargar'
+                )
         return v
 
     @field_validator('valor_cuota')
@@ -56,28 +58,28 @@ class InstallmentConvenienceRequest(BaseModel):
     @classmethod
     def cuotas_validas(cls, v):
         if v < 1 or v > 120:
-            raise ValueError('La cantidad de cuotas debe ser un número entero entre 1 y 120')
+            raise ValueError('La cantidad de cuotas tiene que ser un número entero entre 1 y 120')
         return v
 
     @field_validator('inflacion_mensual')
     @classmethod
     def inflacion_valida(cls, v):
         if v is not None and (v < 0 or v > 100):
-            raise ValueError('La inflación mensual estimada debe estar entre 0% y 100%')
+            raise ValueError('La inflación mensual estimada tiene que estar entre 0% y 100%')
         return v
 
     @field_validator('tna')
     @classmethod
     def tna_valida(cls, v):
         if v is not None and (v < 0.1 or v > 3000):
-            raise ValueError('La TNA debe estar entre 0.1% y 3000%')
+            raise ValueError('La tasa por año tiene que estar entre 0.1% y 3000%')
         return v
 
     @field_validator('tna_billetera_inversion')
     @classmethod
     def tna_billetera_valida(cls, v):
         if v is not None and (v < 0.1 or v > 3000):
-            raise ValueError('La TNA de la billetera debe estar entre 0.1% y 3000%')
+            raise ValueError('La tasa por año de la billetera tiene que estar entre 0.1% y 3000%')
         return v
 
     @model_validator(mode='after')
@@ -87,12 +89,12 @@ class InstallmentConvenienceRequest(BaseModel):
         if not self.tiene_interes:
             if self.precio_total_cuotas is None:
                 raise ValueError(
-                    'Debe ingresar el precio total en cuotas si no tiene interés'
+                    'Ingresá el precio total en cuotas si no tiene interés'
                 )
         else:
             if self.tna is None:
                 raise ValueError(
-                    'Debe ingresar la TNA si las cuotas tienen interés'
+                    'Ingresá la tasa por año si las cuotas tienen interés'
                 )
         return self
 
@@ -157,9 +159,9 @@ class CanAffordRequest(BaseModel):
     @classmethod
     def precio_positivo(cls, v):
         if v <= 0:
-            raise ValueError('El precio de la compra debe ser mayor a 0')
+            raise ValueError('El precio de la compra tiene que ser mayor a 0')
         if v > MAX_MONTO:
-            raise ValueError('El precio de la compra excede el límite permitido')
+            raise ValueError('El precio de la compra es más alto que el máximo que se puede cargar')
         return v
 
     @field_validator('modo')
@@ -167,14 +169,14 @@ class CanAffordRequest(BaseModel):
     def modo_valido(cls, v):
         v_norm = str(v).lower().strip()
         if v_norm not in ['contado', 'cuotas', 'mensual']:
-            raise ValueError('El modo de pago debe ser "contado", "cuotas" o "mensual"')
+            raise ValueError('El modo de pago tiene que ser "contado", "cuotas" o "mensual"')
         return v_norm
 
     @field_validator('cantidad_cuotas')
     @classmethod
     def cuotas_validas(cls, v):
         if v < 1 or v > 120:
-            raise ValueError('La cantidad de cuotas debe estar entre 1 y 120')
+            raise ValueError('La cantidad de cuotas tiene que estar entre 1 y 120')
         return v
 
     @field_validator('ingreso_manual')
@@ -182,16 +184,18 @@ class CanAffordRequest(BaseModel):
     def ingreso_manual_valido(cls, v):
         if v is not None:
             if v <= 0:
-                raise ValueError('El ingreso estimado debe ser mayor a 0')
+                raise ValueError('El ingreso estimado tiene que ser mayor a 0')
             if v > MAX_MONTO:
-                raise ValueError('El ingreso estimado excede el límite permitido')
+                raise ValueError(
+                    'El ingreso estimado es más alto que el máximo que se puede cargar'
+                )
         return v
 
     @field_validator('tna')
     @classmethod
     def tna_valida(cls, v):
         if v is not None and (v < 0.1 or v > 3000):
-            raise ValueError('La TNA debe estar entre 0.1% y 3000%')
+            raise ValueError('La tasa por año tiene que estar entre 0.1% y 3000%')
         return v
 
     @field_validator('moneda')
@@ -201,14 +205,14 @@ class CanAffordRequest(BaseModel):
             return None
         v_norm = str(v).upper().strip()
         if v_norm not in ('ARS', 'USD'):
-            raise ValueError('La moneda debe ser "ARS" o "USD"')
+            raise ValueError('La moneda tiene que ser Pesos o Dólares')
         return v_norm
 
     @model_validator(mode='after')
     def validar_interes_y_modo(self) -> CanAffordRequest:
         if self.modo == 'cuotas':
             if self.tiene_interes and self.tna is None:
-                raise ValueError('Debe ingresar la TNA si las cuotas tienen interés')
+                raise ValueError('Ingresá la tasa por año si las cuotas tienen interés')
         else:
             self.cantidad_cuotas = 1
             self.tiene_interes = False

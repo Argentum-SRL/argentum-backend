@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from uuid import UUID
 from sqlalchemy.orm import Session
+from app.core.politica_notificaciones import TIPOS_CONTROLADOS_K1, aviso_activo
 from app.models.notificacion import Notificacion, TipoNotificacion, NivelNotificacion
 from app.models.configuracion_notificacion import ConfiguracionNotificacion
 from app.utils.fecha import hoy_argentina
@@ -37,6 +38,10 @@ def crear_notificacion(
     Si grupo_agrupacion_override se pasa, usa ese valor directamente.
     Retorna None si ya existe una notificación con el mismo grupo hoy.
     """
+    # Si el tipo controlado está apagado en el perfil del usuario, no se crea.
+    if tipo in TIPOS_CONTROLADOS_K1 and not aviso_activo(db, usuario_id, tipo):
+        return None
+
     hoy_str = hoy_argentina().strftime('%Y%m%d')
 
     if grupo_agrupacion_override:
@@ -284,11 +289,11 @@ def resolver_canales_notificacion(
         return (config.presupuesto_umbral_2_web, config.presupuesto_umbral_2_whatsapp)
 
     elif tipo == TipoNotificacion.PRESUPUESTO_LIMITE:
-        if not config.presupuesto_umbral_1_activo:
-            return None
         return (config.presupuesto_umbral_1_web, config.presupuesto_umbral_1_whatsapp)
 
     elif tipo == TipoNotificacion.SUSCRIPCION_HOY:
+        if not getattr(config, "suscripcion_hoy_activo", True):
+            return None
         return (config.suscripcion_hoy_web, config.suscripcion_hoy_whatsapp)
 
     elif tipo == TipoNotificacion.SUSCRIPCION_PROXIMA:
@@ -306,12 +311,19 @@ def resolver_canales_notificacion(
             return None
         return (config.inactividad_web, config.inactividad_whatsapp)
 
+    elif tipo == TipoNotificacion.FACTURA_VENCE:
+        if not getattr(config, "factura_vence_activo", True):
+            return None
+        return (True, False)
+
     elif tipo == TipoNotificacion.RESUMEN_IMPAGO:
-        # Solo canal web, aviso financiero importante no configurable/apagable por el usuario
+        if not getattr(config, "resumen_impago_activo", True):
+            return None
         return (True, False)
 
     elif tipo == TipoNotificacion.REINTEGRO_PENDIENTE:
-        # D10: Solo canal web (True, False)
+        if not getattr(config, "reintegro_pendiente_activo", True):
+            return None
         return (True, False)
 
     return (True, False)

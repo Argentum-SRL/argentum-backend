@@ -106,7 +106,7 @@ class EditarEmail(BaseModel):
     def validar_email(self) -> Self:
         email_limpio = self.email_nuevo.strip().lower()
         if not email_limpio or "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
-            raise ValueError("Ingresá un formato de email válido.")
+            raise ValueError("Revisá el formato del email.")
         self.email_nuevo = email_limpio
         return self
 
@@ -150,13 +150,14 @@ class EditarCicloFinanciero(BaseModel):
             try:
                 dia = int(self.ciclo_valor)
                 if not (1 <= dia <= 31):
-                    raise ValueError("El día fijo debe ser un número entero entre 1 y 31.")
+                    raise ValueError("El día fijo tiene que ser un número entero entre 1 y 31.")
             except ValueError:
-                raise ValueError("El día fijo debe ser un número entero entre 1 y 31.")
+                raise ValueError("El día fijo tiene que ser un número entero entre 1 y 31.")
         elif self.ciclo_tipo == CicloTipo.REGLA:
             reglas_validas = {e.value for e in CicloRegla}
             if self.ciclo_valor not in reglas_validas:
-                raise ValueError(f"Regla de ciclo no válida. Opciones válidas: {', '.join(sorted(reglas_validas))}")
+                opciones = ", ".join(sorted(reglas_validas))
+                raise ValueError(f"Regla de ciclo desconocida. Opciones: {opciones}.")
         return self
 
 
@@ -176,7 +177,7 @@ class EditarMoneda(BaseModel):
                 tipo = "mep"
             valid_dolares = {"oficial", "blue", "tarjeta", "mep"}
             if tipo not in valid_dolares:
-                raise ValueError("El tipo de dólar seleccionado no es válido.")
+                raise ValueError("Elegí un tipo de dólar de la lista.")
             self.tipo_dolar = tipo
         else:
             if self.tipo_dolar:
@@ -208,7 +209,7 @@ class PrioridadesConsejosRequest(BaseModel):
             raise ValueError("No puede haber prioridades repetidas.")
         for p in v:
             if not (1 <= p <= 8):
-                raise ValueError("Cada prioridad debe ser un entero entre 1 y 8.")
+                raise ValueError("Cada prioridad tiene que ser un entero entre 1 y 8.")
         return v
 
 

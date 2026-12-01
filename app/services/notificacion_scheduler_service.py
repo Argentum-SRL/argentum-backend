@@ -27,6 +27,7 @@ from typing import Any
 from app.core.politica_notificaciones import (
     POLITICA_WHATSAPP,
     MAX_EDAD_PROGRAMADA,
+    aviso_activo,
     plantilla_y_valores,
     puede_salir_por_whatsapp,
     componentes,
@@ -72,6 +73,8 @@ def _job_notificaciones_cuotas(db_session_factory):
 
         for config in configs:
             usuario_id = config.usuario_id
+            if not aviso_activo(db, usuario_id, TipoNotificacion.CUOTA_VENCE):
+                continue
             dias = config.cuota_vence_anticipacion_dias
             fecha_objetivo = hoy + timedelta(days=dias)
 
@@ -289,7 +292,9 @@ def _job_notificaciones_suscripciones(db_session_factory):
 
             for s in suscripciones:
                 # Cobro hoy
-                if s.proximo_cobro == hoy:
+                if s.proximo_cobro == hoy and aviso_activo(
+                    db, usuario_id, TipoNotificacion.SUSCRIPCION_HOY
+                ):
                     precio = obtener_precio_vigente(db, s.id, hoy)
                     monto = float(precio.monto) if precio else 0.0
                     moneda = precio.moneda if precio else "ARS"

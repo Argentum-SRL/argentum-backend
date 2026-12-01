@@ -4,6 +4,7 @@ import logging
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
+from app.core.politica_notificaciones import aviso_activo
 from app.models.suscripcion import Suscripcion, EstadoSuscripcion
 from app.models.transaccion import (
     Transaccion,
@@ -386,19 +387,25 @@ def procesar_cobros_suscripciones(
                 from app.services.notificacion_service import crear_notificacion
                 from app.models.notificacion import TipoNotificacion, NivelNotificacion
 
-                crear_notificacion(
-                    db=db,
-                    usuario_id=suscripcion.usuario_id,
-                    tipo=TipoNotificacion.SUSCRIPCION_HOY,
-                    nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                    mensaje=texto_cobros_suscripcion_faltaban(
-                        periodos_cobrados, suscripcion.nombre
-                    ),
-                    entidad_tipo="suscripcion",
-                    entidad_id=suscripcion.id,
-                    grupo_agrupacion_override=f"SUSCRIPCION_ATRASADA_{suscripcion.id}_{hoy.strftime('%Y%m%d')}",
-                    commit=False,
-                )
+                if aviso_activo(
+                    db, suscripcion.usuario_id, TipoNotificacion.SUSCRIPCION_HOY
+                ):
+                    crear_notificacion(
+                        db=db,
+                        usuario_id=suscripcion.usuario_id,
+                        tipo=TipoNotificacion.SUSCRIPCION_HOY,
+                        nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
+                        mensaje=texto_cobros_suscripcion_faltaban(
+                            periodos_cobrados, suscripcion.nombre
+                        ),
+                        entidad_tipo="suscripcion",
+                        entidad_id=suscripcion.id,
+                        grupo_agrupacion_override=(
+                            f"SUSCRIPCION_ATRASADA_{suscripcion.id}"
+                            f"_{hoy.strftime('%Y%m%d')}"
+                        ),
+                        commit=False,
+                    )
         elif suscripcion_sin_cotiz:
             pendientes_cotizacion += 1
             detalles.append({

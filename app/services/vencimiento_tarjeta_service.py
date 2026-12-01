@@ -12,6 +12,7 @@ from app.models.notificacion import (
     TipoNotificacion,
     NivelNotificacion,
 )
+from app.core.politica_notificaciones import aviso_activo
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.services import calendario_tarjeta_service, tarjeta_service
 from app.services.notificacion_service import crear_notificacion
@@ -41,6 +42,8 @@ def procesar_vencimientos_tarjetas(db: Session, hoy: date | None = None) -> None
     intervalos_dias = (0, 3, 7, 14, 21)
 
     for tarjeta in tarjetas_activas:
+        if not aviso_activo(db, tarjeta.usuario_id, TipoNotificacion.RESUMEN_IMPAGO):
+            continue
         # Obtener los resúmenes de la tarjeta en una ventana de fechas alrededor de hoy
         resumenes = calendario_tarjeta_service.resumenes(
             tarjeta,

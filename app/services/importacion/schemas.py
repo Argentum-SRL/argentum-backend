@@ -43,7 +43,7 @@ class TransaccionCruda(BaseModel):
     def validar_moneda(cls, v: str) -> str:
         v_upper = v.upper().strip()
         if v_upper not in ('ARS', 'USD'):
-            raise ValueError('La moneda debe ser ARS o USD')
+            raise ValueError('La moneda tiene que ser Pesos o Dólares')
         return v_upper
 
     @field_validator('monto')
@@ -52,21 +52,23 @@ class TransaccionCruda(BaseModel):
         if v == 0:
             raise ValueError('El monto de la transacción no puede ser cero')
         if abs(v) > MAX_MONTO_INTEGRIDAD:
-            raise ValueError('El monto de la transacción excede el límite permitido')
+            raise ValueError(
+                'El monto de la transacción es más alto que el máximo que se puede cargar'
+            )
         return v
 
     @field_validator('cuota_actual')
     @classmethod
     def validar_cuota_actual(cls, v: int | None) -> int | None:
         if v is not None and (v < 1 or v > 120):
-            raise ValueError('La cuota actual debe estar entre 1 y 120')
+            raise ValueError('La cuota actual tiene que estar entre 1 y 120')
         return v
 
     @field_validator('cuota_total')
     @classmethod
     def validar_cuota_total(cls, v: int | None) -> int | None:
         if v is not None and (v < 1 or v > 120):
-            raise ValueError('La cantidad total de cuotas debe estar entre 1 y 120')
+            raise ValueError('La cantidad total de cuotas tiene que estar entre 1 y 120')
         return v
 
     @model_validator(mode='after')

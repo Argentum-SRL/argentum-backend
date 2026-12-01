@@ -29,7 +29,7 @@ class AjusteIPCFloat(float):
 
 def _parse_month_str(date_input: str) -> str:
     if not date_input:
-        raise ValueError("Fecha vacía o inválida")
+        raise ValueError("Fecha vacía o con formato incorrecto")
     val = str(date_input).strip()
     if len(val) >= 7 and val[4] == '-':
         try:
@@ -63,7 +63,7 @@ def _get_closest_ipc_record(
 ) -> IPCCache:
     if ipc_records is not None:
         if not ipc_records:
-            raise ValueError("No hay datos de IPC cargados en la base de datos")
+            raise ValueError("No hay datos de inflación cargados en la base de datos")
         for r in ipc_records:
             if r.fecha_dato == target_fecha:
                 return r
@@ -86,7 +86,7 @@ def _get_closest_ipc_record(
 
     records = db.execute(select(IPCCache).order_by(IPCCache.fecha_dato)).scalars().all()
     if not records:
-        raise ValueError("No hay datos de IPC cargados en la base de datos")
+        raise ValueError("No hay datos de inflación cargados en la base de datos")
 
     ty, tm = map(int, target_fecha.split('-'))
     target_val = ty * 12 + tm
@@ -289,7 +289,9 @@ def ajustar_por_ipc(
     utilizando la serie del índice acumulado oficial.
     """
     if db is None and ipc_records is None:
-        raise ValueError("Se requiere una sesión de base de datos o ipc_records para realizar el ajuste por IPC")
+        raise ValueError(
+            "Falta una sesión de base de datos o ipc_records para el ajuste por inflación"
+        )
 
     try:
         fo_str = _parse_month_str(fecha_origen)
@@ -359,7 +361,7 @@ def calcular_plan_cuotas(
     Función pura.
     """
     if cantidad <= 0:
-        raise ValueError("La cantidad de cuotas debe ser mayor a 0")
+        raise ValueError("La cantidad de cuotas tiene que ser mayor a 0")
 
     precio_dec = Decimal(str(precio))
     if tna is not None and Decimal(str(tna)) > Decimal("0"):

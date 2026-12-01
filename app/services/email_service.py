@@ -459,20 +459,32 @@ def enviar_email_telefono_vinculado(destinatario: str, telefono: str, nombre: st
     asunto = "Tu cuenta de Argentum fue vinculada a WhatsApp"
     cuerpo = (
         f"Hola {nombre_display},\n\n"
-        f"Te informamos que tu cuenta de Argentum fue vinculada exitosamente al número de WhatsApp {telefono}.\n\n"
-        f"Si no realizaste esta acción, por favor cambiá tu contraseña inmediatamente y escribinos a srlargentum@gmail.com.\n\n"
-        f"Saludos,\nEl equipo de Argentum"
+        f"Tu cuenta de Argentum fue vinculada al número de WhatsApp {telefono}.\n\n"
+        "Si no fuiste vos, cambiá tu contraseña ya y escribinos a "
+        "srlargentum@gmail.com.\n\n"
+        "Saludos,\nArgentum"
     )
     cuerpo_html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
         <h2 style="color: #0D2045; margin-top: 0; font-size: 22px; font-weight: 700;">WhatsApp vinculado a tu cuenta</h2>
         <p style="color: #475569; font-size: 15px; line-height: 1.6;">Hola <strong>{nombre_display}</strong>,</p>
-        <p style="color: #475569; font-size: 15px; line-height: 1.6;">Te confirmamos que tu cuenta de Argentum fue vinculada exitosamente al número de WhatsApp <strong>{telefono}</strong>.</p>
-        <p style="color: #475569; font-size: 15px; line-height: 1.6;">A partir de ahora podés registrar tus gastos e ingresos escribiéndole directamente a nuestro bot de WhatsApp.</p>
+        <p style="color: #475569; font-size: 15px; line-height: 1.6;">
+            Tu cuenta de Argentum fue vinculada al número de WhatsApp
+            <strong>{telefono}</strong>.
+        </p>
+        <p style="color: #475569; font-size: 15px; line-height: 1.6;">
+            A partir de ahora podés anotar tus gastos e ingresos escribiendo al bot de WhatsApp.
+        </p>
         <div style="background-color: #f8fafc; border-left: 4px solid #0D2045; padding: 16px 20px; border-radius: 8px; margin: 20px 0; font-size: 14px; color: #475569;">
-            <strong>¿No fuiste vos?</strong> Si no realizaste esta vinculación, protegé tu cuenta cambiando tu contraseña y contactanos a <a href="mailto:srlargentum@gmail.com" style="color: #2563eb;">srlargentum@gmail.com</a>.
+            <strong>¿No fuiste vos?</strong> Si no hiciste esta vinculación, cambiá tu contraseña
+            y escribí a
+            <a href="mailto:srlargentum@gmail.com" style="color: #2563eb;">
+                srlargentum@gmail.com
+            </a>.
         </div>
-        <p style="font-size: 12px; color: #94a3b8; margin-top: 24px;">Argentum — Gestión de finanzas personales</p>
+        <p style="font-size: 12px; color: #94a3b8; margin-top: 24px;">
+            Argentum: finanzas personales
+        </p>
     </div>
     """
     return _enviar_email(destinatario, asunto, cuerpo, cuerpo_html)

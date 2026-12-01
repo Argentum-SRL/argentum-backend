@@ -44,7 +44,7 @@ class SuscripcionCreate(SuscripcionBase):
     @classmethod
     def validar_monto(cls, v: Decimal) -> Decimal:
         if v <= 0:
-            raise ValueError("El monto debe ser mayor a cero.")
+            raise ValueError("El monto tiene que ser mayor a cero.")
         if v.as_tuple().exponent < -2:
             raise ValueError("El monto no puede tener más de 2 decimales.")
         return v
@@ -85,7 +85,7 @@ class SuscripcionUpdate(BaseModel):
     def validar_monto_update(cls, v: Optional[Decimal]) -> Optional[Decimal]:
         if v is not None:
             if v <= 0:
-                raise ValueError("El monto debe ser mayor a cero.")
+                raise ValueError("El monto tiene que ser mayor a cero.")
             if v.as_tuple().exponent < -2:
                 raise ValueError("El monto no puede tener más de 2 decimales.")
         return v
@@ -105,7 +105,7 @@ class ActualizarPrecioRequest(BaseModel):
     @classmethod
     def validar_monto_precio(cls, v: Decimal) -> Decimal:
         if v <= 0:
-            raise ValueError("El monto debe ser mayor a cero.")
+            raise ValueError("El monto tiene que ser mayor a cero.")
         if v.as_tuple().exponent < -2:
             raise ValueError("El monto no puede tener más de 2 decimales.")
         return v

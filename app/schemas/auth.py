@@ -17,7 +17,7 @@ def _validar_email(v: str) -> str:
     if len(email) > 255:
         raise ValueError("El correo electrónico no puede superar los 255 caracteres.")
     if not EMAIL_REGEX.match(email):
-        raise ValueError("Ingresá un correo electrónico válido.")
+        raise ValueError("Revisá el formato del correo electrónico.")
     return email
 
 
@@ -26,21 +26,21 @@ def _validar_telefono(v: str) -> str:
     if not tel:
         raise ValueError("El número de teléfono no puede estar vacío.")
     if not PHONE_REGEX.match(tel):
-        raise ValueError("Ingresá un número de teléfono válido (entre 8 y 20 dígitos numéricos).")
+        raise ValueError("Ingresá un teléfono de entre 8 y 20 números.")
     return tel
 
 
 def _validar_codigo_otp(v: str) -> str:
     cod = v.strip()
     if not OTP_REGEX.match(cod):
-        raise ValueError("El código debe tener exactamente 6 dígitos numéricos.")
+        raise ValueError("El código tiene que tener 6 números.")
     return cod
 
 
 def _validar_texto_nombre(v: str, campo: str) -> str:
     txt = v.strip()
     if len(txt) < 2:
-        raise ValueError(f"El {campo} debe tener al menos 2 caracteres.")
+        raise ValueError(f"El {campo} tiene que tener al menos 2 caracteres.")
     if len(txt) > 100:
         raise ValueError(f"El {campo} no puede superar los 100 caracteres.")
     return txt
@@ -58,7 +58,7 @@ class GoogleLoginRequest(BaseModel):
     def validate_token(cls, v: str) -> str:
         t = v.strip()
         if not t:
-            raise ValueError("El token de Google no puede estar vacío.")
+            raise ValueError("Falta el acceso de Google.")
         return t
 
 
@@ -223,7 +223,7 @@ class RegisterRequest(BaseModel):
     @classmethod
     def validate_terminos(cls, v: bool) -> bool:
         if not v:
-            raise ValueError("Debés aceptar los Términos y Condiciones para crear tu cuenta.")
+            raise ValueError("Aceptá los Términos y Condiciones para crear tu cuenta.")
         return v
 
 
@@ -284,7 +284,7 @@ class ConfirmarResetPasswordRequest(BaseModel):
     def validate_token(cls, v: str) -> str:
         t = v.strip()
         if not t:
-            raise ValueError("El token de restablecimiento es requerido.")
+            raise ValueError("Falta el enlace de restablecimiento.")
         return t
 
     @field_validator("nueva_password")

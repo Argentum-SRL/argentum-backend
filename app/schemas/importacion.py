@@ -33,7 +33,7 @@ class TransaccionPreview(BaseModel):
     def validar_moneda(cls, v: str) -> str:
         v_upper = v.upper().strip()
         if v_upper not in ('ARS', 'USD'):
-            raise ValueError('La moneda debe ser ARS o USD')
+            raise ValueError('La moneda tiene que ser Pesos o Dólares.')
         return v_upper
 
 
@@ -69,7 +69,7 @@ class ConfirmarImportacionRequest(BaseModel):
     @classmethod
     def validar_transacciones_finales(cls, v: list[TransaccionConfirmarItem]) -> list[TransaccionConfirmarItem]:
         if not v:
-            raise ValueError('Debe enviar la lista de transacciones para confirmar la importación')
+            raise ValueError('Enviá la lista de movimientos para confirmar la importación.')
         return v
 
 

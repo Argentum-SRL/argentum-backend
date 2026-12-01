@@ -8,8 +8,84 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
+from app.models.configuracion_notificacion import ConfiguracionNotificacion
 from app.models.notificacion import TipoNotificacion
+
+# Avisos de seguridad: nunca se pueden apagar desde Perfil > Notificaciones.
+SEGURIDAD: frozenset[TipoNotificacion] = frozenset({
+    TipoNotificacion.CAMBIO_CONTRASENA,
+    TipoNotificacion.CAMBIO_EMAIL,
+    TipoNotificacion.NUEVO_DISPOSITIVO,
+    TipoNotificacion.INTENTOS_LOGIN_FALLIDOS,
+    TipoNotificacion.WHATSAPP_NUEVO_VINCULADO,
+})
+
+# Mapa único de cada tipo apagable a su columna *_activo en configuracion_notificaciones.
+MAPA_INTERRUPTOR: dict[TipoNotificacion, str] = {
+    TipoNotificacion.CUOTA_VENCE: "cuota_vence_activo",
+    TipoNotificacion.PROYECCION_NEGATIVA: "proyeccion_negativa_activo",
+    TipoNotificacion.SALDO_CERO: "saldo_cero_activo",
+    TipoNotificacion.SUSCRIPCION_HOY: "suscripcion_hoy_activo",
+    TipoNotificacion.FACTURA_VENCE: "factura_vence_activo",
+    TipoNotificacion.RESUMEN_IMPAGO: "resumen_impago_activo",
+    TipoNotificacion.REINTEGRO_PENDIENTE: "reintegro_pendiente_activo",
+    TipoNotificacion.PRESUPUESTO_LIMITE: "presupuestos_activo",
+    TipoNotificacion.PRESUPUESTO_AGOTADO: "presupuestos_activo",
+    TipoNotificacion.SUSCRIPCION_PROXIMA: "suscripcion_recordatorio_activo",
+    TipoNotificacion.META_ALCANZADA: "meta_alcanzada_activo",
+    TipoNotificacion.INACTIVIDAD: "inactividad_activo",
+    TipoNotificacion.GASTO_INUSUAL: "gasto_inusual_activo",
+    TipoNotificacion.RESUMEN_SEMANAL: "resumen_semanal_activo",
+    TipoNotificacion.RESUMEN_CICLO: "resumen_ciclo_activo",
+}
+
+# Subconjunto de tipos cuyos emisores consultan aviso_activo desde fase_k1.
+TIPOS_CONTROLADOS_K1: frozenset[TipoNotificacion] = frozenset({
+    TipoNotificacion.CUOTA_VENCE,
+    TipoNotificacion.PROYECCION_NEGATIVA,
+    TipoNotificacion.SALDO_CERO,
+    TipoNotificacion.SUSCRIPCION_HOY,
+    TipoNotificacion.FACTURA_VENCE,
+    TipoNotificacion.RESUMEN_IMPAGO,
+    TipoNotificacion.REINTEGRO_PENDIENTE,
+    TipoNotificacion.PRESUPUESTO_LIMITE,
+    TipoNotificacion.PRESUPUESTO_AGOTADO,
+})
+
+
+def aviso_activo(db: Session, usuario_id: Any, tipo: TipoNotificacion) -> bool:
+    """Decide si un aviso está prendido para el usuario (seguridad siempre True)."""
+    if tipo in SEGURIDAD:
+        return True
+    columna = MAPA_INTERRUPTOR.get(tipo)
+    if columna is None:
+        return True
+    col_attr = getattr(ConfiguracionNotificacion, columna, None)
+    if col_attr is None:
+        return True
+    fila = (
+        db.query(col_attr)
+        .filter(ConfiguracionNotificacion.usuario_id == usuario_id)
+        .first()
+    )
+    if fila is None:
+        return True
+    return True if fila[0] is None else bool(fila[0])
+
+
+def consejos_activos(db: Session, usuario_id: Any) -> bool:
+    """Indica si el usuario tiene prendidos los consejos en el Inicio."""
+    fila = (
+        db.query(ConfiguracionNotificacion.consejos_activo)
+        .filter(ConfiguracionNotificacion.usuario_id == usuario_id)
+        .first()
+    )
+    if fila is None:
+        return True
+    return True if fila[0] is None else bool(fila[0])
 
 # Clasificación de tipos de notificación para el canal WhatsApp
 POLITICA_WHATSAPP: dict[TipoNotificacion, str] = {

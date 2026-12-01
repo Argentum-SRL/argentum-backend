@@ -30,7 +30,7 @@ def crear_factura_pendiente(
 ) -> Factura:
     monto_dec = Decimal(str(monto))
     if monto_dec <= Decimal("0"):
-        raise ValueError("El monto debe ser mayor a 0.")
+        raise ValueError("El monto tiene que ser mayor a 0.")
 
     moneda_val = Moneda(moneda) if isinstance(moneda, str) else moneda
 

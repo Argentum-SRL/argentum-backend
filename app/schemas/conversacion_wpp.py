@@ -43,7 +43,7 @@ class ConversacionWppBase(BaseModel):
     def validar_confianza(cls, v: Decimal | None) -> Decimal | None:
         if v is not None:
             if v < 0 or v > 1:
-                raise ValueError("El nivel de confianza debe estar entre 0.0 y 1.0")
+                raise ValueError("El nivel de confianza tiene que estar entre 0.0 y 1.0")
         return v
 
 
@@ -68,7 +68,7 @@ class ConversacionWppUpdate(BaseModel):
     def validar_confianza_update(cls, v: Decimal | None) -> Decimal | None:
         if v is not None:
             if v < 0 or v > 1:
-                raise ValueError("El nivel de confianza debe estar entre 0.0 y 1.0")
+                raise ValueError("El nivel de confianza tiene que estar entre 0.0 y 1.0")
         return v
 
 

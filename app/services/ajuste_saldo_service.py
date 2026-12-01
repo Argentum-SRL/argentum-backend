@@ -497,7 +497,7 @@ def eliminar_ajuste(
     else:
         db.flush()
 
-    return {"detail": "Ajuste de saldo eliminado exitosamente"}
+    return {"detail": "Ajuste de saldo eliminado."}
 
 
 def listar_ajustes(

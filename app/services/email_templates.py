@@ -99,7 +99,8 @@ def template_verificacion_email(nombre: str, codigo: str) -> str:
     """
     contenido = f"""
     <p style="font-size: 14px; color: #3a3d42; line-height: 1.6; margin: 0 0 20px 0;">
-      Hola {nombre}, usá el código a continuación para verificar tu cuenta en Argentum. Válido por 15 minutos.
+      Hola {nombre}, usá el código a continuación para verificar tu cuenta en Argentum.
+      Dura 15 minutos.
     </p>
 
     <!-- BLOQUE DE CÓDIGO -->
@@ -227,7 +228,7 @@ def template_cambio_contrasena(nombre: str, fecha_hora_argentina: str, dispositi
     """
     contenido = f"""
     <p style="font-size: 14px; color: #3a3d42; line-height: 1.6; margin: 0 0 16px 0;">
-      Hola {nombre}, te confirmamos que la contraseña de tu cuenta de Argentum fue modificada exitosamente.
+      Hola {nombre}, se cambió la contraseña de tu cuenta de Argentum.
     </p>
 
     <!-- INFO BOX -->
@@ -242,7 +243,11 @@ def template_cambio_contrasena(nombre: str, fecha_hora_argentina: str, dispositi
 
     <!-- DANGER BOX -->
     <div style="background-color: #FCEBEB; border-left: 3px solid #A32D2D; border-radius: 0 6px 6px 0; padding: 12px 16px; font-size: 13px; color: #791F1F; line-height: 1.5;">
-      Si no realizaste este cambio, contactanos de inmediato escribiendo a <a href="mailto:srlargentum@gmail.com" style="color: #791F1F; font-weight: bold; text-decoration: underline;">srlargentum@gmail.com</a>
+      Si no hiciste este cambio, escribí de inmediato a
+      <a href="mailto:srlargentum@gmail.com"
+         style="color: #791F1F; font-weight: bold; text-decoration: underline;">
+        srlargentum@gmail.com
+      </a>
     </div>
     """
     return _generar_html_base(
@@ -369,7 +374,7 @@ def template_reset_password_email(nombre: str, reset_url: str) -> str:
 
     <!-- SECURITY NOTE -->
     <div style="background-color: #FFF8F0; border-left: 3px solid #A8905A; border-radius: 0 6px 6px 0; padding: 12px 16px; font-size: 13px; color: #5F4A2A; line-height: 1.5;">
-      Este link es válido por 1 hora. Si no fuiste vos, podés ignorar este email. Tu cuenta está segura.
+      Este link dura 1 hora. Si no fuiste vos, podés ignorar este email. Tu cuenta está segura.
     </div>
     """
     return _generar_html_base(
@@ -401,13 +406,13 @@ def template_bienvenida(nombre: str, sexo: object = None) -> str:
     <!-- CTA BUTTON -->
     <div style="text-align: center; margin-bottom: 24px;">
       <a href="{dashboard_url}" style="display: inline-block; background-color: #0D2045; color: #ffffff; font-size: 14px; font-weight: 600; text-decoration: none; padding: 13px 28px; border-radius: 8px;">
-        Ir a mi dashboard
+        Ir al Inicio
       </a>
     </div>
 
     <!-- INFO BOX -->
     <div style="background-color: #F5F4F0; border-radius: 8px; padding: 16px 20px; font-size: 13px; color: #3a3d42; line-height: 1.5;">
-      Podés consultar tus saldos, billeteras y presupuestos en cualquier momento desde tu panel de control.
+      Podés consultar tus saldos, billeteras y presupuestos en cualquier momento desde el Inicio.
     </div>
     """
     return _generar_html_base(

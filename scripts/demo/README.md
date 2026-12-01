@@ -12,7 +12,8 @@ Este módulo provee la generación completa, determinística y realista del usua
   - `Dólares` (USD, compras mensuales de ahorro y gastos del viaje a Brasil).
   - `Balanz` (ARS, inversión con TNA 32% y devengamiento mensual de rendimientos).
 - **Tarjetas de crédito**:
-  - `Visa Galicia` (cierre día 20, vencimiento día 3 del mes siguiente, percepción 30%).
+  - `•••• 4521 (apodo Visa Galicia)` (cierre día 20, vencimiento día 3 del mes siguiente,
+    percepción 30%).
 - **Flujos financieros**:
   - Sueldo neto con paritarias y medio aguinaldo (SAC) semestral.
   - Gastos fijos (alquiler, expensas, luz, gas, agua).

@@ -273,7 +273,7 @@ def test_passwords_longitud_bytes_utf8_y_verify_seguro():
         validar_reglas_password(pwd_73)
     assert (
         str(exc_info.value)
-        == "La contraseña es demasiado larga. Probá con una más corta."
+        == "La contraseña es demasiado larga. Usá una más corta."
     )
 
     # 128 caracteres -> ValueError
@@ -283,7 +283,7 @@ def test_passwords_longitud_bytes_utf8_y_verify_seguro():
         validar_reglas_password(pwd_128)
     assert (
         str(exc_128.value)
-        == "La contraseña es demasiado larga. Probá con una más corta."
+        == "La contraseña es demasiado larga. Usá una más corta."
     )
 
     # verify_password con contraseña > 72 bytes devuelve False sin romper con 500

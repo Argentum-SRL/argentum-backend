@@ -194,7 +194,7 @@ def get_usuarios(
     return {
         "success": True,
         "data": data.model_dump(mode="json"),
-        "message": "Usuarios listados correctamente."
+        "message": "Usuarios listados."
     }
 
 
@@ -212,7 +212,7 @@ def get_usuario_detalle(
     return {
         "success": True,
         "data": user_data.model_dump(mode="json"),
-        "message": "Usuario obtenido correctamente."
+        "message": "Usuario obtenido."
     }
 
 
@@ -238,7 +238,7 @@ def cambiar_estado(
     return {
         "success": True,
         "data": user_data.model_dump(mode="json"),
-        "message": "Estado del usuario actualizado correctamente."
+        "message": "Estado del usuario actualizado."
     }
 
 
@@ -254,7 +254,7 @@ def reset_password(
     _registrar_y_commit(db, admin, "mail_contrasena", usuario=user)
     return {
         "success": True,
-        "message": "Email de restablecimiento de contraseña enviado correctamente."
+        "message": "Email de restablecimiento de contraseña enviado."
     }
 
 
@@ -270,7 +270,7 @@ def revocar_sesiones_usuario(
     _registrar_y_commit(db, admin, "cerrar_sesiones", usuario=user)
     return {
         "success": True,
-        "message": "Sesiones del usuario revocadas exitosamente."
+        "message": "Sesiones del usuario revocadas."
     }
 
 
@@ -290,7 +290,7 @@ def desconectar_whatsapp(
     return {
         "success": True,
         "data": user_data.model_dump(mode="json"),
-        "message": "WhatsApp desconectado correctamente."
+        "message": "WhatsApp desconectado."
     }
 
 
@@ -339,10 +339,11 @@ def cambiar_rol_admin(
 
     user_data = _armar_usuario_detalle(db, user, hoy_argentina())
 
+    accion = "promovido a administrador" if body.is_admin else "removido de administradores"
     return {
         "success": True,
         "data": user_data.model_dump(mode="json"),
-        "message": f"Usuario {'promovido a administrador' if body.is_admin else 'removido de administradores'} correctamente."
+        "message": f"Usuario {accion}.",
     }
 
 
@@ -374,7 +375,7 @@ def eliminar_usuario_admin(
     _registrar_y_commit(db, admin, "eliminar_cuenta")
     return {
         "success": True,
-        "message": "Usuario y todos sus datos fueron eliminados correctamente.",
+        "message": "Usuario y todos sus datos eliminados.",
         "data": res
     }
 
@@ -393,7 +394,7 @@ def get_stats(
     return {
         "success": True,
         "data": stats_data.model_dump(mode="json"),
-        "message": "Estadísticas obtenidas correctamente."
+        "message": "Estadísticas obtenidas."
     }
 
 
@@ -448,7 +449,7 @@ async def refresh_feriados_admin(
         "data": res,
         "message": f"Feriados para el año {target_anio} actualizados. Se encontraron {res['cantidad']} feriados."
         if res["success"]
-        else f"Error al actualizar feriados: {res['error']}",
+        else f"No se pudieron actualizar los feriados: {res['error']}",
     }
 
 
@@ -519,7 +520,7 @@ def get_diseno_decisiones(
     return {
         "success": True,
         "data": decisiones,
-        "message": "Decisiones de diseño obtenidas correctamente."
+        "message": "Decisiones de diseño obtenidas."
     }
 
 
@@ -570,7 +571,10 @@ def save_diseno_decision(
     return {
         "success": True,
         "data": decision_data,
-        "message": f"Decisión de diseño para {payload.categoryId} guardada correctamente (v{next_version})."
+        "message": (
+            f"Decisión de diseño para {payload.categoryId} "
+            f"guardada (v{next_version})."
+        )
     }
 
 
@@ -600,7 +604,7 @@ def save_diseno_decisiones_bulk(
     return {
         "success": True,
         "data": decisiones,
-        "message": f"{len(payload.decisiones)} decisiones de diseño guardadas correctamente."
+        "message": f"{len(payload.decisiones)} decisiones de diseño guardadas."
     }
 
 
@@ -614,7 +618,7 @@ def get_diseno_especificaciones(
     return {
         "success": True,
         "data": specs,
-        "message": "Especificaciones de diseño obtenidas correctamente."
+        "message": "Especificaciones de diseño obtenidas."
     }
 
 
@@ -665,7 +669,10 @@ def save_diseno_especificacion(
     return {
         "success": True,
         "data": spec_data,
-        "message": f"Especificación para {payload.familyId} guardada correctamente (v{next_version})."
+        "message": (
+            f"Especificación para {payload.familyId} "
+            f"guardada (v{next_version})."
+        )
     }
 
 
@@ -778,7 +785,7 @@ def correr_job_scheduler(
     if not scheduler or not getattr(scheduler, "running", False):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Las tareas automáticas están apagadas en este servidor.",
+            detail="Las tareas automáticas están apagadas.",
         )
 
     job_obj = scheduler.get_job(job_id)

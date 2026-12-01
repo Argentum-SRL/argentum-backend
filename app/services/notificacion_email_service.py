@@ -75,7 +75,7 @@ def generar_email_cambio_contrasena(
     if not fecha_hora_argentina:
         fecha_hora_argentina = ahora_argentina().strftime("%d/%m/%Y a las %H:%M")
     
-    asunto = "Argentum — Cambio de contraseña detectado"
+    asunto = "Argentum: Cambio de contraseña detectado"
     html = template_cambio_contrasena(
         nombre=usuario_nombre,
         fecha_hora_argentina=fecha_hora_argentina,
@@ -105,7 +105,7 @@ def generar_email_nuevo_dispositivo(
     if not link_bloqueo:
         link_bloqueo = f"{settings.FRONTEND_URL}/auth/recuperar-password"
         
-    asunto = "Argentum — Inicio de sesión desde un nuevo dispositivo"
+    asunto = "Argentum: Inicio de sesión desde un nuevo dispositivo"
     html = template_nuevo_dispositivo(
         nombre=usuario_nombre,
         fecha_hora_argentina=ts,
@@ -133,7 +133,7 @@ def generar_email_intentos_login(
     if not link_recupero:
         link_recupero = f"{settings.FRONTEND_URL}/auth/recuperar-password"
         
-    asunto = "Argentum — Múltiples intentos de acceso fallidos"
+    asunto = "Argentum: Múltiples intentos de acceso fallidos"
     html = template_intentos_login(
         nombre=usuario_nombre,
         cantidad_intentos=cantidad_intentos,

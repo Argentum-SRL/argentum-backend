@@ -276,4 +276,4 @@ def eliminar_transferencia(
         db.commit()
     else:
         db.flush()
-    return {"detail": "Transferencia eliminada exitosamente"}
+    return {"detail": "Transferencia eliminada."}

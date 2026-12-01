@@ -324,7 +324,7 @@ def test_tc1_password_larga_sin_jerga():
         validar_reglas_password(pwd_73)
     assert (
         str(exc_info.value)
-        == "La contraseña es demasiado larga. Probá con una más corta."
+        == "La contraseña es demasiado larga. Usá una más corta."
     )
 
 

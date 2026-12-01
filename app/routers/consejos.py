@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.politica_notificaciones import consejos_activos
 from app.models.usuario import Usuario
 from app.schemas.consejo import (
     ConsejoActualResponse,
@@ -36,6 +37,8 @@ def get_consejo_actual(
     current_user: Usuario = Depends(get_current_user),
 ):
     """Retorna el consejo activo guardado del usuario, sin recalcular."""
+    if not consejos_activos(db, current_user.id):
+        return {"consejo": None}
     hoy = consejos_service.hoy_argentina()
     activo = consejo_activo(db, current_user.id, hoy=hoy)
     if not activo:

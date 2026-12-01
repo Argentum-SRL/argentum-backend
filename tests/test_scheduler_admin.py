@@ -387,7 +387,7 @@ def test_7_post_correr_job(client, admin_user):
     res_apagado = client.post("/v1/admin/scheduler/guardar_cotizaciones_diarias/correr")
     assert res_apagado.status_code == status.HTTP_409_CONFLICT
     msg_409 = res_apagado.json().get("error", {}).get("message") or res_apagado.json().get("detail")
-    assert msg_409 == "Las tareas automáticas están apagadas en este servidor."
+    assert msg_409 == "Las tareas automáticas están apagadas."
 
     # C. Con scheduler activo y mock get_job -> 202 y modify llamado con next_run_time
     class FakeJob:

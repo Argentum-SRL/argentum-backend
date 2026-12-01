@@ -61,7 +61,7 @@ def eliminar_meta(
     usuario: Usuario = Depends(get_current_user)
 ):
     meta_service.eliminar_meta(db, usuario.id, id)
-    return {"detail": "Meta eliminada correctamente"}
+    return {"detail": "Meta eliminada."}
 
 @router.post("/{id}/movimientos", response_model=MovimientoMetaRead)
 def registrar_movimiento(
@@ -90,4 +90,4 @@ def eliminar_movimiento(
     usuario: Usuario = Depends(get_current_user)
 ):
     meta_service.eliminar_movimiento(db, usuario.id, id, movimiento_id)
-    return {"detail": "Movimiento eliminado correctamente"}
+    return {"detail": "Movimiento eliminado."}

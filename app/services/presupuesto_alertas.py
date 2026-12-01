@@ -11,13 +11,11 @@ from fastapi import HTTPException
 from app.models.notificacion import TipoNotificacion
 
 
-def alertas_por_defecto(umbral_1: int, umbral_1_activo: bool) -> list[int]:
+def alertas_por_defecto(umbral_1: int) -> list[int]:
     """Devuelve los porcentajes iniciales de un presupuesto según el perfil."""
-    if umbral_1_activo:
-        # Respeta el porcentaje configurado dentro del rango válido de perfil (50 a 95)
-        valor = max(50, min(95, int(umbral_1)))
-        return [valor, 100]
-    return [100]
+    # Respeta el porcentaje configurado dentro del rango válido de perfil (50 a 95)
+    valor = max(50, min(95, int(umbral_1)))
+    return [valor, 100]
 
 
 def _es_alerta_valida(valor: object) -> bool:

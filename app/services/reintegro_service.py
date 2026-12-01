@@ -22,6 +22,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.politica_notificaciones import aviso_activo
 from app.models.billetera import Billetera
 from app.models.cuota import Cuota
 from app.models.grupo_cuotas import GrupoCuotas
@@ -344,6 +345,8 @@ def notificar_reintegros_pendientes(db: Session, hoy: date) -> int:
             )
         ).first()
         if notif_existente:
+            continue
+        if not aviso_activo(db, c.usuario_id, TipoNotificacion.REINTEGRO_PENDIENTE):
             continue
 
         mensaje = texto_reintegro_pendiente(

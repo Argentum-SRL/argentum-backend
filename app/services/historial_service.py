@@ -18,7 +18,7 @@ from typing import Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy import Date, String, and_, cast, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,10 @@ from app.services.saldo_billetera_service import (
     fecha_punto_partida,
     movimiento_anterior_al_saldo,
 )
-from app.services.transaccion_service import _normalizar_texto_busqueda
+from app.services.transaccion_service import (
+    _normalizar_texto_busqueda,
+    precargar_espejos_reintegro,
+)
 from app.utils.fecha import hoy_argentina
 
 # Constantes de etiquetas para movimientos no transaccionales
@@ -153,8 +156,10 @@ def listar_movimientos(
     )
     compras_rows = db.execute(
         select(Transaccion)
-        .outerjoin(Categoria, Transaccion.categoria_id == Categoria.id)
-        .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
+        .options(
+            joinedload(Transaccion.categoria),
+            joinedload(Transaccion.subcategoria),
+        )
         .where(
             Transaccion.usuario_id == usuario_id,
             Transaccion.id.in_(reintegro_de_ids_sq),
@@ -268,12 +273,19 @@ def listar_movimientos(
 
     stmt_tx = (
         select(Transaccion)
+        .options(
+            joinedload(Transaccion.categoria),
+            joinedload(Transaccion.subcategoria),
+        )
         .outerjoin(Categoria, Transaccion.categoria_id == Categoria.id)
         .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
         .outerjoin(Billetera, Transaccion.billetera_id == Billetera.id)
         .where(and_(*tx_conds))
     )
     tx_list = db.execute(stmt_tx).scalars().all()
+    precargar_espejos_reintegro(
+        db, usuario_id, list(tx_list), todos_usuario=True
+    )
 
     for tx in tx_list:
         if modo == "general" and not visible_en_historial(tx, ctx):
@@ -769,16 +781,8 @@ def listar_movimientos(
         )
 
     # ==========================================================================
-    # H. TÍTULOS, ÍCONOS Y TOTALES GENERALES
+    # H. TOTALES GENERALES
     # ==========================================================================
-    for m in raw_movimientos:
-        if m["clase"] == "transaccion":
-            m["titulo"] = titulo_movimiento(m["entity"], ctx_titulos)
-            m["iconos"] = iconos_movimiento(m["entity"], m["etiqueta"])
-        else:
-            m["titulo"] = "Transferencia" if m["clase"] == "transferencia" else m["descripcion"]
-            m["iconos"] = []
-
     totales_dict: Dict[str, TotalesMoneda] = {
         "ARS": TotalesMoneda(gastos=Decimal("0.00"), ingresos=Decimal("0.00"), balance=Decimal("0.00")),
         "USD": TotalesMoneda(gastos=Decimal("0.00"), ingresos=Decimal("0.00"), balance=Decimal("0.00")),
@@ -836,6 +840,18 @@ def listar_movimientos(
         proximos_raw = futuros_ordenados[:50]
     else:
         proximos_raw = []
+
+    for m in paged_raw + proximos_raw:
+        if m["clase"] == "transaccion":
+            m["titulo"] = titulo_movimiento(m["entity"], ctx_titulos)
+            m["iconos"] = iconos_movimiento(m["entity"], m["etiqueta"])
+        else:
+            m["titulo"] = (
+                "Transferencia"
+                if m["clase"] == "transferencia"
+                else m["descripcion"]
+            )
+            m["iconos"] = []
 
     def _convertir_a_movimiento_item(m_item: dict) -> MovimientoItem:
         tx_read = None

@@ -6,6 +6,7 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import select, desc, or_, delete, not_, and_, func, cast, String
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm.attributes import set_committed_value
 from dateutil.relativedelta import relativedelta
 
 from app.models.transaccion import Transaccion, TipoTransaccion, OrigenTransaccion, EstadoVerificacionTransaccion, MetodoPago
@@ -35,6 +36,38 @@ _normalizar_texto_busqueda = lambda texto: (
     .replace("%", "\\%")
     .replace("_", "\\_")
 )
+
+
+def precargar_espejos_reintegro(
+    db: Session,
+    usuario_id: UUID,
+    transacciones: list[Transaccion],
+    todos_usuario: bool = False,
+) -> None:
+    """Precarga espejos_reintegro en 1 consulta para evitar lazy-load N+1."""
+    if not transacciones:
+        return
+    if todos_usuario:
+        filtro = Transaccion.reintegro_de_id.is_not(None)
+    else:
+        filtro = Transaccion.reintegro_de_id.in_([t.id for t in transacciones])
+    espejos_rows = db.execute(
+        select(Transaccion).where(
+            Transaccion.usuario_id == usuario_id,
+            filtro,
+        )
+    ).scalars().all()
+    espejos_map: dict[UUID, list[Transaccion]] = {}
+    for esp in espejos_rows:
+        set_committed_value(esp, "espejos_reintegro", [])
+        if esp.reintegro_de_id is not None:
+            espejos_map.setdefault(esp.reintegro_de_id, []).append(esp)
+    for tx_item in transacciones:
+        set_committed_value(
+            tx_item,
+            "espejos_reintegro",
+            espejos_map.get(tx_item.id, []),
+        )
 
 
 def obtener_transacciones(
@@ -110,7 +143,7 @@ def obtener_transacciones(
     query = query.options(joinedload(Transaccion.subcategoria))
     
     transacciones = db.execute(query.offset(skip).limit(limit)).scalars().all()
-    
+    precargar_espejos_reintegro(db, usuario_id, list(transacciones))
     return transacciones
 
 
@@ -769,7 +802,7 @@ def eliminar_transaccion(
                 db.commit()
             else:
                 db.flush()
-            return {"detail": "Grupo de cuotas eliminado exitosamente"}
+            return {"detail": "Grupo de cuotas eliminado."}
 
     # Revertir impacto en metas si es una transacción vinculada a una meta
     movimiento = None
@@ -889,7 +922,7 @@ def eliminar_transaccion(
     else:
         db.flush()
 
-    return {"detail": "Transacción eliminada exitosamente"}
+    return {"detail": "Transacción eliminada."}
 
 
 def confirmar_transaccion_ia(

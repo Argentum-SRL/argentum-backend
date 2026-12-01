@@ -36,7 +36,7 @@ class MovimientoMetaBase(BaseModel):
     def validar_cotizacion(cls, v: Decimal | None) -> Decimal | None:
         if v is not None:
             if v <= Decimal("0"):
-                raise ValueError("La cotización debe ser mayor a cero.")
+                raise ValueError("La cotización tiene que ser mayor a cero.")
             if v.as_tuple().exponent < -4:
                 raise ValueError("La cotización no puede tener más de 4 decimales.")
         return v
@@ -78,7 +78,7 @@ class MovimientoMetaUpdate(BaseModel):
     def validar_cotizacion(cls, v: Decimal | None) -> Decimal | None:
         if v is not None:
             if v <= Decimal("0"):
-                raise ValueError("La cotización debe ser mayor a cero.")
+                raise ValueError("La cotización tiene que ser mayor a cero.")
             if v.as_tuple().exponent < -4:
                 raise ValueError("La cotización no puede tener más de 4 decimales.")
         return v

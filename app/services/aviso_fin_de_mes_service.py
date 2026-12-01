@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.politica_notificaciones import aviso_activo
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.notificacion import NivelNotificacion, TipoNotificacion
 from app.services import notificacion_service
@@ -140,6 +141,8 @@ def avisar_fin_de_mes(db: Session, usuario: Any, hoy: date, commit: bool = True)
     Evalúa y crea las notificaciones de proyección negativa correspondientes.
     Retorna la cantidad de notificaciones creadas.
     """
+    if not aviso_activo(db, usuario.id, TipoNotificacion.PROYECCION_NEGATIVA):
+        return 0
     config = notificacion_service.obtener_configuracion(db, usuario.id, commit=commit)
     canales = resolver_canales_notificacion(config, TipoNotificacion.PROYECCION_NEGATIVA)
     if canales is None:

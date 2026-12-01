@@ -62,7 +62,7 @@ class TransferenciaInternaCreate(BaseModel):
     def validar_comision_moneda(self) -> TransferenciaInternaCreate:
         """Si se especifica monto_comision, valida que sea mayor a 0."""
         if self.monto_comision is not None and self.monto_comision <= 0:
-            raise ValueError("El monto de la comisión debe ser mayor a 0.")
+            raise ValueError("El monto de la comisión tiene que ser mayor a 0.")
         return self
 
 

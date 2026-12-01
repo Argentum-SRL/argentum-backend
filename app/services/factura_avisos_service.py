@@ -5,6 +5,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.politica_notificaciones import aviso_activo
 from app.models.factura import Factura
 from app.models.notificacion import NivelNotificacion, TipoNotificacion
 from app.services.notificacion_scheduler_service import intentar_tomar_lock_job, liberar_lock_job
@@ -36,6 +37,8 @@ def _job_notificaciones_facturas(db_session_factory):
         )
         facturas_3 = db.execute(stmt_3).scalars().all()
         for f in facturas_3:
+            if not aviso_activo(db, f.usuario_id, TipoNotificacion.FACTURA_VENCE):
+                continue
             mensaje = texto_factura_vence(
                 f.descripcion, f.monto, f.moneda, f.fecha_vencimiento, hoy
             )
@@ -63,6 +66,8 @@ def _job_notificaciones_facturas(db_session_factory):
         )
         facturas_hoy = db.execute(stmt_hoy).scalars().all()
         for f in facturas_hoy:
+            if not aviso_activo(db, f.usuario_id, TipoNotificacion.FACTURA_VENCE):
+                continue
             mensaje = texto_factura_vence(
                 f.descripcion, f.monto, f.moneda, f.fecha_vencimiento, hoy
             )

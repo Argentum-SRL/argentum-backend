@@ -34,17 +34,17 @@ def validar_reglas_password(v: str) -> str:
     if not v:
         raise ValueError("La contraseña no puede estar vacía.")
     if len(v) < 8:
-        raise ValueError("La contraseña debe tener al menos 8 caracteres.")
+        raise ValueError("La contraseña tiene que tener al menos 8 caracteres.")
     if len(v.encode("utf-8")) > 72:
-        raise ValueError("La contraseña es demasiado larga. Probá con una más corta.")
+        raise ValueError("La contraseña es demasiado larga. Usá una más corta.")
     if len(v) > 128:
         raise ValueError("La contraseña no puede superar los 128 caracteres.")
     if not re.search(r"[A-Z]", v):
-        raise ValueError("La contraseña debe incluir al menos una letra mayúscula.")
+        raise ValueError("La contraseña tiene que incluir al menos una letra mayúscula.")
     if not re.search(r"[a-z]", v):
-        raise ValueError("La contraseña debe incluir al menos una letra minúscula.")
+        raise ValueError("La contraseña tiene que incluir al menos una letra minúscula.")
     if not re.search(r"[0-9]", v):
-        raise ValueError("La contraseña debe incluir al menos un número.")
+        raise ValueError("La contraseña tiene que incluir al menos un número.")
     return v
 
 

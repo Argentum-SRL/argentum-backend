@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.politica_notificaciones import aviso_activo
 from app.models.notificacion import Notificacion, TipoNotificacion
 from app.core.reglas_texto_wpp import (
     LARGO_MAXIMO_LINEA_WPP,
@@ -70,6 +71,9 @@ def agregar_recordatorio_impago(
     """
     try:
         if not usuario:
+            return False
+
+        if not aviso_activo(db, usuario.id, TipoNotificacion.RESUMEN_IMPAGO):
             return False
 
         buzon = whatsapp_service.buzon_actual()

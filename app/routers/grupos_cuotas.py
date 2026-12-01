@@ -13,7 +13,12 @@ from app.models.grupo_cuotas import GrupoCuotas, EstadoGrupoCuotas
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.cuota import Cuota
 from app.schemas.grupos_cuotas import GrupoCuotasResumen, GrupoCuotasUpdate, PlanCuotas, SimularCuotasResponse
-from app.services.transaccion_service import _hoy_argentina
+from app.services import calendario_tarjeta_service
+from app.services.transaccion_service import (
+    _hoy_argentina,
+    precargar_espejos_reintegro,
+)
+from app.utils import fecha as fecha_utils
 from app.services.cuotas_service import (
     calcular_tasas_cuotas,
     texto_detalle_precio_contado,
@@ -25,7 +30,11 @@ from app.utils.tasas import tna_a_mensual
 
 router = APIRouter(prefix="/grupos-cuotas", tags=["grupos_cuotas"])
 
-def mapear_grupo_resumen(db: Session, grupo: GrupoCuotas) -> dict:
+def mapear_grupo_resumen(
+    db: Session,
+    grupo: GrupoCuotas,
+    cache_adelanto: dict[UUID, date | None] | None = None,
+) -> dict:
     cuotas = grupo.cuotas
     pagadas = [c for c in cuotas if c.pagada]
     pendientes = [c for c in cuotas if not c.pagada]
@@ -92,16 +101,26 @@ def mapear_grupo_resumen(db: Session, grupo: GrupoCuotas) -> dict:
                 break
 
     vencimiento_adelanto = None
-    es_activo = (grupo.estado == EstadoGrupoCuotas.ACTIVO or getattr(grupo.estado, "value", str(grupo.estado)) == "activo")
+    es_activo = (
+        grupo.estado == EstadoGrupoCuotas.ACTIVO
+        or getattr(grupo.estado, "value", str(grupo.estado)) == "activo"
+    )
     if grupo.tarjeta_id and es_activo:
-        tarjeta = grupo.tarjeta or (db.get(TarjetaCredito, grupo.tarjeta_id) if grupo.tarjeta_id else None)
-        if tarjeta:
-            from app.services import calendario_tarjeta_service
-            from app.utils.fecha import hoy_argentina
-            try:
-                _, vencimiento_adelanto = calendario_tarjeta_service.resumen_de_compra(tarjeta, hoy_argentina())
-            except Exception:
-                vencimiento_adelanto = None
+        if cache_adelanto is not None and grupo.tarjeta_id in cache_adelanto:
+            vencimiento_adelanto = cache_adelanto[grupo.tarjeta_id]
+        else:
+            tarjeta = grupo.tarjeta or db.get(TarjetaCredito, grupo.tarjeta_id)
+            if tarjeta:
+                try:
+                    _, vencimiento_adelanto = (
+                        calendario_tarjeta_service.resumen_de_compra(
+                            tarjeta, fecha_utils.hoy_argentina()
+                        )
+                    )
+                except Exception:
+                    vencimiento_adelanto = None
+            if cache_adelanto is not None:
+                cache_adelanto[grupo.tarjeta_id] = vencimiento_adelanto
 
     return {
         "id": grupo.id,
@@ -148,18 +167,24 @@ def get_grupos_cuotas(
         .options(
             selectinload(GrupoCuotas.cuotas).joinedload(Cuota.transaccion),
             joinedload(GrupoCuotas.transaccion_padre),
-            joinedload(GrupoCuotas.tarjeta)
+            joinedload(GrupoCuotas.tarjeta).selectinload(
+                TarjetaCredito.fechas_resumen
+            ),
         )
         .where(GrupoCuotas.usuario_id == current_user.id)
     )
     grupos = db.execute(stmt).scalars().all()
-    
+
+    padres = [g.transaccion_padre for g in grupos if g.transaccion_padre is not None]
+    precargar_espejos_reintegro(db, current_user.id, padres)
+
+    cache_adelanto: dict[UUID, date | None] = {}
     resumenes = []
     for g in grupos:
         # D5: El grupo del espejo NO aparece en la pestaña Cuotas
         if g.transaccion_padre and es_espejo(g.transaccion_padre):
             continue
-        resumenes.append(mapear_grupo_resumen(db, g))
+        resumenes.append(mapear_grupo_resumen(db, g, cache_adelanto))
         
     def get_sort_key(res):
         val = res["proximo_vencimiento"]

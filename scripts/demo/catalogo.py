@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Dict, Optional
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
@@ -52,12 +52,13 @@ class CatalogoDemo:
             tna=Decimal("32.00"),
         )
 
-        # 2. Tarjeta Visa Galicia
+        # 2. Tarjeta Visa Galicia (formato canónico de tarjetas de la app: •••• XXXX)
         self.t_visa = self._crear_o_get_tarjeta(
-            "Visa Galicia",
+            "•••• 4521",
             billetera_id=self.b_galicia.id,
             dia_cierre=20,
             dia_vencimiento=3,
+            apodo="Visa Galicia",
         )
 
         # 3. Categorías y Subcategorías
@@ -118,6 +119,7 @@ class CatalogoDemo:
         billetera_id: UUID,
         dia_cierre: int,
         dia_vencimiento: int,
+        apodo: Optional[str] = None,
     ) -> TarjetaCredito:
         t = self.db.execute(
             select(TarjetaCredito).where(
@@ -125,10 +127,26 @@ class CatalogoDemo:
                 func.lower(TarjetaCredito.nombre) == nombre.lower(),
             )
         ).scalar_one_or_none()
+        if not t and apodo:
+            # Migra la tarjeta previa de la demo sin duplicarla (decisión 3A)
+            t = self.db.execute(
+                select(TarjetaCredito).where(
+                    TarjetaCredito.usuario_id == self.usuario.id,
+                    or_(
+                        func.lower(TarjetaCredito.nombre) == apodo.lower(),
+                        func.lower(TarjetaCredito.apodo) == apodo.lower(),
+                    ),
+                )
+            ).scalar_one_or_none()
+            if t:
+                t.nombre = nombre
+                t.apodo = apodo
+                self.db.flush()
         if not t:
             t = TarjetaCredito(
                 usuario_id=self.usuario.id,
                 nombre=nombre,
+                apodo=apodo,
                 red=RedTarjeta.VISA,
                 billetera_id=billetera_id,
                 dia_cierre=dia_cierre,
@@ -137,6 +155,9 @@ class CatalogoDemo:
                 estado=EstadoTarjeta.ACTIVA,
             )
             self.db.add(t)
+            self.db.flush()
+        elif apodo and t.apodo != apodo:
+            t.apodo = apodo
             self.db.flush()
         return t
 

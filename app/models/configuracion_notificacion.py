@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, Integer, Boolean, DateTime, ForeignKey, Index
+from sqlalchemy import Column, Integer, Boolean, DateTime, ForeignKey, Index, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -13,11 +13,17 @@ class ConfiguracionNotificacion(Base):
     usuario_id = Column(UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False, unique=True)
 
     # --- CUOTAS ---
+    cuota_vence_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     cuota_vence_anticipacion_dias = Column(Integer, default=3, nullable=False)
     cuota_vence_web = Column(Boolean, default=True, nullable=False)
     cuota_vence_whatsapp = Column(Boolean, default=True, nullable=False)
 
-    # --- PRESUPUESTOS: Umbral configurable (default 80%) ---
+    # --- PRESUPUESTOS ---
+    presupuestos_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     presupuesto_umbral_1 = Column(Integer, default=80, nullable=False)
     presupuesto_umbral_1_activo = Column(Boolean, default=True, nullable=False)
     presupuesto_umbral_1_web = Column(Boolean, default=True, nullable=False)
@@ -27,7 +33,10 @@ class ConfiguracionNotificacion(Base):
     presupuesto_umbral_2_web = Column(Boolean, default=True, nullable=False)
     presupuesto_umbral_2_whatsapp = Column(Boolean, default=True, nullable=False)
 
-    # --- SUSCRIPCIONES: cobro del día (no desactivable, solo canal) ---
+    # --- SUSCRIPCIONES: cobro del día ---
+    suscripcion_hoy_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     suscripcion_hoy_web = Column(Boolean, default=True, nullable=False)
     suscripcion_hoy_whatsapp = Column(Boolean, default=True, nullable=False)
 
@@ -72,6 +81,20 @@ class ConfiguracionNotificacion(Base):
     proyeccion_negativa_activo = Column(Boolean, default=True, nullable=False)
     proyeccion_negativa_web = Column(Boolean, default=True, nullable=False)
     proyeccion_negativa_whatsapp = Column(Boolean, default=True, nullable=False)
+
+    # --- AVISOS APAGABLES K1 ---
+    factura_vence_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    resumen_impago_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    reintegro_pendiente_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    consejos_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
 
     # --- WHATSAPP: horario de envío ---
     whatsapp_hora_envio = Column(Integer, default=9, nullable=False)

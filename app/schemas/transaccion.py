@@ -40,7 +40,7 @@ class InfoCuotas(BaseModel):
         if self.tiene_interes and self.tasa_interes is not None and self.tasa_interes < 0:
             raise ValueError("La tasa de interés no puede ser negativa.")
         if self.tasa_interes is not None and (self.tasa_interes < Decimal("0") or self.tasa_interes > Decimal("3000")):
-            raise ValueError("La tasa de interés (TNA) debe estar entre 0 y 3000%.")
+            raise ValueError("La tasa de interés por año tiene que estar entre 0 y 3000%.")
         return self
 
 

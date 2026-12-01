@@ -13,7 +13,7 @@ class PresupuestoCategoriaBase(BaseModel):
     @model_validator(mode="after")
     def validate_categoria_or_subcategoria(self) -> "PresupuestoCategoriaBase":
         if self.categoria_id is None and self.subcategoria_id is None:
-            raise ValueError("Debe informar categoria_id o subcategoria_id")
+            raise ValueError("Elegí una categoría o subcategoría.")
         return self
 
 
@@ -28,7 +28,7 @@ class PresupuestoCategoriaUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_categoria_or_subcategoria(self) -> "PresupuestoCategoriaUpdate":
         if self.categoria_id is None and self.subcategoria_id is None:
-            raise ValueError("Debe informar categoria_id o subcategoria_id")
+            raise ValueError("Elegí una categoría o subcategoría.")
         return self
 
 
