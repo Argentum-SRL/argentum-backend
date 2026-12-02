@@ -536,13 +536,17 @@ def _cargar_datos(
     # 6. Devolución de compra de ropa (15/10/2026: $70.000 Visa Galicia devuelta entera)
     f_ropa = date(2026, 10, 15)
     if f_ropa <= hoy:
+        # Si alguien que usa la demo creó otra con el mismo nombre,
+        # se usa la original del generador.
         tx_ropa_dev = db.execute(
-            select(Transaccion).where(
+            select(Transaccion)
+            .where(
                 Transaccion.usuario_id == usuario.id,
                 Transaccion.fecha == f_ropa,
                 Transaccion.descripcion == "Compra ropa Zara (para devolver)",
             )
-        ).scalar_one_or_none()
+            .order_by(Transaccion.fecha_creacion, Transaccion.id)
+        ).scalars().first()
         if not tx_ropa_dev:
             tx_ropa_dev = transaccion_service.crear_transaccion(
                 db,
@@ -886,13 +890,17 @@ def _cargar_datos(
         f_cena = date(year, month, 27)
         f_dev = date(year, month, 28)
 
+        # Si alguien que usa la demo creó otra con el mismo nombre,
+        # se usa la original del generador.
         tx_cena = db.execute(
-            select(Transaccion).where(
+            select(Transaccion)
+            .where(
                 Transaccion.usuario_id == usuario.id,
                 Transaccion.fecha == f_cena,
                 Transaccion.descripcion == "Cena con amigas",
             )
-        ).scalar_one_or_none()
+            .order_by(Transaccion.fecha_creacion, Transaccion.id)
+        ).scalars().first()
         if not tx_cena:
             tx_cena = transaccion_service.crear_transaccion(
                 db,
@@ -955,13 +963,17 @@ def _cargar_datos(
         f_herm_in = date(year, month, 5)
         f_herm_out = date(year, month, 6)
         if f_herm_in <= hoy:
+            # Si alguien que usa la demo creó otra con el mismo nombre,
+            # se usa la original del generador.
             tx_h_in = db.execute(
-                select(Transaccion).where(
+                select(Transaccion)
+                .where(
                     Transaccion.usuario_id == usuario.id,
                     Transaccion.fecha == f_herm_in,
                     Transaccion.descripcion == "Transferencia hermano",
                 )
-            ).scalar_one_or_none()
+                .order_by(Transaccion.fecha_creacion, Transaccion.id)
+            ).scalars().first()
             if not tx_h_in:
                 tx_h_in = transaccion_service.crear_transaccion(
                     db,
@@ -988,13 +1000,17 @@ def _cargar_datos(
                 )
 
         if f_herm_out <= hoy:
+            # Si alguien que usa la demo creó otra con el mismo nombre,
+            # se usa la original del generador.
             tx_h_out = db.execute(
-                select(Transaccion).where(
+                select(Transaccion)
+                .where(
                     Transaccion.usuario_id == usuario.id,
                     Transaccion.fecha == f_herm_out,
                     Transaccion.descripcion == "Envío plata hermano",
                 )
-            ).scalar_one_or_none()
+                .order_by(Transaccion.fecha_creacion, Transaccion.id)
+            ).scalars().first()
             if not tx_h_out:
                 transaccion_service.crear_transaccion(
                     db,

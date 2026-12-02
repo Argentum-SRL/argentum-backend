@@ -86,12 +86,16 @@ class CatalogoDemo:
         fecha_saldo: Optional[object] = None,
         tna: Optional[Decimal] = None,
     ) -> Billetera:
+        # Si alguien que usa la demo creó otra con el mismo nombre,
+        # se usa la original del generador.
         b = self.db.execute(
-            select(Billetera).where(
+            select(Billetera)
+            .where(
                 Billetera.usuario_id == self.usuario.id,
                 func.lower(Billetera.nombre) == nombre.lower(),
             )
-        ).scalar_one_or_none()
+            .order_by(Billetera.fecha_creacion, Billetera.id)
+        ).scalars().first()
         if not b:
             f_saldo = fecha_saldo or FECHA_INICIO
             f_creac = fecha_a_utc_12_argentina(FECHA_INICIO)
@@ -121,23 +125,31 @@ class CatalogoDemo:
         dia_vencimiento: int,
         apodo: Optional[str] = None,
     ) -> TarjetaCredito:
+        # Si alguien que usa la demo creó otra con el mismo nombre,
+        # se usa la original del generador.
         t = self.db.execute(
-            select(TarjetaCredito).where(
+            select(TarjetaCredito)
+            .where(
                 TarjetaCredito.usuario_id == self.usuario.id,
                 func.lower(TarjetaCredito.nombre) == nombre.lower(),
             )
-        ).scalar_one_or_none()
+            .order_by(TarjetaCredito.fecha_creacion, TarjetaCredito.id)
+        ).scalars().first()
         if not t and apodo:
             # Migra la tarjeta previa de la demo sin duplicarla (decisión 3A)
+            # Si alguien que usa la demo creó otra con el mismo nombre,
+            # se usa la original del generador.
             t = self.db.execute(
-                select(TarjetaCredito).where(
+                select(TarjetaCredito)
+                .where(
                     TarjetaCredito.usuario_id == self.usuario.id,
                     or_(
                         func.lower(TarjetaCredito.nombre) == apodo.lower(),
                         func.lower(TarjetaCredito.apodo) == apodo.lower(),
                     ),
                 )
-            ).scalar_one_or_none()
+                .order_by(TarjetaCredito.fecha_creacion, TarjetaCredito.id)
+            ).scalars().first()
             if t:
                 t.nombre = nombre
                 t.apodo = apodo
@@ -228,12 +240,16 @@ class CatalogoDemo:
         self.s_paso_ing = get_s(self.c_otros_ing, "Pasó por mi cuenta")
 
     def _crear_o_get_meta(self, nombre: str, objetivo: Decimal) -> Meta:
+        # Si alguien que usa la demo creó otra con el mismo nombre,
+        # se usa la original del generador.
         m = self.db.execute(
-            select(Meta).where(
+            select(Meta)
+            .where(
                 Meta.usuario_id == self.usuario.id,
                 func.lower(Meta.nombre) == nombre.lower(),
             )
-        ).scalar_one_or_none()
+            .order_by(Meta.fecha_creacion, Meta.id)
+        ).scalars().first()
         if not m:
             m = meta_service.crear_meta(
                 self.db,
@@ -254,12 +270,16 @@ class CatalogoDemo:
             ("Café", Decimal("40000.00"), self.c_gastro.id, self.s_cafe.id),
         ]
         for nom, monto, cid, sid in items:
+            # Si alguien que usa la demo creó otra con el mismo nombre,
+            # se usa la original del generador.
             p = self.db.execute(
-                select(Presupuesto).where(
+                select(Presupuesto)
+                .where(
                     Presupuesto.usuario_id == self.usuario.id,
                     func.lower(Presupuesto.nombre) == nom.lower(),
                 )
-            ).scalar_one_or_none()
+                .order_by(Presupuesto.fecha_creacion, Presupuesto.id)
+            ).scalars().first()
             if not p:
                 presupuesto_service.crear_presupuesto(
                     self.db,
@@ -285,12 +305,16 @@ class CatalogoDemo:
         ]
         self.suscripciones: Dict[str, Suscripcion] = {}
         for nom, monto, moneda, tid, bid, cid, sid in subs:
+            # Si alguien que usa la demo creó otra con el mismo nombre,
+            # se usa la original del generador.
             s = self.db.execute(
-                select(Suscripcion).where(
+                select(Suscripcion)
+                .where(
                     Suscripcion.usuario_id == self.usuario.id,
                     Suscripcion.nombre == nom,
                 )
-            ).scalar_one_or_none()
+                .order_by(Suscripcion.fecha_creacion, Suscripcion.id)
+            ).scalars().first()
             if not s:
                 s = suscripcion_service.crear_suscripcion(
                     self.db,
