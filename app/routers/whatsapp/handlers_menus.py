@@ -21,6 +21,8 @@ from app.routers.whatsapp.resolvers_cascada import (
     _detectar_duplicados_en_lote,
     _generar_menu_billeteras,
     _generar_menu_tarjetas,
+    _opciones_mostradas,
+    ids_opciones_menu,
     resolver_billetera_cascada,
     resolver_tarjeta_cascada,
 )
@@ -102,49 +104,282 @@ def manejar_numero_aislado(
     return True
 
 
+def _manejar_billetera_o_tarjeta(
+    mensaje_texto: str,
+    usuario: Usuario,
+    db: Session,
+    from_number: str,
+    wamid: str | None,
+    conv_activa: ConversacionWpp,
+) -> bool:
+    """Resuelve '¿Fue con la cuenta o con la tarjeta?' (1=Cuenta, 2=Tarjeta)."""
+    from app.routers.whatsapp.propuestas import (
+        _construir_propuesta_credito,
+        _construir_propuesta_transaccion,
+    )
+    from app.routers.whatsapp.registro import _registrar_directo_si_corresponde
+
+    estado_prev = dict(conv_activa.slot_filling_estado or {})
+    opciones = list(estado_prev.get("opciones_menu_ids") or [])
+    mensaje_limpio = mensaje_texto.strip()
+    m_norm = normalizar_texto(mensaje_limpio)
+
+    indice = None
+    if mensaje_limpio.isdigit():
+        num = int(mensaje_limpio)
+        if num in (1, 2):
+            indice = num - 1
+        else:
+            whatsapp_service.enviar_whatsapp(
+                from_number,
+                "Ese número no está en la lista. Elegí del 1 al 2.",
+            )
+            return True
+    elif any(w in m_norm for w in ("cuenta", "debito", "débito")):
+        indice = 0
+    elif any(w in m_norm for w in ("tarjeta", "credito", "crédito")):
+        indice = 1
+    else:
+        return False
+
+    opcion = opciones[indice] if indice < len(opciones) else (
+        "billetera:" if indice == 0 else "tarjeta:"
+    )
+    tipo_op, _, id_str = opcion.partition(":")
+    estado_prev.pop("opciones_menu_ids", None)
+    estado_prev["datos_faltantes"] = [
+        d for d in estado_prev.get("datos_faltantes", []) if d != "billetera_o_tarjeta"
+    ]
+
+    if tipo_op == "billetera":
+        tipo_mov = estado_prev.get("tipo", "egreso")
+        mon_str = estado_prev.get("moneda", "ARS")
+        mon_sel = Moneda.USD if mon_str == "USD" else Moneda.ARS
+        bills = _obtener_billeteras_activas(usuario.id, db, moneda=mon_sel)
+        b_elegida = next((b for b in bills if str(b.id) == id_str), None)
+        if b_elegida is None:
+            menu = _generar_menu_billeteras(
+                bills, tipo=tipo_mov, encabezado="No encontré esa cuenta. Elegí una:"
+            )
+            clave_b = "billetera_destino" if tipo_mov == "ingreso" else "billetera_origen"
+            conv_activa.slot_filling_estado = {
+                **estado_prev,
+                "datos_faltantes": [clave_b],
+                "opciones_menu_ids": ids_opciones_menu(bills),
+            }
+            db.commit()
+            whatsapp_service.enviar_whatsapp(from_number, menu)
+            return True
+        clave_b = "billetera_destino" if tipo_mov == "ingreso" else "billetera_origen"
+        clave_o = "billetera_origen" if tipo_mov == "ingreso" else "billetera_destino"
+        orig_txt = estado_prev.get("mensaje_original") or (
+            conv_activa.transcripcion
+            if conv_activa.tipo_mensaje == TipoMensajeWpp.AUDIO
+            and conv_activa.transcripcion
+            else conv_activa.mensaje_usuario
+        )
+        if orig_txt:
+            estado_prev["mensaje_original"] = orig_txt
+        estado_prev[clave_b] = b_elegida.nombre
+        estado_prev.pop(clave_o, None)
+        conv_activa.slot_filling_activo = False
+        db.flush()
+        prop_msg = _construir_propuesta_transaccion(
+            estado_prev,
+            b_elegida.nombre,
+            se_asumio_principal=False,
+            billetera_moneda=b_elegida.moneda,
+            db=db,
+            usuario_id=usuario.id,
+        )
+        nueva_conv = ConversacionWpp(
+            usuario_id=usuario.id,
+            wamid=wamid,
+            mensaje_usuario=mensaje_texto,
+            tipo_mensaje=TipoMensajeWpp.TEXTO,
+            transcripcion=None,
+            mensaje_bot=prop_msg,
+            intent_detectado="registrar_transaccion",
+            entidades=estado_prev,
+            accion_ejecutada=None,
+            confianza=Decimal("1.000"),
+            slot_filling_activo=False,
+            slot_filling_estado=None,
+        )
+        db.add(nueva_conv)
+        db.flush()
+        es_img = bool(estado_prev.get("origen_imagen") or estado_prev.get("es_imagen"))
+        reg_dir, resp_dir = _registrar_directo_si_corresponde(
+            usuario,
+            db,
+            nueva_conv,
+            es_credito=False,
+            es_imagen=es_img,
+            es_duplicado=False,
+            se_asumio_principal=False,
+        )
+        if not reg_dir and nueva_conv.accion_ejecutada != "error":
+            db.commit()
+        whatsapp_service.enviar_whatsapp(from_number, resp_dir)
+        return True
+
+    tarjetas_activas = _obtener_tarjetas_activas(usuario.id, db)
+    t_elegida = next((t for t in tarjetas_activas if str(t.id) == id_str), None)
+    if t_elegida is None:
+        menu = _generar_menu_tarjetas(
+            tarjetas_activas, encabezado="No encontré esa tarjeta. Elegí una:"
+        )
+        conv_activa.slot_filling_estado = {
+            **estado_prev,
+            "datos_faltantes": ["tarjeta"],
+            "opciones_menu_ids": ids_opciones_menu(tarjetas_activas),
+        }
+        db.commit()
+        whatsapp_service.enviar_whatsapp(from_number, menu)
+        return True
+
+    cant_c = int(estado_prev.get("cantidad_cuotas") or 1)
+    monto_tot = Decimal(str(estado_prev.get("monto_total", estado_prev["monto"])))
+    monto_c = Decimal(str(estado_prev.get("monto_cuota", monto_tot / Decimal(str(cant_c)))))
+    fecha_obj, _ = _resolver_y_validar_fecha(estado_prev.get("fecha"))
+    _, primer_v = calendario_tarjeta_service.resumen_de_compra(
+        t_elegida, fecha_obj, proximo_resumen=False
+    )
+    estado_prev["tarjeta_id"] = str(t_elegida.id)
+    estado_prev["tarjeta_nombre"] = t_elegida.nombre
+    estado_prev["tarjeta_billetera_id"] = str(t_elegida.billetera_id)
+    estado_prev["cantidad_cuotas"] = cant_c
+    estado_prev["monto_cuota"] = float(monto_c)
+    estado_prev["monto_total"] = float(monto_tot)
+    estado_prev["monto"] = float(monto_tot)
+    conv_activa.slot_filling_activo = False
+    db.flush()
+    prop_msg = _construir_propuesta_credito(
+        estado_prev,
+        t_elegida,
+        cant_c,
+        monto_c,
+        monto_tot,
+        primer_v,
+        se_asumio_tarjeta=False,
+        db=db,
+        usuario_id=usuario.id,
+    )
+    nueva_conv = ConversacionWpp(
+        usuario_id=usuario.id,
+        wamid=wamid,
+        mensaje_usuario=mensaje_texto,
+        tipo_mensaje=TipoMensajeWpp.TEXTO,
+        transcripcion=None,
+        mensaje_bot=prop_msg,
+        intent_detectado="registrar_transaccion",
+        entidades=estado_prev,
+        accion_ejecutada=None,
+        confianza=Decimal("1.000"),
+        slot_filling_activo=False,
+        slot_filling_estado=None,
+    )
+    db.add(nueva_conv)
+    db.commit()
+    whatsapp_service.enviar_whatsapp(from_number, prop_msg)
+    return True
+
+
 def manejar_menu_tarjeta(mensaje_texto: str, usuario: Usuario, db: Session, from_number: str, wamid: str | None=None, conv_activa: ConversacionWpp | None=None) -> bool:
     """Maneja la selección de tarjeta de crédito durante el slot filling de un gasto.
 Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la respuesta y retorna True."""
-    if not (conv_activa and conv_activa.slot_filling_estado and any(('tarjeta' in d for d in conv_activa.slot_filling_estado.get('datos_faltantes', [])))):
+    if not (conv_activa and conv_activa.slot_filling_estado):
+        return False
+    datos_falt = conv_activa.slot_filling_estado.get("datos_faltantes", [])
+    if "billetera_o_tarjeta" in datos_falt:
+        return _manejar_billetera_o_tarjeta(
+            mensaje_texto, usuario, db, from_number, wamid, conv_activa
+        )
+    if not any("tarjeta" in d for d in datos_falt):
         return False
     from app.routers.whatsapp.propuestas import _construir_propuesta_credito
     estado_prev_tarj = dict(conv_activa.slot_filling_estado)
     tarjetas_activas = _obtener_tarjetas_activas(usuario.id, db)
-    cands_ids = estado_prev_tarj.get('candidatas_tarjetas_ids', [])
-    if cands_ids:
-        tarjetas_opciones = [t for t in tarjetas_activas if str(t.id) in cands_ids]
+    tarjetas_por_id = {str(t.id): t for t in tarjetas_activas}
+    # Aceptamos opciones_menu_ids (nuevo) y candidatas_tarjetas_ids (estado previo en prod)
+    opciones_ids = estado_prev_tarj.get("opciones_menu_ids")
+    if opciones_ids is None:
+        cands_viejas = estado_prev_tarj.get("candidatas_tarjetas_ids")
+        if cands_viejas:
+            opciones_ids = _opciones_mostradas(list(cands_viejas))
+    if opciones_ids:
+        lista_ids = [str(cid) for cid in opciones_ids]
+        tarjetas_en_menu = [
+            tarjetas_por_id[cid] for cid in lista_ids if cid in tarjetas_por_id
+        ]
     else:
-        tarjetas_opciones = tarjetas_activas
+        tarjetas_en_menu = _opciones_mostradas(tarjetas_activas)
+        lista_ids = [str(t.id) for t in tarjetas_en_menu]
     mensaje_limpio = mensaje_texto.strip()
     tarjeta_elegida = None
     es_sel = False
     if mensaje_limpio.isdigit():
         num = int(mensaje_limpio)
-        if 1 <= num <= len(tarjetas_opciones):
-            tarjeta_elegida = tarjetas_opciones[num - 1]
+        n_opciones = len(lista_ids)
+        if 1 <= num <= n_opciones:
+            tid = lista_ids[num - 1]
+            tarjeta_elegida = tarjetas_por_id.get(tid)
+            if tarjeta_elegida is None:
+                menu = _generar_menu_tarjetas(
+                    tarjetas_activas,
+                    encabezado="No encontré esa tarjeta. Elegí una:",
+                )
+                nuevo_est = {
+                    **estado_prev_tarj,
+                    "opciones_menu_ids": ids_opciones_menu(tarjetas_activas),
+                }
+                nuevo_est.pop("candidatas_tarjetas_ids", None)
+                conv_activa.slot_filling_estado = nuevo_est
+                db.commit()
+                whatsapp_service.enviar_whatsapp(from_number, menu)
+                return True
             es_sel = True
         else:
             whatsapp_service.enviar_whatsapp(
                 from_number,
-                f"Ese número no está en la lista. Elegí del 1 al {len(tarjetas_opciones)}.",
+                f"Ese número no está en la lista. Elegí del 1 al {n_opciones}.",
             )
             return True
     else:
-        t_match, cands = resolver_tarjeta_cascada(mensaje_limpio, tarjetas_opciones)
+        t_match, cands = resolver_tarjeta_cascada(mensaje_limpio, tarjetas_en_menu)
+        if not t_match and not cands:
+            t_match, cands = resolver_tarjeta_cascada(mensaje_limpio, tarjetas_activas)
         if t_match:
             tarjeta_elegida = t_match
             es_sel = True
         elif len(cands) > 1:
             menu = _generar_menu_tarjetas(cands, encabezado="¿Con qué tarjeta fue?")
+            nuevo_est = {
+                **estado_prev_tarj,
+                "opciones_menu_ids": ids_opciones_menu(cands),
+            }
+            nuevo_est.pop("candidatas_tarjetas_ids", None)
+            conv_activa.slot_filling_estado = nuevo_est
+            db.commit()
             whatsapp_service.enviar_whatsapp(from_number, menu)
             return True
         else:
+            lista_mostrar = tarjetas_en_menu or tarjetas_activas
             menu = _generar_menu_tarjetas(
-                tarjetas_opciones, encabezado="No encontré esa tarjeta. Elegí una:"
+                lista_mostrar, encabezado="No encontré esa tarjeta. Elegí una:"
             )
+            nuevo_est = {
+                **estado_prev_tarj,
+                "opciones_menu_ids": ids_opciones_menu(lista_mostrar),
+            }
+            nuevo_est.pop("candidatas_tarjetas_ids", None)
+            conv_activa.slot_filling_estado = nuevo_est
+            db.commit()
             whatsapp_service.enviar_whatsapp(from_number, menu)
             return True
     if es_sel and tarjeta_elegida:
+        estado_prev_tarj.pop("opciones_menu_ids", None)
+        estado_prev_tarj.pop("candidatas_tarjetas_ids", None)
         cant_cuotas = int(estado_prev_tarj.get("cantidad_cuotas") or 1)
         monto_total = Decimal(str(estado_prev_tarj.get('monto_total', estado_prev_tarj['monto'])))
         monto_cuota = Decimal(str(estado_prev_tarj.get('monto_cuota', monto_total / Decimal(str(cant_cuotas)))))
@@ -254,28 +489,65 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
     moneda_str = estado_previo_bill.get('moneda', 'ARS')
     moneda_sel = Moneda.USD if moneda_str == 'USD' else Moneda.ARS
     billeteras_activas = _obtener_billeteras_activas(usuario.id, db, moneda=moneda_sel)
-    max_opciones = min(len(billeteras_activas), 8)
+    billeteras_por_id = {str(b.id): b for b in billeteras_activas}
+    opciones_ids = estado_previo_bill.get("opciones_menu_ids")
+    if opciones_ids:
+        lista_ids = [str(cid) for cid in opciones_ids]
+        billeteras_en_menu = [
+            billeteras_por_id[cid] for cid in lista_ids if cid in billeteras_por_id
+        ]
+    else:
+        billeteras_en_menu = _opciones_mostradas(billeteras_activas)
+        lista_ids = [str(b.id) for b in billeteras_en_menu]
     mensaje_limpio = mensaje_texto.strip()
     billetera_elegida = None
     es_seleccion = False
     if mensaje_limpio.isdigit():
         numero = int(mensaje_limpio)
-        if 1 <= numero <= max_opciones:
-            billetera_elegida = billeteras_activas[numero - 1]
+        n_opciones = len(lista_ids)
+        if 1 <= numero <= n_opciones:
+            bid = lista_ids[numero - 1]
+            billetera_elegida = billeteras_por_id.get(bid)
+            if billetera_elegida is None:
+                menu = _generar_menu_billeteras(
+                    billeteras_activas,
+                    tipo=tipo_mov,
+                    encabezado="No encontré esa cuenta. Elegí una:",
+                )
+                conv_activa.slot_filling_estado = {
+                    **estado_previo_bill,
+                    "opciones_menu_ids": ids_opciones_menu(billeteras_activas),
+                }
+                db.commit()
+                whatsapp_service.enviar_whatsapp(from_number, menu)
+                return True
             es_seleccion = True
         else:
             whatsapp_service.enviar_whatsapp(
                 from_number,
-                f"Ese número no está en la lista. Elegí del 1 al {max_opciones}.",
+                f"Ese número no está en la lista. Elegí del 1 al {n_opciones}.",
             )
             return True
     else:
-        b_match, cands = resolver_billetera_cascada(mensaje_limpio, billeteras_activas)
+        b_match, cands = (
+            resolver_billetera_cascada(mensaje_limpio, billeteras_en_menu)
+            if opciones_ids
+            else (None, [])
+        )
+        if not b_match and not cands:
+            b_match, cands = resolver_billetera_cascada(
+                mensaje_limpio, billeteras_activas
+            )
         if b_match:
             billetera_elegida = b_match
             es_seleccion = True
         elif len(cands) > 1:
             menu_acotado = _generar_menu_billeteras(cands, tipo=tipo_mov)
+            conv_activa.slot_filling_estado = {
+                **estado_previo_bill,
+                "opciones_menu_ids": ids_opciones_menu(cands),
+            }
+            db.commit()
             whatsapp_service.enviar_whatsapp(from_number, menu_acotado)
             return True
         else:
@@ -287,9 +559,15 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
                 sust_m = 'el ingreso' if tipo_mov == 'ingreso' else 'el gasto'
                 enc_m = f'{b_otra.nombre} es en {nom_otra} y {sust_m} es en {nom_mov}. Elegí otra:'
                 menu = _generar_menu_billeteras(billeteras_activas, tipo=tipo_mov, encabezado=enc_m)
+                conv_activa.slot_filling_estado = {
+                    **estado_previo_bill,
+                    "opciones_menu_ids": ids_opciones_menu(billeteras_activas),
+                }
+                db.commit()
                 whatsapp_service.enviar_whatsapp(from_number, menu)
                 return True
     if es_seleccion and billetera_elegida:
+        estado_previo_bill.pop("opciones_menu_ids", None)
         orig_txt = estado_previo_bill.get("mensaje_original") or (
             conv_activa.transcripcion
             if conv_activa.tipo_mensaje == TipoMensajeWpp.AUDIO
@@ -333,6 +611,7 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
                 estado_previo_bill['ops_pendientes_ids'] = nuevas_pend
                 estado_previo_bill['moneda'] = mon_r
                 estado_previo_bill['tipo'] = tipo_r
+                estado_previo_bill["opciones_menu_ids"] = ids_opciones_menu(bills_mon)
                 nueva_conv = ConversacionWpp(usuario_id=usuario.id, wamid=wamid, mensaje_usuario=mensaje_texto, tipo_mensaje=TipoMensajeWpp.TEXTO, transcripcion=None, mensaje_bot=pregunta_sgte, intent_detectado='slot_filling', entidades=estado_previo_bill, accion_ejecutada=None, confianza=Decimal('1.000'), slot_filling_activo=True, slot_filling_estado=estado_previo_bill)
                 db.add(nueva_conv)
                 db.commit()

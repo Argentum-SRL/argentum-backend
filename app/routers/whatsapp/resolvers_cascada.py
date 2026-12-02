@@ -13,7 +13,7 @@ from app.models.billetera import Billetera
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.usuario import Moneda
 from app.routers.whatsapp.parsers import _nombre_corto_categoria
-from app.services import ai_service
+from app.services import ai_service, whatsapp_service
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto
 
@@ -385,11 +385,26 @@ def _merge_entidades(
 
     return merged
 
-def _generar_menu_billeteras(billeteras: list[Billetera], tipo: str = "egreso", encabezado: str | None = None) -> str:
+def _opciones_mostradas(items: list) -> list:
+    """Opciones mostradas por un menú: hasta 10 todas; con más de 10, las primeras 9."""
+    if len(items) > 10:
+        return list(items[:9])
+    return list(items)
+
+
+def ids_opciones_menu(items: list) -> list[str]:
+    """Devuelve los ids (str) en el mismo orden de las opciones que mostró el menú."""
+    return [str(x.id) for x in _opciones_mostradas(items)]
+
+
+def _generar_menu_billeteras(
+    billeteras: list[Billetera],
+    tipo: str = "egreso",
+    encabezado: str | None = None,
+) -> str:
     """
-    Genera el menú de selección de billeteras sin mostrar saldos (4.1).
-    Pregunta según el tipo: egreso (de cuál salió) o ingreso (a cuál entró) (4.2).
-    Si hay más de 8 opciones, muestra las primeras 8 y avisa que puede escribir el nombre (4.4).
+    Genera el menú de selección de cuentas sin mostrar saldos (4.1, K5 O-1).
+    Hasta 10 muestra todas; con más de 10 muestra las primeras 9 y marca 'Otra cuenta'.
     """
     if encabezado is None:
         if tipo == "ingreso":
@@ -397,17 +412,29 @@ def _generar_menu_billeteras(billeteras: list[Billetera], tipo: str = "egreso", 
         else:
             encabezado = "¿De qué cuenta salió?"
 
-    mostradas = billeteras[:8]
+    mostradas = _opciones_mostradas(billeteras)
+    if len(billeteras) > 10:
+        whatsapp_service.marcar_otra("cuenta")
     lineas = [encabezado]
     for i, b in enumerate(mostradas, 1):
         lineas.append(f"{i}. {b.nombre}")
 
     return "\n".join(lineas)
 
-def _generar_menu_tarjetas(tarjetas: list[TarjetaCredito]) -> str:
-    """Genera menú de selección de tarjetas sin datos sensibles ni saldos."""
-    lineas = ["¿Con qué tarjeta fue?"]
-    for idx, t in enumerate(tarjetas[:8], 1):
+
+def _generar_menu_tarjetas(
+    tarjetas: list[TarjetaCredito],
+    encabezado: str = "¿Con qué tarjeta fue?",
+) -> str:
+    """
+    Genera menú de selección de tarjetas sin datos sensibles ni saldos (K5 O-1).
+    Hasta 10 muestra todas; con más de 10 muestra las primeras 9 y marca 'Otra tarjeta'.
+    """
+    mostradas = _opciones_mostradas(tarjetas)
+    if len(tarjetas) > 10:
+        whatsapp_service.marcar_otra("tarjeta")
+    lineas = [encabezado]
+    for idx, t in enumerate(mostradas, 1):
         nom_t = nombre_tarjeta_wpp(t) or t.nombre
         apodo = getattr(t, "apodo", None)
         if apodo:

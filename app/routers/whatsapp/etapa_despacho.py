@@ -23,6 +23,7 @@ from app.routers.whatsapp.enriquecedores import enriquecer_respuesta_por_intent
 from app.routers.whatsapp.registro import _registrar_directo_si_corresponde
 from app.routers.whatsapp.resolvers_cascada import (
     _generar_menu_billeteras,
+    ids_opciones_menu,
     resolver_billetera_cascada,
 )
 from app.routers.whatsapp.verificacion_texto_ia import (
@@ -88,7 +89,9 @@ def procesar_despacho_y_respuesta(ctx: ContextoMensaje) -> None:
             resultado_ia["respuesta_usuario"] = "\n".join(lineas_amb)
             resultado_ia["slot_filling"] = True
             resultado_ia["entidades"]["intent_origen"] = "aportar_meta"
-            resultado_ia["entidades"]["meta_ambigua_cands"] = [str(m.id) for m in cands]
+            ids_metas = [str(m.id) for m in cands]
+            resultado_ia["entidades"]["meta_ambigua_cands"] = ids_metas
+            resultado_ia["entidades"]["opciones_menu_ids"] = ids_metas
             if monto_val:
                 resultado_ia["entidades"]["monto"] = float(monto_val)
         elif meta_obj and monto_val:
@@ -105,6 +108,14 @@ def procesar_despacho_y_respuesta(ctx: ContextoMensaje) -> None:
                 resultado_ia["respuesta_usuario"] = _generar_menu_billeteras(
                     bills_mon, tipo="egreso", encabezado=enc
                 )
+                resultado_ia["entidades"] = {
+                    "intent_origen": "aportar_meta",
+                    "meta_id": str(meta_obj.id),
+                    "meta_nombre": meta_obj.nombre,
+                    "monto": float(monto_val),
+                    "moneda": meta_obj.moneda.value,
+                    "opciones_menu_ids": ids_opciones_menu(bills_mon),
+                }
                 resultado_ia["slot_filling"] = True
             elif billetera_obj.saldo_actual < monto_val:
                 monto_disp = formatear_monto(

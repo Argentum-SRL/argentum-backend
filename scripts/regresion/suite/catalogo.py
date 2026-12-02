@@ -76,6 +76,7 @@ from scripts.regresion.suite.escenarios_p21 import entradas_p21
 from scripts.regresion.suite.escenarios_p22 import entradas_p22
 from scripts.regresion.suite.escenarios_p23 import entradas_p23
 from scripts.regresion.suite.catalogo_v1 import entradas_v1
+from scripts.regresion.suite.catalogo_k5 import entradas_k5
 
 
 def obtener_catalogo(datos: dict, hoy=None, ayer=None) -> list[dict]:
@@ -1206,5 +1207,6 @@ def obtener_catalogo(datos: dict, hoy=None, ayer=None) -> list[dict]:
     catalogo.extend(entradas_p22(datos))
     catalogo.extend(entradas_p23(datos))
     catalogo.extend(entradas_v1(datos))
+    catalogo.extend(entradas_k5(datos))
     return catalogo
 

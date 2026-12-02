@@ -154,6 +154,7 @@ def _armar_slot_filling_estado(
     paso: str,
     entidad_id: str | None = None,
     candidatas_ids: list[str] | None = None,
+    opciones_menu_ids: list[str] | None = None,
     origen_ia: bool = False,
 ) -> dict:
     b_orig = item.get("billetera_origen_obj")
@@ -183,6 +184,8 @@ def _armar_slot_filling_estado(
         estado["entidad_id"] = entidad_id
     if candidatas_ids:
         estado["candidatas_ids"] = candidatas_ids
+    if opciones_menu_ids:
+        estado["opciones_menu_ids"] = opciones_menu_ids
     return estado
 
 

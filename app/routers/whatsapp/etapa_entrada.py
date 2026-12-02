@@ -174,6 +174,15 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
     if ctx.msg_type == "text":
         ctx.mensaje_texto = ctx.msg.get("text", {}).get("body", "").strip()
 
+    elif ctx.msg_type == "interactive":
+        from app.routers.whatsapp.interactivos_entrada import (
+            procesar_entrada_interactiva,
+        )
+
+        procesar_entrada_interactiva(ctx)
+        if ctx.terminado:
+            return
+
     elif ctx.msg_type == "audio":
         audio_obj = ctx.msg.get("audio", {})
         media_id = audio_obj.get("id")
@@ -492,6 +501,7 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
     # Si hay extracción estructurada, no se aplican los chequeos de texto vacío o 1500 caracteres
     if ctx.extraccion is None:
         if not ctx.mensaje_texto:
+            whatsapp_service.marcar_lista_ayuda()
             whatsapp_service.enviar_whatsapp(
                 ctx.from_number,
                 "No te entendí. Probá así: _gasté 5000 en el kiosco_ o "

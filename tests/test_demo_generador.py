@@ -52,7 +52,6 @@ from scripts.demo.persona import (
     NOMBRE_DEMO,
     APELLIDO_DEMO,
     FECHA_INICIO,
-    FECHA_FIN_FUTURO,
     construir_plan_completo,
 )
 from scripts.seed_categorias import seed_categorias
@@ -227,14 +226,14 @@ def test_02_al_menos_un_movimiento_de_cada_tipo(db: Session):
     ).first()
     assert compra_cred_1pago is not None
 
-    # Compras en cuotas (las 4)
+    # Compras en cuotas (las 3 con fecha <= HOY_TEST_FEB; L-2 no crea futuras)
     grupos = db.execute(
         select(GrupoCuotas).where(
             GrupoCuotas.usuario_id == usuario.id,
             GrupoCuotas.cantidad_cuotas > 1,
         )
     ).scalars().all()
-    assert len(grupos) == 4
+    assert len(grupos) == 3
 
     # Cuota futura
     cuota_futura = db.execute(
@@ -685,7 +684,7 @@ def test_11_saldos_teoricos_minimos_no_negativos(db: Session):
 
     cur = FECHA_INICIO
     fechas = []
-    while cur <= FECHA_FIN_FUTURO:
+    while cur <= HOY_TEST:
         fechas.append(cur)
         cur += timedelta(days=1)
 

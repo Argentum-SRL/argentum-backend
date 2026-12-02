@@ -15,6 +15,7 @@ from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
+from app.routers.whatsapp.ayuda_wpp import manejar_ayuda
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.db_lookups import (
     PLAZO_DESHACER_CORREGIR_MINUTOS,
@@ -80,6 +81,7 @@ from app.routers.whatsapp.propuestas import (
 )
 from app.routers.whatsapp.resolvers_cascada import (
     _generar_menu_billeteras,
+    ids_opciones_menu,
     resolver_billetera_cascada,
 )
 from app.services import calendario_tarjeta_service, whatsapp_service
@@ -98,6 +100,11 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
     db = ctx.db
     from_number = ctx.from_number
     wamid = ctx.wamid
+
+    # -1. Ayuda explícita ('?', 'ayuda', etc.) antes de cualquier handler (K5 Parte Y)
+    if manejar_ayuda(ctx):
+        ctx.terminado = True
+        return
 
     # 0. Chequeo determinístico de pedido de pago de resumen de tarjeta (Tarea 7)
     if manejar_pago_resumen(mensaje_texto, usuario, db, from_number, wamid=wamid):
@@ -184,6 +191,28 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         )
         if es_corr:
             if err_moneda:
+                tipo_prop = prop_para_editar.entidades.get("tipo", "egreso")
+                mon_prop = (
+                    Moneda.USD
+                    if prop_para_editar.entidades.get("moneda") == "USD"
+                    else Moneda.ARS
+                )
+                bills_validas = _obtener_billeteras_activas(
+                    usuario.id, db, moneda=mon_prop
+                )
+                if bills_validas:
+                    clave_bill = (
+                        "billetera_destino"
+                        if tipo_prop == "ingreso"
+                        else "billetera_origen"
+                    )
+                    prop_para_editar.slot_filling_activo = True
+                    prop_para_editar.slot_filling_estado = {
+                        **prop_para_editar.entidades,
+                        "datos_faltantes": [clave_bill],
+                        "opciones_menu_ids": ids_opciones_menu(bills_validas),
+                    }
+                    db.commit()
                 whatsapp_service.enviar_whatsapp(from_number, err_moneda)
                 ctx.terminado = True
                 return
@@ -195,6 +224,7 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
                 prop_para_editar.slot_filling_estado = {
                     **prop_para_editar.entidades,
                     "datos_faltantes": [clave_bill],
+                    "opciones_menu_ids": ids_opciones_menu(cands),
                 }
                 db.commit()
                 whatsapp_service.enviar_whatsapp(from_number, menu)

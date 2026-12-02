@@ -45,6 +45,7 @@ C. FORMATO
 7. Sin raya larga (—, –), sin plurales con paréntesis ("movimiento(s)"), sin emojis, sin texto sin rellenar (None, nan, null, llaves).
 8. Avisos: empiezan con "Ojo:", una línea de 90 caracteres o menos, al final del mensaje, uno solo por mensaje.
 9. Link: cuando el mensaje manda a la web dice "miargentum.com" (sin vista previa).
+10. Botones y listas (desde K5, 02/12/2026). El texto de cada mensaje no cambia: el envío lo convierte solo (app/services/wpp_interactivos.py) y lo que se guarda y compara la suite es el texto de siempre. Pregunta de sí o no: botones Sí y No. Pregunta con lista numerada: hasta 3 opciones de 20 caracteres o menos van como botones; si no, un botón Elegir cuenta, Elegir tarjeta o Elegir abre la lista (hasta 10 renglones de 24 caracteres; el nombre largo se corta con … y va completo abajo); con más de 10 cuentas o tarjetas, 9 y Otra. ¿Qué era?: botones Me pagaron, Reintegro y Pasó por mi cuenta. ¿Los {monto} son el total o cada cuota?: botones El total y Cada cuota. Ayuda, saludo y No te entendí: botón Ver funciones con la lista de funciones. Tocar un botón es igual que escribir su respuesta, y escribir sigue andando. Botón de un mensaje anterior: Ese botón es de un mensaje anterior. Usá el del último mensaje.
 
 
 D. TEXTOS EXACTOS POR FAMILIA
@@ -259,6 +260,7 @@ D20 Saludo, bienvenida y cuenta:
   No registrado: No encontré tu cuenta. Creala en miargentum.com
   Cambio de contraseña (texto de respaldo): Se cambió la contraseña de tu cuenta de Argentum.
                                             Si no fuiste vos, cambiala ya: https://miargentum.com/auth/recuperar-password
+D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones. Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json). Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 
 E. EXCEPCIONES (las únicas)

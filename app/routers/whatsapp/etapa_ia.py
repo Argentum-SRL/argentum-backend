@@ -29,7 +29,7 @@ from app.routers.whatsapp.parsers import (
 from app.routers.whatsapp.regla_registro import confianza_ia_baja
 from app.routers.whatsapp.resolvers_cascada import _merge_entidades
 from app.routers.whatsapp.verificacion_texto_ia import TextoIA
-from app.services import ai_service
+from app.services import ai_service, whatsapp_service
 from app.utils.formato import formatear_monto
 
 logger = structlog.get_logger(__name__)
@@ -74,7 +74,6 @@ def procesar_llamada_ia_y_normalizacion(ctx: ContextoMensaje) -> None:
     if not permitido:
         texto_cupo = texto_cupo_wpp(texto_cupo, "mensaje")
         from datetime import datetime, timedelta
-        from app.services import whatsapp_service
         from app.services.rate_limit_service import avisar_una_vez
         from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
         from app.utils.fecha import TZ_ARGENTINA
@@ -209,6 +208,7 @@ def procesar_llamada_ia_y_normalizacion(ctx: ContextoMensaje) -> None:
                 "No te entendí. Probá así: _gasté 5000 en el kiosco_ o "
                 "_cuánta plata tengo_."
             )
+            whatsapp_service.marcar_lista_ayuda()
             resultado_ia["respuesta_usuario"] = msg_desc
             resultado_ia["intent"] = "desconocido"
             resultado_ia["slot_filling"] = False

@@ -426,6 +426,23 @@ def _enviar_registrado(
                 return False
 
         res = _post_meta(payload, max_intentos=max_intentos)
+        # S-2: si Meta rechaza el formato interactivo con 400, reintentar una vez como texto
+        if (
+            payload.get("type") == "interactive"
+            and not res.ok
+            and res.http_status == 400
+        ):
+            logger.warning(
+                "whatsapp_interactivo_400_fallback_texto codigo=%s",
+                res.codigo_error_meta,
+            )
+            payload_texto = {
+                "messaging_product": "whatsapp",
+                "to": payload.get("to") or formatear_numero_whatsapp(numero),
+                "type": "text",
+                "text": {"body": texto},
+            }
+            res = _post_meta(payload_texto, max_intentos=max_intentos)
         logger.info(
             "whatsapp_envio_registrado tipo=%s enviado=%s lleva_texto_ia=%s",
             tipo,
@@ -467,6 +484,9 @@ class BuzonSalida:
         self._aviso_texto: str | None = None
         self._aviso_tipo: str | None = None
         self._aviso_al_enviar = None
+        # Marcas para formato interactivo en el buzón de respuesta (K5)
+        self.lista_ayuda: bool = False
+        self.otra: str | None = None
 
     def tiene_aviso(self) -> bool:
         return self._aviso_texto is not None
@@ -488,6 +508,27 @@ _buzon_actual_cv: ContextVar[BuzonSalida | None] = ContextVar("_buzon_actual_cv"
 
 def buzon_actual() -> BuzonSalida | None:
     return _buzon_actual_cv.get()
+
+
+def marcar_lista_ayuda() -> None:
+    """Marca el buzón activo para enviar la lista de ayuda si no aplican otros botones."""
+    buzon = buzon_actual()
+    if buzon is not None:
+        buzon.lista_ayuda = True
+
+
+def marcar_otra(tipo: str) -> None:
+    """Marca el buzón activo para sumar 'Otra cuenta' u 'Otra tarjeta' a la lista."""
+    buzon = buzon_actual()
+    if buzon is not None:
+        buzon.otra = tipo
+
+
+def marcar_aviso_tipo(tipo: str) -> None:
+    """Asigna aviso_tipo al buzón activo sin sumar una línea de texto al mensaje."""
+    buzon = buzon_actual()
+    if buzon is not None and buzon._aviso_tipo is None:
+        buzon._aviso_tipo = tipo
 
 
 def _despachar_partido_4096(buzon: BuzonSalida, texto_completo: str) -> bool:
@@ -546,12 +587,28 @@ def buzon_de_respuesta(numero: str, wamid_entrante: str | None = None):
                 cuerpo = "\n\n".join(buzon.partes)
                 texto_completo = cuerpo + (f"\n{buzon._aviso_texto}" if buzon._aviso_texto else "")
                 if len(texto_completo) <= 4096:
-                    payload = {
-                        "messaging_product": "whatsapp",
-                        "to": buzon.numero_norm,
-                        "type": "text",
-                        "text": {"body": texto_completo},
-                    }
+                    from app.services.wpp_interactivos import armar_interactivo
+
+                    bloque = armar_interactivo(
+                        texto_completo,
+                        lista_ayuda=buzon.lista_ayuda,
+                        otra=buzon.otra,
+                    )
+                    if bloque is not None:
+                        payload = {
+                            "messaging_product": "whatsapp",
+                            "recipient_type": "individual",
+                            "to": buzon.numero_norm,
+                            "type": "interactive",
+                            "interactive": bloque,
+                        }
+                    else:
+                        payload = {
+                            "messaging_product": "whatsapp",
+                            "to": buzon.numero_norm,
+                            "type": "text",
+                            "text": {"body": texto_completo},
+                        }
                     enviado = _enviar_registrado(
                         buzon.numero,
                         payload,

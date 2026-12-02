@@ -231,6 +231,57 @@ def _registrar_movimiento_meta_demo(db: Session, usuario_id: UUID, meta_id: UUID
         db.flush()
         return mov
 
+def _limpiar_futuros_generador_viejo(
+    db: Session,
+    usuario_id: UUID,
+    hoy: date,
+) -> tuple[int, int]:
+    """
+    Limpia sobrantes futuros que el generador viejo dejaba en la cuenta demo:
+    (a) transferencias internas con fecha > hoy (se borra la fila directo:
+        nunca movió saldo, así que no se revierte ningún saldo);
+    (b) compras con tarjeta con fecha > hoy (se borra el padre con el
+        servicio de la web para que borre también sus cuotas).
+    """
+    transf_futuras = db.execute(
+        select(TransferenciaInterna).where(
+            TransferenciaInterna.usuario_id == usuario_id,
+            TransferenciaInterna.fecha > hoy,
+        )
+    ).scalars().all()
+    for tr in transf_futuras:
+        db.delete(tr)
+    n_transf = len(transf_futuras)
+    if n_transf:
+        db.flush()
+
+    compras_futuras_ids = db.execute(
+        select(Transaccion.id).where(
+            Transaccion.usuario_id == usuario_id,
+            Transaccion.fecha > hoy,
+            Transaccion.es_cuota_hija.is_(False),
+            or_(
+                Transaccion.metodo_pago == MetodoPago.CREDITO,
+                Transaccion.tarjeta_id.is_not(None),
+            ),
+        )
+    ).scalars().all()
+    n_compras = 0
+    for tx_id in compras_futuras_ids:
+        if db.get(Transaccion, tx_id) is None:
+            continue
+        transaccion_service.eliminar_transaccion(
+            db, usuario_id, tx_id, commit=False
+        )
+        n_compras += 1
+
+    print(
+        f"Limpieza demo: {n_transf} transferencias futuras y "
+        f"{n_compras} compras con tarjeta futuras borradas."
+    )
+    return n_transf, n_compras
+
+
 def _cargar_datos(
     db: Session,
     usuario: Usuario,
@@ -239,6 +290,9 @@ def _cargar_datos(
     seed: int,
     modo: str,
 ) -> Dict[str, Any]:
+    if modo == "ponerse_al_dia":
+        _limpiar_futuros_generador_viejo(db, usuario.id, hoy)
+
     plan = construir_plan_completo(seed=seed)
 
     # 1. Sueldos y aguinaldos
@@ -345,35 +399,48 @@ def _cargar_datos(
                 ),
             )
 
-    # 3. Cuotas con Visa Galicia (se crean una sola vez en --crear; sus cuotas futuras salen solas)
-    if modo == "crear":
-        for cp in plan["cuotas_plan"]:
-            transaccion_service.crear_transaccion(
-                db,
-                usuario.id,
-                TransaccionCreate(
-                    tipo=TipoTransaccion.EGRESO,
-                    monto=cp["monto_total"],
-                    moneda=Moneda.ARS,
-                    fecha=cp["fecha"],
-                    descripcion=cp["descripcion"],
-                    categoria_id=cat.c_indum.id if "Zapatillas" in cp["descripcion"] else cat.c_tecno.id,
-                    subcategoria_id=cat.s_calzado.id if "Zapatillas" in cp["descripcion"] else cat.s_equipos.id,
-                    metodo_pago=MetodoPago.CREDITO,
-                    tarjeta_id=cat.t_visa.id,
-                    billetera_id=cat.b_galicia.id,
-                    origen=OrigenTransaccion.MANUAL,
-                    estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
-                    info_cuotas=InfoCuotas(
-                        cantidad_cuotas=cp["cantidad_cuotas"],
-                        cuota_inicial=1,
-                        tiene_interes=cp["tiene_interes"],
-                        tasa_interes=cp["tasa_interes"],
-                        monto_total=cp["monto_total"],
-                        proximo_resumen=False,
-                    ),
-                ),
+    # 3. Cuotas con Visa Galicia (solo con fecha <= hoy, también en --ponerse-al-dia)
+    for cp in plan["cuotas_plan"]:
+        if cp["fecha"] > hoy:
+            continue
+        existe_cp = db.execute(
+            select(Transaccion.id).where(
+                Transaccion.usuario_id == usuario.id,
+                Transaccion.descripcion == cp["descripcion"],
+                Transaccion.fecha == cp["fecha"],
+                Transaccion.tarjeta_id == cat.t_visa.id,
+                Transaccion.es_padre_cuotas.is_(True),
             )
+        ).first()
+        if existe_cp:
+            continue
+        es_zapas = "Zapatillas" in cp["descripcion"]
+        transaccion_service.crear_transaccion(
+            db,
+            usuario.id,
+            TransaccionCreate(
+                tipo=TipoTransaccion.EGRESO,
+                monto=cp["monto_total"],
+                moneda=Moneda.ARS,
+                fecha=cp["fecha"],
+                descripcion=cp["descripcion"],
+                categoria_id=cat.c_indum.id if es_zapas else cat.c_tecno.id,
+                subcategoria_id=cat.s_calzado.id if es_zapas else cat.s_equipos.id,
+                metodo_pago=MetodoPago.CREDITO,
+                tarjeta_id=cat.t_visa.id,
+                billetera_id=cat.b_galicia.id,
+                origen=OrigenTransaccion.MANUAL,
+                estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
+                info_cuotas=InfoCuotas(
+                    cantidad_cuotas=cp["cantidad_cuotas"],
+                    cuota_inicial=1,
+                    tiene_interes=cp["tiene_interes"],
+                    tasa_interes=cp["tasa_interes"],
+                    monto_total=cp["monto_total"],
+                    proximo_resumen=False,
+                ),
+            ),
+        )
 
     # 4. Suscripciones (cobros pasados hasta hoy)
     for s in cat.suscripciones.values():
@@ -390,6 +457,9 @@ def _cargar_datos(
     # 5. Variables cotidianas
     for var in plan["variables"]:
         f = var.fecha
+        # Compras con tarjeta solo se crean cuando su fecha ya llegó (L-2)
+        if var.es_credito and f > hoy:
+            continue
         if modo == "ponerse_al_dia":
             existe = db.execute(
                 select(Transaccion.id).where(
@@ -465,33 +535,33 @@ def _cargar_datos(
 
     # 6. Devolución de compra de ropa (15/10/2026: $70.000 Visa Galicia devuelta entera)
     f_ropa = date(2026, 10, 15)
-    tx_ropa_dev = db.execute(
-        select(Transaccion).where(
-            Transaccion.usuario_id == usuario.id,
-            Transaccion.fecha == f_ropa,
-            Transaccion.descripcion == "Compra ropa Zara (para devolver)",
-        )
-    ).scalar_one_or_none()
-    if not tx_ropa_dev:
-        tx_ropa_dev = transaccion_service.crear_transaccion(
-            db,
-            usuario.id,
-            TransaccionCreate(
-                tipo=TipoTransaccion.EGRESO,
-                monto=Decimal("70000.00"),
-                moneda=Moneda.ARS,
-                fecha=f_ropa,
-                descripcion="Compra ropa Zara (para devolver)",
-                categoria_id=cat.c_indum.id,
-                subcategoria_id=cat.s_ropa.id,
-                metodo_pago=MetodoPago.CREDITO,
-                tarjeta_id=cat.t_visa.id,
-                billetera_id=cat.b_galicia.id,
-                origen=OrigenTransaccion.MANUAL,
-                estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
-            ),
-        )
     if f_ropa <= hoy:
+        tx_ropa_dev = db.execute(
+            select(Transaccion).where(
+                Transaccion.usuario_id == usuario.id,
+                Transaccion.fecha == f_ropa,
+                Transaccion.descripcion == "Compra ropa Zara (para devolver)",
+            )
+        ).scalar_one_or_none()
+        if not tx_ropa_dev:
+            tx_ropa_dev = transaccion_service.crear_transaccion(
+                db,
+                usuario.id,
+                TransaccionCreate(
+                    tipo=TipoTransaccion.EGRESO,
+                    monto=Decimal("70000.00"),
+                    moneda=Moneda.ARS,
+                    fecha=f_ropa,
+                    descripcion="Compra ropa Zara (para devolver)",
+                    categoria_id=cat.c_indum.id,
+                    subcategoria_id=cat.s_ropa.id,
+                    metodo_pago=MetodoPago.CREDITO,
+                    tarjeta_id=cat.t_visa.id,
+                    billetera_id=cat.b_galicia.id,
+                    origen=OrigenTransaccion.MANUAL,
+                    estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
+                ),
+            )
         # Verificar si ya tiene el reintegro completo
         tiene_reint = db.execute(
             select(Transaccion.id).where(
@@ -621,30 +691,7 @@ def _cargar_datos(
                         notas="Retiro de efectivo",
                     ),
                 )
-        else:
-            existe_ef = db.execute(
-                select(TransferenciaInterna.id).where(
-                    TransferenciaInterna.usuario_id == usuario.id,
-                    TransferenciaInterna.billetera_origen_id == cat.b_galicia.id,
-                    TransferenciaInterna.billetera_destino_id == cat.b_efectivo.id,
-                    TransferenciaInterna.fecha == f_2,
-                )
-            ).first()
-            if not existe_ef:
-                db.add(TransferenciaInterna(
-                    usuario_id=usuario.id,
-                    billetera_origen_id=cat.b_galicia.id,
-                    billetera_destino_id=cat.b_efectivo.id,
-                    monto=Decimal("90000.00"),
-                    moneda=Moneda.ARS,
-                    monto_origen=Decimal("90000.00"),
-                    monto_destino=Decimal("90000.00"),
-                    moneda_origen=Moneda.ARS,
-                    moneda_destino=Moneda.ARS,
-                    fecha=f_2,
-                    notas="Retiro de efectivo",
-                ))
-                db.flush()
+
 
     # 9a y 9b. Fondeo MP ($350.000) y Compra USD ($100) el día 26 de cada mes
     for year, month in [
@@ -708,63 +755,7 @@ def _cargar_datos(
                         notas="Compra USD ahorro oficial",
                     ),
                 )
-        else:
-            existe_mp = db.execute(
-                select(TransferenciaInterna.id).where(
-                    TransferenciaInterna.usuario_id == usuario.id,
-                    TransferenciaInterna.billetera_origen_id == cat.b_galicia.id,
-                    TransferenciaInterna.billetera_destino_id == cat.b_mp.id,
-                    TransferenciaInterna.fecha == f_26,
-                )
-            ).first()
-            if not existe_mp:
-                db.add(TransferenciaInterna(
-                    usuario_id=usuario.id,
-                    billetera_origen_id=cat.b_galicia.id,
-                    billetera_destino_id=cat.b_mp.id,
-                    monto=Decimal("350000.00"),
-                    moneda=Moneda.ARS,
-                    monto_origen=Decimal("350000.00"),
-                    monto_destino=Decimal("350000.00"),
-                    moneda_origen=Moneda.ARS,
-                    moneda_destino=Moneda.ARS,
-                    fecha=f_26,
-                    notas="Fondeo Mercado Pago",
-                ))
-                db.flush()
 
-            existe_usd = db.execute(
-                select(TransferenciaInterna.id).where(
-                    TransferenciaInterna.usuario_id == usuario.id,
-                    TransferenciaInterna.billetera_origen_id == cat.b_galicia.id,
-                    TransferenciaInterna.billetera_destino_id == cat.b_dolares.id,
-                    TransferenciaInterna.fecha == f_26,
-                )
-            ).first()
-            if not existe_usd:
-                cotiz_oficial = Decimal("1300.00")
-                try:
-                    c_data = dolar_service.obtener_cotizacion_por_fecha(db, "oficial", f_26)
-                    if c_data and c_data.venta:
-                        cotiz_oficial = Decimal(str(c_data.venta))
-                except Exception:
-                    pass
-                monto_pesos_usd = (Decimal("100.00") * cotiz_oficial).quantize(Decimal("1.00"))
-                db.add(TransferenciaInterna(
-                    usuario_id=usuario.id,
-                    billetera_origen_id=cat.b_galicia.id,
-                    billetera_destino_id=cat.b_dolares.id,
-                    monto=monto_pesos_usd,
-                    moneda=Moneda.ARS,
-                    monto_origen=monto_pesos_usd,
-                    monto_destino=Decimal("100.00"),
-                    moneda_origen=Moneda.ARS,
-                    moneda_destino=Moneda.USD,
-                    cotizacion=cotiz_oficial,
-                    fecha=f_26,
-                    notas="Compra USD ahorro oficial",
-                ))
-                db.flush()
 
         # Día 27: Metas (Viaje a Brasil $150.000 de junio a diciembre 2026, y Fondo de emergencia $100.000 todos los meses)
         f_27 = date(year, month, 27)
@@ -840,30 +831,7 @@ def _cargar_datos(
                         notas="Transferencia para inversión Balanz",
                     ),
                 )
-        else:
-            existe_bal = db.execute(
-                select(TransferenciaInterna.id).where(
-                    TransferenciaInterna.usuario_id == usuario.id,
-                    TransferenciaInterna.billetera_origen_id == cat.b_galicia.id,
-                    TransferenciaInterna.billetera_destino_id == cat.b_balanz.id,
-                    TransferenciaInterna.fecha == f_balanz,
-                )
-            ).first()
-            if not existe_bal:
-                db.add(TransferenciaInterna(
-                    usuario_id=usuario.id,
-                    billetera_origen_id=cat.b_galicia.id,
-                    billetera_destino_id=cat.b_balanz.id,
-                    monto=Decimal("150000.00"),
-                    moneda=Moneda.ARS,
-                    monto_origen=Decimal("150000.00"),
-                    monto_destino=Decimal("150000.00"),
-                    moneda_origen=Moneda.ARS,
-                    moneda_destino=Moneda.ARS,
-                    fecha=f_balanz,
-                    notas="Transferencia para inversión Balanz",
-                ))
-                db.flush()
+
 
     # Rendimiento Balanz el último día del mes
         last_day = calendar.monthrange(year, month)[1]

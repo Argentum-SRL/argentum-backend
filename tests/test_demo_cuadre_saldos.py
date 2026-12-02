@@ -28,6 +28,7 @@ from app.models.transaccion import (
     TipoTransaccion,
     Transaccion,
 )
+from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import (
     AuthProvider,
     CicloTipo,
@@ -152,6 +153,31 @@ def _billeteras_usuario(db: Session, usuario_id: uuid.UUID) -> list[Billetera]:
     ).scalars().all()
 
 
+def _insertar_descuadre_transferencia(db: Session, usuario_id: uuid.UUID) -> None:
+    """
+    Inserta una TransferenciaInterna con fecha pasada (día 2 del mes de
+    HOY_TEST_POST, Galicia -> Efectivo $90.000) sin mover saldo_actual, como
+    hacía el generador viejo, para probar que cuadrar_saldos_demo corrige un
+    descuadre conocido.
+    """
+    billeteras = {b.nombre: b for b in _billeteras_usuario(db, usuario_id)}
+    tr = TransferenciaInterna(
+        usuario_id=usuario_id,
+        billetera_origen_id=billeteras["Galicia"].id,
+        billetera_destino_id=billeteras["Efectivo"].id,
+        monto=Decimal("90000.00"),
+        moneda=Moneda.ARS,
+        monto_origen=Decimal("90000.00"),
+        monto_destino=Decimal("90000.00"),
+        moneda_origen=Moneda.ARS,
+        moneda_destino=Moneda.ARS,
+        fecha=date(HOY_TEST_POST.year, HOY_TEST_POST.month, 2),
+        notas="Descuadre manual de prueba (transferencia sin mover saldo)",
+    )
+    db.add(tr)
+    db.commit()
+
+
 def test_dc1_ponerse_al_dia_saldos_iguales_al_teorico(db: Session, monkeypatch):
     """DC.1: tras --ponerse-al-dia todas las billeteras coinciden con el teórico."""
     fijar_hoy(monkeypatch, HOY_TEST)
@@ -189,6 +215,9 @@ def test_dc2_resumen_ponerse_al_dia_incluye_cuadre_saldos(
     """DC.2: el resumen trae cuadre_saldos con una fila por billetera."""
     fijar_hoy(monkeypatch, HOY_TEST)
     ejecutar_crear(db, password=PW_DEMO, hoy=HOY_TEST)
+    usuario_prev = _obtener_usuario_demo(db)
+    # Armamos un descuadre manual (como el generador viejo) antes de cuadrar
+    _insertar_descuadre_transferencia(db, usuario_prev.id)
 
     fijar_hoy(monkeypatch, HOY_TEST_POST)
     resumen = ejecutar_ponerse_al_dia(db, hoy=HOY_TEST_POST)
@@ -236,6 +265,8 @@ def test_dc3_cuadrar_saldos_simulacion_no_modifica_guardados(
     saldo_programado_service.aplicar_movimientos_con_fecha_llegada(db)
 
     usuario = _obtener_usuario_demo(db)
+    # Armamos un descuadre manual (como el generador viejo) antes de simular
+    _insertar_descuadre_transferencia(db, usuario.id)
     saldos_antes = {
         b.id: Decimal(str(b.saldo_actual or 0)).quantize(CENTAVO)
         for b in _billeteras_usuario(db, usuario.id)
@@ -263,6 +294,8 @@ def test_dc4_cuadrar_saldos_aplicar_deja_todas_en_cero(
 
     fijar_hoy(monkeypatch, HOY_TEST_POST)
     saldo_programado_service.aplicar_movimientos_con_fecha_llegada(db)
+    # Armamos un descuadre manual (como el generador viejo) antes de cuadrar
+    _insertar_descuadre_transferencia(db, usuario.id)
 
     res_aplicado = cuadrar_saldos_demo(
         db, usuario.id, hoy=HOY_TEST_POST, aplicar=True

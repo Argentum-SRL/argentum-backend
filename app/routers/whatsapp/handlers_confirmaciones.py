@@ -49,6 +49,7 @@ def manejar_saludo(
 
     conv_activa_saludo = _buscar_slot_filling_activo(usuario.id, db)
     msg_saludo = ""
+    con_operacion_a_medias = False
     if conv_activa_saludo and conv_activa_saludo.slot_filling_estado:
         est_saludo = conv_activa_saludo.slot_filling_estado
         monto_saludo = est_saludo.get("monto")
@@ -57,6 +58,7 @@ def manejar_saludo(
         mon_enum = Moneda.USD if mon_saludo == "USD" else Moneda.ARS
         cat_disp = _nombre_corto_categoria(cat_saludo) if cat_saludo else ""
         if monto_saludo is not None:
+            con_operacion_a_medias = True
             monto_fmt = formatear_monto(float(monto_saludo), mon_enum, con_decimales=False)
             en_cat = f" en {cat_disp}" if cat_disp else ""
             msg_saludo = (
@@ -91,6 +93,9 @@ def manejar_saludo(
     )
     db.add(nueva_conv)
     db.commit()
+    # Y-4: saludo sin operación a medias sale con la lista 'Ver funciones'
+    if not con_operacion_a_medias:
+        whatsapp_service.marcar_lista_ayuda()
     whatsapp_service.enviar_whatsapp(from_number, msg_saludo)
     return True
 

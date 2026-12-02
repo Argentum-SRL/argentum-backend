@@ -27,6 +27,7 @@ class ContextoMensaje:
 
     # Medios y texto de entrada
     mensaje_texto: str = ""
+    es_interactivo: bool = False
     transcripcion: str | None = None
     es_imagen: bool = False
     es_pdf: bool = False

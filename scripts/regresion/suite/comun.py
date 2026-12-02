@@ -296,6 +296,7 @@ class ColectorSalidas:
         self.ruta_json = ruta_json
         self.salidas: dict[str, dict] = {}
         self.salidas_detalle: dict[str, list[tuple[str, bool]]] = {}
+        self.interactivos: dict[str, list[dict]] = {}
         self.escenario_actual: str | None = None
         self._mensajes_escenario: list[str] = []
         self._lock = threading.Lock()
@@ -305,13 +306,28 @@ class ColectorSalidas:
             self.escenario_actual = escenario_id
             self._mensajes_escenario = []
             self.salidas_detalle[escenario_id] = []
+            self.interactivos[escenario_id] = []
 
-    def registrar_mensaje(self, mensaje: str, lleva_texto_ia: bool = False):
+    def registrar_mensaje(
+        self,
+        mensaje: str,
+        lleva_texto_ia: bool = False,
+        tipo_payload: str = "text",
+        titulos: list[str] | None = None,
+    ):
         with self._lock:
             if self.escenario_actual:
                 self._mensajes_escenario.append(mensaje)
                 lista = self.salidas_detalle.setdefault(self.escenario_actual, [])
                 lista.append((mensaje, bool(lleva_texto_ia)))
+                lista_int = self.interactivos.setdefault(self.escenario_actual, [])
+                lista_int.append(
+                    {
+                        "texto": mensaje,
+                        "tipo": tipo_payload,
+                        "titulos": list(titulos or []),
+                    }
+                )
 
     def registrar_salida_escenario(self, escenario_id: str, movimientos: list[dict], conversaciones: list[dict]):
         with self._lock:
@@ -331,8 +347,70 @@ class ColectorSalidas:
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "w", encoding="utf-8") as f:
             json.dump(self.salidas, f, ensure_ascii=False, indent=2)
+        # Guardar tipo y títulos de cada mensaje aparte (K5 T-3)
+        marca = p.name[len("salidas_") :] if p.name.startswith("salidas_") else p.name
+        ruta_int = p.parent / f"interactivos_{marca}"
+        volcado_int = {
+            eid: [{"tipo": it["tipo"], "titulos": it["titulos"]} for it in items]
+            for eid, items in self.interactivos.items()
+        }
+        with open(ruta_int, "w", encoding="utf-8") as f_int:
+            json.dump(volcado_int, f_int, ensure_ascii=False, indent=2)
 
 _colector_salidas: ColectorSalidas | None = None
+
+
+def _extraer_info_payload(payload: dict) -> tuple[str, list[str]]:
+    """Devuelve ('text'|'button'|'list', titulos) a partir de un payload Meta."""
+    if not isinstance(payload, dict) or payload.get("type") != "interactive":
+        return "text", []
+    inter = payload.get("interactive")
+    if not isinstance(inter, dict):
+        return "text", []
+    tipo_i = inter.get("type")
+    accion = inter.get("action") or {}
+    if tipo_i == "button":
+        titulos = [
+            b["reply"]["title"]
+            for b in accion.get("buttons", [])
+            if isinstance(b, dict) and isinstance(b.get("reply"), dict)
+        ]
+        return "button", titulos
+    if tipo_i == "list":
+        titulos = [
+            r["title"]
+            for sec in accion.get("sections", [])
+            if isinstance(sec, dict)
+            for r in sec.get("rows", [])
+            if isinstance(r, dict) and "title" in r
+        ]
+        return "list", titulos
+    return "text", []
+
+
+def resumir_botones_suite(
+    interactivos_por_escenario: dict[str, list[dict]],
+) -> tuple[int, int, int, list[str]]:
+    """Cuenta mensajes con pregunta cerrada u opciones y cuántos salieron interactivos."""
+    from app.services.wpp_interactivos import armar_interactivo
+
+    con_pregunta = 0
+    con_interactivo = 0
+    como_texto = 0
+    escenarios_texto: list[str] = []
+    for eid, items in interactivos_por_escenario.items():
+        for it in items:
+            txt = it.get("texto", "")
+            if armar_interactivo(txt) is None:
+                continue
+            con_pregunta += 1
+            if it.get("tipo") in ("button", "list"):
+                con_interactivo += 1
+            else:
+                como_texto += 1
+                if eid not in escenarios_texto:
+                    escenarios_texto.append(eid)
+    return con_pregunta, con_interactivo, como_texto, escenarios_texto
 
 
 def revisar_reglas_textos_suite(
@@ -380,6 +458,44 @@ def make_payload(from_number: str, message: str, wamid: str | None = None) -> by
                                     "from": from_number or TELEFONO_TEST,
                                     "type": "text",
                                     "text": {"body": message},
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+    return json.dumps(payload).encode("utf-8")
+
+
+def make_payload_interactive(
+    from_number: str,
+    *,
+    tipo: str,
+    item_id: str,
+    title: str,
+    wamid: str | None = None,
+) -> bytes:
+    """Arma un webhook Meta de tipo interactive (sin context, para la suite)."""
+    if not wamid:
+        wamid = f"wamid_int_{uuid.uuid4().hex[:12]}"
+    clave = "button_reply" if tipo == "button_reply" else "list_reply"
+    payload = {
+        "entry": [
+            {
+                "changes": [
+                    {
+                        "value": {
+                            "messages": [
+                                {
+                                    "id": wamid,
+                                    "from": from_number or TELEFONO_TEST,
+                                    "type": "interactive",
+                                    "interactive": {
+                                        "type": clave,
+                                        clave: {"id": item_id, "title": title},
+                                    },
                                 }
                             ]
                         }
@@ -505,9 +621,15 @@ def run_isolated(fn):
     def _mock_envio(numero, payload, **kwargs):
         texto = kwargs.get("texto", "")
         lleva_ia = bool(kwargs.get("lleva_texto_ia", False))
+        tipo_p, titulos_p = _extraer_info_payload(payload)
         respuestas.append((numero, texto))
         if _colector_salidas is not None:
-            _colector_salidas.registrar_mensaje(texto, lleva_texto_ia=lleva_ia)
+            _colector_salidas.registrar_mensaje(
+                texto,
+                lleva_texto_ia=lleva_ia,
+                tipo_payload=tipo_p,
+                titulos=titulos_p,
+            )
 
         wamid_ent = kwargs.get("wamid_entrante")
         partes = kwargs.get("partes", 1)

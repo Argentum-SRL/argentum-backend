@@ -21,7 +21,11 @@ from app.routers.whatsapp import aviso_personas_wpp, aviso_saldo_wpp, registro
 from app.routers.whatsapp.montos_palabras import buscar_monto
 from app.core.reglas_texto_wpp import ejemplo_wpp, fecha_corta_wpp
 from app.routers.whatsapp.parsers import _resolver_y_validar_fecha
-from app.routers.whatsapp.resolvers_cascada import _generar_menu_billeteras
+from app.routers.whatsapp.resolvers_cascada import (
+    _generar_menu_billeteras,
+    _opciones_mostradas,
+    ids_opciones_menu,
+)
 from app.routers.whatsapp.transferencias_cuentas import (
     billeteras_para_transferir,
     candidatas_menu,
@@ -365,7 +369,7 @@ def _ejecutar_tabla_flujo(
             estado_sf = _armar_slot_filling_estado(
                 item,
                 paso="elegir_origen",
-                candidatas_ids=[str(c.id) for c in cands],
+                opciones_menu_ids=ids_opciones_menu(cands),
                 origen_ia=origen_ia,
             )
             _guardar_conversacion_slot_filling(
@@ -417,7 +421,7 @@ def _ejecutar_tabla_flujo(
             estado_sf = _armar_slot_filling_estado(
                 item,
                 paso="elegir_destino",
-                candidatas_ids=[str(c.id) for c in cands],
+                opciones_menu_ids=ids_opciones_menu(cands),
                 origen_ia=origen_ia,
             )
             _guardar_conversacion_slot_filling(
@@ -811,24 +815,99 @@ def continuar_transferencia(
 
     # Elegir origen o destino desde menú
     if paso in ("elegir_origen", "elegir_destino"):
-        cands_ids = estado.get("candidatas_ids", [])
-        cands_list = [b for b in billeteras if str(b.id) in cands_ids]
+        if paso == "elegir_origen":
+            mon_cands = (
+                Moneda.USD
+                if (
+                    item.get("moneda") == "USD"
+                    or (b_dest and b_dest.moneda == Moneda.USD)
+                )
+                else Moneda.ARS
+            )
+            excluir = b_dest.id if b_dest else None
+            solo_bancos = item.get("tipo") == "extraccion"
+        else:
+            mon_cands = (
+                b_orig.moneda
+                if b_orig
+                else (Moneda.USD if item.get("moneda") == "USD" else Moneda.ARS)
+            )
+            excluir = b_orig.id if b_orig else None
+            solo_bancos = False
+
+        cands_disp = candidatas_menu(
+            billeteras, mon_cands, excluir_id=excluir, solo_bancos=solo_bancos
+        )
+        bills_por_id = {str(b.id): b for b in billeteras}
+        opciones_ids = estado.get("opciones_menu_ids")
+        if opciones_ids is None:
+            viejas = estado.get("candidatas_ids")
+            opciones_ids = (
+                _opciones_mostradas(list(viejas))
+                if viejas
+                else ids_opciones_menu(cands_disp)
+            )
+        lista_ids = [str(cid) for cid in opciones_ids]
+        cands_en_menu = [
+            bills_por_id[cid] for cid in lista_ids if cid in bills_por_id
+        ]
         b_elegida = None
 
         clean_num = t_norm.strip().rstrip(".")
         if clean_num.isdigit():
-            idx = int(clean_num) - 1
-            if 0 <= idx < len(cands_ids):
-                target_id = cands_ids[idx]
-                b_elegida = next(
-                    (b for b in billeteras if str(b.id) == target_id), None
+            num = int(clean_num)
+            n_op = len(lista_ids)
+            if 1 <= num <= n_op:
+                target_id = lista_ids[num - 1]
+                b_elegida = bills_por_id.get(target_id)
+                if b_elegida is None:
+                    menu = _generar_menu_billeteras(
+                        cands_disp,
+                        encabezado="No encontré esa cuenta. Elegí una:",
+                    )
+                    if conv_activa:
+                        nuevo_est = {
+                            **estado,
+                            "opciones_menu_ids": ids_opciones_menu(cands_disp),
+                        }
+                        nuevo_est.pop("candidatas_ids", None)
+                        conv_activa.slot_filling_estado = nuevo_est
+                        db.commit()
+                    whatsapp_service.enviar_whatsapp(from_number, menu)
+                    return True
+            else:
+                whatsapp_service.enviar_whatsapp(
+                    from_number,
+                    f"Ese número no está en la lista. Elegí del 1 al {n_op}.",
                 )
+                return True
         else:
-            st, b_res, _, _ = resolver_cuenta(
-                mensaje_texto, cands_list, moneda_hint=None
+            st, b_res, cands_sub, _ = resolver_cuenta(
+                mensaje_texto, cands_en_menu, moneda_hint=None
             )
+            if st != "ok" and not cands_sub:
+                st, b_res, cands_sub, _ = resolver_cuenta(
+                    mensaje_texto, cands_disp, moneda_hint=None
+                )
             if st == "ok" and b_res:
                 b_elegida = b_res
+            elif st == "ambigua" and len(cands_sub) > 1:
+                enc_sub = (
+                    "¿De qué cuenta salió?"
+                    if paso == "elegir_origen"
+                    else "¿A qué cuenta entró?"
+                )
+                menu = _generar_menu_billeteras(cands_sub, encabezado=enc_sub)
+                if conv_activa:
+                    nuevo_est = {
+                        **estado,
+                        "opciones_menu_ids": ids_opciones_menu(cands_sub),
+                    }
+                    nuevo_est.pop("candidatas_ids", None)
+                    conv_activa.slot_filling_estado = nuevo_est
+                    db.commit()
+                whatsapp_service.enviar_whatsapp(from_number, menu)
+                return True
 
         if not b_elegida:
             return False

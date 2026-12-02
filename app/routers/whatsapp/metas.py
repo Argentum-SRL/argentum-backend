@@ -26,6 +26,9 @@ from app.routers.whatsapp.detectors import _es_cancelacion, _es_confirmacion
 from app.routers.whatsapp.parsers import _parsear_monto_argentino
 from app.routers.whatsapp.resolvers_cascada import (
     _generar_menu_billeteras,
+    _opciones_mostradas,
+    ids_opciones_menu,
+    resolver_billetera_cascada,
 )
 from app.schemas.movimiento_meta import MovimientoMetaCreate
 from app.services import meta_service, whatsapp_service
@@ -233,16 +236,34 @@ def manejar_aporte_meta(
     """
     billeteras_usuario = _obtener_billeteras_activas(usuario.id, db)
 
-    # 1. Si hay un slot-filling activo de meta esperando elegir cuál (ambigüedad)
+    # 1. Si hay un slot-filling activo de meta esperando elegir meta o cuenta
     if estado_previo and estado_previo.get("intent_origen") == "aportar_meta":
         if "meta_ambigua_cands" in estado_previo:
-            cands_ids = estado_previo.get("meta_ambigua_cands", [])
-            metas_cands = db.query(Meta).filter(Meta.id.in_([UUID(cid) for cid in cands_ids])).all()
+            cands_ids = (
+                estado_previo.get("opciones_menu_ids")
+                or estado_previo.get("meta_ambigua_cands", [])
+            )
+            cands_ids = [str(cid) for cid in cands_ids]
+            metas_raw = (
+                db.query(Meta)
+                .filter(Meta.id.in_([UUID(cid) for cid in cands_ids]))
+                .all()
+            )
+            metas_por_id = {str(m.id): m for m in metas_raw}
+            metas_cands = [
+                metas_por_id[cid] for cid in cands_ids if cid in metas_por_id
+            ]
             meta_elegida = None
             if mensaje_texto.strip().isdigit():
-                idx = int(mensaje_texto.strip()) - 1
-                if 0 <= idx < len(metas_cands):
-                    meta_elegida = metas_cands[idx]
+                num = int(mensaje_texto.strip())
+                if 1 <= num <= len(cands_ids):
+                    meta_elegida = metas_por_id.get(cands_ids[num - 1])
+                else:
+                    whatsapp_service.enviar_whatsapp(
+                        from_number,
+                        f"Ese número no está en la lista. Elegí del 1 al {len(cands_ids)}.",
+                    )
+                    return True
             else:
                 m_txt_norm = normalizar_texto(mensaje_texto)
                 for mc in metas_cands:
@@ -273,6 +294,7 @@ def manejar_aporte_meta(
                         "meta_nombre": meta_elegida.nombre,
                         "monto": float(monto),
                         "moneda": meta_elegida.moneda.value,
+                        "opciones_menu_ids": ids_opciones_menu(bills_mon),
                     }
                     nueva_conv = ConversacionWpp(
                         usuario_id=usuario.id,
@@ -324,6 +346,139 @@ def manejar_aporte_meta(
                 db.commit()
                 whatsapp_service.enviar_whatsapp(from_number, prop)
                 return True
+        elif estado_previo.get("meta_id"):
+            meta_obj = db.get(Meta, UUID(str(estado_previo["meta_id"])))
+            if meta_obj:
+                monto = Decimal(str(estado_previo["monto"]))
+                bills_mon = [b for b in billeteras_usuario if b.moneda == meta_obj.moneda]
+                bills_por_id = {str(b.id): b for b in bills_mon}
+                opciones_ids = estado_previo.get("opciones_menu_ids")
+                if opciones_ids:
+                    lista_ids = [str(cid) for cid in opciones_ids]
+                    bills_en_menu = [
+                        bills_por_id[cid] for cid in lista_ids if cid in bills_por_id
+                    ]
+                else:
+                    bills_en_menu = _opciones_mostradas(bills_mon)
+                    lista_ids = [str(b.id) for b in bills_en_menu]
+                mensaje_limpio = mensaje_texto.strip()
+                billetera_sel = None
+                if mensaje_limpio.isdigit():
+                    num = int(mensaje_limpio)
+                    n_op = len(lista_ids)
+                    if 1 <= num <= n_op:
+                        billetera_sel = bills_por_id.get(lista_ids[num - 1])
+                        if billetera_sel is None:
+                            menu = _generar_menu_billeteras(
+                                bills_mon,
+                                tipo="egreso",
+                                encabezado="No encontré esa cuenta. Elegí una:",
+                            )
+                            if conv_activa:
+                                conv_activa.slot_filling_estado = {
+                                    **estado_previo,
+                                    "opciones_menu_ids": ids_opciones_menu(bills_mon),
+                                }
+                                db.commit()
+                            whatsapp_service.enviar_whatsapp(from_number, menu)
+                            return True
+                    else:
+                        whatsapp_service.enviar_whatsapp(
+                            from_number,
+                            f"Ese número no está en la lista. Elegí del 1 al {n_op}.",
+                        )
+                        return True
+                else:
+                    b_match, cands_b = (
+                        resolver_billetera_cascada(mensaje_limpio, bills_en_menu)
+                        if opciones_ids
+                        else (None, [])
+                    )
+                    if not b_match and not cands_b:
+                        b_match, cands_b = resolver_billetera_cascada(
+                            mensaje_limpio, bills_mon
+                        )
+                    if b_match:
+                        billetera_sel = b_match
+                    elif len(cands_b) > 1:
+                        enc = f"¿De qué cuenta sale el aporte a {meta_obj.nombre}?"
+                        menu = _generar_menu_billeteras(
+                            cands_b, tipo="egreso", encabezado=enc
+                        )
+                        if conv_activa:
+                            conv_activa.slot_filling_estado = {
+                                **estado_previo,
+                                "opciones_menu_ids": ids_opciones_menu(cands_b),
+                            }
+                            db.commit()
+                        whatsapp_service.enviar_whatsapp(from_number, menu)
+                        return True
+
+                if billetera_sel:
+                    if conv_activa:
+                        conv_activa.slot_filling_activo = False
+                        db.flush()
+                    if billetera_sel.saldo_actual < monto:
+                        monto_disp = formatear_monto(
+                            float(billetera_sel.saldo_actual),
+                            billetera_sel.moneda,
+                            con_decimales=False,
+                        )
+                        msg_resp = (
+                            f"No te alcanza: {billetera_sel.nombre} tiene {monto_disp}. "
+                            "Elegí otra cuenta o un monto menor."
+                        )
+                        nueva_conv = ConversacionWpp(
+                            usuario_id=usuario.id,
+                            wamid=wamid,
+                            mensaje_usuario=mensaje_texto,
+                            tipo_mensaje=TipoMensajeWpp.TEXTO,
+                            transcripcion=None,
+                            mensaje_bot=msg_resp,
+                            intent_detectado="aportar_meta",
+                            entidades={},
+                            accion_ejecutada="sin_efecto",
+                            confianza=Decimal("1.000"),
+                            slot_filling_activo=False,
+                            slot_filling_estado=None,
+                        )
+                        db.add(nueva_conv)
+                        db.commit()
+                        whatsapp_service.enviar_whatsapp(from_number, msg_resp)
+                        return True
+                    monto_fmt = formatear_monto(
+                        float(monto), meta_obj.moneda, con_decimales=False
+                    )
+                    prop = (
+                        f"¿Aporto {monto_fmt} a tu meta {meta_obj.nombre} "
+                        f"desde {billetera_sel.nombre}?"
+                    )
+                    entidades_prop = {
+                        "meta_id": str(meta_obj.id),
+                        "meta_nombre": meta_obj.nombre,
+                        "billetera_id": str(billetera_sel.id),
+                        "billetera_nombre": billetera_sel.nombre,
+                        "monto": float(monto),
+                        "moneda": meta_obj.moneda.value,
+                    }
+                    nueva_conv = ConversacionWpp(
+                        usuario_id=usuario.id,
+                        wamid=wamid,
+                        mensaje_usuario=mensaje_texto,
+                        tipo_mensaje=TipoMensajeWpp.TEXTO,
+                        transcripcion=None,
+                        mensaje_bot=prop,
+                        intent_detectado="aportar_meta",
+                        entidades=entidades_prop,
+                        accion_ejecutada=None,
+                        confianza=Decimal("1.000"),
+                        slot_filling_activo=False,
+                        slot_filling_estado=None,
+                    )
+                    db.add(nueva_conv)
+                    db.commit()
+                    whatsapp_service.enviar_whatsapp(from_number, prop)
+                    return True
 
     # Parsear mensaje para aporte a meta
     m_norm = normalizar_texto(mensaje_texto)
@@ -480,9 +635,11 @@ def manejar_aporte_meta(
     if estado_meta == "ambigua":
         lineas_amb = ["¿A cuál meta?"] + [f"{i}. {m.nombre}" for i, m in enumerate(cands, 1)]
         msg_resp = "\n".join(lineas_amb)
+        ids_metas = [str(m.id) for m in cands]
         entidades_sf = {
             "intent_origen": "aportar_meta",
-            "meta_ambigua_cands": [str(m.id) for m in cands],
+            "meta_ambigua_cands": ids_metas,
+            "opciones_menu_ids": ids_metas,
             "monto": float(monto_val),
             "billetera_id": str(billetera_encontrada.id) if billetera_encontrada else None,
         }
@@ -523,6 +680,7 @@ def manejar_aporte_meta(
             "meta_nombre": meta.nombre,
             "monto": float(monto_val),
             "moneda": meta.moneda.value,
+            "opciones_menu_ids": ids_opciones_menu(bills_mon),
         }
         if conv_activa:
             conv_activa.slot_filling_activo = False

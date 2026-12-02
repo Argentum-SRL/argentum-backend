@@ -36,6 +36,7 @@ from scripts.regresion.suite.comun import (
     ColectorSalidas,
     verificar_antiguedad_grabaciones,
     resolver_datos_base,
+    resumir_botones_suite,
     revisar_reglas_textos_suite,
 )
 from scripts.regresion.suite.controles import (
@@ -233,6 +234,12 @@ def _ejecutar_suite(verbose: bool = False, ia_real: bool = False, regrabar: bool
     if n_prob_texto > 0:
         fallidos += n_prob_texto
 
+    x_bot, y_bot, z_bot, esc_z_bot = resumir_botones_suite(colector.interactivos)
+    linea_botones = (
+        f"Botones: {x_bot} mensajes con pregunta de sí o no u opciones, "
+        f"{y_bot} con botones o lista, {z_bot} como texto."
+    )
+
     if verbose:
         print("\n=== RESUMEN DE EJECUCION ===")
         print(f"Total: {total} | Aprobados: {aprobados} | Omitidos: {omitidos} | Fallidos: {fallidos} | Tiempo: {dur_total:.2f}s")
@@ -296,6 +303,9 @@ def _ejecutar_suite(verbose: bool = False, ia_real: bool = False, regrabar: bool
         print(f"REGLAS DE TEXTO: {n_prob_texto} problemas")
         for eid_p, txt_p, cods_p in hallazgos_texto:
             print(f"  - [{eid_p}] {cods_p}: {txt_p!r}")
+        print(linea_botones)
+        if z_bot > 0:
+            print(f"Escenarios sin botones: {', '.join(esc_z_bot)}")
     else:
         # Modo compacto (menos de 30 líneas en verde)
         print("\n=== RESUMEN DE EJECUCION ===")
@@ -326,6 +336,9 @@ def _ejecutar_suite(verbose: bool = False, ia_real: bool = False, regrabar: bool
         print(f"REGLAS DE TEXTO: {n_prob_texto} problemas")
         for eid_p, txt_p, cods_p in hallazgos_texto:
             print(f"  - [{eid_p}] {cods_p}: {txt_p!r}")
+        print(linea_botones)
+        if z_bot > 0:
+            print(f"Escenarios sin botones: {', '.join(esc_z_bot)}")
 
     return total, aprobados, omitidos, fallidos, detalles_fallidos
 

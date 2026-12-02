@@ -55,6 +55,7 @@ from app.routers.whatsapp.resolvers_cascada import (
     _detectar_duplicados_en_lote,
     _generar_menu_billeteras,
     _generar_menu_tarjetas,
+    ids_opciones_menu,
     resolver_billetera_cascada,
     resolver_tarjeta_cascada,
 )
@@ -283,6 +284,7 @@ def _resolver_lote_movimientos(
         entidades_actuales["ops_pendientes_ids"] = pend_ids
         entidades_actuales["moneda"] = mon_r
         entidades_actuales["tipo"] = tipo_r
+        entidades_actuales["opciones_menu_ids"] = ids_opciones_menu(bills_r)
     else:
         entidades_actuales["monto"] = operaciones[0].get("monto")
         entidades_actuales["billetera"] = operaciones[0].get("billetera")
@@ -504,7 +506,7 @@ def _resolver_tarjeta_y_cuotas(
                 resultado_ia["slot_filling"] = True
                 resultado_ia["datos_faltantes"] = ["tarjeta"]
                 entidades_actuales["datos_faltantes"] = ["tarjeta"]
-                entidades_actuales["candidatas_tarjetas_ids"] = [str(c.id) for c in cands_res]
+                entidades_actuales["opciones_menu_ids"] = ids_opciones_menu(cands_res)
                 entidades_actuales["cantidad_cuotas"] = cant_cuotas
                 entidades_actuales["monto_cuota"] = float(monto_cuota)
                 entidades_actuales["monto_total"] = float(monto_total)
@@ -750,6 +752,7 @@ def _resolver_billetera_y_duplicados(
                 entidades_actuales["datos_faltantes"] = [clave_bill]
                 entidades_actuales["moneda"] = "USD" if moneda_sol == Moneda.USD else "ARS"
                 entidades_actuales[clave_bill] = None
+                entidades_actuales["opciones_menu_ids"] = ids_opciones_menu(cands)
                 resultado_ia["respuesta_usuario"] = _generar_menu_billeteras(
                     cands, tipo=tipo_act
                 )
@@ -766,6 +769,9 @@ def _resolver_billetera_y_duplicados(
                     entidades_actuales["datos_faltantes"] = [clave_bill]
                     entidades_actuales["moneda"] = "USD" if moneda_sol == Moneda.USD else "ARS"
                     entidades_actuales[clave_bill] = None
+                    entidades_actuales["opciones_menu_ids"] = ids_opciones_menu(
+                        billeteras_moneda
+                    )
                     enc_mon = (
                         f"{b_otra.nombre} es en {nom_otra} y el {sust_mov} "
                         f"es en {nom_mov}. Elegí otra:"
@@ -780,6 +786,9 @@ def _resolver_billetera_y_duplicados(
                     entidades_actuales["datos_faltantes"] = [clave_bill]
                     entidades_actuales["moneda"] = "USD" if moneda_sol == Moneda.USD else "ARS"
                     entidades_actuales[clave_bill] = None
+                    entidades_actuales["opciones_menu_ids"] = ids_opciones_menu(
+                        billeteras_moneda
+                    )
                     resultado_ia["respuesta_usuario"] = _generar_menu_billeteras(
                         billeteras_moneda,
                         tipo=tipo_act,
@@ -804,6 +813,9 @@ def _resolver_billetera_y_duplicados(
                     entidades_actuales["datos_faltantes"] = [clave_bill]
                     entidades_actuales["moneda"] = "USD" if moneda_sol == Moneda.USD else "ARS"
                     entidades_actuales[clave_bill] = None
+                    entidades_actuales["opciones_menu_ids"] = ids_opciones_menu(
+                        billeteras_moneda
+                    )
                     resultado_ia["respuesta_usuario"] = _generar_menu_billeteras(billeteras_moneda, tipo=tipo_act)
 
         if billetera_final:
@@ -1014,6 +1026,10 @@ def procesar_resolucion_billetera_y_propuestas(ctx: ContextoMensaje) -> None:
                 resultado_ia["slot_filling"] = True
                 resultado_ia["datos_faltantes"] = ["billetera_o_tarjeta"]
                 entidades_actuales["datos_faltantes"] = ["billetera_o_tarjeta"]
+                entidades_actuales["opciones_menu_ids"] = [
+                    f"billetera:{b_col.id}",
+                    f"tarjeta:{t_col.id}",
+                ]
                 nom_t = nombre_tarjeta_wpp(t_col) or t_col.nombre
                 resultado_ia["respuesta_usuario"] = (
                     "¿Fue con la cuenta o con la tarjeta?\n"
