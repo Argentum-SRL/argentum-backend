@@ -1,0 +1,386 @@
+"""
+Pruebas de eliminación completa de cuenta desde el panel de administración.
+Verifica con PRAGMA foreign_keys=ON que eliminar una cuenta vía DELETE /v1/admin/usuarios/{id}:
+1. Borra por completo al usuario y todos sus datos personales/financieros (incluyendo
+   saldos arrastrados, pagos de saldo arrastrado, fechas de resumen, informes personalizados,
+   claves de idempotencia, eventos de actualización, códigos de verificación y transacciones
+   con referencias circulares/autoreferencias).
+2. Desvincula (SET NULL) métricas/auditoría anonimizadas (UsoIA, MensajeSalienteWpp, EventoUso, AccionAdmin).
+3. Permite eliminar cuentas sin email confirmando por teléfono.
+"""
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, select, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+@compiles(JSONB, "sqlite")
+def compile_jsonb_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+from app.main import app
+from app.core.auth import get_current_admin_user
+from app.core.database import Base, get_db
+from app.core.limiter import limiter
+from app.core.security import get_password_hash
+from app.models.accion_admin import AccionAdmin
+from app.models.billetera import Billetera
+from app.models.clave_idempotencia import ClaveIdempotencia
+from app.models.codigo_verificacion import CodigoVerificacion
+from app.models.evento_actualizacion import EventoActualizacion
+from app.models.evento_uso import EventoUso
+from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
+from app.models.informe_personalizado import InformePersonalizado
+from app.models.mensaje_saliente_wpp import MensajeSalienteWpp
+from app.models.saldo_arrastrado import EstadoSaldoArrastrado, PagoSaldoArrastrado, SaldoArrastradoTarjeta
+from app.models.tarjeta_credito import RedTarjeta, TarjetaCredito
+from app.models.transaccion import MetodoPago, OrigenTransaccion, TipoTransaccion, Transaccion
+from app.models.uso_ia import UsoIA
+from app.models.usuario import AuthProvider, EstadoUsuario, Moneda, RolUsuario, Usuario
+
+
+test_engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+
+
+@event.listens_for(test_engine, "connect")
+def _activar_foreign_keys_sqlite(dbapi_connection, _connection_record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+@pytest.fixture(autouse=True)
+def deshabilitar_rate_limiter(monkeypatch):
+    monkeypatch.setattr(limiter, "enabled", False)
+
+
+@pytest.fixture(name="db_session", scope="function")
+def db_session_fixture():
+    Base.metadata.create_all(bind=test_engine)
+    session = TestingSessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+        with test_engine.begin() as conn:
+            conn.execute(text("PRAGMA foreign_keys=OFF"))
+            Base.metadata.drop_all(bind=conn)
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
+@pytest.fixture(name="client", scope="function")
+def client_fixture(db_session):
+    def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def test_admin_elimina_cuenta_completa_con_todas_las_dependencias(db_session, client, monkeypatch):
+    ahora = datetime.now(timezone.utc)
+    admin = Usuario(
+        id=uuid4(),
+        email="admin_borrado@argentum.app",
+        nombre="Admin",
+        apellido="Principal",
+        password_hash=get_password_hash("AdminPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.ADMIN,
+        is_admin=True,
+    )
+    target = Usuario(
+        id=uuid4(),
+        email="victima@argentum.app",
+        telefono="+5491155551234",
+        telefono_normalizado="5491155551234",
+        nombre="Cuenta",
+        apellido="Completa",
+        password_hash=get_password_hash("UserPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        telefono_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, target])
+    db_session.flush()
+
+    billetera = Billetera(
+        id=uuid4(),
+        usuario_id=target.id,
+        nombre="Banco Test",
+        moneda=Moneda.ARS,
+        saldo_inicial=Decimal("10000.00"),
+        saldo_actual=Decimal("8000.00"),
+    )
+    db_session.add(billetera)
+    db_session.flush()
+
+    tarjeta = TarjetaCredito(
+        id=uuid4(),
+        usuario_id=target.id,
+        billetera_id=billetera.id,
+        nombre="Visa Test",
+        red=RedTarjeta.VISA,
+        dia_cierre=20,
+        dia_vencimiento=5,
+    )
+    db_session.add(tarjeta)
+    db_session.flush()
+
+    fecha_resumen = FechaResumenTarjeta(
+        id=uuid4(),
+        tarjeta_id=tarjeta.id,
+        fecha_cierre=date(2026, 10, 20),
+        fecha_vencimiento=date(2026, 11, 5),
+    )
+    db_session.add(fecha_resumen)
+
+    tx_origen = Transaccion(
+        id=uuid4(),
+        usuario_id=target.id,
+        tipo=TipoTransaccion.EGRESO,
+        monto=Decimal("5000.00"),
+        moneda=Moneda.ARS,
+        fecha=date(2026, 11, 5),
+        descripcion="Pago parcial resumen",
+        metodo_pago=MetodoPago.TRANSFERENCIA,
+        billetera_id=billetera.id,
+        tarjeta_id=tarjeta.id,
+        origen=OrigenTransaccion.MANUAL,
+    )
+    db_session.add(tx_origen)
+    db_session.flush()
+
+    tx_hija = Transaccion(
+        id=uuid4(),
+        usuario_id=target.id,
+        tipo=TipoTransaccion.EGRESO,
+        monto=Decimal("500.00"),
+        moneda=Moneda.ARS,
+        fecha=date(2026, 11, 5),
+        descripcion="Percepción asociada",
+        metodo_pago=MetodoPago.TRANSFERENCIA,
+        billetera_id=billetera.id,
+        origen=OrigenTransaccion.MANUAL,
+        pago_origen_id=tx_origen.id,
+        reintegro_de_id=tx_origen.id,
+        tipo_espejo="reintegro",
+    )
+    db_session.add(tx_hija)
+    db_session.flush()
+
+    saldo_arr = SaldoArrastradoTarjeta(
+        id=uuid4(),
+        tarjeta_id=tarjeta.id,
+        fecha_vencimiento_resumen=date(2026, 11, 5),
+        monto_inicial=Decimal("3000.00"),
+        monto_restante=Decimal("2000.00"),
+        moneda=Moneda.ARS,
+        estado=EstadoSaldoArrastrado.ACTIVO,
+        transaccion_origen_id=tx_origen.id,
+    )
+    db_session.add(saldo_arr)
+    db_session.flush()
+
+    pago_saldo = PagoSaldoArrastrado(
+        id=uuid4(),
+        saldo_arrastrado_id=saldo_arr.id,
+        transaccion_pago_id=tx_hija.id,
+        monto_aplicado=Decimal("1000.00"),
+    )
+    informe = InformePersonalizado(
+        id=uuid4(),
+        usuario_id=target.id,
+        nombre="Mi Informe",
+        configuracion={"ciclos": 6},
+    )
+    clave_idemp = ClaveIdempotencia(
+        id=uuid4(),
+        usuario_id=target.id,
+        clave="key-test-1",
+        ruta="/transacciones",
+        hash_cuerpo="abc",
+        codigo_http=201,
+        respuesta={"ok": True},
+    )
+    ev_act = EventoActualizacion(
+        id=uuid4(),
+        usuario_id=target.id,
+        entidad="transacciones",
+    )
+    ev_uso = EventoUso(
+        id=uuid4(),
+        usuario_id=target.id,
+        evento="login",
+        dia=date(2026, 11, 5),
+        fecha=ahora,
+    )
+    uso_ia = UsoIA(
+        id=uuid4(),
+        usuario_id=target.id,
+        funcion="wpp",
+        modelo="gpt-4o-mini",
+        tokens_entrada=100,
+        tokens_salida=50,
+        costo_usd=Decimal("0.001"),
+        fecha=ahora,
+    )
+    msg_wpp = MensajeSalienteWpp(
+        id=uuid4(),
+        usuario_id=target.id,
+        telefono_hash="hash_test",
+        tipo="notificacion",
+        enviado=True,
+        fecha=ahora,
+    )
+    cod_verif = CodigoVerificacion(
+        id=uuid4(),
+        tipo="email_verificacion",
+        identificador="victima@argentum.app",
+        codigo="123456",
+        expiracion=ahora + timedelta(minutes=15),
+    )
+    accion_previa = AccionAdmin(
+        id=uuid4(),
+        fecha=ahora,
+        admin_id=admin.id,
+        admin_nombre="Admin Principal",
+        accion="suspender",
+        usuario_id=target.id,
+        usuario_texto="Cuenta Completa",
+    )
+
+    db_session.add_all(
+        [
+            pago_saldo,
+            informe,
+            clave_idemp,
+            ev_act,
+            ev_uso,
+            uso_ia,
+            msg_wpp,
+            cod_verif,
+            accion_previa,
+        ]
+    )
+    db_session.commit()
+
+    target_id = target.id
+    fecha_resumen_id = fecha_resumen.id
+    saldo_arr_id = saldo_arr.id
+    pago_saldo_id = pago_saldo.id
+    cod_verif_id = cod_verif.id
+    uso_ia_id = uso_ia.id
+    msg_wpp_id = msg_wpp.id
+    ev_uso_id = ev_uso.id
+    accion_previa_id = accion_previa.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{target_id}",
+        json={
+            "email_confirmacion": "victima@argentum.app",
+            "password_actual": "AdminPass123!",
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["success"] is True
+
+    # El usuario y todos sus datos personales/financieros fueron eliminados por completo
+    assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
+    assert db_session.scalar(select(Billetera).where(Billetera.usuario_id == target_id)) is None
+    assert db_session.scalar(select(TarjetaCredito).where(TarjetaCredito.usuario_id == target_id)) is None
+    assert db_session.scalar(select(FechaResumenTarjeta).where(FechaResumenTarjeta.id == fecha_resumen_id)) is None
+    assert db_session.scalar(select(SaldoArrastradoTarjeta).where(SaldoArrastradoTarjeta.id == saldo_arr_id)) is None
+    assert db_session.scalar(select(PagoSaldoArrastrado).where(PagoSaldoArrastrado.id == pago_saldo_id)) is None
+    assert db_session.scalar(select(Transaccion).where(Transaccion.usuario_id == target_id)) is None
+    assert db_session.scalar(select(InformePersonalizado).where(InformePersonalizado.usuario_id == target_id)) is None
+    assert db_session.scalar(select(ClaveIdempotencia).where(ClaveIdempotencia.usuario_id == target_id)) is None
+    assert db_session.scalar(select(EventoActualizacion).where(EventoActualizacion.usuario_id == target_id)) is None
+    assert db_session.scalar(select(CodigoVerificacion).where(CodigoVerificacion.id == cod_verif_id)) is None
+
+    # Las métricas/auditoría fueron anonimizadas (usuario_id=None)
+    db_session.expire_all()
+    uso_ia_after = db_session.scalar(select(UsoIA).where(UsoIA.id == uso_ia_id))
+    assert uso_ia_after is not None and uso_ia_after.usuario_id is None
+    msg_after = db_session.scalar(select(MensajeSalienteWpp).where(MensajeSalienteWpp.id == msg_wpp_id))
+    assert msg_after is not None and msg_after.usuario_id is None and msg_after.telefono_hash is None
+    ev_uso_after = db_session.scalar(select(EventoUso).where(EventoUso.id == ev_uso_id))
+    assert ev_uso_after is not None and ev_uso_after.usuario_id is None
+    accion_prev_after = db_session.scalar(select(AccionAdmin).where(AccionAdmin.id == accion_previa_id))
+    assert accion_prev_after is not None and accion_prev_after.usuario_id is None
+
+    # Se registró la acción de auditoría eliminar_cuenta
+    accion_delete = db_session.scalar(
+        select(AccionAdmin).where(AccionAdmin.accion == "eliminar_cuenta")
+    )
+    assert accion_delete is not None
+    assert accion_delete.usuario_id is None
+    assert accion_delete.usuario_texto == "Cuenta eliminada"
+
+
+def test_admin_elimina_cuenta_solo_telefono_sin_email(db_session, client, monkeypatch):
+    admin = Usuario(
+        id=uuid4(),
+        email="admin_tel@argentum.app",
+        nombre="Admin",
+        apellido="Uno",
+        password_hash=get_password_hash("AdminPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.ADMIN,
+        is_admin=True,
+    )
+    solo_tel = Usuario(
+        id=uuid4(),
+        email=None,
+        telefono="+5491199998888",
+        telefono_normalizado="5491199998888",
+        nombre="Usuario",
+        apellido="WhatsApp",
+        auth_provider=AuthProvider.TELEFONO,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, solo_tel])
+    db_session.commit()
+
+    solo_tel_id = solo_tel.id
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{solo_tel_id}",
+        json={
+            "email_confirmacion": "+5491199998888",
+            "password_actual": "AdminPass123!",
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == solo_tel_id)) is None

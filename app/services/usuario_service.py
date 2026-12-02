@@ -426,31 +426,73 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             .values(admin_id=ImportacionResumen.usuario_id)
         )
 
-        # 0. Romper referencia circular de transacciones → grupos_cuotas para permitir el borrado
-        db.execute(update(Transaccion).where(Transaccion.usuario_id == usuario_id).values(grupo_cuotas_id=None))
+        # 0. Romper referencias circulares y FKs opcionales en transacciones para permitir el borrado limpio
+        db.execute(
+            update(Transaccion)
+            .where(Transaccion.usuario_id == usuario_id)
+            .values(
+                grupo_cuotas_id=None,
+                suscripcion_id=None,
+                movimiento_meta_id=None,
+                pago_origen_id=None,
+                reintegro_de_id=None,
+                tipo_espejo=None,
+            )
+        )
         db.flush()
 
         # 1. Eliminar hijos sin usuario_id directo (dependencias de segundo nivel)
+        user_tx_ids = select(Transaccion.id).where(Transaccion.usuario_id == usuario_id)
+        user_tarjeta_ids = select(TarjetaCredito.id).where(TarjetaCredito.usuario_id == usuario_id)
+        user_billetera_ids = select(Billetera.id).where(Billetera.usuario_id == usuario_id)
+
+        # Saldos arrastrados y sus pagos (vía TarjetaCredito y Transaccion)
+        from app.models.saldo_arrastrado import PagoSaldoArrastrado, SaldoArrastradoTarjeta
+        user_saldo_arr_ids = select(SaldoArrastradoTarjeta.id).where(
+            (SaldoArrastradoTarjeta.tarjeta_id.in_(user_tarjeta_ids))
+            | (SaldoArrastradoTarjeta.transaccion_origen_id.in_(user_tx_ids))
+        )
+        db.execute(
+            delete(PagoSaldoArrastrado).where(
+                (PagoSaldoArrastrado.saldo_arrastrado_id.in_(user_saldo_arr_ids))
+                | (PagoSaldoArrastrado.transaccion_pago_id.in_(user_tx_ids))
+            )
+        )
+        db.execute(
+            delete(SaldoArrastradoTarjeta).where(
+                (SaldoArrastradoTarjeta.tarjeta_id.in_(user_tarjeta_ids))
+                | (SaldoArrastradoTarjeta.transaccion_origen_id.in_(user_tx_ids))
+            )
+        )
+
+        # Fechas de resumen de tarjeta (vía TarjetaCredito)
+        from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
+        db.execute(
+            delete(FechaResumenTarjeta).where(
+                FechaResumenTarjeta.tarjeta_id.in_(user_tarjeta_ids)
+            )
+        )
+
         # Cuotas (vía GrupoCuotas)
         db.execute(delete(Cuota).where(
             Cuota.grupo_id.in_(select(GrupoCuotas.id).where(GrupoCuotas.usuario_id == usuario_id))
         ))
-        
+
         # Movimientos de Meta (vía Meta)
         db.execute(delete(MovimientoMeta).where(
             MovimientoMeta.meta_id.in_(select(Meta.id).where(Meta.usuario_id == usuario_id))
         ))
-        
+
         # Periodos de Presupuesto (vía Presupuesto)
         db.execute(delete(PeriodoPresupuesto).where(
             PeriodoPresupuesto.presupuesto_id.in_(select(Presupuesto.id).where(Presupuesto.usuario_id == usuario_id))
         ))
-        
+
         # Categorías de Presupuesto (vía Presupuesto)
         db.execute(delete(PresupuestoCategoria).where(
             PresupuestoCategoria.presupuesto_id.in_(select(Presupuesto.id).where(Presupuesto.usuario_id == usuario_id))
         ))
-        
+
         # Historial de Suscripciones (vía Suscripcion)
         db.execute(delete(HistorialSuscripcion).where(
             HistorialSuscripcion.suscripcion_id.in_(select(Suscripcion.id).where(Suscripcion.usuario_id == usuario_id))
@@ -464,39 +506,35 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
         # Ajustes de saldo (vía Billetera)
         from app.models.ajuste_saldo import AjusteSaldo
         db.execute(delete(AjusteSaldo).where(
-            AjusteSaldo.billetera_id.in_(select(Billetera.id).where(Billetera.usuario_id == usuario_id))
+            AjusteSaldo.billetera_id.in_(user_billetera_ids)
         ))
 
         # Rendimientos de billetera (vía Billetera)
         from app.models.rendimiento_billetera import RendimientoBilletera
         db.execute(delete(RendimientoBilletera).where(
-            RendimientoBilletera.billetera_id.in_(select(Billetera.id).where(Billetera.usuario_id == usuario_id))
+            RendimientoBilletera.billetera_id.in_(user_billetera_ids)
         ))
 
-        # Memoria de comercios
-        from app.models.memoria_comercio import MemoriaComercio
-        db.execute(delete(MemoriaComercio).where(MemoriaComercio.usuario_id == usuario_id))
+        # Códigos de verificación asociados al email o teléfono del usuario
+        from app.models.codigo_verificacion import CodigoVerificacion
+        identificadores_usuario = {
+            ident
+            for ident in (
+                usuario.email,
+                normalizar_email(usuario.email) if usuario.email else None,
+                usuario.telefono,
+                usuario.telefono_normalizado,
+            )
+            if ident
+        }
+        if identificadores_usuario:
+            db.execute(
+                delete(CodigoVerificacion).where(
+                    CodigoVerificacion.identificador.in_(identificadores_usuario)
+                )
+            )
 
-        # Facturas
-        from app.models.factura import Factura
-        db.execute(delete(Factura).where(Factura.usuario_id == usuario_id))
-
-        # Decisiones de patrones
-        from app.models.decision_patron import DecisionPatron
-        db.execute(delete(DecisionPatron).where(DecisionPatron.usuario_id == usuario_id))
-
-        # 2. Modelos con usuario_id
-        from app.models.consejo import ConsejoEmitido, ConsejoSilenciado
-        modelos_usuario = [
-            ConversacionWpp, Notificacion, RefreshToken, Suscripcion,
-            Presupuesto, Meta, GrupoCuotas, 
-            TransferenciaInterna, CategoriaExcluida, ConfiguracionNotificacion,
-            Transaccion, ImportacionResumen, TarjetaCredito, Billetera,
-            MemoriaComercio, Factura, DecisionPatron,
-            ConsejoEmitido, ConsejoSilenciado
-        ]
-        
-        # Desvincular filas de uso_ia conservando los costos sin datos personales
+        # 2. Desvincular filas de auditoría / métricas conservando registros anonimizados
         from app.models.uso_ia import UsoIA
         db.execute(
             update(UsoIA)
@@ -511,10 +549,63 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             .values(usuario_id=None, telefono_hash=None)
         )
 
+        from app.models.evento_uso import EventoUso
+        db.execute(
+            update(EventoUso)
+            .where(EventoUso.usuario_id == usuario_id)
+            .values(usuario_id=None)
+        )
+
+        from app.models.accion_admin import AccionAdmin
+        db.execute(
+            update(AccionAdmin)
+            .where(AccionAdmin.usuario_id == usuario_id)
+            .values(usuario_id=None)
+        )
+        db.execute(
+            update(AccionAdmin)
+            .where(AccionAdmin.admin_id == usuario_id)
+            .values(admin_id=None)
+        )
+
+        # 3. Modelos con usuario_id directo (respetando orden de FKs: hijos antes que padres)
+        from app.models.memoria_comercio import MemoriaComercio
+        from app.models.factura import Factura
+        from app.models.decision_patron import DecisionPatron
+        from app.models.consejo import ConsejoEmitido, ConsejoSilenciado
+        from app.models.informe_personalizado import InformePersonalizado
+        from app.models.clave_idempotencia import ClaveIdempotencia
+        from app.models.evento_actualizacion import EventoActualizacion
+
+        modelos_usuario = [
+            ConversacionWpp,
+            Notificacion,
+            RefreshToken,
+            ClaveIdempotencia,
+            EventoActualizacion,
+            InformePersonalizado,
+            ConsejoEmitido,
+            ConsejoSilenciado,
+            DecisionPatron,
+            MemoriaComercio,
+            Factura,
+            Suscripcion,
+            Presupuesto,
+            Meta,
+            GrupoCuotas,
+            TransferenciaInterna,
+            CategoriaExcluida,
+            ConfiguracionNotificacion,
+            Transaccion,
+            ImportacionResumen,
+            TarjetaCredito,
+            Billetera,
+        ]
+
         for modelo in modelos_usuario:
             db.execute(delete(modelo).where(modelo.usuario_id == usuario_id))
-        
-        # 3. Finalmente el usuario
+
+        # 4. Finalmente el usuario
         db.delete(usuario)
         if commit:
             db.commit()
