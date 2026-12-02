@@ -592,6 +592,8 @@ def test_te3_p8_reintegro_periodo_siguiente_y_api_historial(
         "fecha_fin",
         "monto_limite",
         "monto_usado",
+        "restante",
+        "excedido",
         "superado",
         "porcentaje_usado",
         "dias_restantes",

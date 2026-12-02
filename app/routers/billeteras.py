@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import List
 from datetime import date, datetime, timezone, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update, delete, exists, or_
@@ -24,12 +24,14 @@ from app.schemas.billetera import (
     BilleteraUpdate,
     RendimientoEstimadoResponse,
     ConfirmarRendimientoRequest,
+    TotalesBilleterasResponse,
 )
 from app.schemas.entidades import EntidadResponse, OpcionTasaEntidad, EstimacionRendimientoResponse
 from app.schemas.ajuste_saldo import (
     ActualizarSaldoRequest,
     AjusteSaldoRead,
     AjustesBilleteraResponse,
+    BorradoControlResponse,
     CoberturaRead,
     ControlSaldoPreview,
 )
@@ -274,6 +276,56 @@ def saltear_pregunta_saldo(
     hoy = hoy_argentina()
     pregunta_saldo_service.saltear_pregunta(db, current_user.id, billetera_id, hoy, commit=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/totales", response_model=TotalesBilleterasResponse)
+def obtener_totales_billeteras(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Suma saldos de billeteras activas por moneda y su equivalente en pesos."""
+    from app.services import dashboard_service
+
+    activas = db.execute(
+        select(Billetera).where(
+            Billetera.usuario_id == current_user.id,
+            Billetera.estado == EstadoBilletera.ACTIVA,
+        )
+    ).scalars().all()
+
+    total_ars = Decimal("0.00")
+    total_usd = Decimal("0.00")
+    for b in activas:
+        saldo = Decimal(str(b.saldo_actual or 0))
+        if b.moneda == Moneda.USD:
+            total_usd += saldo
+        else:
+            total_ars += saldo
+
+    total_ars = total_ars.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_usd = total_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    cotizacion_usd: Decimal | None = None
+    try:
+        cot = dashboard_service.get_cotizacion_usuario(current_user)
+        venta = cot.get("venta") if isinstance(cot, dict) else None
+        if venta is not None and Decimal(str(venta)) > Decimal("0"):
+            cotizacion_usd = Decimal(str(venta))
+    except Exception:
+        cotizacion_usd = None
+
+    equivalente = total_ars
+    if cotizacion_usd is not None:
+        equivalente = (total_ars + total_usd * cotizacion_usd).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    return TotalesBilleterasResponse(
+        total_ars=total_ars,
+        total_usd=total_usd,
+        cotizacion_usd=cotizacion_usd,
+        equivalente_total=equivalente,
+    )
 
 
 @router.get("/{billetera_id}", response_model=BilleteraRead)
@@ -732,9 +784,32 @@ def listar_ajustes_billetera(
     """Lista el historial de ajustes de saldo y la cobertura para la billetera."""
     ajustes = ajuste_saldo_service.listar_ajustes(db, current_user.id, billetera_id)
     cobertura_dict = ajuste_saldo_service.calcular_cobertura(db, billetera_id)
+    ultimo_id = ajustes[0].id if ajustes else None
+    items = [
+        AjusteSaldoRead.model_validate(a).model_copy(
+            update={"se_puede_borrar": a.id == ultimo_id}
+        )
+        for a in ajustes
+    ]
     return AjustesBilleteraResponse(
-        ajustes=[AjusteSaldoRead.model_validate(a) for a in ajustes],
+        ajustes=items,
         cobertura=CoberturaRead(**cobertura_dict),
+    )
+
+
+@router.get(
+    "/{billetera_id}/ajustes/{ajuste_id}/borrado",
+    response_model=BorradoControlResponse,
+)
+def previsualizar_borrado_ajuste_billetera(
+    billetera_id: str,
+    ajuste_id: str,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Previsualiza sin escribir el saldo resultante al borrar un control."""
+    return ajuste_saldo_service.previsualizar_borrado(
+        db, current_user.id, billetera_id, ajuste_id
     )
 
 

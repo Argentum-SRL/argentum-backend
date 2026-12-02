@@ -6,7 +6,7 @@ from calendar import monthrange
 from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
 from sqlalchemy import extract
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -333,92 +333,118 @@ def actualizar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID, data: Ta
             )
 
     fechas_cambiaron = False
+    regla_dict = None
 
     if data.proximo_cierre is not None and data.proximo_vencimiento is not None:
         regla_dict = calendario_tarjeta_service.deducir_regla_tarjeta(
             proximo_cierre=data.proximo_cierre,
             proximo_vencimiento=data.proximo_vencimiento,
-            ultimo_cierre=data.ultimo_cierre
+            ultimo_cierre=data.ultimo_cierre,
         )
-        tarjeta.regla_cierre = regla_dict["regla_cierre"]
-        tarjeta.semana_cierre = regla_dict["semana_cierre"]
-        tarjeta.dia_semana_cierre = regla_dict["dia_semana_cierre"]
-        tarjeta.dias_hasta_vencimiento = regla_dict["dias_hasta_vencimiento"]
-        tarjeta.dia_cierre = regla_dict["dia_cierre"]
-        tarjeta.dia_vencimiento = regla_dict["dia_vencimiento"]
-
-        # Siempre se guarda además una fila en fechas_resumen_tarjeta con proximo_cierre y proximo_vencimiento tal cual
-        override = db.query(FechaResumenTarjeta).filter(
-            FechaResumenTarjeta.tarjeta_id == tarjeta.id,
-            extract("year", FechaResumenTarjeta.fecha_cierre) == data.proximo_cierre.year,
-            extract("month", FechaResumenTarjeta.fecha_cierre) == data.proximo_cierre.month
-        ).first()
-        if override:
-            override.fecha_cierre = data.proximo_cierre
-            override.fecha_vencimiento = data.proximo_vencimiento
-        else:
-            override = FechaResumenTarjeta(
-                tarjeta_id=tarjeta.id,
-                fecha_cierre=data.proximo_cierre,
-                fecha_vencimiento=data.proximo_vencimiento
-            )
-            db.add(override)
         fechas_cambiaron = True
     else:
-        cierre_cambio = "dia_cierre" in update_data and update_data["dia_cierre"] != tarjeta.dia_cierre
-        venc_cambio = "dia_vencimiento" in update_data and update_data["dia_vencimiento"] != tarjeta.dia_vencimiento
+        cierre_cambio = (
+            "dia_cierre" in update_data
+            and update_data["dia_cierre"] != tarjeta.dia_cierre
+        )
+        venc_cambio = (
+            "dia_vencimiento" in update_data
+            and update_data["dia_vencimiento"] != tarjeta.dia_vencimiento
+        )
         if cierre_cambio or venc_cambio:
             fechas_cambiaron = True
 
-    for key, value in update_data.items():
-        if key not in ("proximo_cierre", "proximo_vencimiento", "ultimo_cierre"):
-            setattr(tarjeta, key, value)
-    
-    cuotas_recalculadas = 0
+    hoy = hoy_argentina()
+    cuotas_abiertas: list[Cuota] = []
+    grupos_recalcular: list[tuple[GrupoCuotas, date]] = []
     if fechas_cambiaron:
-        hoy = hoy_argentina()
-        # Recalcular cuotas NO pagadas cuyo vencimiento sea posterior a hoy (Decisión 5)
-        cuotas_futuras = (
-            db.query(Cuota)
-            .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
-            .options(joinedload(Cuota.transaccion))
-            .filter(
-                GrupoCuotas.tarjeta_id == tarjeta.id,
-                Cuota.pagada == False,
-                Cuota.fecha_vencimiento > hoy
-            )
-            .all()
+        # J-1/J-2/J-3: leer calendario VIEJO antes de mutar la tarjeta
+        (
+            cuotas_abiertas,
+            grupos_recalcular,
+        ) = fechas_resumen_service.identificar_abiertos_para_cambio_tarjeta(
+            db, tarjeta, hoy
         )
-        if cuotas_futuras:
-            min_v = min(c.fecha_vencimiento for c in cuotas_futuras)
-            max_v = max(c.fecha_vencimiento for c in cuotas_futuras)
-            desde_m = date(min_v.year, min_v.month, 1) - relativedelta(months=1)
-            hasta_m = date(max_v.year, max_v.month, 1) + relativedelta(months=2)
-            res_nuevos = calendario_tarjeta_service.resumenes(tarjeta, desde_m, hasta_m)
-            mapa_venc = {(v.year, v.month): v for _, v in res_nuevos}
 
-            for c in cuotas_futuras:
-                anio_c = c.fecha_vencimiento.year
-                mes_c = c.fecha_vencimiento.month
-                nuevo_venc = mapa_venc.get((anio_c, mes_c))
-                if nuevo_venc is None:
-                    stmt_m = calendario_tarjeta_service.resumenes(
-                        tarjeta,
-                        date(anio_c, mes_c, 1) - relativedelta(months=1),
-                        date(anio_c, mes_c, 1) + relativedelta(months=1)
+    cuotas_recalculadas = 0
+    try:
+        if regla_dict is not None:
+            tarjeta.regla_cierre = regla_dict["regla_cierre"]
+            tarjeta.semana_cierre = regla_dict["semana_cierre"]
+            tarjeta.dia_semana_cierre = regla_dict["dia_semana_cierre"]
+            tarjeta.dias_hasta_vencimiento = regla_dict["dias_hasta_vencimiento"]
+            tarjeta.dia_cierre = regla_dict["dia_cierre"]
+            tarjeta.dia_vencimiento = regla_dict["dia_vencimiento"]
+
+        for key, value in update_data.items():
+            if key not in ("proximo_cierre", "proximo_vencimiento", "ultimo_cierre"):
+                setattr(tarjeta, key, value)
+
+        if fechas_cambiaron:
+            # Decisión 2A: el banco cambió las fechas para siempre, así que se
+            # borran las excepciones de un solo resumen (K6) abiertas y sin pago
+            # de la regla vieja; las de resúmenes ya pagados quedan intactas.
+            mes_nuevo = (
+                (data.proximo_cierre.year, data.proximo_cierre.month)
+                if data.proximo_cierre is not None
+                else None
+            )
+            overrides_abiertos = (
+                db.query(FechaResumenTarjeta)
+                .filter(
+                    FechaResumenTarjeta.tarjeta_id == tarjeta.id,
+                    FechaResumenTarjeta.fecha_cierre >= hoy,
+                )
+                .all()
+            )
+            for ov in overrides_abiertos:
+                if (ov.fecha_cierre.year, ov.fecha_cierre.month) == mes_nuevo:
+                    continue
+                if not resumen_tiene_pago(db, tarjeta.id, ov.fecha_vencimiento):
+                    db.delete(ov)
+
+            if (
+                data.proximo_cierre is not None
+                and data.proximo_vencimiento is not None
+            ):
+                override = (
+                    db.query(FechaResumenTarjeta)
+                    .filter(
+                        FechaResumenTarjeta.tarjeta_id == tarjeta.id,
+                        extract("year", FechaResumenTarjeta.fecha_cierre)
+                        == data.proximo_cierre.year,
+                        extract("month", FechaResumenTarjeta.fecha_cierre)
+                        == data.proximo_cierre.month,
                     )
-                    for _, v in stmt_m:
-                        if v.year == anio_c and v.month == mes_c:
-                            nuevo_venc = v
-                            break
+                    .first()
+                )
+                if override:
+                    override.fecha_cierre = data.proximo_cierre
+                    override.fecha_vencimiento = data.proximo_vencimiento
+                else:
+                    override = FechaResumenTarjeta(
+                        tarjeta_id=tarjeta.id,
+                        fecha_cierre=data.proximo_cierre,
+                        fecha_vencimiento=data.proximo_vencimiento,
+                    )
+                    db.add(override)
 
-                if nuevo_venc and c.fecha_vencimiento != nuevo_venc:
-                    c.fecha_vencimiento = nuevo_venc
-                    if c.transaccion:
-                        c.transaccion.fecha = nuevo_venc
-                    cuotas_recalculadas += 1
+            db.flush()
+            db.expire(tarjeta, ["fechas_resumen"])
 
-    db.commit()
+            cuotas_recalculadas = (
+                fechas_resumen_service.recalcular_cuotas_cambio_tarjeta(
+                    tarjeta=tarjeta,
+                    cuotas_abiertas=cuotas_abiertas,
+                    grupos_recalcular=grupos_recalcular,
+                )
+            )
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
     db.refresh(tarjeta)
     setattr(tarjeta, "cuotas_recalculadas", cuotas_recalculadas)
     tarjeta.resumen_impago = obtener_resumen_impago(db, tarjeta)
@@ -618,10 +644,12 @@ def calcular_presion_futura(
     db: Session,
     usuario,
     meses: int = 6,
+    tarjeta_id: UUID | None = None,
 ) -> dict:
     """
     Calcula la presión financiera futura: cuánto debe el usuario en cuotas
     de tarjeta por cada mes de vencimiento, para los próximos N meses.
+    Si viene tarjeta_id, filtra y totaliza solo para esa tarjeta.
     """
     from datetime import date
     from dateutil.relativedelta import relativedelta
@@ -632,11 +660,14 @@ def calcular_presion_futura(
     hoy = hoy_argentina()
     fecha_limite = hoy + relativedelta(months=meses)
 
-    # Obtener tarjetas activas del usuario
-    tarjetas = db.query(TarjetaCredito).filter(
+    # Obtener tarjetas activas del usuario (o una sola si viene tarjeta_id)
+    query_tarjetas = db.query(TarjetaCredito).filter(
         TarjetaCredito.usuario_id == usuario.id,
         TarjetaCredito.estado == EstadoTarjeta.ACTIVA,
-    ).all()
+    )
+    if tarjeta_id is not None:
+        query_tarjetas = query_tarjetas.filter(TarjetaCredito.id == tarjeta_id)
+    tarjetas = query_tarjetas.all()
 
     if not tarjetas:
         return {"meses": [], "total_comprometido": {"ars": 0.0, "usd": 0.0}}

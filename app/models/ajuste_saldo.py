@@ -26,6 +26,9 @@ class AjusteSaldo(Base):
         PGUUID(as_uuid=True), ForeignKey("billeteras.id"), nullable=False
     )
     monto: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    absorbido: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2), nullable=False, default=Decimal("0.00"), server_default="0"
+    )
     saldo_anterior: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
     saldo_declarado: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
     fecha: Mapped[date] = mapped_column(Date, nullable=False)

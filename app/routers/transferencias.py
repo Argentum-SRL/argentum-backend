@@ -1,4 +1,5 @@
-from typing import List
+from datetime import date
+from typing import List, Optional
 from decimal import Decimal
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from app.core.database import get_db
 from app.models.usuario import Usuario, Moneda
 from app.schemas.transferencia_interna import (
     SimularTransferenciaResponse,
+    TotalesTransferenciasResponse,
     TransferenciaInternaCreate,
     TransferenciaInternaRead,
 )
@@ -28,6 +30,28 @@ def list_transferencias(
     Lista las transferencias internas del usuario.
     """
     return transferencia_service.obtener_transferencias(db, current_user.id)
+
+
+@router.get("/totales", response_model=TotalesTransferenciasResponse)
+def get_totales_transferencias(
+    desde: Optional[date] = Query(default=None),
+    hasta: Optional[date] = Query(default=None),
+    billetera_id: Optional[UUID] = Query(default=None),
+    tipo_operacion: str = Query(default="todas", pattern="^(todas|cuentas|fx)$"),
+    busqueda: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve los totales filtrados de transferencias por moneda de origen."""
+    return transferencia_service.obtener_totales_transferencias(
+        db,
+        current_user.id,
+        desde=desde,
+        hasta=hasta,
+        billetera_id=billetera_id,
+        tipo_operacion=tipo_operacion,
+        busqueda=busqueda,
+    )
 
 
 @router.get("/simular", response_model=SimularTransferenciaResponse)

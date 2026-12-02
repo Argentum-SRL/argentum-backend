@@ -129,3 +129,14 @@ class SuscripcionResponse(SuscripcionBase):
 class TotalMensualResponse(BaseModel):
     total_ars: DecimalJSON
     total_usd: DecimalJSON
+
+
+class EquivalenteSuscripcionResponse(BaseModel):
+    moneda: str
+    monto: DecimalJSON
+
+
+class SimularSuscripcionResponse(BaseModel):
+    monto_por_mes: DecimalJSON
+    equivalente: Optional[EquivalenteSuscripcionResponse] = None
+    cotizacion: Optional[DecimalJSON] = None

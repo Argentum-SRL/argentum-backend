@@ -12,7 +12,13 @@ from app.models.usuario import Usuario
 from app.models.grupo_cuotas import GrupoCuotas, EstadoGrupoCuotas
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.cuota import Cuota
-from app.schemas.grupos_cuotas import GrupoCuotasResumen, GrupoCuotasUpdate, PlanCuotas, SimularCuotasResponse
+from app.schemas.grupos_cuotas import (
+    GrupoCuotasResumen,
+    GrupoCuotasUpdate,
+    PlanCuotas,
+    SimularCuotasResponse,
+    TotalesGruposCuotasResponse,
+)
 from app.services import calendario_tarjeta_service
 from app.services.transaccion_service import (
     _hoy_argentina,
@@ -157,11 +163,8 @@ def mapear_grupo_resumen(
         ),
     }
 
-@router.get("", response_model=list[GrupoCuotasResumen])
-def get_grupos_cuotas(
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user)
-):
+def _obtener_resumenes_grupos(db: Session, usuario_id: UUID) -> list[dict]:
+    """Obtiene y ordena los grupos de cuotas visibles (sin espejos de reintegro)."""
     stmt = (
         select(GrupoCuotas)
         .options(
@@ -171,12 +174,12 @@ def get_grupos_cuotas(
                 TarjetaCredito.fechas_resumen
             ),
         )
-        .where(GrupoCuotas.usuario_id == current_user.id)
+        .where(GrupoCuotas.usuario_id == usuario_id)
     )
     grupos = db.execute(stmt).scalars().all()
 
     padres = [g.transaccion_padre for g in grupos if g.transaccion_padre is not None]
-    precargar_espejos_reintegro(db, current_user.id, padres)
+    precargar_espejos_reintegro(db, usuario_id, padres)
 
     cache_adelanto: dict[UUID, date | None] = {}
     resumenes = []
@@ -185,15 +188,70 @@ def get_grupos_cuotas(
         if g.transaccion_padre and es_espejo(g.transaccion_padre):
             continue
         resumenes.append(mapear_grupo_resumen(db, g, cache_adelanto))
-        
+
     def get_sort_key(res):
         val = res["proximo_vencimiento"]
         if val is None:
             return (1, date.max)
         return (0, val)
-        
+
     resumenes.sort(key=get_sort_key)
     return resumenes
+
+
+def calcular_totales_grupos_cuotas(db: Session, usuario_id: UUID) -> dict:
+    """
+    Suma cuota mensual y deuda pendiente por moneda sobre los grupos activos.
+    Regla portada exacta de GruposCuotasTab.tsx:
+    entran los grupos con cantidad_pendientes > 0 y estado != 'cancelado'.
+    """
+    resumenes = _obtener_resumenes_grupos(db, usuario_id)
+    por_moneda: dict[str, dict[str, Decimal]] = {
+        "ARS": {"cuota_mensual": Decimal("0.00"), "deuda_pendiente": Decimal("0.00")},
+        "USD": {"cuota_mensual": Decimal("0.00"), "deuda_pendiente": Decimal("0.00")},
+    }
+    for res in resumenes:
+        if res["cantidad_pendientes"] > 0 and res["estado"] != "cancelado":
+            moneda_raw = res["moneda"]
+            moneda_str = (
+                moneda_raw.value
+                if hasattr(moneda_raw, "value")
+                else str(moneda_raw or "ARS")
+            ).upper()
+            clave = "USD" if moneda_str == "USD" else "ARS"
+            por_moneda[clave]["cuota_mensual"] += Decimal(str(res["monto_cuota"]))
+            por_moneda[clave]["deuda_pendiente"] += Decimal(
+                str(res["total_pendiente"])
+            )
+
+    return {
+        m: {
+            "cuota_mensual": vals["cuota_mensual"].quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            ),
+            "deuda_pendiente": vals["deuda_pendiente"].quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            ),
+        }
+        for m, vals in por_moneda.items()
+    }
+
+
+@router.get("", response_model=list[GrupoCuotasResumen])
+def get_grupos_cuotas(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    return _obtener_resumenes_grupos(db, current_user.id)
+
+
+@router.get("/totales", response_model=TotalesGruposCuotasResponse)
+def get_totales_grupos_cuotas(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve cuota mensual y deuda pendiente por moneda en el servidor."""
+    return calcular_totales_grupos_cuotas(db, current_user.id)
 
 @router.get("/simular", response_model=SimularCuotasResponse)
 def simular_cuotas(

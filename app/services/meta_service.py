@@ -10,7 +10,7 @@ from app.models.meta import Meta, EstadoMeta
 from app.models.movimiento_meta import MovimientoMeta, TipoMovimientoMeta
 from app.models.billetera import Billetera
 from app.models.transaccion import TipoTransaccion
-from app.models.usuario import Moneda
+from app.models.usuario import Moneda, Usuario
 from app.schemas.meta import MetaCreate, MetaUpdate
 from app.schemas.movimiento_meta import MovimientoMetaCreate
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
@@ -203,6 +203,166 @@ def eliminar_meta(db: Session, usuario_id: UUID, meta_id: UUID) -> None:
     db.delete(meta)
     db.commit()
 
+def _convertir_monto_a_moneda_meta(
+    monto: Decimal,
+    moneda_movimiento: Moneda,
+    moneda_meta: Moneda,
+    cotizacion: Decimal,
+) -> Decimal:
+    """Convierte monto a moneda de la meta con ROUND_HALF_UP (única fuente)."""
+    if moneda_movimiento == moneda_meta:
+        return monto.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if moneda_meta == Moneda.USD and moneda_movimiento == Moneda.ARS:
+        return (monto / cotizacion).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if moneda_meta == Moneda.ARS and moneda_movimiento == Moneda.USD:
+        return (monto * cotizacion).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return monto.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _obtener_cotizacion_referencia_meta(
+    db: Session,
+    tipo_dolar: str = "blue",
+) -> Decimal | None:
+    """Obtiene la cotización de referencia usada en movimientos de metas."""
+    from app.services.dolar_service import (
+        get_cotizaciones_dolar,
+        obtener_cotizacion_por_fecha,
+    )
+    from app.models.cotizacion_dolar import CotizacionDolar
+
+    cotizacion_referencia: Decimal | None = None
+    tipo = (tipo_dolar or "blue").lower()
+    try:
+        cots_data = get_cotizaciones_dolar()
+        cots = cots_data.get("cotizaciones", {})
+        info_dolar = cots.get(tipo) or cots.get("blue") or cots.get("oficial")
+        if info_dolar and info_dolar.get("promedio"):
+            cotizacion_referencia = Decimal(str(info_dolar["promedio"]))
+        elif info_dolar and info_dolar.get("venta"):
+            cotizacion_referencia = Decimal(str(info_dolar["venta"]))
+    except Exception as e:
+        logger.warning(
+            "No se pudo consultar cotización de referencia en API para meta: %s",
+            e,
+        )
+        cotizacion_referencia = None
+
+    if cotizacion_referencia is None:
+        cot_db = obtener_cotizacion_por_fecha(db, tipo, hoy_argentina())
+        if cot_db is not None:
+            cotizacion_referencia = cot_db.promedio or cot_db.venta or cot_db.compra
+        else:
+            stmt_any = (
+                select(CotizacionDolar)
+                .order_by(desc(CotizacionDolar.fecha))
+                .limit(1)
+            )
+            cot_any = db.execute(stmt_any).scalars().first()
+            if cot_any is not None:
+                cotizacion_referencia = (
+                    cot_any.promedio or cot_any.venta or cot_any.compra
+                )
+
+    return cotizacion_referencia
+
+
+def simular_movimiento(
+    db: Session,
+    usuario_id: UUID,
+    meta_id: UUID,
+    monto: Decimal,
+    billetera_id: UUID,
+    tipo: TipoMovimientoMeta,
+    cotizacion_usada: Decimal | None = None,
+) -> dict:
+    """Simula un aporte o retiro a meta usando la misma conversión que el guardado."""
+    meta = obtener_meta(db, usuario_id, meta_id)
+    if monto <= Decimal("0"):
+        raise HTTPException(
+            status_code=400,
+            detail="El monto del movimiento tiene que ser mayor a cero.",
+        )
+
+    billetera = db.get(Billetera, billetera_id)
+    if not billetera or billetera.usuario_id != usuario_id:
+        raise HTTPException(status_code=404, detail="Billetera no encontrada.")
+
+    cotizacion: Decimal | None = None
+    if billetera.moneda == meta.moneda:
+        monto_en_meta = monto.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    else:
+        if cotizacion_usada is not None and cotizacion_usada > Decimal("0"):
+            cotizacion = Decimal(str(cotizacion_usada))
+        else:
+            usuario = db.get(Usuario, usuario_id)
+            tipo_dolar = getattr(usuario, "tipo_dolar", "blue") or "blue"
+            cotizacion = _obtener_cotizacion_referencia_meta(db, tipo_dolar)
+
+        if cotizacion is not None and cotizacion > Decimal("0"):
+            monto_en_meta = _convertir_monto_a_moneda_meta(
+                monto, billetera.moneda, meta.moneda, cotizacion
+            )
+        else:
+            monto_en_meta = Decimal("0.00")
+
+    delta = monto_en_meta if tipo == TipoMovimientoMeta.APORTE else -monto_en_meta
+    actual_despues = max(
+        Decimal("0.00"),
+        (Decimal(str(meta.monto_actual)) + delta).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        ),
+    )
+    objetivo = Decimal(str(meta.monto_objetivo))
+    if objetivo > Decimal("0"):
+        pct = int(
+            ((actual_despues / objetivo) * Decimal("100")).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        )
+        porcentaje_despues = min(100, pct)
+    else:
+        porcentaje_despues = 0
+
+    return {
+        "monto_en_moneda_meta": monto_en_meta,
+        "cotizacion": cotizacion,
+        "monto_actual_despues": actual_despues,
+        "porcentaje_despues": porcentaje_despues,
+    }
+
+
+def obtener_totales_metas(db: Session, usuario_id: UUID) -> dict:
+    """Devuelve objetivo y ahorrado de metas activas por moneda (solo con activas)."""
+    stmt = select(Meta).where(
+        Meta.usuario_id == usuario_id,
+        Meta.estado == EstadoMeta.ACTIVA,
+    )
+    activas = list(db.execute(stmt).scalars().all())
+    por_moneda: dict[str, dict[str, Decimal]] = {}
+    for m in activas:
+        m_str = m.moneda.value if hasattr(m.moneda, "value") else str(m.moneda)
+        bucket = por_moneda.setdefault(
+            m_str, {"objetivo": Decimal("0.00"), "ahorrado": Decimal("0.00")}
+        )
+        bucket["objetivo"] += Decimal(str(m.monto_objetivo))
+        bucket["ahorrado"] += Decimal(str(m.monto_actual))
+
+    orden = [m for m in ("ARS", "USD") if m in por_moneda] + sorted(
+        m for m in por_moneda if m not in ("ARS", "USD")
+    )
+    return {
+        m: {
+            "objetivo": por_moneda[m]["objetivo"].quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            ),
+            "ahorrado": por_moneda[m]["ahorrado"].quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            ),
+        }
+        for m in orden
+    }
+
+
 def registrar_movimiento(
     db: Session,
     usuario_id: UUID,
@@ -242,32 +402,9 @@ def registrar_movimiento(
                 detail="La cotización no puede ser 1 cuando la meta y el movimiento son en monedas distintas."
             )
 
-        from app.services.dolar_service import get_cotizaciones_dolar, obtener_cotizacion_por_fecha
-        from app.models.cotizacion_dolar import CotizacionDolar
-        cotizacion_referencia: Decimal | None = None
-        tipo = (data.tipo_dolar_usado or "blue").lower()
-        try:
-            cots_data = get_cotizaciones_dolar()
-            cots = cots_data.get("cotizaciones", {})
-            info_dolar = cots.get(tipo) or cots.get("blue") or cots.get("oficial")
-            if info_dolar and info_dolar.get("promedio"):
-                cotizacion_referencia = Decimal(str(info_dolar["promedio"]))
-            elif info_dolar and info_dolar.get("venta"):
-                cotizacion_referencia = Decimal(str(info_dolar["venta"]))
-        except Exception as e:
-            logger.warning("No se pudo consultar cotización de referencia en API para meta: %s", e)
-            cotizacion_referencia = None
-
-        # Si no hubo respuesta de la API externa, recurrir a la última cotización en la base local
-        if cotizacion_referencia is None:
-            cot_db = obtener_cotizacion_por_fecha(db, tipo, hoy_argentina())
-            if cot_db is not None:
-                cotizacion_referencia = cot_db.promedio or cot_db.venta or cot_db.compra
-            else:
-                stmt_any = select(CotizacionDolar).order_by(desc(CotizacionDolar.fecha)).limit(1)
-                cot_any = db.execute(stmt_any).scalars().first()
-                if cot_any is not None:
-                    cotizacion_referencia = cot_any.promedio or cot_any.venta or cot_any.compra
+        cotizacion_referencia = _obtener_cotizacion_referencia_meta(
+            db, data.tipo_dolar_usado or "blue"
+        )
 
         if cotizacion_referencia is not None:
             min_permitido = (cotizacion_referencia * (Decimal("1") - TOLERANCIA_COTIZACION_PORCENTAJE)).quantize(Decimal("0.01"))
@@ -284,12 +421,9 @@ def registrar_movimiento(
                     ),
                 )
 
-        # Meta en USD, Movimiento en ARS. monto_impacto = monto_ars / cotizacion
-        if meta.moneda == Moneda.USD and data.moneda_movimiento == Moneda.ARS:
-            monto_impacto_meta = (data.monto / data.cotizacion_usada).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        # Meta en ARS, Movimiento en USD. monto_impacto = monto_usd * cotizacion
-        elif meta.moneda == Moneda.ARS and data.moneda_movimiento == Moneda.USD:
-            monto_impacto_meta = (data.monto * data.cotizacion_usada).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        monto_impacto_meta = _convertir_monto_a_moneda_meta(
+            data.monto, data.moneda_movimiento, meta.moneda, data.cotizacion_usada
+        )
 
     nuevo_movimiento = MovimientoMeta(
         meta_id=meta_id,

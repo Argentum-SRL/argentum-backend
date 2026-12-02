@@ -114,9 +114,19 @@ class CategoriaGastoItem(BaseModel):
     monto: float = Field(..., ge=0, description="Monto real gastado en el ciclo")
 
 
+class RestoCategoriasItem(BaseModel):
+    cantidad: int
+    monto: DecimalJSON
+    porcentaje: int
+
+
 class GastosPorCategoriaDashboard(BaseModel):
     ars: List[CategoriaGastoItem] = Field(default_factory=list, description="Desglose real de gastos en ARS")
     usd: List[CategoriaGastoItem] = Field(default_factory=list, description="Desglose real de gastos en USD")
+    total_ars: DecimalJSON = Decimal("0.00")
+    total_usd: DecimalJSON = Decimal("0.00")
+    resto_ars: Optional[RestoCategoriasItem] = None
+    resto_usd: Optional[RestoCategoriasItem] = None
 
 
 class DashboardResumenResponse(BaseModel):

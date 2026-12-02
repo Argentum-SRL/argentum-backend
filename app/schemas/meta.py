@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
-from typing import List
+from typing import Dict, List
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models.meta import EstadoMeta
 from app.models.usuario import Moneda
@@ -100,3 +100,34 @@ class MetaRead(MetaBase):
     movimientos: List[MovimientoMetaRead] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field
+    @property
+    def restante(self) -> DecimalJSON:
+        diff = Decimal(str(self.monto_objetivo)) - Decimal(str(self.monto_actual))
+        return max(Decimal("0.00"), diff).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    @computed_field
+    @property
+    def excedente(self) -> DecimalJSON:
+        diff = Decimal(str(self.monto_actual)) - Decimal(str(self.monto_objetivo))
+        return max(Decimal("0.00"), diff).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+
+class SimularMovimientoMetaResponse(BaseModel):
+    monto_en_moneda_meta: DecimalJSON
+    cotizacion: DecimalJSON | None = None
+    monto_actual_despues: DecimalJSON
+    porcentaje_despues: int
+
+
+class TotalMetasMoneda(BaseModel):
+    objetivo: DecimalJSON
+    ahorrado: DecimalJSON
+
+
+TotalesMetasResponse = Dict[str, TotalMetasMoneda]

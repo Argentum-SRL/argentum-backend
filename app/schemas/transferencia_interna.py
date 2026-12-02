@@ -116,3 +116,9 @@ class SimularTransferenciaResponse(BaseModel):
     """Respuesta para simulación de transferencia entre monedas distintas."""
     monto_destino: DecimalJSON
     cotizacion: DecimalJSON
+
+
+class TotalesTransferenciasResponse(BaseModel):
+    """Totales filtrados de transferencias por moneda de origen."""
+    total_ars: DecimalJSON
+    total_usd: DecimalJSON

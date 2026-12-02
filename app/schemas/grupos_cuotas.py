@@ -71,3 +71,11 @@ class SimularCuotasResponse(BaseModel):
     planes: list[PlanCuotas]
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TotalCuotasMoneda(BaseModel):
+    cuota_mensual: DecimalJSON
+    deuda_pendiente: DecimalJSON
+
+
+TotalesGruposCuotasResponse = dict[str, TotalCuotasMoneda]

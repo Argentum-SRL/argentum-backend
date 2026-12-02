@@ -138,6 +138,52 @@ def _grupos_que_cambian_de_resumen(
     return candidatos
 
 
+def _recalcular_cuotas_de_grupos(
+    tarjeta: TarjetaCredito,
+    grupos_candidatos: list[tuple[GrupoCuotas, date]],
+    cuotas_movidas_ids: set[UUID],
+) -> None:
+    """
+    Recalcula todas las cuotas sin pagar de cada grupo candidato usando el
+    calendario nuevo y la misma regla de crear_cuotas.
+    """
+    for grupo, fecha_compra in grupos_candidatos:
+        cierre_nuevo, primer_venc_nuevo = (
+            calendario_tarjeta_service.resumen_de_compra(
+                tarjeta,
+                fecha_compra,
+                proximo_resumen=False,
+            )
+        )
+        desde_c = date(cierre_nuevo.year, cierre_nuevo.month, 1)
+        hasta_c = desde_c + relativedelta(months=grupo.cantidad_cuotas + 3)
+        res_nuevos = calendario_tarjeta_service.resumenes(
+            tarjeta, desde_c, hasta_c
+        )
+
+        idx_base = 0
+        for idx, (c, v) in enumerate(res_nuevos):
+            if v == primer_venc_nuevo or c == cierre_nuevo:
+                idx_base = idx
+                break
+
+        for cuota in sorted(grupo.cuotas, key=lambda c: c.numero_cuota):
+            if cuota.pagada:
+                continue
+            pos = idx_base + (cuota.numero_cuota - 1)
+            if 0 <= pos < len(res_nuevos):
+                nuevo_venc = res_nuevos[pos][1]
+            else:
+                nuevo_venc = primer_venc_nuevo
+            if cuota.fecha_vencimiento != nuevo_venc:
+                cuota.fecha_vencimiento = nuevo_venc
+                if cuota.transaccion:
+                    cuota.transaccion.fecha = nuevo_venc
+                cuotas_movidas_ids.add(cuota.id)
+            if cuota.numero_cuota == 1:
+                grupo.primer_vencimiento = nuevo_venc
+
+
 def _mover_cuotas_por_cambio_fechas(
     db: Session,
     tarjeta: TarjetaCredito,
@@ -178,37 +224,155 @@ def _mover_cuotas_por_cambio_fechas(
 
     # Paso b: recalcular vencimientos de todas las cuotas sin pagar de compras
     # que cambiaron de resumen usando la misma regla que crear_cuotas.
-    for grupo, fecha_compra in grupos_candidatos:
-        cierre_nuevo, primer_venc_nuevo = calendario_tarjeta_service.resumen_de_compra(
+    _recalcular_cuotas_de_grupos(tarjeta, grupos_candidatos, cuotas_movidas_ids)
+
+    return len(cuotas_movidas_ids)
+
+
+def identificar_abiertos_para_cambio_tarjeta(
+    db: Session,
+    tarjeta: TarjetaCredito,
+    hoy: date,
+) -> tuple[list[Cuota], list[tuple[GrupoCuotas, date]]]:
+    """
+    Con el calendario VIEJO (antes de editar la tarjeta) detecta:
+    - cuotas sin pagar que pertenecen a un resumen abierto (cierre viejo >= hoy
+      y sin pago registrado).
+    - grupos que se recalculan enteros: arrancaron en cuota 1, su cuota 1 está
+      en un resumen abierto y no fueron mandados a propósito al resumen siguiente.
+    """
+    cuotas_impagas = (
+        db.query(Cuota)
+        .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+        .options(
+            joinedload(Cuota.transaccion),
+            joinedload(Cuota.grupo).joinedload(GrupoCuotas.transaccion_padre),
+            joinedload(Cuota.grupo)
+            .joinedload(GrupoCuotas.cuotas)
+            .joinedload(Cuota.transaccion),
+        )
+        .filter(
+            GrupoCuotas.tarjeta_id == tarjeta.id,
+            Cuota.pagada == False,  # noqa: E712
+        )
+        .all()
+    )
+    if not cuotas_impagas:
+        return [], []
+
+    min_v = min(min(c.fecha_vencimiento for c in cuotas_impagas), hoy)
+    max_v = max(max(c.fecha_vencimiento for c in cuotas_impagas), hoy)
+    desde_v = date(min_v.year, min_v.month, 1) - relativedelta(months=3)
+    hasta_v = date(max_v.year, max_v.month, 1) + relativedelta(months=3)
+    res_viejos = calendario_tarjeta_service.resumenes(tarjeta, desde_v, hasta_v)
+    cierre_por_venc = {v: c for c, v in res_viejos}
+    cierre_por_mes = {(v.year, v.month): c for c, v in res_viejos}
+
+    pagado_cache: dict[date, bool] = {}
+
+    def _tiene_pago(venc: date) -> bool:
+        if venc not in pagado_cache:
+            pagado_cache[venc] = _resumen_tiene_pago(db, tarjeta.id, venc)
+        return pagado_cache[venc]
+
+    cuotas_abiertas: list[Cuota] = []
+    abiertas_ids: set[UUID] = set()
+    grupos_por_id: dict[UUID, GrupoCuotas] = {}
+
+    for cuota in cuotas_impagas:
+        venc = cuota.fecha_vencimiento
+        cierre_viejo = cierre_por_venc.get(venc) or cierre_por_mes.get(
+            (venc.year, venc.month)
+        )
+        if cierre_viejo is None or cierre_viejo < hoy:
+            continue
+        if _tiene_pago(venc):
+            continue
+        cuotas_abiertas.append(cuota)
+        abiertas_ids.add(cuota.id)
+        if cuota.grupo is not None:
+            grupos_por_id[cuota.grupo.id] = cuota.grupo
+
+    grupos_recalcular: list[tuple[GrupoCuotas, date]] = []
+    for grupo in grupos_por_id.values():
+        padre = grupo.transaccion_padre
+        if padre is None or not grupo.cuotas:
+            continue
+        impagas_g = [c for c in grupo.cuotas if not c.pagada]
+        if not impagas_g:
+            continue
+        primera_impaga = min(impagas_g, key=lambda c: c.numero_cuota)
+        if primera_impaga.numero_cuota != 1:
+            continue
+        if primera_impaga.id not in abiertas_ids:
+            continue
+        _, venc_viejo_esperado = calendario_tarjeta_service.resumen_de_compra(
             tarjeta,
-            fecha_compra,
+            padre.fecha,
             proximo_resumen=False,
         )
-        desde_c = date(cierre_nuevo.year, cierre_nuevo.month, 1)
-        hasta_c = desde_c + relativedelta(months=grupo.cantidad_cuotas + 3)
-        res_nuevos = calendario_tarjeta_service.resumenes(tarjeta, desde_c, hasta_c)
+        if primera_impaga.fecha_vencimiento != venc_viejo_esperado:
+            continue
+        grupos_recalcular.append((grupo, padre.fecha))
 
-        idx_base = 0
-        for idx, (c, v) in enumerate(res_nuevos):
-            if v == primer_venc_nuevo or c == cierre_nuevo:
-                idx_base = idx
-                break
+    return cuotas_abiertas, grupos_recalcular
 
-        for cuota in sorted(grupo.cuotas, key=lambda c: c.numero_cuota):
-            if cuota.pagada:
-                continue
-            pos = idx_base + (cuota.numero_cuota - 1)
-            if 0 <= pos < len(res_nuevos):
-                nuevo_venc = res_nuevos[pos][1]
-            else:
-                nuevo_venc = primer_venc_nuevo
-            if cuota.fecha_vencimiento != nuevo_venc:
-                cuota.fecha_vencimiento = nuevo_venc
-                if cuota.transaccion:
-                    cuota.transaccion.fecha = nuevo_venc
-                cuotas_movidas_ids.add(cuota.id)
-            if cuota.numero_cuota == 1:
-                grupo.primer_vencimiento = nuevo_venc
+
+def recalcular_cuotas_cambio_tarjeta(
+    tarjeta: TarjetaCredito,
+    cuotas_abiertas: list[Cuota],
+    grupos_recalcular: list[tuple[GrupoCuotas, date]],
+) -> int:
+    """
+    Aplica el recálculo de cuotas con el calendario NUEVO ya flusheado:
+    - J-3: grupos completos recalculados desde la fecha de compra.
+    - J-4: demás cuotas sin pagar en resúmenes abiertos al mismo mes del
+      calendario nuevo.
+    Devuelve la cantidad de cuotas efectivamente modificadas (cada cuota una vez).
+    """
+    cuotas_movidas_ids: set[UUID] = set()
+    grupos_j3_ids = {g.id for g, _ in grupos_recalcular}
+
+    # J-3: grupos completos recalculados con resumen_de_compra del calendario nuevo
+    _recalcular_cuotas_de_grupos(tarjeta, grupos_recalcular, cuotas_movidas_ids)
+
+    # J-4: demás cuotas sin pagar en resúmenes abiertos (mismo mes, día nuevo)
+    cuotas_j4 = [
+        c
+        for c in cuotas_abiertas
+        if c.grupo_id not in grupos_j3_ids and not c.pagada
+    ]
+    if cuotas_j4:
+        min_v = min(c.fecha_vencimiento for c in cuotas_j4)
+        max_v = max(c.fecha_vencimiento for c in cuotas_j4)
+        desde_m = date(min_v.year, min_v.month, 1) - relativedelta(months=2)
+        hasta_m = date(max_v.year, max_v.month, 1) + relativedelta(months=2)
+        res_nuevos = calendario_tarjeta_service.resumenes(
+            tarjeta, desde_m, hasta_m
+        )
+        mapa_venc = {(v.year, v.month): v for _, v in res_nuevos}
+
+        for c in cuotas_j4:
+            anio_c = c.fecha_vencimiento.year
+            mes_c = c.fecha_vencimiento.month
+            nuevo_venc = mapa_venc.get((anio_c, mes_c))
+            if nuevo_venc is None:
+                stmt_m = calendario_tarjeta_service.resumenes(
+                    tarjeta,
+                    date(anio_c, mes_c, 1) - relativedelta(months=1),
+                    date(anio_c, mes_c, 1) + relativedelta(months=1),
+                )
+                for _, v in stmt_m:
+                    if v.year == anio_c and v.month == mes_c:
+                        nuevo_venc = v
+                        break
+            if nuevo_venc and c.fecha_vencimiento != nuevo_venc:
+                c.fecha_vencimiento = nuevo_venc
+                if c.transaccion:
+                    c.transaccion.fecha = nuevo_venc
+                if c.numero_cuota == 1 and c.grupo is not None:
+                    c.grupo.primer_vencimiento = nuevo_venc
+                cuotas_movidas_ids.add(c.id)
 
     return len(cuotas_movidas_ids)
 

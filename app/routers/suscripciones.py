@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
@@ -8,12 +9,13 @@ from app.core.auth import get_current_user
 from app.models.usuario import Usuario
 from app.models.suscripcion import EstadoSuscripcion
 from app.schemas.suscripcion import (
-    SuscripcionCreate, 
-    SuscripcionUpdate, 
-    SuscripcionResponse, 
+    SuscripcionCreate,
+    SuscripcionUpdate,
+    SuscripcionResponse,
     ActualizarPrecioRequest,
     HistorialSuscripcionResponse,
-    TotalMensualResponse
+    SimularSuscripcionResponse,
+    TotalMensualResponse,
 )
 from app.services import suscripcion_service
 
@@ -26,6 +28,27 @@ def get_suscripciones(
     current_user: Usuario = Depends(get_current_user)
 ):
     return suscripcion_service.obtener_suscripciones(db, current_user.id, estado)
+
+@router.get("/simular", response_model=SimularSuscripcionResponse)
+def simular_suscripcion(
+    monto: Decimal = Query(..., gt=Decimal("0")),
+    moneda: str = Query(...),
+    frecuencia: str = Query(
+        ..., pattern="^(mensual|bimestral|trimestral|semestral|anual)$"
+    ),
+    moneda_destino: Optional[str] = Query(default=None, pattern="^(ARS|USD)$"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Simula costo mensual y equivalente en otra moneda en el servidor."""
+    return suscripcion_service.simular_suscripcion(
+        db,
+        monto=monto,
+        moneda=moneda,
+        frecuencia=frecuencia,
+        moneda_destino=moneda_destino,
+    )
+
 
 @router.get("/total-mensual", response_model=TotalMensualResponse)
 def get_total_mensual(

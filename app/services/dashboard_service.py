@@ -3,7 +3,7 @@ from __future__ import annotations
 import calendar
 import logging
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -348,6 +348,40 @@ def get_dashboard_resumen(
     gastos_cat_ars.sort(key=lambda x: -x["monto"])
     gastos_cat_usd.sort(key=lambda x: -x["monto"])
 
+    def _resumen_categorias(
+        items: List[Dict[str, Any]],
+    ) -> tuple[Decimal, Optional[Dict[str, Any]]]:
+        activas = [c for c in items if Decimal(str(c["monto"])) > Decimal("0")]
+        total_cat = sum(
+            (Decimal(str(c["monto"])) for c in activas),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        resto_cat: Optional[Dict[str, Any]] = None
+        if len(activas) > 6:
+            sobrantes = activas[5:]
+            monto_resto = sum(
+                (Decimal(str(c["monto"])) for c in sobrantes),
+                Decimal("0.00"),
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            pct_resto = (
+                int(
+                    ((monto_resto / total_cat) * Decimal("100")).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
+                    )
+                )
+                if total_cat > Decimal("0")
+                else 0
+            )
+            resto_cat = {
+                "cantidad": len(sobrantes),
+                "monto": monto_resto,
+                "porcentaje": pct_resto,
+            }
+        return total_cat, resto_cat
+
+    total_cat_ars, resto_cat_ars = _resumen_categorias(gastos_cat_ars)
+    total_cat_usd, resto_cat_usd = _resumen_categorias(gastos_cat_usd)
+
     return {
         "periodo": {
             "fecha_inicio": fecha_inicio.isoformat(), "fecha_fin": fecha_fin.isoformat(),
@@ -371,7 +405,11 @@ def get_dashboard_resumen(
         "saldo_disponible": saldo_disp_actual,
         "gastos_por_categoria": {
             "ars": gastos_cat_ars,
-            "usd": gastos_cat_usd
+            "usd": gastos_cat_usd,
+            "total_ars": total_cat_ars,
+            "total_usd": total_cat_usd,
+            "resto_ars": resto_cat_ars,
+            "resto_usd": resto_cat_usd,
         },
         "ultimos_movimientos": movimientos_data,
         "proximos_pagos": proximos_pagos

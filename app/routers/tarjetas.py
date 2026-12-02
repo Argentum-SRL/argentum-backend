@@ -84,6 +84,7 @@ def eliminar_tarjeta(
 @router.get("/presion-futura", response_model=PresionFuturaResponse)
 def get_presion_futura(
     meses: int = Query(default=6, ge=1, le=12),
+    tarjeta_id: UUID | None = Query(default=None),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
@@ -91,7 +92,9 @@ def get_presion_futura(
     Devuelve el total comprometido en cuotas de tarjeta para los próximos N meses,
     desglosado por tarjeta y agrupado por mes de vencimiento del resumen.
     """
-    resultado = tarjeta_service.calcular_presion_futura(db, current_user, meses)
+    resultado = tarjeta_service.calcular_presion_futura(
+        db, current_user, meses, tarjeta_id=tarjeta_id
+    )
     return {"success": True, "data": resultado}
 
 

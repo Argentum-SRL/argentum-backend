@@ -406,6 +406,16 @@ def registrar_control(
         confirmar_rendimiento(db, usuario_id, billetera.id, monto=rendimiento, commit=False)
 
     ahora_dt = datetime.now(timezone.utc)
+    ultimo_fc = db.execute(
+        select(func.max(AjusteSaldo.fecha_creacion)).where(
+            AjusteSaldo.billetera_id == billetera.id
+        )
+    ).scalar()
+    if ultimo_fc is not None:
+        if ultimo_fc.tzinfo is None:
+            ultimo_fc = ultimo_fc.replace(tzinfo=timezone.utc)
+        if ahora_dt <= ultimo_fc:
+            ahora_dt = ultimo_fc + timedelta(microseconds=1)
     saldo_anterior = billetera.saldo_actual
     hoy = hoy_argentina()
     monto_ajuste = registrar_control_en_saldo(billetera, saldo_declarado, hoy)
@@ -432,6 +442,53 @@ def registrar_control(
     return ajuste
 
 
+def _id_ultimo_control(db: Session, billetera_id: UUID) -> Optional[UUID]:
+    """Devuelve el id del control más reciente por (fecha, fecha_creacion)."""
+    return db.execute(
+        select(AjusteSaldo.id)
+        .where(AjusteSaldo.billetera_id == billetera_id)
+        .order_by(AjusteSaldo.fecha.desc(), AjusteSaldo.fecha_creacion.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def previsualizar_borrado(
+    db: Session,
+    usuario_id: UUID,
+    billetera_id: UUID | str,
+    ajuste_id: UUID | str,
+) -> dict:
+    """
+    Calcula sin escribir cómo queda el saldo si se borra un control.
+    Solo el último control por (fecha, fecha_creacion) se puede borrar.
+    """
+    ajuste = db.get(AjusteSaldo, ajuste_id)
+    if not ajuste or str(ajuste.billetera_id) != str(billetera_id):
+        raise HTTPException(
+            status_code=404, detail="No se encontró ese control de saldo."
+        )
+
+    billetera = db.get(Billetera, ajuste.billetera_id)
+    if not billetera or billetera.usuario_id != usuario_id:
+        raise HTTPException(
+            status_code=404, detail="No se encontró ese control de saldo."
+        )
+
+    saldo_hoy = billetera.saldo_actual or Decimal("0.00")
+    es_ultimo = _id_ultimo_control(db, billetera.id) == ajuste.id
+    if es_ultimo:
+        absorbido = ajuste.absorbido if ajuste.absorbido is not None else Decimal("0.00")
+        saldo_despues = saldo_hoy - ajuste.monto + absorbido
+    else:
+        saldo_despues = saldo_hoy
+
+    return {
+        "saldo_hoy": saldo_hoy,
+        "saldo_despues": saldo_despues,
+        "se_puede_borrar": es_ultimo,
+    }
+
+
 def eliminar_ajuste(
     db: Session,
     usuario_id: UUID,
@@ -440,23 +497,33 @@ def eliminar_ajuste(
     commit: bool = True,
 ) -> dict:
     """
-    Revierte un ajuste de saldo:
-    - Valida que el ajuste pertenezca a una billetera del usuario (y a billetera_id si se especifica).
-    - Bloquea la billetera con bloquear_billeteras, descuenta el monto y actualiza fecha_ultimo_control vía revertir_control_en_saldo.
-    - Mantiene el esquema de atomicidad transaccional con commit/flush.
+    Revierte el último ajuste de saldo de la billetera en una sola transacción.
+    Si existe un control más nuevo responde 409 sin modificar saldos.
     """
     ajuste = db.get(AjusteSaldo, ajuste_id)
     if not ajuste:
-        raise HTTPException(status_code=404, detail="No se encontró ese control de saldo.")
+        raise HTTPException(
+            status_code=404, detail="No se encontró ese control de saldo."
+        )
 
     if billetera_id is not None and str(ajuste.billetera_id) != str(billetera_id):
-        raise HTTPException(status_code=404, detail="No se encontró ese control de saldo.")
+        raise HTTPException(
+            status_code=404, detail="No se encontró ese control de saldo."
+        )
 
     billeteras = bloquear_billeteras(db, [ajuste.billetera_id], usuario_id=usuario_id)
     billetera = billeteras.get(ajuste.billetera_id)
 
     if not billetera:
-        raise HTTPException(status_code=404, detail="No se encontró ese control de saldo.")
+        raise HTTPException(
+            status_code=404, detail="No se encontró ese control de saldo."
+        )
+
+    if _id_ultimo_control(db, billetera.id) != ajuste.id:
+        raise HTTPException(
+            status_code=409,
+            detail="Primero borrá los controles más nuevos.",
+        )
 
     revertir_control_en_saldo(db, billetera, ajuste)
     db.delete(ajuste)

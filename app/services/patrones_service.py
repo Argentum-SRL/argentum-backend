@@ -95,9 +95,10 @@ def armar_lo_que_se_repite(
             cat_nom = getattr(getattr(ult_tx, "categoria", None), "nombre", None)
             rubro = sub_nom or cat_nom
 
+        from app.services.suscripcion_service import calcular_costo_mensual
+
         monto_tipico = Decimal(str(f.monto_mediano_deflactado))
-        div = 1 if f.frecuencia == "mensual" else (2 if f.frecuencia == "bimestral" else 12)
-        monto_mensual = (monto_tipico / Decimal(div)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        monto_mensual = calcular_costo_mensual(f.frecuencia, monto_tipico)
         ultimo_monto = Decimal(str(f.ultimo_monto)) if f.ultimo_monto is not None else None
 
         dec = decisiones_dict.get(clave_item)
@@ -301,6 +302,24 @@ def armar_lo_que_se_repite(
     cajas_gastos["costumbre"].sort(key=lambda x: x.monto_mensual, reverse=True)
     cajas_gastos["dia_a_dia"].sort(key=lambda x: x.monto_mensual, reverse=True)
 
+    def _sumar_seccion(items) -> dict[str, Decimal]:
+        acum: dict[str, Decimal] = {}
+        for it in items:
+            m = (it.moneda or "ARS").upper()
+            acum[m] = acum.get(m, Decimal("0.00")) + Decimal(str(it.monto_mensual))
+        return {
+            m: val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            for m, val in acum.items()
+            if val > Decimal("0")
+        }
+
+    totales_secciones = {
+        "ingresos": _sumar_seccion(ingresos_items),
+        "fijos": _sumar_seccion(cajas_gastos["fijo"]),
+        "costumbre": _sumar_seccion(cajas_gastos["costumbre"]),
+        "dia_a_dia": _sumar_seccion(cajas_gastos["dia_a_dia"]),
+    }
+
     return PatronesResumenResponse(
         fecha_calculo=ref_hoy,
         meses_ventana=MESES_VENTANA_FRECUENTE,
@@ -308,6 +327,7 @@ def armar_lo_que_se_repite(
         fijos=cajas_gastos["fijo"],
         costumbre=cajas_gastos["costumbre"],
         dia_a_dia=cajas_gastos["dia_a_dia"],
+        totales=totales_secciones,
     )
 
 

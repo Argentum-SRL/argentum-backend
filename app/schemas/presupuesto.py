@@ -1,6 +1,6 @@
 from uuid import UUID
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, List
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -135,6 +135,8 @@ class PeriodoPresupuestoResponse(BaseModel):
     fecha_fin: date
     monto_limite: DecimalJSON
     monto_usado: DecimalJSON
+    restante: DecimalJSON = Decimal("0.00")
+    excedido: DecimalJSON = Decimal("0.00")
     superado: bool
     porcentaje_usado: float
     dias_restantes: int
@@ -155,6 +157,22 @@ class PeriodoPresupuestoResponse(BaseModel):
                 data.setdefault("moneda_sin_cotizacion", mu.moneda_sin_cotizacion)
             elif "monto_propio" not in data and mu is not None:
                 data.setdefault("monto_propio", mu)
+            lim = data.get("monto_limite")
+            if lim is not None and mu is not None:
+                lim_dec = Decimal(str(lim))
+                usado_dec = Decimal(str(mu))
+                data.setdefault(
+                    "restante",
+                    max(Decimal("0.00"), lim_dec - usado_dec).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    ),
+                )
+                data.setdefault(
+                    "excedido",
+                    max(Decimal("0.00"), usado_dec - lim_dec).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    ),
+                )
         return data
 
 
@@ -198,3 +216,17 @@ class PresupuestoResponse(BaseModel):
 class AlertasPorDefectoResponse(BaseModel):
     """Porcentajes iniciales según la configuración del usuario."""
     alertas_porcentajes: List[int]
+
+
+class MontoMonedaResumen(BaseModel):
+    moneda: str
+    monto: DecimalJSON
+
+
+class ResumenPresupuestosResponse(BaseModel):
+    """Resumen superior de Presupuestos calculado en el servidor (solo lectura)."""
+    cantidad_cobro_a_cobro: int
+    gastado: List[MontoMonedaResumen]
+    limite: List[MontoMonedaResumen]
+    porcentaje: Optional[DecimalJSON] = None
+    en_riesgo: int

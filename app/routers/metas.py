@@ -1,15 +1,19 @@
+from decimal import Decimal
 from uuid import UUID
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.auth import get_current_user
+from app.models.movimiento_meta import TipoMovimientoMeta
 from app.models.usuario import Usuario
 from app.schemas.meta import (
     MetaCreate,
     MetaUpdate,
-    MetaRead
+    MetaRead,
+    SimularMovimientoMetaResponse,
+    TotalesMetasResponse,
 )
 from app.schemas.movimiento_meta import (
     MovimientoMetaCreate,
@@ -36,6 +40,37 @@ def crear_meta(
     usuario: Usuario = Depends(get_current_user)
 ):
     return meta_service.crear_meta(db, usuario.id, data)
+
+@router.get("/totales", response_model=TotalesMetasResponse)
+def obtener_totales(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Devuelve totales de metas activas por moneda."""
+    return meta_service.obtener_totales_metas(db, usuario.id)
+
+
+@router.get("/{id}/simular-movimiento", response_model=SimularMovimientoMetaResponse)
+def simular_movimiento_meta(
+    id: UUID,
+    monto: Decimal = Query(..., gt=Decimal("0")),
+    billetera_id: UUID = Query(...),
+    tipo: TipoMovimientoMeta = Query(...),
+    cotizacion_usada: Optional[Decimal] = Query(default=None, gt=Decimal("0")),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Simula un aporte o retiro a una meta con la conversión oficial del servidor."""
+    return meta_service.simular_movimiento(
+        db,
+        usuario.id,
+        id,
+        monto=monto,
+        billetera_id=billetera_id,
+        tipo=tipo,
+        cotizacion_usada=cotizacion_usada,
+    )
+
 
 @router.get("/{id}", response_model=MetaRead)
 def obtener_meta(

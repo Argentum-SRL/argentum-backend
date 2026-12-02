@@ -11,13 +11,14 @@ from app.models.usuario import Usuario
 from app.schemas.presupuesto import (
     AlertasPorDefectoResponse,
     PresupuestoCreate,
-    PresupuestoUpdate, 
-    PresupuestoResponse, 
+    PresupuestoUpdate,
+    PresupuestoResponse,
     PeriodoPresupuestoResponse,
     PresupuestoCategoriaResponse,
+    ResumenPresupuestosResponse,
     SugerenciaLimiteResponse,
     SugerenciaRubro,
-    SugerenciaRubroResponse
+    SugerenciaRubroResponse,
 )
 from app.services import presupuesto_service, presupuesto_sugerencias
 from app.services.presupuesto_sugerencias_reglas import linea_ritmo
@@ -119,6 +120,15 @@ def crear_presupuesto(
 ):
     p = presupuesto_service.crear_presupuesto(db, usuario.id, data)
     return _map_presupuesto_response(db, p)
+
+@router.get("/resumen", response_model=ResumenPresupuestosResponse)
+def obtener_resumen(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Devuelve el resumen superior de Presupuestos sin crear períodos nuevos."""
+    return presupuesto_service.obtener_resumen_presupuestos(db, usuario.id)
+
 
 @router.get("/exportar-excel")
 @limiter.limit("3/minute")

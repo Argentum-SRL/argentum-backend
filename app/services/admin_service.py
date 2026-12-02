@@ -336,13 +336,18 @@ def validar_eliminacion_admin(
     provided_identifier = (email_confirmacion or "").strip().lower()
 
     if not provided_identifier or provided_identifier != target_identifier:
+        # El mensaje depende de si la cuenta tiene email o solo teléfono
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "success": False,
                 "error": {
                     "code": "EMAIL_MISMATCH",
-                    "message": "El email ingresado no coincide con el de la cuenta a eliminar.",
+                    "message": (
+                        "El email ingresado no coincide con el de la cuenta a eliminar."
+                        if user.email
+                        else "El teléfono ingresado no coincide con el de la cuenta a eliminar."
+                    ),
                 },
             },
         )

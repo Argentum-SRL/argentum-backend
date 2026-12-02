@@ -24,6 +24,13 @@ class AjusteSaldoRead(BaseModel):
     saldo_declarado: DecimalJSON
     fecha: date
     fecha_creacion: datetime
+    se_puede_borrar: bool = False
+
+
+class BorradoControlResponse(BaseModel):
+    saldo_hoy: DecimalJSON
+    saldo_despues: DecimalJSON
+    se_puede_borrar: bool
 
 
 class CoberturaRead(BaseModel):

@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional
+from typing import Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.tipos import DecimalJSON
 
 
 class DecisionPatronCreate(BaseModel):
@@ -68,3 +70,4 @@ class PatronesResumenResponse(BaseModel):
     fijos: List[ItemRepetidoRead]
     costumbre: List[ItemRepetidoRead]
     dia_a_dia: List[ItemRepetidoRead]
+    totales: Dict[str, Dict[str, DecimalJSON]] = Field(default_factory=dict)

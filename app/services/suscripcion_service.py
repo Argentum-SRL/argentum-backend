@@ -1,5 +1,5 @@
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 from typing import List
 from sqlalchemy.orm import Session
@@ -32,7 +32,65 @@ MESES_FRECUENCIA = {
 
 def calcular_costo_mensual(frecuencia: str, monto: Decimal) -> Decimal:
     divisor = DIVISORES.get(frecuencia, 1)
-    return round(monto / Decimal(divisor), 2)
+    return (Decimal(str(monto)) / Decimal(divisor)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
+def simular_suscripcion(
+    db: Session,
+    monto: Decimal,
+    moneda: str,
+    frecuencia: str,
+    moneda_destino: str | None = None,
+) -> dict:
+    """
+    Simula costo mensual y equivalente en otra moneda usando las mismas reglas
+    que guardar y cobrar una suscripción.
+    """
+    if monto <= Decimal("0"):
+        raise HTTPException(status_code=400, detail="Ingresá un monto mayor a 0.")
+    if frecuencia not in DIVISORES:
+        raise HTTPException(status_code=400, detail="Elegí cada cuánto se cobra.")
+
+    moneda_norm = moneda.upper()
+    if moneda_norm not in ("ARS", "USD"):
+        raise HTTPException(status_code=400, detail="Elegí pesos o dólares.")
+
+    monto_por_mes = calcular_costo_mensual(frecuencia, monto)
+
+    objetivo = (
+        moneda_destino.upper()
+        if moneda_destino
+        else ("ARS" if moneda_norm == "USD" else "USD")
+    )
+    equivalente = None
+    cotizacion = None
+    if objetivo in ("ARS", "USD") and objetivo != moneda_norm:
+        from app.services.cobro_suscripcion_service import (
+            _resolver_monto_y_conversion,
+        )
+
+        res_conv = _resolver_monto_y_conversion(
+            db, monto, moneda_norm, objetivo, hoy_argentina()
+        )
+        if res_conv is not None:
+            monto_final, moneda_final, _, _, cot_aplicada, _ = res_conv
+            equivalente = {
+                "moneda": (
+                    moneda_final.value
+                    if hasattr(moneda_final, "value")
+                    else str(moneda_final)
+                ),
+                "monto": monto_final,
+            }
+            cotizacion = cot_aplicada
+
+    return {
+        "monto_por_mes": monto_por_mes,
+        "equivalente": equivalente,
+        "cotizacion": cotizacion,
+    }
 
 def calcular_siguiente_cobro(fecha_actual: date, frecuencia: str) -> date:
     meses = MESES_FRECUENCIA.get(frecuencia, 1)

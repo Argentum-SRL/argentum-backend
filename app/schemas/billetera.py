@@ -95,3 +95,11 @@ class RendimientoEstimadoResponse(BaseModel):
 class ConfirmarRendimientoRequest(BaseModel):
     monto: Decimal = Field(..., gt=Decimal("0"), decimal_places=2, max_digits=15)
     fecha: datetime | None = None
+
+
+class TotalesBilleterasResponse(BaseModel):
+    """Totales consolidados de billeteras activas calculados en el servidor."""
+    total_ars: DecimalJSON
+    total_usd: DecimalJSON
+    cotizacion_usd: DecimalJSON | None = None
+    equivalente_total: DecimalJSON

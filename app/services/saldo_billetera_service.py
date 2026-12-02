@@ -165,6 +165,32 @@ def aplicar_impacto_saldo(
         if billetera.saldo_inicial is None:
             billetera.saldo_inicial = Decimal("0.00")
         billetera.saldo_inicial -= impacto
+        if sess is not None:
+            # Si el impacto fue a saldo_inicial solo por un control posterior,
+            # lo anotamos en ese control dueño para poder devolverlo al borrarlo.
+            tiene_pp = getattr(billetera, "tiene_punto_partida", True)
+            if not tiene_pp or fecha_date >= fecha_creacion_billetera(billetera):
+                from app.models.ajuste_saldo import AjusteSaldo
+
+                dueno = sess.execute(
+                    select(AjusteSaldo)
+                    .where(
+                        AjusteSaldo.billetera_id == billetera.id,
+                        AjusteSaldo.fecha > fecha_date,
+                    )
+                    .order_by(
+                        AjusteSaldo.fecha.asc(),
+                        AjusteSaldo.fecha_creacion.asc(),
+                    )
+                    .limit(1)
+                ).scalar_one_or_none()
+                if dueno is not None:
+                    abs_actual = (
+                        dueno.absorbido
+                        if dueno.absorbido is not None
+                        else Decimal("0.00")
+                    )
+                    dueno.absorbido = abs_actual + impacto
 
 
 def registrar_control_en_saldo(
@@ -202,14 +228,26 @@ def revertir_control_en_saldo(
     ajuste: Any,
 ) -> None:
     """
-    Revierte un control de saldo de la billetera:
-    bloquea; saldo_actual −= ajuste.monto;
-    fecha_ultimo_control = max(fecha) de los otros ajustes de esa billetera o None.
+    Revierte el último control de saldo de la billetera sin perder lo cargado antes de él.
+
+    Ejemplo (Galicia, creada el 01/11 con $120.000):
+    - 05/11 gasto $20.000 -> $100.000; 10/11 control A $100.000 (monto 0).
+    - 12/11 gasto $10.000 -> $90.000; 20/11 control B $80.000 (monto -10.000).
+    - 22/11 gasto $5.000 con fecha 15/11: saldo_actual queda en $80.000,
+      saldo_inicial sube a $125.000 y B.absorbido suma -5.000.
+    - Al borrar B: saldo_actual = 80.000 - (-10.000) + (-5.000) = 85.000 y
+      saldo_inicial = 125.000 + (-5.000) = 120.000 (como si B nunca hubiera existido).
     """
     bloquear_billeteras(db, [billetera.id])
 
     monto_ajuste = Decimal(str(ajuste.monto))
-    billetera.saldo_actual -= monto_ajuste
+    absorbido_raw = getattr(ajuste, "absorbido", None)
+    absorbido = Decimal(str(absorbido_raw)) if absorbido_raw is not None else Decimal("0.00")
+
+    billetera.saldo_actual = billetera.saldo_actual - monto_ajuste + absorbido
+    if billetera.saldo_inicial is None:
+        billetera.saldo_inicial = Decimal("0.00")
+    billetera.saldo_inicial = billetera.saldo_inicial + absorbido
 
     from app.models.ajuste_saldo import AjusteSaldo
     otros_max = db.execute(

@@ -171,48 +171,19 @@ def condiciones_categorias(categorias_input: List) -> list:
     return conditions
 
 
-def calcular_gasto_en_periodo(
-    db: Session, 
-    usuario_id: UUID, 
-    categorias_input: List, 
-    fecha_inicio: date, 
-    fecha_fin: date,
-    moneda: Optional[Moneda | str] = None,
+def _sumar_filas_gasto(
+    db: Session,
+    rows,
+    presu_moneda_str: str,
+    usuario_id: UUID,
     usuario: Optional[Usuario] = None,
-    hoy: Optional[date] = None,
-    condicion_extra=None,
 ) -> GastoPresupuesto:
-    conditions = condiciones_categorias(categorias_input)
-    if not conditions:
-        return GastoPresupuesto(Decimal("0"))
-
-    # Normalizar moneda del presupuesto
-    presu_moneda_str = "ARS"
-    if moneda is not None:
-        moneda_enum = moneda if isinstance(moneda, Moneda) else Moneda(moneda)
-        presu_moneda_str = moneda_enum.value if hasattr(moneda_enum, "value") else str(moneda_enum)
-
-    # 1. Consultar transacciones en TODAS las monedas en una única consulta
-    ref_hoy = hoy or hoy_argentina()
-    cond = condicion_gasto(usuario_id, desde=fecha_inicio, hasta=fecha_fin, hoy=ref_hoy)
-    where_clauses = [cond, or_(*conditions)]
-    if condicion_extra is not None:
-        where_clauses.append(condicion_extra)
-
-    query = select(
-        Transaccion.monto,
-        Transaccion.moneda,
-        Transaccion.fecha,
-        Transaccion.cotizacion_aplicada
-    ).where(*where_clauses)
-    
-    rows = db.execute(query).all()
-    
+    """Suma filas de transacciones aplicando la conversión de moneda única de presupuestos."""
     monto_propio = Decimal("0")
     monto_convertido = Decimal("0")
     monto_sin_cotizacion = Decimal("0")
     moneda_sin_cotizacion = None
-    
+
     txs_otra_moneda = []
     for r in rows:
         r_moneda_str = r.moneda.value if hasattr(r.moneda, "value") else str(r.moneda)
@@ -221,10 +192,10 @@ def calcular_gasto_en_periodo(
         else:
             txs_otra_moneda.append(r)
 
-    # Si hay transacciones en otra moneda, resolver cotizaciones por bloque (máximo 1 consulta adicional)
     if txs_otra_moneda:
         fechas_necesarias = {
-            r.fecha for r in txs_otra_moneda 
+            r.fecha
+            for r in txs_otra_moneda
             if not (r.cotizacion_aplicada and r.cotizacion_aplicada > 0)
         }
         mapa_cotizaciones = {}
@@ -233,11 +204,16 @@ def calcular_gasto_en_periodo(
                 usuario = db.get(Usuario, usuario_id)
             tipo_dolar = getattr(usuario, "tipo_dolar", "blue") or "blue"
             from app.services.dolar_service import obtener_cotizaciones_por_fechas
-            mapa_cotizaciones = obtener_cotizaciones_por_fechas(db, tipo_dolar, fechas_necesarias)
+
+            mapa_cotizaciones = obtener_cotizaciones_por_fechas(
+                db, tipo_dolar, fechas_necesarias
+            )
 
         for r in txs_otra_moneda:
             tx_monto = Decimal(str(r.monto))
-            tx_moneda_str = r.moneda.value if hasattr(r.moneda, "value") else str(r.moneda)
+            tx_moneda_str = (
+                r.moneda.value if hasattr(r.moneda, "value") else str(r.moneda)
+            )
 
             cotizacion = None
             if r.cotizacion_aplicada and r.cotizacion_aplicada > 0:
@@ -253,14 +229,14 @@ def calcular_gasto_en_periodo(
                 monto_sin_cotizacion += tx_monto
                 moneda_sin_cotizacion = tx_moneda_str
                 logger.info(
-                    "Gasto de %s %s del %s no contabilizado en presupuesto: sin cotización disponible.",
-                    tx_monto, tx_moneda_str, r.fecha
+                    "Gasto de %s %s del %s no contabilizado en presupuesto: "
+                    "sin cotización disponible.",
+                    tx_monto,
+                    tx_moneda_str,
+                    r.fecha,
                 )
                 continue
 
-            # Dirección de conversión documentada:
-            # Si el presupuesto es en ARS y el gasto es en USD -> se MULTIPLICA (USD * cotizacion = ARS)
-            # Si el presupuesto es en USD y el gasto es en ARS -> se DIVIDE (ARS / cotizacion = USD)
             if presu_moneda_str == "ARS" and tx_moneda_str == "USD":
                 conv = (tx_monto * cotizacion).quantize(Decimal("0.01"))
             elif presu_moneda_str == "USD" and tx_moneda_str == "ARS":
@@ -276,8 +252,47 @@ def calcular_gasto_en_periodo(
         propio=monto_propio,
         convertido=monto_convertido,
         sin_cotizacion=monto_sin_cotizacion,
-        moneda_sin_cotizacion=moneda_sin_cotizacion
+        moneda_sin_cotizacion=moneda_sin_cotizacion,
     )
+
+
+def calcular_gasto_en_periodo(
+    db: Session,
+    usuario_id: UUID,
+    categorias_input: List,
+    fecha_inicio: date,
+    fecha_fin: date,
+    moneda: Optional[Moneda | str] = None,
+    usuario: Optional[Usuario] = None,
+    hoy: Optional[date] = None,
+    condicion_extra=None,
+) -> GastoPresupuesto:
+    conditions = condiciones_categorias(categorias_input)
+    if not conditions:
+        return GastoPresupuesto(Decimal("0"))
+
+    presu_moneda_str = "ARS"
+    if moneda is not None:
+        moneda_enum = moneda if isinstance(moneda, Moneda) else Moneda(moneda)
+        presu_moneda_str = (
+            moneda_enum.value if hasattr(moneda_enum, "value") else str(moneda_enum)
+        )
+
+    ref_hoy = hoy or hoy_argentina()
+    cond = condicion_gasto(usuario_id, desde=fecha_inicio, hasta=fecha_fin, hoy=ref_hoy)
+    where_clauses = [cond, or_(*conditions)]
+    if condicion_extra is not None:
+        where_clauses.append(condicion_extra)
+
+    query = select(
+        Transaccion.monto,
+        Transaccion.moneda,
+        Transaccion.fecha,
+        Transaccion.cotizacion_aplicada,
+    ).where(*where_clauses)
+
+    rows = db.execute(query).all()
+    return _sumar_filas_gasto(db, rows, presu_moneda_str, usuario_id, usuario)
 
 
 def contar_compras_en_periodo(
@@ -412,6 +427,20 @@ def uso_actual(
     if periodo is None:
         return None, None
     return periodo, uso_periodo(db, presupuesto, periodo, hoy=ref_hoy, usuario=getattr(presupuesto, "usuario", None))
+
+
+def obtener_resumen_presupuestos(
+    db: Session,
+    usuario_id: UUID,
+    hoy: Optional[date] = None,
+) -> dict:
+    """Delega en presupuesto_resumen_service manteniendo la puerta del servicio."""
+    from app.services.presupuesto_resumen_service import (
+        obtener_resumen_presupuestos as _obtener_resumen,
+    )
+
+    ref_hoy = hoy or hoy_argentina()
+    return _obtener_resumen(db, usuario_id, hoy=ref_hoy)
 
 
 def asegurar_periodo(

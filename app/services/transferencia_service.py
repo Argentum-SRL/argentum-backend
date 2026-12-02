@@ -1,3 +1,4 @@
+from datetime import date
 import logging
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
@@ -5,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, desc
 from sqlalchemy.orm import Session
 
-from app.models.billetera import EstadoBilletera
+from app.models.billetera import Billetera, EstadoBilletera
 from app.models.transferencia_interna import TransferenciaInterna
 from app.schemas.transferencia_interna import TransferenciaInternaCreate
 from app.models.usuario import Moneda
@@ -20,6 +21,95 @@ def obtener_transferencias(db: Session, usuario_id: UUID):
         .where(TransferenciaInterna.usuario_id == usuario_id)
         .order_by(desc(TransferenciaInterna.fecha), desc(TransferenciaInterna.fecha_creacion))
     ).scalars().all()
+
+
+def obtener_totales_transferencias(
+    db: Session,
+    usuario_id: UUID,
+    desde: date | None = None,
+    hasta: date | None = None,
+    billetera_id: UUID | None = None,
+    tipo_operacion: str = "todas",
+    busqueda: str | None = None,
+) -> dict:
+    """
+    Calcula totales de transferencias por moneda de origen aplicando los mismos
+    filtros que useTransferenciasFilters.ts (fechas, billetera, cuentas/fx y búsqueda).
+    """
+    transferencias = obtener_transferencias(db, usuario_id)
+    billeteras = db.execute(
+        select(Billetera).where(Billetera.usuario_id == usuario_id)
+    ).scalars().all()
+    b_map = {b.id: b for b in billeteras}
+
+    q = (busqueda or "").strip().lower()
+    total_ars = Decimal("0.00")
+    total_usd = Decimal("0.00")
+
+    def _m_str(val) -> str:
+        if val is None:
+            return ""
+        return val.value if hasattr(val, "value") else str(val)
+
+    for tx in transferencias:
+        if desde is not None and tx.fecha < desde:
+            continue
+        if hasta is not None and tx.fecha > hasta:
+            continue
+        if billetera_id is not None and (
+            tx.billetera_origen_id != billetera_id
+            and tx.billetera_destino_id != billetera_id
+        ):
+            continue
+
+        orig = b_map.get(tx.billetera_origen_id)
+        dest = b_map.get(tx.billetera_destino_id)
+        m_orig = (
+            _m_str(tx.moneda_origen)
+            or (_m_str(orig.moneda) if orig else "")
+            or _m_str(tx.moneda)
+        )
+        m_dest = (
+            _m_str(tx.moneda_destino)
+            or (_m_str(dest.moneda) if dest else "")
+            or _m_str(tx.moneda)
+        )
+        es_misma = m_orig == m_dest
+
+        if tipo_operacion == "cuentas" and not es_misma:
+            continue
+        if tipo_operacion == "fx" and es_misma:
+            continue
+
+        if q:
+            nombre_orig = (orig.nombre if orig else "").lower()
+            nombre_dest = (dest.nombre if dest else "").lower()
+            notas = (tx.notas or "").lower()
+            monto_str = str(tx.monto if tx.monto is not None else "")
+            monto_dest_str = str(
+                tx.monto_destino if tx.monto_destino is not None else ""
+            )
+            if not (
+                q in nombre_orig
+                or q in nombre_dest
+                or q in notas
+                or q in monto_str
+                or q in monto_dest_str
+            ):
+                continue
+
+        monto = Decimal(
+            str(tx.monto_origen if tx.monto_origen is not None else tx.monto)
+        )
+        if m_orig == "ARS":
+            total_ars += monto
+        elif m_orig == "USD":
+            total_usd += monto
+
+    return {
+        "total_ars": total_ars.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "total_usd": total_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+    }
 
 
 def obtener_transferencia(db: Session, usuario_id: UUID, transferencia_id: UUID) -> TransferenciaInterna:

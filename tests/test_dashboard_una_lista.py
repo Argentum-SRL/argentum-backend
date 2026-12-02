@@ -358,7 +358,14 @@ def test_te10_dashboard_una_sola_lista_y_respuesta_identica(db: Session, monkeyp
                 "total_compromisos": "0.00",
             },
         },
-        "gastos_por_categoria": {"ars": [], "usd": []},
+        "gastos_por_categoria": {
+            "ars": [],
+            "usd": [],
+            "total_ars": 0.0,
+            "total_usd": 0.0,
+            "resto_ars": None,
+            "resto_usd": None,
+        },
         "ultimos_movimientos": [],
         "proximos_pagos": [
             {

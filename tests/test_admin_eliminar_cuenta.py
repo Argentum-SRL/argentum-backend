@@ -87,10 +87,16 @@ def client_fixture(db_session):
     def override_get_db():
         yield db_session
 
+    prev_get_db = app.dependency_overrides.get(get_db)
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        if prev_get_db is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = prev_get_db
 
 
 def test_admin_elimina_cuenta_completa_con_todas_las_dependencias(db_session, client, monkeypatch):
