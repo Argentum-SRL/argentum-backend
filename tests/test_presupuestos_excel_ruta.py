@@ -204,10 +204,13 @@ def test_ruta_exportar_excel(db: Session):
         resp_todo = client.get("/presupuestos/exportar-excel?alcance=todo", headers={"Origin": origin_permitido})
         assert resp_todo.status_code == 200
 
-        # ?alcance=13 -> 422 con detail exacto
+        # ?alcance=13 -> 422 con error.message exacto
         resp_invalido = client.get("/presupuestos/exportar-excel?alcance=13")
         assert resp_invalido.status_code == 422
-        assert resp_invalido.json()["detail"] == "El alcance tiene que ser 12 o todo."
+        assert (
+            resp_invalido.json()["error"]["message"]
+            == "El alcance tiene que ser 12 o todo."
+        )
 
     # Otro usuario nuevo sin transacciones -> 404 con detail exacto y 0 filas en eventos_uso
     usuario_vacio = Usuario(
@@ -233,7 +236,10 @@ def test_ruta_exportar_excel(db: Session):
     with TestClient(app) as client_vacio:
         resp_404 = client_vacio.get("/presupuestos/exportar-excel")
         assert resp_404.status_code == 404
-        assert resp_404.json()["detail"] == "Todavía no tenés gastos ni ingresos para armar el Excel."
+        assert (
+            resp_404.json()["error"]["message"]
+            == "Todavía no tenés gastos ni ingresos para armar el Excel."
+        )
 
         eventos_vacio = db.execute(
             select(EventoUso).where(

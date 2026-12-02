@@ -20,7 +20,7 @@ from app.models.cuota import Cuota
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, EstadoSaldoArrastrado
 from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 from app.models.usuario import Moneda
-from app.services import calendario_tarjeta_service
+from app.services import calendario_tarjeta_service, fechas_resumen_service
 from app.schemas.tarjeta_credito import (
     TarjetaCreditoCreate,
     TarjetaCreditoUpdate,
@@ -105,6 +105,35 @@ def calcular_fecha_vencimiento_proximo(tarjeta: TarjetaCredito, hoy: date | None
     return calendario_tarjeta_service.vencimiento_proximo(tarjeta, hoy)
 
 
+def resumen_tiene_pago(
+    db: Session,
+    tarjeta_id: UUID,
+    vencimiento: date,
+) -> bool:
+    """Indica si hay un pago confirmado o sin estado para ese resumen de tarjeta."""
+    from app.models.transaccion import (
+        EstadoVerificacionTransaccion,
+        TipoTransaccion,
+    )
+    from sqlalchemy import or_
+
+    pago_confirmado = (
+        db.query(Transaccion)
+        .filter(
+            Transaccion.tarjeta_id == tarjeta_id,
+            Transaccion.pago_resumen_vencimiento == vencimiento,
+            Transaccion.tipo == TipoTransaccion.EGRESO,
+            or_(
+                Transaccion.estado_verificacion
+                == EstadoVerificacionTransaccion.CONFIRMADA,
+                Transaccion.estado_verificacion.is_(None),
+            ),
+        )
+        .first()
+    )
+    return pago_confirmado is not None
+
+
 def obtener_resumen_impago(db: Session, tarjeta: TarjetaCredito) -> dict | None:
     """
     Si la tarjeta tiene un resumen vencido sin pago confirmado y con monto > 0,
@@ -112,8 +141,6 @@ def obtener_resumen_impago(db: Session, tarjeta: TarjetaCredito) -> dict | None:
     devuelve {vencimiento, monto, moneda, notificacion_id, mensaje}. En caso contrario, None.
     """
     from app.models.notificacion import Notificacion, TipoNotificacion
-    from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificacionTransaccion
-    from sqlalchemy import or_
 
     notif = (
         db.query(Notificacion)
@@ -149,20 +176,7 @@ def obtener_resumen_impago(db: Session, tarjeta: TarjetaCredito) -> dict | None:
         return None
 
     # Pago confirmado o nulo para este vencimiento
-    pago_confirmado = (
-        db.query(Transaccion)
-        .filter(
-            Transaccion.tarjeta_id == tarjeta.id,
-            Transaccion.pago_resumen_vencimiento == vencimiento,
-            Transaccion.tipo == TipoTransaccion.EGRESO,
-            or_(
-                Transaccion.estado_verificacion == EstadoVerificacionTransaccion.CONFIRMADA,
-                Transaccion.estado_verificacion.is_(None),
-            ),
-        )
-        .first()
-    )
-    if pago_confirmado:
+    if resumen_tiene_pago(db, tarjeta.id, vencimiento):
         return None
 
     detalle = obtener_detalle_resumen_vencimiento(db, tarjeta.id, vencimiento)
@@ -415,78 +429,23 @@ def actualizar_fechas_resumen(
     db: Session,
     usuario_id: UUID,
     tarjeta_id: UUID,
+    vencimiento_actual: date,
     fecha_cierre: date,
     fecha_vencimiento: date,
+    hoy: date | None = None,
+    commit: bool = True,
 ) -> dict:
-    """Corrige un solo resumen según Decisión 6: crea o reemplaza la fila del mes de ese cierre y mueve cuotas."""
-    tarjeta = db.query(TarjetaCredito).filter(
-        TarjetaCredito.id == tarjeta_id,
-        TarjetaCredito.usuario_id == usuario_id
-    ).first()
-    if not tarjeta:
-        raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
-
-    # Validación del punto 4
-    if fecha_vencimiento <= fecha_cierre or (fecha_vencimiento - fecha_cierre).days > 31:
-        raise HTTPException(
-            status_code=400,
-            detail="El vencimiento tiene que ser posterior al cierre y dentro del mes siguiente.",
-        )
-
-    # Determinar el vencimiento viejo de este resumen antes de aplicar el override
-    resumenes_actuales = calendario_tarjeta_service.resumenes(
-        tarjeta,
-        date(fecha_cierre.year, fecha_cierre.month, 1),
-        date(fecha_cierre.year, fecha_cierre.month, 1),
+    """Corrige las fechas de un solo resumen delegando en fechas_resumen_service."""
+    return fechas_resumen_service.actualizar_fechas_resumen(
+        db=db,
+        usuario_id=usuario_id,
+        tarjeta_id=tarjeta_id,
+        vencimiento_actual=vencimiento_actual,
+        fecha_cierre=fecha_cierre,
+        fecha_vencimiento=fecha_vencimiento,
+        hoy=hoy,
+        commit=commit,
     )
-    vencimiento_viejo = resumenes_actuales[0][1] if resumenes_actuales else None
-
-    # Crea o reemplaza la fila del mes de ese cierre en fechas_resumen_tarjeta
-    override = db.query(FechaResumenTarjeta).filter(
-        FechaResumenTarjeta.tarjeta_id == tarjeta.id,
-        extract("year", FechaResumenTarjeta.fecha_cierre) == fecha_cierre.year,
-        extract("month", FechaResumenTarjeta.fecha_cierre) == fecha_cierre.month,
-    ).first()
-
-    if override:
-        override.fecha_cierre = fecha_cierre
-        override.fecha_vencimiento = fecha_vencimiento
-    else:
-        override = FechaResumenTarjeta(
-            tarjeta_id=tarjeta.id,
-            fecha_cierre=fecha_cierre,
-            fecha_vencimiento=fecha_vencimiento,
-        )
-        db.add(override)
-    db.flush()
-
-    # Mover cuotas no pagadas del vencimiento viejo de ese resumen al nuevo
-    cuotas_movidas = 0
-    if vencimiento_viejo and vencimiento_viejo != fecha_vencimiento:
-        cuotas_a_mover = (
-            db.query(Cuota)
-            .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
-            .options(joinedload(Cuota.transaccion))
-            .filter(
-                GrupoCuotas.tarjeta_id == tarjeta.id,
-                Cuota.pagada == False,
-                Cuota.fecha_vencimiento == vencimiento_viejo,
-            )
-            .all()
-        )
-        for c in cuotas_a_mover:
-            c.fecha_vencimiento = fecha_vencimiento
-            if c.transaccion:
-                c.transaccion.fecha = fecha_vencimiento
-            cuotas_movidas += 1
-
-    db.commit()
-    return {
-        "ok": True,
-        "fecha_cierre": fecha_cierre,
-        "fecha_vencimiento": fecha_vencimiento,
-        "cuotas_movidas": cuotas_movidas,
-    }
 
 
 def archivar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID) -> TarjetaCredito:

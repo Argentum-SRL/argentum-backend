@@ -26,7 +26,7 @@ from app.models.ajuste_saldo import AjusteSaldo
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.transaccion import MetodoPago, OrigenTransaccion, TipoTransaccion, Transaccion
 from app.models.usuario import AuthProvider, CicloTipo, EstadoUsuario, Moneda, RolUsuario, Usuario
-from app.services.ajuste_saldo_service import decidir_guardar_directo, registrar_control
+from app.services.ajuste_saldo_service import registrar_control
 from app.services.dashboard_service import calcular_balance_ciclo
 from app.services.pregunta_saldo_service import elegir_billetera_pregunta, saltear_pregunta
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
@@ -445,25 +445,6 @@ def test_borde_30_dias(db: Session, usuario_test: Usuario):
     assert res.nombre == "Caja"
 
 
-def test_decidir_guardar_directo():
-    # (0, True, None, []) -> True (diferencia 0 siempre guarda directo)
-    assert decidir_guardar_directo(0, True, None, []) is True
-    assert decidir_guardar_directo(Decimal("0.00"), True, None, []) is True
-
-    # (-500, False, None, []) -> True (diferencia no grande, sin rendimiento ni duplicados)
-    assert decidir_guardar_directo(-500, False, None, []) is True
-    assert decidir_guardar_directo(Decimal("-500.00"), False, None, []) is True
-
-    # (-500, True, None, []) -> False (diferencia grande)
-    assert decidir_guardar_directo(-500, True, None, []) is False
-
-    # (300, False, Decimal("200"), []) -> False (hay rendimiento propuesto)
-    assert decidir_guardar_directo(300, False, Decimal("200"), []) is False
-
-    # (300, False, None, [un duplicado]) -> False (hay posibles duplicados)
-    assert decidir_guardar_directo(300, False, None, [{"id": "dup1"}]) is False
-
-
 def test_rutas_pregunta_saldo(client: TestClient, db: Session, usuario_test: Usuario):
     hoy = hoy_argentina()
 
@@ -542,14 +523,89 @@ def test_rutas_pregunta_saldo(client: TestClient, db: Session, usuario_test: Usu
         == "No se encontró esa billetera."
     )
 
-    # 5. GET /billeteras/{id}/control-saldo?saldo=<saldo_actual> -> guardar_directo true
+    # 5. GET /billeteras/{id}/control-saldo?saldo=<saldo_actual> -> sin guardar_directo
     r5 = client.get(f"/billeteras/{b_caja.id}/control-saldo?saldo=15000.00")
     assert r5.status_code == 200
-    assert r5.json()["guardar_directo"] is True
+    assert "guardar_directo" not in r5.json()
 
-    # 6. con saldo_actual - 100 -> es_grande true y guardar_directo false
+    # 6. con saldo_actual - 100 -> es_grande true y sin guardar_directo
     r6 = client.get(f"/billeteras/{b_caja.id}/control-saldo?saldo=14900.00")
     assert r6.status_code == 200
     assert r6.json()["es_grande"] is True
-    assert r6.json()["guardar_directo"] is False
+    assert "guardar_directo" not in r6.json()
+
+
+def test_pregunta_saldo_excluye_efectivo(client: TestClient, db: Session, usuario_test: Usuario):
+    """Las billeteras de efectivo (es_efectivo=True) nunca se eligen para la pregunta de saldo."""
+    hoy = hoy_argentina()
+
+    b_efectivo = Billetera(
+        id=uuid4(),
+        usuario_id=usuario_test.id,
+        nombre="Efectivo Pesos",
+        moneda=Moneda.ARS,
+        saldo_actual=Decimal("25000.00"),
+        estado=EstadoBilletera.ACTIVA,
+        es_efectivo=True,
+        fecha_ultimo_control=hoy - timedelta(days=45),
+        fecha_creacion=datetime(hoy.year, hoy.month, hoy.day, 12, 0, tzinfo=TZ_ARGENTINA) - timedelta(days=60),
+    )
+    db.add(b_efectivo)
+    db.flush()
+
+    for d_offset in range(1, 6):
+        db.add(Transaccion(
+            id=uuid4(),
+            usuario_id=usuario_test.id,
+            billetera_id=b_efectivo.id,
+            tipo=TipoTransaccion.EGRESO,
+            monto=Decimal("500.00"),
+            moneda=Moneda.ARS,
+            fecha=hoy - timedelta(days=d_offset),
+            metodo_pago=MetodoPago.EFECTIVO,
+            origen=OrigenTransaccion.MANUAL,
+            fecha_creacion=datetime(hoy.year, hoy.month, hoy.day, 12, 0, tzinfo=TZ_ARGENTINA) - timedelta(days=d_offset),
+        ))
+    db.commit()
+
+    # Con solo una billetera de efectivo -> no pregunta
+    assert elegir_billetera_pregunta(db, usuario_test.id, hoy) is None
+    resp_solo_efectivo = client.get("/billeteras/pregunta-saldo")
+    assert resp_solo_efectivo.status_code == 200
+    assert resp_solo_efectivo.json() == {"billetera": None}
+
+    # Si además existe una billetera no efectivo con menos movimientos -> elige la no efectivo
+    b_banco = Billetera(
+        id=uuid4(),
+        usuario_id=usuario_test.id,
+        nombre="Galicia",
+        moneda=Moneda.ARS,
+        saldo_actual=Decimal("100000.00"),
+        estado=EstadoBilletera.ACTIVA,
+        es_efectivo=False,
+        fecha_ultimo_control=hoy - timedelta(days=45),
+        fecha_creacion=datetime(hoy.year, hoy.month, hoy.day, 12, 0, tzinfo=TZ_ARGENTINA) - timedelta(days=60),
+    )
+    db.add(b_banco)
+    db.flush()
+    db.add(Transaccion(
+        id=uuid4(),
+        usuario_id=usuario_test.id,
+        billetera_id=b_banco.id,
+        tipo=TipoTransaccion.EGRESO,
+        monto=Decimal("1000.00"),
+        moneda=Moneda.ARS,
+        fecha=hoy - timedelta(days=2),
+        metodo_pago=MetodoPago.DEBITO,
+        origen=OrigenTransaccion.MANUAL,
+        fecha_creacion=datetime(hoy.year, hoy.month, hoy.day, 12, 0, tzinfo=TZ_ARGENTINA) - timedelta(days=2),
+    ))
+    db.commit()
+
+    elegida = elegir_billetera_pregunta(db, usuario_test.id, hoy)
+    assert elegida is not None
+    assert elegida.id == b_banco.id
+    resp_con_banco = client.get("/billeteras/pregunta-saldo")
+    assert resp_con_banco.status_code == 200
+    assert resp_con_banco.json()["billetera"]["nombre"] == "Galicia"
 

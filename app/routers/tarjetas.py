@@ -145,14 +145,15 @@ def actualizar_fechas_resumen(
     tarjeta_id: UUID,
     body: FechasResumenBody,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user)
+    current_user: Usuario = Depends(get_current_user),
 ):
     return tarjeta_service.actualizar_fechas_resumen(
         db=db,
         usuario_id=current_user.id,
         tarjeta_id=tarjeta_id,
+        vencimiento_actual=body.vencimiento_actual,
         fecha_cierre=body.fecha_cierre,
-        fecha_vencimiento=body.fecha_vencimiento
+        fecha_vencimiento=body.fecha_vencimiento,
     )
 
 

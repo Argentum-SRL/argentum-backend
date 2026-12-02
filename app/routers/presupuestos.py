@@ -1,8 +1,7 @@
 from uuid import UUID
 from typing import List, Optional
 from datetime import timedelta
-from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -130,14 +129,17 @@ def exportar_excel(
     usuario: Usuario = Depends(get_current_user),
 ):
     if alcance not in ("12", "todo"):
-        return JSONResponse(status_code=422, content={"detail": "El alcance tiene que ser 12 o todo."})
+        raise HTTPException(
+            status_code=422,
+            detail="El alcance tiene que ser 12 o todo.",
+        )
 
     hoy = hoy_argentina()
     datos = armar_datos_excel(db, usuario, alcance, hoy)
     if datos is None:
-        return JSONResponse(
+        raise HTTPException(
             status_code=404,
-            content={"detail": "Todavía no tenés gastos ni ingresos para armar el Excel."},
+            detail="Todavía no tenés gastos ni ingresos para armar el Excel.",
         )
 
     contenido_excel = armar_libro(datos)

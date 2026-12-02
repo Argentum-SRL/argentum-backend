@@ -28,7 +28,8 @@ VENTANA_USO_DIAS = 90
 def elegir_billetera_pregunta(db: Session, usuario_id: UUID, hoy: date) -> Billetera | None:
     """
     Selecciona la billetera para la pregunta de saldo:
-    - Billeteras del usuario, estado ACTIVA, es_inversion False.
+    - Billeteras del usuario, estado ACTIVA, es_inversion False y es_efectivo False
+      (las billeteras de efectivo nunca se preguntan en el dashboard).
     - pregunta_saldo_pospuesta_hasta es None o <= hoy.
     - referencia = fecha_ultimo_control, si no fecha_saldo, si no dia_ar(fecha_creacion).
     - (hoy − referencia).days >= 30.
@@ -41,6 +42,7 @@ def elegir_billetera_pregunta(db: Session, usuario_id: UUID, hoy: date) -> Bille
         Billetera.usuario_id == usuario_id,
         Billetera.estado == EstadoBilletera.ACTIVA,
         cond_billetera_operativa(),
+        Billetera.es_efectivo.is_(False),
         or_(
             Billetera.pregunta_saldo_pospuesta_hasta.is_(None),
             Billetera.pregunta_saldo_pospuesta_hasta <= hoy,

@@ -49,7 +49,7 @@ def frase_inflacion_comparativa(
     parcial: bool,
 ) -> Optional[str]:
     """Arma la frase fija descontando la inflación para Comparar dos ciclos."""
-    if gasto_b_hoy <= CERO:
+    if gasto_b_hoy <= CERO or gasto_a_hoy <= CERO:
         return None
     cambio = gasto_a_hoy / gasto_b_hoy - UNO
     porcentaje = int(entero(abs(cambio) * CIEN))

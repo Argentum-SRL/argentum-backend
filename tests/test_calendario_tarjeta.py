@@ -303,11 +303,18 @@ def test_tarjeta_s_fechas_resumen_override_y_cuotas(db: Session, usuario_base):
 
     # En S, fechas-resumen con fecha_cierre 2026-11-27 y fecha_vencimiento 2026-12-10
     body = FechasResumenBody(
+        vencimiento_actual=date(2026, 12, 9),
         fecha_cierre=date(2026, 11, 27),
         fecha_vencimiento=date(2026, 12, 10),
     )
     res_override = tarjeta_service.actualizar_fechas_resumen(
-        db, usuario.id, tarjeta.id, body.fecha_cierre, body.fecha_vencimiento
+        db,
+        usuario.id,
+        tarjeta.id,
+        body.vencimiento_actual,
+        body.fecha_cierre,
+        body.fecha_vencimiento,
+        hoy=date(2026, 11, 15),
     )
     assert res_override["ok"] is True
 

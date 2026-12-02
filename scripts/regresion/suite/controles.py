@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from decimal import Decimal
 from sqlalchemy import select, text, func
 from sqlalchemy.orm import Session, sessionmaker
@@ -110,6 +111,11 @@ def verificar_reconciliacion_billeteras(db: Session = None):
             db.close()
 
 
+# Fecha de corte en la que se congeló SALDOS_REFERENCIA_21; los movimientos registrados
+# después (ej. transferencia y aporte a meta del 2026-10-14 en testingadmin) se suman
+# al valor de referencia mediante la diferencia de saldo teórico desde esa fecha.
+FECHA_REFERENCIA_21 = date(2026, 10, 13)
+
 SALDOS_REFERENCIA_21 = {
     ("testingadmin@argentum.com", "Ahorro con rendimiento", "ARS"): Decimal("2082358.73"),
     ("testingadmin@argentum.com", "Efectivo Pesos", "ARS"): Decimal("566340.50"),
@@ -121,12 +127,16 @@ SALDOS_REFERENCIA_21 = {
 
 def verificar_saldos_contra_referencia(db: Session, saldos_inicio_21: dict):
     """
-    Compara testingadmin contra referencias fijas y recopila variaciones
-    en las otras cuentas respecto a la foto tomada al inicio de la suite.
+    Compara testingadmin contra referencias fijas ajustadas por los movimientos registrados
+    después de FECHA_REFERENCIA_21, y recopila variaciones en las otras cuentas respecto
+    a la foto tomada al inicio de la suite.
     """
     from app.models.billetera import Billetera
     from app.models.usuario import Usuario
+    from app.services.conciliacion_service import calcular_saldo_teorico
+    from app.utils.fecha import hoy_argentina
 
+    hoy = hoy_argentina()
     billeteras = db.execute(
         select(Billetera, Usuario.email)
         .join(Usuario, Billetera.usuario_id == Usuario.id)
@@ -142,14 +152,21 @@ def verificar_saldos_contra_referencia(db: Session, saldos_inicio_21: dict):
         ref = SALDOS_REFERENCIA_21.get(clave) or SALDOS_REFERENCIA_21.get((email, b.nombre))
         saldo_inicial = saldos_inicio_21.get(clave)
         es_admin = (email == USUARIO_PRUEBAS_EMAIL)
-        esperado = ref if es_admin else saldo_inicial
+        if es_admin and ref is not None:
+            delta_post_ref = (
+                calcular_saldo_teorico(db, b.id, hasta=hoy)
+                - calcular_saldo_teorico(db, b.id, hasta=FECHA_REFERENCIA_21)
+            )
+            esperado = (ref + delta_post_ref).quantize(Decimal("0.01"))
+        else:
+            esperado = ref if es_admin else saldo_inicial
         diff = actual - esperado if esperado is not None else None
         item = {
             "email": email,
             "billetera": b.nombre,
             "moneda": moneda,
             "actual": actual,
-            "referencia": ref,
+            "referencia": esperado if es_admin else ref,
             "saldo_inicial": saldo_inicial,
             "diff": diff
         }

@@ -25,7 +25,6 @@ class ConfiguracionNotificacion(Base):
         Boolean, default=True, server_default=text("true"), nullable=False
     )
     presupuesto_umbral_1 = Column(Integer, default=80, nullable=False)
-    presupuesto_umbral_1_activo = Column(Boolean, default=True, nullable=False)
     presupuesto_umbral_1_web = Column(Boolean, default=True, nullable=False)
     presupuesto_umbral_1_whatsapp = Column(Boolean, default=False, nullable=False)
 

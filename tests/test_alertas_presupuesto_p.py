@@ -510,7 +510,6 @@ def test_tp7_perfil_inactivo_solo_afecta_nuevos(
         id=uuid4(),
         usuario_id=usuario.id,
         presupuesto_umbral_1=80,
-        presupuesto_umbral_1_activo=False,
     )
     db.add(cfg)
     db.commit()
@@ -558,7 +557,6 @@ def test_tp8_api_crud_y_defecto(
         id=uuid4(),
         usuario_id=usuario.id,
         presupuesto_umbral_1=75,
-        presupuesto_umbral_1_activo=True,
     )
     db.add(cfg)
     db.commit()
@@ -675,7 +673,6 @@ def test_tp11_perfil_exacto_al_leer_y_crear(
         id=uuid4(),
         usuario_id=usuario.id,
         presupuesto_umbral_1=83,
-        presupuesto_umbral_1_activo=True,
     )
     db.add(cfg)
     db.commit()

@@ -35,7 +35,8 @@ def armar_insights(
 
     # 2. Variación de gasto vs. ciclo anterior
     if variacion_gasto_vs_ant is not None:
-        if variacion_gasto_vs_ant <= -5:
+        # Con -100% (gasto en cero) no se agrega el insight: la frase resumen ya lo dice.
+        if -100 < variacion_gasto_vs_ant <= -5:
             if es_ult_en_curso:
                 titulo_var = (
                     f"En lo que va del ciclo gastaste {abs(variacion_gasto_vs_ant):g}% "
@@ -116,31 +117,44 @@ def armar_frase_resumen(
 
     parte2: Optional[str] = None
     if variacion_gasto_vs_anterior_pct is not None:
-        p = int(
-            Decimal(str(abs(variacion_gasto_vs_anterior_pct))).quantize(
-                Decimal("1"), rounding=ROUND_HALF_UP
-            )
-        )
-        if es_ult_en_curso:
-            if dias_transcurridos == 1:
-                inicio = "En este primer día"
-                comp = "en el primer día del ciclo anterior"
+        if variacion_gasto_vs_anterior_pct <= -100:
+            # Gasto actual en cero: frase directa en lugar de "100% menos".
+            if es_ult_en_curso:
+                if dias_transcurridos == 1:
+                    parte2 = "En este primer día todavía no tuviste gastos."
+                else:
+                    parte2 = f"En estos {dias_transcurridos} días todavía no tuviste gastos."
             else:
-                inicio = f"En estos {dias_transcurridos} días"
-                comp = "en los mismos días del ciclo anterior"
-            if p == 0:
-                parte2 = f"{inicio} gastaste lo mismo que {comp}."
-            elif variacion_gasto_vs_anterior_pct > 0:
-                parte2 = f"{inicio} gastaste {p}% más que {comp}."
-            else:
-                parte2 = f"{inicio} gastaste {p}% menos que {comp}."
+                parte2 = "En el último ciclo no tuviste gastos."
         else:
-            if p == 0:
-                parte2 = "En el último ciclo gastaste lo mismo que en el anterior."
-            elif variacion_gasto_vs_anterior_pct > 0:
-                parte2 = f"En el último ciclo gastaste {p}% más que en el anterior."
+            p = int(
+                Decimal(str(abs(variacion_gasto_vs_anterior_pct))).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP
+                )
+            )
+            if variacion_gasto_vs_anterior_pct < 0 and p == 100:
+                # Si hubo gasto positivo pero redondea a 100%, se muestra 99%.
+                p = 99
+            if es_ult_en_curso:
+                if dias_transcurridos == 1:
+                    inicio = "En este primer día"
+                    comp = "en el primer día del ciclo anterior"
+                else:
+                    inicio = f"En estos {dias_transcurridos} días"
+                    comp = "en los mismos días del ciclo anterior"
+                if p == 0:
+                    parte2 = f"{inicio} gastaste lo mismo que {comp}."
+                elif variacion_gasto_vs_anterior_pct > 0:
+                    parte2 = f"{inicio} gastaste {p}% más que {comp}."
+                else:
+                    parte2 = f"{inicio} gastaste {p}% menos que {comp}."
             else:
-                parte2 = f"En el último ciclo gastaste {p}% menos que en el anterior."
+                if p == 0:
+                    parte2 = "En el último ciclo gastaste lo mismo que en el anterior."
+                elif variacion_gasto_vs_anterior_pct > 0:
+                    parte2 = f"En el último ciclo gastaste {p}% más que en el anterior."
+                else:
+                    parte2 = f"En el último ciclo gastaste {p}% menos que en el anterior."
 
     partes = [p_txt for p_txt in (parte1, parte2) if p_txt]
     if not partes:

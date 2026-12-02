@@ -225,6 +225,7 @@ class TarjetaCreditoResponse(TarjetaCreditoBase):
 
 
 class FechasResumenBody(BaseModel):
+    vencimiento_actual: date
     fecha_cierre: date
     fecha_vencimiento: date
 

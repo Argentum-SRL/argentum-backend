@@ -340,7 +340,6 @@ def test_np4_crear_sin_alertas_da_umbral_y_100_aunque_viejo_false(db: Session, m
 
     cfg = notificacion_service.obtener_configuracion(db, u.id)
     cfg.presupuesto_umbral_1 = 70
-    cfg.presupuesto_umbral_1_activo = False
     db.commit()
 
     p = presupuesto_service.crear_presupuesto(

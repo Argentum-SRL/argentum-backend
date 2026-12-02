@@ -14,7 +14,6 @@ class ConfiguracionNotificacionBase(BaseModel):
 
     presupuestos_activo: bool = True
     presupuesto_umbral_1: int = 80
-    presupuesto_umbral_1_activo: bool = True
     presupuesto_umbral_1_web: bool = True
     presupuesto_umbral_1_whatsapp: bool = False
 
@@ -80,7 +79,6 @@ class ConfiguracionNotificacionUpdate(BaseModel):
 
     presupuestos_activo: bool | None = None
     presupuesto_umbral_1: int | None = None
-    presupuesto_umbral_1_activo: bool | None = None
     presupuesto_umbral_1_web: bool | None = None
     presupuesto_umbral_1_whatsapp: bool | None = None
 
