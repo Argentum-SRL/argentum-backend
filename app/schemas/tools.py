@@ -225,6 +225,7 @@ class CanAffordAhorrosData(BaseModel):
     dolares_usd: float
     dolares_en_pesos: float
     metas: float
+    apartados: float = 0.0
     total: float
 
 

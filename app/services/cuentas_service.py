@@ -11,7 +11,11 @@ from app.core.entidades import entidad_de_billetera
 from app.core.union_cuentas import elegir_principales
 from app.models.billetera import Billetera, EstadoBilletera, TipoCuenta
 from app.models.contenedor import Contenedor, OrigenContenedor
-from app.services.definiciones_service import es_billetera_de_inversion
+from app.models.usuario import Moneda
+from app.services.definiciones_service import (
+    cond_cuenta_automatica,
+    es_billetera_de_inversion,
+)
 
 
 def _val(x) -> str:
@@ -351,3 +355,34 @@ def marcar_aviso_union_visto(
     else:
         db.flush()
     return cont
+
+
+def cuenta_para_movimiento(
+    db: Session,
+    usuario_id: UUID,
+    contenedor_id: UUID,
+    moneda: Moneda | str,
+) -> Billetera | None:
+    """Devuelve la cuenta automática principal del contenedor para esa moneda, o None (5A)."""
+    cont = db.execute(
+        select(Contenedor).where(
+            Contenedor.id == contenedor_id,
+            Contenedor.usuario_id == usuario_id,
+        )
+    ).scalar_one_or_none()
+    if cont is None:
+        raise LookupError("No se encontró esa billetera.")
+
+    mon_str = _val(moneda).upper()
+    mon_enum = Moneda(mon_str) if mon_str in ("ARS", "USD") else moneda
+
+    return db.execute(
+        select(Billetera).where(
+            Billetera.usuario_id == usuario_id,
+            Billetera.contenedor_id == cont.id,
+            Billetera.moneda == mon_enum,
+            Billetera.estado == EstadoBilletera.ACTIVA,
+            Billetera.principal_de_moneda.is_(True),
+            cond_cuenta_automatica(),
+        )
+    ).scalar_one_or_none()

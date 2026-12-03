@@ -23,6 +23,7 @@ from app.services.definiciones_service import (
     condicion_gasto,
     condicion_ingreso,
     es_billetera_de_inversion,
+    es_plata_para_gastar,
     naturaleza,
 )
 from app.services import pagos_proximos_service
@@ -551,7 +552,7 @@ def get_resumen_completo(
     billeteras_data = []
     total_saldo_activa = {"ars": Decimal("0"), "usd": Decimal("0")}
     for b, has_tx in rows_billeteras:
-        if b.estado == EstadoBilletera.ACTIVA and not es_billetera_de_inversion(b):
+        if b.estado == EstadoBilletera.ACTIVA and es_plata_para_gastar(b):
             if not billetera_ids or b.id in billetera_ids:
                 moneda_key = b.moneda.value.lower()
                 if moneda_key in total_saldo_activa:

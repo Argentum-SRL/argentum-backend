@@ -31,7 +31,7 @@ from app.services.consejos_extra import (
 )
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
-    cond_billetera_operativa,
+    cond_plata_para_gastar,
     condicion_ingreso,
 )
 from app.services.dolar_service import obtener_cotizacion_por_fecha
@@ -97,14 +97,14 @@ def recolectar_extra(
         )
     resumenes_usd = tuple(resumenes_usd_lista)
 
-    # 3. Dólares propios en billeteras activas USD que no son de inversión y cotización venta oficial
+    # 3. Dólares propios en cuentas activas USD con plata para gastar y cotización oficial venta
     billeteras_usd = (
         db.query(Billetera)
         .filter(
             Billetera.usuario_id == usuario.id,
             Billetera.moneda == Moneda.USD,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            cond_billetera_operativa(),
+            cond_plata_para_gastar(),
         )
         .all()
     )

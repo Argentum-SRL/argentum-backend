@@ -20,7 +20,7 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import Usuario
 from app.services import ajuste_saldo_service
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import cond_billetera_operativa
+from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.frescura_service import Frescura
 
 
@@ -55,13 +55,13 @@ class ContratoNumero:
 def cobertura_usuario(db: Session, usuario_id: UUID, hoy: date) -> int | None:
     """
     Calcula la cobertura del usuario: el menor por_cada_100 de ajuste_saldo_service.calcular_cobertura
-    entre sus billeteras activas que no son de inversión y tienen mostrar True;
+    entre sus cuentas activas con plata para gastar que tienen mostrar True;
     None si ninguna cumple la condición.
     """
     stmt = select(Billetera).where(
         Billetera.usuario_id == usuario_id,
         Billetera.estado == EstadoBilletera.ACTIVA,
-        cond_billetera_operativa(),
+        cond_plata_para_gastar(),
     )
     billeteras = db.execute(stmt).scalars().all()
 

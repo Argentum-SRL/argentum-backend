@@ -30,7 +30,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList
 
-from app.models.billetera import Billetera
+from app.models.billetera import Billetera, PropositoApartado, TipoCuenta
 from app.models.categoria import Categoria
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
@@ -121,21 +121,100 @@ def es_devolucion_parte(tx: Any) -> bool:
     return es_espejo(tx) and hasattr(tx, "tipo_espejo") and tx.tipo_espejo == "parte"
 
 
+# ------------------------------------------------------------------------------
+# Tabla de reglas de cuentas (fase_vc2a_plata_para_gastar):
+#   - MOVIMIENTOS (es gasto o ingreso)       -> operativa
+#   - PLATA PARA GASTAR (libre, fin de mes)  -> plata_para_gastar
+#   - ELEGIR CUENTA SOLO (automático)        -> cuenta_automatica
+#   - AHORROS (¿Me lo puedo permitir?)       -> inversión + apartado_de_ahorro
+# ------------------------------------------------------------------------------
+
+
+def _valor_enum_o_texto(val: Any) -> Optional[str]:
+    """Devuelve el valor en texto de un enum o cadena, o None si está vacío."""
+    if val is None:
+        return None
+    return val.value if hasattr(val, "value") else str(val)
+
+
 def es_billetera_de_inversion(b: Any) -> bool:
-    """Puerta única en memoria para saber si una billetera es de inversión."""
+    """Puerta única en memoria para saber si una cuenta es de inversión."""
     if b is None:
         return False
-    return bool(b.es_inversion)
+    tipo = _valor_enum_o_texto(getattr(b, "tipo_cuenta", None))
+    if tipo is not None:
+        return tipo == TipoCuenta.INVERSION.value
+    return bool(getattr(b, "es_inversion", False))
 
 
 def cond_billetera_inversion() -> BinaryExpression:
-    """Condición SQLAlchemy para billeteras de inversión."""
-    return Billetera.es_inversion.is_(True)
+    """Condición SQLAlchemy para cuentas de inversión."""
+    return Billetera.tipo_cuenta == TipoCuenta.INVERSION
 
 
 def cond_billetera_operativa() -> BinaryExpression:
-    """Condición SQLAlchemy para billeteras operativas (no de inversión)."""
-    return Billetera.es_inversion.is_(False)
+    """Condición SQLAlchemy para cuentas no de inversión (uso en reglas de movimientos)."""
+    return Billetera.tipo_cuenta != TipoCuenta.INVERSION
+
+
+def es_apartado_de_ahorro(b: Any) -> bool:
+    """Indica en memoria si la cuenta es un apartado con propósito de ahorro."""
+    if b is None:
+        return False
+    tipo = _valor_enum_o_texto(getattr(b, "tipo_cuenta", None))
+    if tipo != TipoCuenta.APARTADO.value:
+        return False
+    proposito = _valor_enum_o_texto(getattr(b, "proposito_apartado", None))
+    return proposito == PropositoApartado.AHORRO.value
+
+
+def cond_apartado_de_ahorro() -> BooleanClauseList:
+    """Condición SQLAlchemy para apartados destinados a ahorro."""
+    return and_(
+        Billetera.tipo_cuenta == TipoCuenta.APARTADO,
+        Billetera.proposito_apartado == PropositoApartado.AHORRO,
+    )
+
+
+def es_plata_para_gastar(b: Any) -> bool:
+    """Indica en memoria si la cuenta suma como plata para gastar (día a día o gastos del mes)."""
+    if b is None:
+        return False
+    tipo = _valor_enum_o_texto(getattr(b, "tipo_cuenta", None))
+    if tipo is None:
+        return not es_billetera_de_inversion(b)
+    if tipo == TipoCuenta.DIA_A_DIA.value:
+        return True
+    if tipo == TipoCuenta.APARTADO.value:
+        proposito = _valor_enum_o_texto(getattr(b, "proposito_apartado", None))
+        return proposito == PropositoApartado.GASTOS_MES.value
+    return False
+
+
+def cond_plata_para_gastar() -> BooleanClauseList:
+    """Condición SQLAlchemy para cuentas cuya plata entra en saldo libre y fin de mes."""
+    return or_(
+        Billetera.tipo_cuenta == TipoCuenta.DIA_A_DIA,
+        and_(
+            Billetera.tipo_cuenta == TipoCuenta.APARTADO,
+            Billetera.proposito_apartado == PropositoApartado.GASTOS_MES,
+        ),
+    )
+
+
+def es_cuenta_automatica(b: Any) -> bool:
+    """Indica en memoria si el sistema puede elegir sola esta cuenta (solo día a día)."""
+    if b is None:
+        return False
+    tipo = _valor_enum_o_texto(getattr(b, "tipo_cuenta", None))
+    if tipo is None:
+        return not es_billetera_de_inversion(b)
+    return tipo == TipoCuenta.DIA_A_DIA.value
+
+
+def cond_cuenta_automatica() -> BinaryExpression:
+    """Condición SQLAlchemy para cuentas que el sistema puede elegir solo (día a día)."""
+    return Billetera.tipo_cuenta == TipoCuenta.DIA_A_DIA
 
 
 def ids_billeteras_inversion(db: Session, usuario_id: UUID) -> set[UUID]:
@@ -425,7 +504,7 @@ def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if bid in ctx.billeteras_inversion_ids:
         return False
     billetera = getattr(tx, "billetera", None)
-    if billetera is not None and getattr(billetera, "es_inversion", False):
+    if billetera is not None and es_billetera_de_inversion(billetera):
         return False
 
     # 3. No es aporte ni retiro de meta
@@ -493,7 +572,7 @@ def es_ingreso(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if bid in ctx.billeteras_inversion_ids:
         return False
     billetera = getattr(tx, "billetera", None)
-    if billetera is not None and getattr(billetera, "es_inversion", False):
+    if billetera is not None and es_billetera_de_inversion(billetera):
         return False
 
     # 3. No es aporte ni retiro de meta
@@ -594,7 +673,7 @@ def etiqueta_movimiento(
     es_inv = False
     if ctx and bid in ctx.billeteras_inversion_ids:
         es_inv = True
-    if billetera is not None and getattr(billetera, "es_inversion", False):
+    if billetera is not None and es_billetera_de_inversion(billetera):
         es_inv = True
     if es_inv:
         return ("Inversión", "nada", "No cuenta: billetera de inversión")

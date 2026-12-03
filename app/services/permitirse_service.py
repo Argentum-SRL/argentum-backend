@@ -33,6 +33,7 @@ from app.services.cotizacion_reciente import (
 )
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
+    cond_apartado_de_ahorro,
     cond_billetera_inversion,
     condicion_ingreso,
 )
@@ -349,6 +350,7 @@ class DatosPermitirse:
     sin_sobrante: bool = False
     usa_dolares: bool = False
     cotizacion_venta: Decimal | None = None
+    apartados: Decimal = Decimal("0.00")
 
 
 def _ids_de_fijos(
@@ -464,6 +466,36 @@ def _netos_por_ciclo(
         neto = sum(cobros, Decimal("0")) + ing_usd - gasto_dec - gas_usd
         netos.append(neto.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     return netos
+
+
+def _sumar_apartados_ahorro(
+    db: Session,
+    usuario_id: UUID,
+    cot_oficial_compra: Decimal | None,
+) -> Decimal:
+    """Suma apartados de ahorro activos en pesos (USD pasados con oficial compra)."""
+    apartados_ahorro = db.execute(
+        select(Billetera).where(
+            Billetera.usuario_id == usuario_id,
+            Billetera.estado == EstadoBilletera.ACTIVA,
+            cond_apartado_de_ahorro(),
+        )
+    ).scalars().all()
+
+    total = Decimal("0.00")
+    for b in apartados_ahorro:
+        s = Decimal(str(b.saldo_actual))
+        mon_b = (
+            b.moneda.value if hasattr(b.moneda, "value") else str(b.moneda).upper()
+        )
+        if mon_b == "USD" and s != Decimal("0"):
+            if cot_oficial_compra is None:
+                raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
+            s = (s * cot_oficial_compra).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        total += s
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosPermitirse:
@@ -657,11 +689,13 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
             m_act = (m_act * cot_oficial_compra).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         metas_total += m_act
 
+    apartados_total = _sumar_apartados_ahorro(db, usuario.id, cot_oficial_compra)
+
     # Los dólares libres son ahorro salvo para quien los usa seguido (decisión 2B)
     dolares_ahorro = Decimal("0.00") if usa_dolares else dolares_en_pesos
-    ahorros_total = (inversiones_total + dolares_ahorro + metas_total).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    ahorros_total = (
+        inversiones_total + dolares_ahorro + metas_total + apartados_total
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # 8. Rubros recortables para compensar (decisión 3 A+B; hasta 6 ciclos cerrados, mínimo 3)
     rubros_medianas = medianas_recortables(db, usuario, ref_hoy, ids_fijos["ARS"])
@@ -694,6 +728,7 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
         sin_sobrante=sobrante is None,
         usa_dolares=usa_dolares,
         cotizacion_venta=cot_oficial_venta,
+        apartados=apartados_total,
     )
 
 
@@ -1002,6 +1037,7 @@ def resolver_consulta(
             "dolares_usd": float(dolares_ahorro_usd),
             "dolares_en_pesos": float(dolares_ahorro_pesos),
             "metas": float(datos.metas),
+            "apartados": float(datos.apartados),
             "total": float(datos.ahorros_total),
         }
 

@@ -26,7 +26,7 @@ from app.services.conciliacion_service import calcular_saldo_teorico
 from app.services.contrato_numero_service import ContratoNumero, cobertura_usuario
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
-    cond_billetera_operativa,
+    cond_plata_para_gastar,
     condicion_gasto,
 )
 from app.services.frescura_service import Frescura, calcular_frescura
@@ -471,7 +471,7 @@ def calcular_fin_de_mes(
             Billetera.usuario_id == usuario.id,
             Billetera.moneda == Moneda.ARS,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            cond_billetera_operativa(),
+            cond_plata_para_gastar(),
         )
         .all()
     )

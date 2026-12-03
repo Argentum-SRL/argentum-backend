@@ -8,6 +8,7 @@ from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificac
 from app.models.grupo_cuotas import GrupoCuotas
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
 from app.services import presupuesto_service
+from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
 from app.utils.cuotas import monto_efectivo_cuota
@@ -335,7 +336,7 @@ def prepagar_grupo(
     if not billetera:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
 
-    if getattr(billetera, "es_inversion", False):
+    if es_billetera_de_inversion(billetera):
         raise HTTPException(
             status_code=400,
             detail="Esta billetera no admite pagos de tarjeta ni cuotas."
