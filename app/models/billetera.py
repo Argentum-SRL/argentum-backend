@@ -5,16 +5,29 @@ from decimal import Decimal
 from enum import Enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Index
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Enum as SAEnum,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+)
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.models.ajuste_saldo import AjusteSaldo
+    from app.models.contenedor import Contenedor
     from app.models.rendimiento_billetera import RendimientoBilletera
 
 from app.core.database import Base
+from app.models.eventos_cuentas import resolver_contenedor_core
 from app.models.usuario import Moneda, Usuario
 
 
@@ -23,11 +36,54 @@ class EstadoBilletera(str, Enum):
     ARCHIVADA = "archivada"
 
 
+class TipoCuenta(str, Enum):
+    """Tipo operativo de la cuenta dentro de su contenedor."""
+
+    DIA_A_DIA = "dia_a_dia"
+    APARTADO = "apartado"
+    INVERSION = "inversion"
+
+
+class PropositoApartado(str, Enum):
+    """Propósito de una cuenta de tipo apartado."""
+
+    AHORRO = "ahorro"
+    GASTOS_MES = "gastos_mes"
+
+
+class ModalidadPlazoFijo(str, Enum):
+    """Modalidad de una cuenta de plazo fijo."""
+
+    TRADICIONAL = "tradicional"
+    UVA = "uva"
+
+
 class Billetera(Base):
     __tablename__ = "billeteras"
     __table_args__ = (
         Index("ix_billeteras_usuario_id", "usuario_id"),
         Index("ix_billeteras_estado", "estado"),
+        Index("ix_billeteras_contenedor_id", "contenedor_id"),
+        CheckConstraint(
+            "es_inversion = (tipo_cuenta = 'inversion')",
+            name="ck_billeteras_inversion_tipo",
+        ),
+        CheckConstraint(
+            "(tipo_cuenta = 'apartado') = (proposito_apartado IS NOT NULL)",
+            name="ck_billeteras_proposito_apartado",
+        ),
+        CheckConstraint(
+            "pf_fecha_vencimiento IS NULL OR ("
+            "tipo_cuenta = 'inversion' AND pf_monto IS NOT NULL AND "
+            "pf_fecha_constitucion IS NOT NULL AND pf_modalidad IS NOT NULL AND "
+            "pf_fecha_vencimiento > pf_fecha_constitucion)",
+            name="ck_billeteras_plazo_fijo",
+        ),
+        CheckConstraint(
+            "(pf_monto IS NULL AND pf_fecha_constitucion IS NULL AND "
+            "pf_modalidad IS NULL) OR pf_fecha_vencimiento IS NOT NULL",
+            name="ck_billeteras_plazo_fijo_campos",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -79,8 +135,54 @@ class Billetera(Base):
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+    # Columnas de contenedor y clasificación de cuenta (fase_vc1_modelo)
+    contenedor_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("contenedores.id", name="fk_billeteras_contenedor_id"),
+        nullable=False,
+        default=resolver_contenedor_core,
+    )
+    tipo_cuenta: Mapped[TipoCuenta] = mapped_column(
+        SAEnum(
+            TipoCuenta,
+            values_callable=lambda obj: [e.value for e in obj],
+            name="tipo_cuenta_enum",
+        ),
+        nullable=False,
+        default=TipoCuenta.DIA_A_DIA,
+        server_default="dia_a_dia",
+    )
+    proposito_apartado: Mapped[PropositoApartado | None] = mapped_column(
+        SAEnum(
+            PropositoApartado,
+            values_callable=lambda obj: [e.value for e in obj],
+            name="proposito_apartado_enum",
+        ),
+        nullable=True,
+    )
+    principal_de_moneda: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    orden_en_contenedor: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    tope_tasa: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
+    pf_monto: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
+    pf_fecha_constitucion: Mapped[date | None] = mapped_column(Date, nullable=True)
+    pf_fecha_vencimiento: Mapped[date | None] = mapped_column(Date, nullable=True)
+    pf_modalidad: Mapped[ModalidadPlazoFijo | None] = mapped_column(
+        SAEnum(
+            ModalidadPlazoFijo,
+            values_callable=lambda obj: [e.value for e in obj],
+            name="modalidad_plazo_fijo_enum",
+        ),
+        nullable=True,
+    )
 
     usuario: Mapped["Usuario"] = relationship("Usuario")
+    contenedor: Mapped["Contenedor"] = relationship(
+        "Contenedor", back_populates="cuentas"
+    )
     rendimientos: Mapped[list["RendimientoBilletera"]] = relationship(
         "RendimientoBilletera", back_populates="billetera"
     )

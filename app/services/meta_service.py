@@ -195,7 +195,11 @@ def eliminar_meta(db: Session, usuario_id: UUID, meta_id: UUID) -> None:
             detail="La meta todavía tiene plata. Retirala antes de eliminarla.",
         )
 
-    # Borrado real: Eliminamos movimientos y luego la meta
+    # Borrado real: eliminamos vínculos de cuentas, movimientos y luego la meta
+    from sqlalchemy import delete as sa_delete
+    from app.models.meta_cuenta import MetaCuenta
+    db.execute(sa_delete(MetaCuenta).where(MetaCuenta.meta_id == meta.id))
+
     if meta.movimientos:
         for mov in meta.movimientos:
             db.delete(mov)

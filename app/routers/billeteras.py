@@ -684,7 +684,14 @@ def delete_billetera(
         # Si las tarjetas no tienen consumos ni dependencias, las eliminamos automáticamente
         db.execute(delete(TarjetaCredito).where(TarjetaCredito.billetera_id == billetera_id))
 
+    from app.models.meta_cuenta import MetaCuenta
+    from app.services.cuentas_service import limpiar_contenedor
+
+    contenedor_id = billetera.contenedor_id
+    db.execute(delete(MetaCuenta).where(MetaCuenta.billetera_id == billetera.id))
     res = db.execute(delete(Billetera).where(Billetera.id == billetera_id, Billetera.usuario_id == current_user.id))
+    if res.rowcount > 0 and contenedor_id is not None:
+        limpiar_contenedor(db, contenedor_id, commit=False)
     db.commit()
     if res.rowcount == 0:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")

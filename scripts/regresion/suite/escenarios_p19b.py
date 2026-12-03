@@ -600,7 +600,10 @@ def p19_caso_17(datos):
         _preparar_base_escenario(conn, u.id)
         # Desactivar inversión y tna en todas las billeteras
         conn.execute(
-            text("UPDATE billeteras SET es_inversion = false, tna = NULL WHERE usuario_id = :uid"),
+            text(
+                "UPDATE billeteras SET es_inversion = false, "
+                "tipo_cuenta = 'dia_a_dia', tna = NULL WHERE usuario_id = :uid"
+            ),
             {"uid": u.id},
         )
         # Dejar Galicia con tna=35.00 y es_inversion=false
