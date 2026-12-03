@@ -33,6 +33,7 @@ from app.services.ingreso_habitual_service import (
     es_movimiento_aguinaldo,
     obtener_ingreso_habitual,
 )
+from app.services.liquidez_cuentas import clase_liquidez, entrada_plazo_fijo
 from app.services.perfil_financiero_textos import (
     CERO,
     armar,
@@ -126,17 +127,36 @@ def _recolectar_bancas(
 
     plata_cuentas = CERO
     invertido = CERO
+    al_instante_inv = CERO
+    plazos_fijos = CERO
+    entradas: list[tuple[int, Decimal]] = []
     for b in billeteras:
+        clase = clase_liquidez(b)
+        mon_b = _moneda_str(b.moneda)
+        if clase == "plazo_fijo":
+            dias, monto_pf = entrada_plazo_fijo(b, hoy_ref)
+            conv_pf = _convertir_stock(
+                monto_pf, mon_b, moneda, compra_hoy, venta_hoy
+            )
+            if conv_pf is None:
+                return None, info
+            plazos_fijos += conv_pf
+            if dias == 0:
+                plata_cuentas += conv_pf
+            else:
+                entradas.append((dias, conv_pf))
+            continue
+
         saldo = Decimal(str(b.saldo_actual or 0))
-        conv = _convertir_stock(
-            saldo, _moneda_str(b.moneda), moneda, compra_hoy, venta_hoy
-        )
+        conv = _convertir_stock(saldo, mon_b, moneda, compra_hoy, venta_hoy)
         if conv is None:
             return None, info
-        if es_billetera_de_inversion(b):
-            invertido += conv
-        else:
+        if clase == "al_instante":
             plata_cuentas += conv
+            if es_billetera_de_inversion(b):
+                al_instante_inv += conv
+        else:
+            invertido += conv
 
     metas = db.execute(
         select(Meta).where(Meta.usuario_id == usuario.id)
@@ -179,6 +199,9 @@ def _recolectar_bancas(
         moneda=moneda,
         tiene_meta_imprevistos=tiene_meta_imp,
         datos_viejos=datos_viejos,
+        entradas=tuple(entradas),
+        al_instante_inv=al_instante_inv,
+        plazos_fijos=plazos_fijos,
     )
     return fila, info
 

@@ -6,6 +6,7 @@ Funciones puras con Decimal, sin acceso a base de datos, red ni fecha del sistem
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 import unicodedata
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
@@ -210,6 +211,33 @@ def _texto_bancas(meses: Decimal) -> str:
     return "Hoy no tendrías con qué cubrir tus gastos."
 
 
+def meses_cubiertos(
+    plata: Decimal,
+    entradas: Sequence[tuple[int, Decimal]],
+    gasto: Decimal,
+) -> Decimal:
+    """
+    Calcula cuántos meses cubre `plata` más las `entradas` futuras (dias, monto)
+    con un gasto mensual `gasto` > 0. Cada entrada llega en t = dias / 30 meses.
+    """
+    disponible = max(CERO, plata)
+    if not entradas:
+        return disponible / gasto
+
+    treinta = Decimal("30")
+    t = CERO
+    ordenadas = sorted(entradas, key=lambda item: Decimal(item[0]) / treinta)
+    for dias, monto in ordenadas:
+        t_entrada = Decimal(dias) / treinta
+        alcance = t + max(CERO, disponible) / gasto
+        if alcance < t_entrada:
+            return alcance
+        disponible = max(CERO, disponible - (t_entrada - t) * gasto)
+        t = t_entrada
+        disponible = max(CERO, disponible + monto)
+    return t + max(CERO, disponible) / gasto
+
+
 def fila_bancas(
     plata_cuentas: Decimal,
     metas_imprevistos: Decimal,
@@ -220,16 +248,20 @@ def fila_bancas(
     moneda: str,
     tiene_meta_imprevistos: bool,
     datos_viejos: bool,
+    *,
+    entradas: tuple[tuple[int, Decimal], ...] = (),
+    al_instante_inv: Decimal = CERO,
+    plazos_fijos: Decimal = CERO,
 ) -> dict | None:
     """Construye la fila 'Si un mes no entrara plata'."""
     gasto = gasto_tipico * factor_cobertura(cobertura)
     if gasto <= CERO:
         return None
     plata = max(CERO, plata_cuentas + max(CERO, metas_imprevistos))
-    meses = plata / gasto
+    meses = meses_cubiertos(plata, entradas, gasto)
     texto = _texto_bancas(meses)
     if meses < Decimal("12") and recorte > CERO and gasto - recorte > CERO:
-        k = piso(plata / (gasto - recorte))
+        k = piso(meses_cubiertos(plata, entradas, gasto - recorte))
         if k >= 1 and k > piso(meses):
             texto += f" Recortando lo que no es imprescindible, {_txt_meses(k)}."
 
@@ -237,9 +269,21 @@ def fila_bancas(
     metas_r = redondeo(max(CERO, metas_imprevistos), moneda)
     if metas_r > CERO:
         notas.append(f"Contando {m(metas_r, moneda)} que apartaste para imprevistos.")
+    al_inst_r = redondeo(max(CERO, al_instante_inv), moneda)
+    if al_inst_r > CERO:
+        notas.append(
+            f"Contando {m(al_inst_r, moneda)} de inversiones que podés sacar en el día."
+        )
+    pf_r = redondeo(max(CERO, plazos_fijos), moneda)
+    if pf_r > CERO:
+        notas.append(
+            f"Contando {m(pf_r, moneda)} de plazos fijos desde que vencen."
+        )
     inv_r = redondeo(max(CERO, invertido), moneda)
     if inv_r > CERO:
-        notas.append(f"Sin contar {m(inv_r, moneda)} que tenés invertidos.")
+        notas.append(
+            f"Sin contar {m(inv_r, moneda)} que tenés invertidos: su valor puede cambiar."
+        )
     if factor_cobertura(cobertura) > UNO:
         notas.append(
             "Como puede faltar algo por cargar, calculé tus gastos un poco más altos."

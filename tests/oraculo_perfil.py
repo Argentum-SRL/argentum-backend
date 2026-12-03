@@ -208,6 +208,61 @@ def _texto_bancas(meses: Decimal) -> str:
     return "Hoy no tendrías con qué cubrir tus gastos."
 
 
+def meses_cubiertos(
+    plata: Decimal,
+    entradas: list[tuple[int, Decimal]] | tuple[tuple[int, Decimal], ...],
+    gasto: Decimal,
+) -> Decimal:
+    """Meses cubiertos con plata inicial y entradas futuras (dias, monto); gasto > 0."""
+    saldo = max(CERO, plata)
+    if not entradas:
+        return saldo / gasto
+    mes_dias = Decimal("30")
+    t_actual = CERO
+    for dias, monto in sorted(entradas, key=lambda par: Decimal(par[0]) / mes_dias):
+        t_llegada = Decimal(dias) / mes_dias
+        hasta_ahora = t_actual + max(CERO, saldo) / gasto
+        if hasta_ahora < t_llegada:
+            return hasta_ahora
+        saldo = max(CERO, saldo - (t_llegada - t_actual) * gasto)
+        t_actual = t_llegada
+        saldo = max(CERO, saldo + monto)
+    return t_actual + max(CERO, saldo) / gasto
+
+
+def _notas_bancas(
+    metas_imprevistos: Decimal,
+    al_instante_inv: Decimal,
+    plazos_fijos: Decimal,
+    invertido: Decimal,
+    cobertura: int | None,
+    moneda: str,
+) -> list[str]:
+    """Arma las notas de la fila bancas en el orden fijo de D-6."""
+    notas: list[str] = []
+    metas_r = redondeo(max(CERO, metas_imprevistos), moneda)
+    if metas_r > CERO:
+        notas.append(f"Contando {m(metas_r, moneda)} que apartaste para imprevistos.")
+    inst_r = redondeo(max(CERO, al_instante_inv), moneda)
+    if inst_r > CERO:
+        notas.append(
+            f"Contando {m(inst_r, moneda)} de inversiones que podés sacar en el día."
+        )
+    pf_r = redondeo(max(CERO, plazos_fijos), moneda)
+    if pf_r > CERO:
+        notas.append(f"Contando {m(pf_r, moneda)} de plazos fijos desde que vencen.")
+    inv_r = redondeo(max(CERO, invertido), moneda)
+    if inv_r > CERO:
+        notas.append(
+            f"Sin contar {m(inv_r, moneda)} que tenés invertidos: su valor puede cambiar."
+        )
+    if factor_cobertura(cobertura) > UNO:
+        notas.append(
+            "Como puede faltar algo por cargar, calculé tus gastos un poco más altos."
+        )
+    return notas
+
+
 def fila_bancas(
     plata_cuentas: Decimal,
     metas_imprevistos: Decimal,
@@ -218,9 +273,13 @@ def fila_bancas(
     moneda: str,
     tiene_meta_imprevistos: bool,
     datos_viejos: bool,
+    *,
+    entradas: tuple[tuple[int, Decimal], ...] = (),
+    al_instante_inv: Decimal = CERO,
+    plazos_fijos: Decimal = CERO,
 ) -> dict | None:
     """
-    plata_cuentas: cuentas comunes + dólares (o pesos) pasados a la moneda de la tarjeta.
+    plata_cuentas: cuentas al instante + plazos fijos vencidos (pasados a la moneda).
     metas_imprevistos: plata de las metas de imprevistos (decisión A del 27/11).
     gasto_tipico: mediana del gasto de los ciclos terminados con datos de la ventana.
     recorte: suma de las medianas de los rubros recortables (0 si no hay 3 ciclos).
@@ -230,22 +289,16 @@ def fila_bancas(
     if gasto <= CERO:
         return None
     plata = max(CERO, plata_cuentas + max(CERO, metas_imprevistos))
-    meses = plata / gasto
+    meses = meses_cubiertos(plata, entradas, gasto)
     texto = _texto_bancas(meses)
     if meses < Decimal("12") and recorte > CERO and gasto - recorte > CERO:
-        k = piso(plata / (gasto - recorte))
+        k = piso(meses_cubiertos(plata, entradas, gasto - recorte))
         if k >= 1 and k > piso(meses):
             texto += f" Recortando lo que no es imprescindible, {_txt_meses(k)}."
 
-    notas = []
-    metas_r = redondeo(max(CERO, metas_imprevistos), moneda)
-    if metas_r > CERO:
-        notas.append(f"Contando {m(metas_r, moneda)} que apartaste para imprevistos.")
-    inv_r = redondeo(max(CERO, invertido), moneda)
-    if inv_r > CERO:
-        notas.append(f"Sin contar {m(inv_r, moneda)} que tenés invertidos.")
-    if factor_cobertura(cobertura) > UNO:
-        notas.append("Como puede faltar algo por cargar, calculé tus gastos un poco más altos.")
+    notas = _notas_bancas(
+        metas_imprevistos, al_instante_inv, plazos_fijos, invertido, cobertura, moneda
+    )
 
     accion = None
     if meses < Decimal("3") and not tiene_meta_imprevistos:
