@@ -6,7 +6,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models.billetera import EstadoBilletera
+from app.models.billetera import (
+    EstadoBilletera,
+    ModalidadPlazoFijo,
+    PropositoApartado,
+    TipoCuenta,
+)
 from app.models.usuario import Moneda
 from app.schemas.tipos import DecimalJSON
 
@@ -51,6 +56,17 @@ class BilleteraUpdate(BaseModel):
     estado: EstadoBilletera | None = None
     bank_id: str | None = Field(default=None, max_length=50)
     nivel_tasa: str | None = Field(default=None, max_length=120)
+    tipo_cuenta: TipoCuenta | None = None
+    proposito_apartado: PropositoApartado | None = None
+    tope_tasa: Decimal | None = Field(
+        default=None, ge=Decimal("0"), decimal_places=2, max_digits=15
+    )
+    pf_monto: Decimal | None = Field(
+        default=None, gt=Decimal("0"), decimal_places=2, max_digits=15
+    )
+    pf_fecha_constitucion: date | None = None
+    pf_fecha_vencimiento: date | None = None
+    pf_modalidad: ModalidadPlazoFijo | None = None
 
     @field_validator("nombre")
     @classmethod
@@ -69,6 +85,17 @@ class BilleteraRead(BilleteraBase):
     fecha_saldo_efectiva: date | None = None
     tiene_transacciones: bool = False
     entidad_efectiva: str | None = None
+    contenedor_id: UUID | None = None
+    tipo_cuenta: TipoCuenta = TipoCuenta.DIA_A_DIA
+    proposito_apartado: PropositoApartado | None = None
+    principal_de_moneda: bool = False
+    orden_en_contenedor: int = 0
+    tope_tasa: DecimalJSON | None = None
+    pf_monto: DecimalJSON | None = None
+    pf_fecha_constitucion: date | None = None
+    pf_fecha_vencimiento: date | None = None
+    pf_modalidad: ModalidadPlazoFijo | None = None
+    nombre_visible: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

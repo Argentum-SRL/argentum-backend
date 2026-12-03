@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import List
+from uuid import UUID
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request
@@ -11,7 +12,15 @@ from sqlalchemy.orm import Session
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.models.usuario import Usuario, Moneda
-from app.models.billetera import Billetera, EstadoBilletera
+from app.models.billetera import (
+    Billetera,
+    EstadoBilletera,
+    ModalidadPlazoFijo,
+    PropositoApartado,
+    TipoCuenta,
+)
+from app.models.meta import Meta
+from app.models.meta_cuenta import MetaCuenta
 from app.models.rendimiento_billetera import RendimientoBilletera
 from app.models.ajuste_saldo import AjusteSaldo
 from app.models.transaccion import Transaccion
@@ -37,6 +46,7 @@ from app.schemas.ajuste_saldo import (
 )
 from app.schemas.pregunta_saldo import PreguntaSaldoResponse
 from app.services import usuario_service, rendimiento_billetera_service, ajuste_saldo_service, idempotencia_service, pregunta_saldo_service
+from app.services import contenedores_service, plazo_fijo_service
 from app.services.tasas_service import ultimas_tasas, tasa_efectiva, rendimiento_por_saldos
 from app.utils.fecha import hoy_argentina
 
@@ -54,6 +64,18 @@ class CrearBilleteraRequest(BaseModel):
     tna: Decimal | None = Field(default=None, ge=Decimal("0"), decimal_places=2, max_digits=6)
     bank_id: str | None = Field(default=None, max_length=50)
     fecha_saldo: date | None = None
+    contenedor_id: UUID | None = None
+    tipo_cuenta: TipoCuenta | None = None
+    proposito_apartado: PropositoApartado | None = None
+    tope_tasa: Decimal | None = Field(
+        default=None, ge=Decimal("0"), decimal_places=2, max_digits=15
+    )
+    pf_monto: Decimal | None = Field(
+        default=None, gt=Decimal("0"), decimal_places=2, max_digits=15
+    )
+    pf_fecha_constitucion: date | None = None
+    pf_fecha_vencimiento: date | None = None
+    pf_modalidad: ModalidadPlazoFijo | None = None
 
     @field_validator("nombre")
     @classmethod
@@ -199,6 +221,8 @@ def estimar_rendimiento(
     entidad_id: str | None = Query(default=None),
     nivel: str | None = Query(default=None),
     tna: Decimal | None = Query(default=None, gt=0),
+    moneda: Moneda = Query(default=Moneda.ARS),
+    tipo_cuenta: TipoCuenta = Query(default=TipoCuenta.DIA_A_DIA),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
@@ -217,6 +241,8 @@ def estimar_rendimiento(
         nivel_tasa=nivel,
         tna=tna,
         saldo_actual=saldo,
+        moneda=moneda,
+        tipo_cuenta=tipo_cuenta,
     )
     tasa_ef = tasa_efectiva(billetera_mem, tasas_por_clave, saldo, hoy)
 
@@ -402,15 +428,82 @@ def create_billetera(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    if body.es_efectivo and body.tna is not None:
+    if body.es_efectivo and (body.tna is not None or body.tope_tasa is not None):
         raise HTTPException(
             status_code=400,
             detail="Una billetera de efectivo no puede tener tasa.",
         )
 
-    if body.saldo_inicial and body.saldo_inicial > Decimal("0"):
+    if body.tipo_cuenta is not None:
+        if body.es_inversion and body.tipo_cuenta != TipoCuenta.INVERSION:
+            raise HTTPException(
+                status_code=400,
+                detail="El tipo de cuenta no coincide con lo marcado como inversión.",
+            )
+        tipo_final = body.tipo_cuenta
+    else:
+        tipo_final = (
+            TipoCuenta.INVERSION if body.es_inversion else TipoCuenta.DIA_A_DIA
+        )
+
+    contenedores_service.validar_tipo_y_proposito(
+        tipo_final, body.proposito_apartado, body.es_efectivo
+    )
+
+    contenedor_destino = None
+    orden_destino = 0
+    if body.contenedor_id is not None:
+        contenedor_destino = contenedores_service._contenedor_de(
+            db, current_user.id, body.contenedor_id
+        )
+        if bool(body.es_efectivo) != bool(contenedor_destino.es_efectivo):
+            raise HTTPException(
+                status_code=400,
+                detail="Las cuentas de efectivo van solo en la billetera Efectivo.",
+            )
+        ordenes = list(
+            db.execute(
+                select(Billetera.orden_en_contenedor).where(
+                    Billetera.contenedor_id == contenedor_destino.id
+                )
+            )
+            .scalars()
+            .all()
+        )
+        orden_destino = (max(ordenes) + 1) if ordenes else 0
+
+    es_pf = any(
+        v is not None
+        for v in (
+            body.pf_monto,
+            body.pf_fecha_constitucion,
+            body.pf_fecha_vencimiento,
+            body.pf_modalidad,
+        )
+    )
+    saldo_inicial_final = body.saldo_inicial
+    fecha_saldo_input = body.fecha_saldo
+    if es_pf:
+        plazo_fijo_service.validar_plazo_fijo(
+            tipo_final,
+            body.moneda,
+            body.pf_monto,
+            body.tna,
+            body.pf_fecha_constitucion,
+            body.pf_fecha_vencimiento,
+            body.pf_modalidad,
+        )
+        if body.pf_fecha_constitucion > hoy_argentina():
+            raise HTTPException(
+                status_code=400,
+                detail="La fecha de inicio no puede ser futura.",
+            )
+        saldo_inicial_final = body.pf_monto
+        fecha_saldo_input = body.pf_fecha_constitucion
+
+    if saldo_inicial_final and saldo_inicial_final > Decimal("0"):
         tiene_punto_partida = True
-        fecha_saldo_creacion = body.fecha_saldo
+        fecha_saldo_creacion = fecha_saldo_input
         if fecha_saldo_creacion is not None:
             hoy = hoy_argentina()
             if fecha_saldo_creacion > hoy:
@@ -446,7 +539,9 @@ def create_billetera(
 
     if body.es_principal:
         db.execute(
-            update(Billetera).where(Billetera.usuario_id == current_user.id).values(es_principal=False)
+            update(Billetera)
+            .where(Billetera.usuario_id == current_user.id)
+            .values(es_principal=False)
         )
 
     entidad_id = body.bank_id if (body.bank_id and body.bank_id in ENTIDADES) else None
@@ -455,17 +550,27 @@ def create_billetera(
         usuario_id=current_user.id,
         nombre=body.nombre,
         moneda=body.moneda,
-        saldo_inicial=body.saldo_inicial,
-        saldo_actual=body.saldo_inicial,
+        saldo_inicial=saldo_inicial_final,
+        saldo_actual=saldo_inicial_final,
         es_principal=body.es_principal,
         es_efectivo=body.es_efectivo,
-        es_inversion=body.es_inversion,
+        es_inversion=(tipo_final == TipoCuenta.INVERSION),
+        tipo_cuenta=tipo_final,
+        proposito_apartado=body.proposito_apartado,
+        tope_tasa=body.tope_tasa,
+        pf_monto=body.pf_monto,
+        pf_fecha_constitucion=body.pf_fecha_constitucion,
+        pf_fecha_vencimiento=body.pf_fecha_vencimiento,
+        pf_modalidad=body.pf_modalidad,
         tna=body.tna,
         entidad_id=entidad_id,
         fecha_ultimo_rendimiento=fecha_ultimo_rendimiento,
         fecha_saldo=fecha_saldo_creacion,
         tiene_punto_partida=tiene_punto_partida,
     )
+    if contenedor_destino is not None:
+        b.contenedor_id = contenedor_destino.id
+        b.orden_en_contenedor = orden_destino
     db.add(b)
     db.commit()
     db.refresh(b)
@@ -480,19 +585,27 @@ def update_billetera(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-
-    stmt = select(Billetera).where(Billetera.id == billetera_id, Billetera.usuario_id == current_user.id)
+    stmt = select(Billetera).where(
+        Billetera.id == billetera_id, Billetera.usuario_id == current_user.id
+    )
     billetera = db.execute(stmt).scalars().one_or_none()
     if not billetera:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
 
-    es_efectivo_target = body.es_efectivo if body.es_efectivo is not None else billetera.es_efectivo
+    es_efectivo_target = (
+        body.es_efectivo if body.es_efectivo is not None else billetera.es_efectivo
+    )
     if es_efectivo_target and body.tna is not None:
         raise HTTPException(
             status_code=400,
             detail="Una billetera de efectivo no puede tener tasa.",
         )
-    if body.es_efectivo is True and billetera.tna is not None and body.tna is None and "tna" not in body.model_fields_set:
+    if (
+        body.es_efectivo is True
+        and billetera.tna is not None
+        and body.tna is None
+        and "tna" not in body.model_fields_set
+    ):
         raise HTTPException(
             status_code=400,
             detail="Una billetera de efectivo no puede tener tasa.",
@@ -503,13 +616,166 @@ def update_billetera(
         if body.bank_id not in ENTIDADES:
             raise HTTPException(status_code=400, detail="Esa entidad no existe.")
 
-    entidad_target = body.bank_id if "bank_id" in body.model_fields_set else entidad_de_billetera(billetera)
+    entidad_target = (
+        body.bank_id
+        if "bank_id" in body.model_fields_set
+        else entidad_de_billetera(billetera)
+    )
 
     # Validación de nivel_tasa
     if "nivel_tasa" in body.model_fields_set and body.nivel_tasa is not None:
-        tipo, clave_base, valid_opts = opciones_de_entidad(entidad_target)
+        _, _, valid_opts = opciones_de_entidad(entidad_target)
         if not valid_opts or body.nivel_tasa not in valid_opts:
-            raise HTTPException(status_code=400, detail="Ese nivel no corresponde a esta billetera.")
+            raise HTTPException(
+                status_code=400, detail="Ese nivel no corresponde a esta billetera."
+            )
+
+    if body.moneda is not None and body.moneda != billetera.moneda:
+        has_tx = db.query(
+            exists().where(Transaccion.billetera_id == billetera_id)
+        ).scalar()
+        has_tr = db.query(
+            exists().where(
+                (TransferenciaInterna.billetera_origen_id == billetera_id)
+                | (TransferenciaInterna.billetera_destino_id == billetera_id)
+            )
+        ).scalar()
+        has_rend = db.query(
+            exists().where(RendimientoBilletera.billetera_id == billetera_id)
+        ).scalar()
+        has_ajuste = db.query(
+            exists().where(AjusteSaldo.billetera_id == billetera_id)
+        ).scalar()
+        if has_tx or has_tr or has_rend or has_ajuste:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "No se puede cambiar la moneda de una billetera "
+                    "con transacciones o transferencias."
+                ),
+            )
+
+    # 1. Tipo final (D-6)
+    tipo_actual = billetera.tipo_cuenta
+    if body.tipo_cuenta is not None and body.es_inversion is not None:
+        if bool(body.es_inversion) != (body.tipo_cuenta == TipoCuenta.INVERSION):
+            raise HTTPException(
+                status_code=400,
+                detail="El tipo de cuenta no coincide con lo marcado como inversión.",
+            )
+    if body.tipo_cuenta is not None:
+        tipo_final = body.tipo_cuenta
+    elif body.es_inversion is True:
+        tipo_final = TipoCuenta.INVERSION
+    elif body.es_inversion is False and tipo_actual == TipoCuenta.INVERSION:
+        tipo_final = TipoCuenta.DIA_A_DIA
+    else:
+        tipo_final = tipo_actual
+
+    # 2. Propósito final (D-6)
+    if tipo_final == TipoCuenta.APARTADO:
+        if (
+            "proposito_apartado" in body.model_fields_set
+            and body.proposito_apartado is not None
+        ):
+            proposito_final = body.proposito_apartado
+        else:
+            proposito_final = billetera.proposito_apartado
+    else:
+        proposito_final = (
+            body.proposito_apartado if body.proposito_apartado is not None else None
+        )
+
+    # 3. Reglas de tipo y propósito (D-6)
+    contenedores_service.validar_tipo_y_proposito(
+        tipo_final, proposito_final, bool(es_efectivo_target)
+    )
+
+    # 4. Plazo fijo final (D-6)
+    pf_campos = (
+        "pf_monto",
+        "pf_fecha_constitucion",
+        "pf_fecha_vencimiento",
+        "pf_modalidad",
+    )
+    viene_pf = any(c in body.model_fields_set for c in pf_campos)
+    pf_monto_f = (
+        body.pf_monto
+        if "pf_monto" in body.model_fields_set
+        else billetera.pf_monto
+    )
+    pf_const_f = (
+        body.pf_fecha_constitucion
+        if "pf_fecha_constitucion" in body.model_fields_set
+        else billetera.pf_fecha_constitucion
+    )
+    pf_venc_f = (
+        body.pf_fecha_vencimiento
+        if "pf_fecha_vencimiento" in body.model_fields_set
+        else billetera.pf_fecha_vencimiento
+    )
+    pf_mod_f = (
+        body.pf_modalidad
+        if "pf_modalidad" in body.model_fields_set
+        else billetera.pf_modalidad
+    )
+    tna_final = body.tna if "tna" in body.model_fields_set else billetera.tna
+    moneda_final = body.moneda if body.moneda is not None else billetera.moneda
+
+    if viene_pf:
+        if not all(v is None for v in (pf_monto_f, pf_const_f, pf_venc_f, pf_mod_f)):
+            plazo_fijo_service.validar_plazo_fijo(
+                tipo_final,
+                moneda_final,
+                pf_monto_f,
+                tna_final,
+                pf_const_f,
+                pf_venc_f,
+                pf_mod_f,
+            )
+    elif (
+        plazo_fijo_service.es_plazo_fijo(billetera)
+        and tipo_final != TipoCuenta.INVERSION
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Un plazo fijo tiene que ser una cuenta de inversión.",
+        )
+
+    # 5. Meta vinculada (D-6)
+    es_respaldo = tipo_final == TipoCuenta.INVERSION or (
+        tipo_final == TipoCuenta.APARTADO
+        and proposito_final == PropositoApartado.AHORRO
+    )
+    if not es_respaldo:
+        mc = db.execute(
+            select(MetaCuenta).where(MetaCuenta.billetera_id == billetera.id)
+        ).scalar_one_or_none()
+        if mc is not None:
+            meta = db.get(Meta, mc.meta_id)
+            nombre_meta = meta.nombre if meta is not None else ""
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Esa cuenta respalda la meta {nombre_meta}. "
+                    "Separala de la meta primero."
+                ),
+            )
+
+    # 6. Tope de tasa (D-6)
+    tope_final = (
+        body.tope_tasa
+        if "tope_tasa" in body.model_fields_set
+        else billetera.tope_tasa
+    )
+    if es_efectivo_target and tope_final is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Una billetera de efectivo no puede tener tasa.",
+        )
+
+    # Escrituras (todas después de validar)
+    if "nivel_tasa" in body.model_fields_set and body.nivel_tasa is not None:
         billetera.nivel_tasa = body.nivel_tasa
         if billetera.entidad_id is None and entidad_target is not None:
             billetera.entidad_id = entidad_target
@@ -524,7 +790,6 @@ def update_billetera(
     if "bank_id" in body.model_fields_set:
         billetera.entidad_id = body.bank_id
 
-
     if "tna" in body.model_fields_set:
         if body.tna is not None:
             billetera.tna = body.tna
@@ -534,27 +799,15 @@ def update_billetera(
             billetera.tna = None
             # No borrar fecha_ultimo_rendimiento si tna pasa a None
 
+    if "tope_tasa" in body.model_fields_set:
+        billetera.tope_tasa = body.tope_tasa
+
     if body.es_principal:
         db.execute(
-            update(Billetera).where(Billetera.usuario_id == current_user.id).values(es_principal=False)
+            update(Billetera)
+            .where(Billetera.usuario_id == current_user.id)
+            .values(es_principal=False)
         )
-
-    if body.moneda is not None and body.moneda != billetera.moneda:
-        has_tx = db.query(exists().where(Transaccion.billetera_id == billetera_id)).scalar()
-        has_tr = db.query(exists().where(
-            (TransferenciaInterna.billetera_origen_id == billetera_id) |
-            (TransferenciaInterna.billetera_destino_id == billetera_id)
-        )).scalar()
-        has_rend = db.query(exists().where(RendimientoBilletera.billetera_id == billetera_id)).scalar()
-        has_ajuste = db.query(exists().where(AjusteSaldo.billetera_id == billetera_id)).scalar()
-        if has_tx or has_tr or has_rend or has_ajuste:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "No se puede cambiar la moneda de una billetera "
-                    "con transacciones o transferencias."
-                ),
-            )
 
     if billetera.es_efectivo:
         # Solo se permite cambiar el nombre y el estado
@@ -563,10 +816,18 @@ def update_billetera(
         if body.estado is not None:
             billetera.estado = body.estado
     else:
-        for attr in ('nombre', 'moneda', 'es_principal', 'es_efectivo', 'es_inversion', 'estado'):
+        for attr in ("nombre", "moneda", "es_principal", "es_efectivo", "estado"):
             val = getattr(body, attr, None)
             if val is not None:
                 setattr(billetera, attr, val)
+        billetera.tipo_cuenta = tipo_final
+        billetera.es_inversion = tipo_final == TipoCuenta.INVERSION
+        billetera.proposito_apartado = proposito_final
+        if viene_pf:
+            billetera.pf_monto = pf_monto_f
+            billetera.pf_fecha_constitucion = pf_const_f
+            billetera.pf_fecha_vencimiento = pf_venc_f
+            billetera.pf_modalidad = pf_mod_f
 
     db.commit()
     db.refresh(billetera)
@@ -684,12 +945,17 @@ def delete_billetera(
         # Si las tarjetas no tienen consumos ni dependencias, las eliminamos automáticamente
         db.execute(delete(TarjetaCredito).where(TarjetaCredito.billetera_id == billetera_id))
 
-    from app.models.meta_cuenta import MetaCuenta
     from app.services.cuentas_service import limpiar_contenedor
 
     contenedor_id = billetera.contenedor_id
-    db.execute(delete(MetaCuenta).where(MetaCuenta.billetera_id == billetera.id))
-    res = db.execute(delete(Billetera).where(Billetera.id == billetera_id, Billetera.usuario_id == current_user.id))
+    contenedores_service.separar_meta_si_corresponde(
+        db, current_user.id, billetera.id
+    )
+    res = db.execute(
+        delete(Billetera).where(
+            Billetera.id == billetera_id, Billetera.usuario_id == current_user.id
+        )
+    )
     if res.rowcount > 0 and contenedor_id is not None:
         limpiar_contenedor(db, contenedor_id, commit=False)
     db.commit()
@@ -708,6 +974,9 @@ def archivar_billetera(
     billetera = db.execute(stmt).scalars().one_or_none()
     if not billetera:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+    contenedores_service.separar_meta_si_corresponde(
+        db, current_user.id, billetera.id
+    )
     billetera.estado = EstadoBilletera.ARCHIVADA
     db.commit()
     db.refresh(billetera)

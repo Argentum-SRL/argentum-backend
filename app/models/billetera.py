@@ -115,6 +115,23 @@ class Billetera(Base):
         from app.core.entidades import entidad_de_billetera
         return entidad_de_billetera(self)
 
+    @property
+    def nombre_visible(self) -> str:
+        """Devuelve el nombre jerárquico visible de la cuenta (D-1)."""
+        from sqlalchemy.orm.exc import DetachedInstanceError
+        from app.services.contenedores_service import (
+            nombre_visible as _nombre_visible,
+        )
+
+        try:
+            cont = self.contenedor
+            if cont is None:
+                return self.nombre
+            cantidad = len(cont.cuentas)
+        except DetachedInstanceError:
+            return self.nombre
+        return _nombre_visible(self.nombre, cont.nombre, cantidad)
+
     nivel_tasa: Mapped[str | None] = mapped_column(String(120), nullable=True)
     fecha_ultimo_rendimiento: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     fecha_saldo: Mapped[date | None] = mapped_column(Date, nullable=True)
