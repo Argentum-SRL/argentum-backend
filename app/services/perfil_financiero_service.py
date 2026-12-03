@@ -34,6 +34,7 @@ from app.services.ingreso_habitual_service import (
     obtener_ingreso_habitual,
 )
 from app.services.liquidez_cuentas import clase_liquidez, entrada_plazo_fijo
+from app.services.metas_cuentas_service import aportado_fuera
 from app.services.perfil_financiero_textos import (
     CERO,
     armar,
@@ -165,8 +166,9 @@ def _recolectar_bancas(
     tiene_meta_imp = bool(metas_imp)
     total_metas_imp = CERO
     for meta in metas_imp:
+        # Solo suma lo aportado fuera de cuentas para no contar dos veces.
         conv_m = _convertir_stock(
-            Decimal(str(meta.monto_actual or 0)),
+            aportado_fuera(meta.monto_actual or 0, meta.aportes_en_cuentas),
             _moneda_str(meta.moneda),
             moneda,
             compra_hoy,

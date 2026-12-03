@@ -89,12 +89,44 @@ def recalcular_acumulado(db: Session, meta: Meta) -> Decimal:
         )
 
     meta.monto_actual = acumulado
-    estado_actual = meta.estado.value if hasattr(meta.estado, "value") else str(meta.estado)
-    if estado_actual != EstadoMeta.PAUSADA.value:
-        if acumulado >= Decimal(str(meta.monto_objetivo)):
-            meta.estado = EstadoMeta.COMPLETADA
-        elif estado_actual == EstadoMeta.COMPLETADA.value and acumulado < Decimal(str(meta.monto_objetivo)):
-            meta.estado = EstadoMeta.ACTIVA
+    # Lo acomodado dentro de cuentas nunca puede superar lo aportado a la meta.
+    aportes_en_ctas = Decimal(str(meta.aportes_en_cuentas or 0))
+    if aportes_en_ctas > acumulado:
+        meta.aportes_en_cuentas = acumulado
+        aportes_en_ctas = acumulado
+
+    from app.models.meta_cuenta import MetaCuenta
+    from app.services import metas_cuentas_service
+
+    tiene_cuentas = (
+        db.execute(
+            select(MetaCuenta.id).where(MetaCuenta.meta_id == meta.id).limit(1)
+        ).scalar_one_or_none()
+        is not None
+    )
+    if not tiene_cuentas and aportes_en_ctas == Decimal("0"):
+        estado_actual = (
+            meta.estado.value
+            if hasattr(meta.estado, "value")
+            else str(meta.estado)
+        )
+        if estado_actual != EstadoMeta.PAUSADA.value:
+            objetivo = Decimal(str(meta.monto_objetivo))
+            if acumulado >= objetivo:
+                meta.estado = EstadoMeta.COMPLETADA
+            elif (
+                estado_actual == EstadoMeta.COMPLETADA.value
+                and acumulado < objetivo
+            ):
+                meta.estado = EstadoMeta.ACTIVA
+    else:
+        cuentas = metas_cuentas_service.cuentas_de_meta(db, meta.id)
+        cot = metas_cuentas_service._cotizacion(db, meta, cuentas, None)
+        av = metas_cuentas_service.avance_meta(db, meta, cotizacion=cot)
+        if av is not None:
+            meta.estado = metas_cuentas_service.estado_por_avance(
+                meta.estado, av, meta.monto_objetivo
+            )
 
     db.flush()
     return acumulado

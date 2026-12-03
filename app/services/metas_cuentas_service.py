@@ -1,0 +1,306 @@
+"""Servicio de metas respaldadas por cuentas (decisión 14A, fase V2c)."""
+from __future__ import annotations
+
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Iterable, Sequence
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.billetera import Billetera, EstadoBilletera
+from app.models.meta import EstadoMeta, Meta
+from app.models.meta_cuenta import MetaCuenta
+from app.models.usuario import Moneda
+from app.services import meta_service
+from app.services.definiciones_service import (
+    es_apartado_de_ahorro,
+    es_billetera_de_inversion,
+)
+
+CERO = Decimal("0.00")
+CENTAVO = Decimal("0.01")
+
+
+def _a_moneda(valor: Moneda | str) -> Moneda:
+    """Normaliza un valor de moneda (enum o texto) al enum Moneda."""
+    if isinstance(valor, Moneda):
+        return valor
+    return Moneda(str(valor).upper())
+
+
+def aportado_fuera(
+    monto_actual: Decimal | int | float | None,
+    aportes_en_cuentas: Decimal | int | float | None,
+) -> Decimal:
+    """Devuelve lo aportado a la meta que no está adentro de sus cuentas."""
+    m_act = Decimal(str(monto_actual or 0))
+    en_cuentas = Decimal(str(aportes_en_cuentas or 0))
+    dif = m_act - en_cuentas
+    if dif < CERO:
+        dif = CERO
+    return dif.quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def suma_cuentas(
+    cuentas: Iterable[tuple[Decimal | int | float | None, Moneda | str]],
+    moneda_meta: Moneda | str,
+    cotizacion: Decimal | int | float | None,
+) -> Decimal | None:
+    """Suma max(0, saldo) de cada cuenta convertido a la moneda de la meta."""
+    mon_meta = _a_moneda(moneda_meta)
+    cot_dec: Decimal | None = None
+    if cotizacion is not None:
+        cot_dec = Decimal(str(cotizacion))
+
+    total = CERO
+    for saldo, moneda_cta in cuentas:
+        mon_cta = _a_moneda(moneda_cta)
+        saldo_pos = max(CERO, Decimal(str(saldo or 0)))
+        if mon_cta != mon_meta:
+            if cot_dec is None or cot_dec <= CERO:
+                return None
+            conv = meta_service._convertir_monto_a_moneda_meta(
+                saldo_pos, mon_cta, mon_meta, cot_dec
+            )
+        else:
+            conv = meta_service._convertir_monto_a_moneda_meta(
+                saldo_pos, mon_cta, mon_meta, Decimal("1")
+            )
+        total += conv
+    return total.quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def avance(
+    monto_actual: Decimal | int | float | None,
+    aportes_en_cuentas: Decimal | int | float | None,
+    cuentas: Iterable[tuple[Decimal | int | float | None, Moneda | str]],
+    moneda_meta: Moneda | str,
+    cotizacion: Decimal | int | float | None,
+) -> Decimal | None:
+    """Calcula el avance total de la meta: suma de cuentas más aportado fuera."""
+    total_cuentas = suma_cuentas(cuentas, moneda_meta, cotizacion)
+    if total_cuentas is None:
+        return None
+    fuera = aportado_fuera(monto_actual, aportes_en_cuentas)
+    return (total_cuentas + fuera).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def estado_por_avance(
+    estado: EstadoMeta | str,
+    avance_actual: Decimal | int | float,
+    objetivo: Decimal | int | float,
+) -> EstadoMeta:
+    """Determina el estado de la meta según su avance y objetivo."""
+    est = estado if isinstance(estado, EstadoMeta) else EstadoMeta(str(estado))
+    if est == EstadoMeta.PAUSADA:
+        return EstadoMeta.PAUSADA
+    av_dec = Decimal(str(avance_actual))
+    obj_dec = Decimal(str(objetivo))
+    if av_dec >= obj_dec:
+        return EstadoMeta.COMPLETADA
+    if est == EstadoMeta.COMPLETADA and av_dec < obj_dec:
+        return EstadoMeta.ACTIVA
+    return est
+
+
+def cuentas_de_meta(db: Session, meta_id: UUID) -> list[Billetera]:
+    """Devuelve las cuentas activas unidas a la meta, ordenadas por nombre e id."""
+    stmt = (
+        select(Billetera)
+        .join(MetaCuenta, MetaCuenta.billetera_id == Billetera.id)
+        .where(
+            MetaCuenta.meta_id == meta_id,
+            Billetera.estado == EstadoBilletera.ACTIVA,
+        )
+        .order_by(Billetera.nombre, Billetera.id)
+    )
+    return list(db.execute(stmt).scalars().all())
+
+
+def necesita_cotizacion(meta: Meta, cuentas: Sequence[Billetera]) -> bool:
+    """Indica si alguna cuenta tiene una moneda distinta a la de la meta."""
+    mon_meta = _a_moneda(meta.moneda)
+    return any(_a_moneda(c.moneda) != mon_meta for c in cuentas)
+
+
+def avance_meta(
+    db: Session,
+    meta: Meta,
+    cotizacion: Decimal | None = None,
+) -> Decimal | None:
+    """Calcula el avance de la meta con sus cuentas activas sin salir a internet."""
+    cuentas = cuentas_de_meta(db, meta.id)
+    pares = [(c.saldo_actual, c.moneda) for c in cuentas]
+    return avance(
+        meta.monto_actual,
+        meta.aportes_en_cuentas,
+        pares,
+        meta.moneda,
+        cotizacion,
+    )
+
+
+def pregunta_aportes_viejos(db: Session, meta: Meta) -> bool:
+    """Indica si corresponde preguntar si los aportes previos ya están en la cuenta."""
+    tiene_filas = (
+        db.execute(
+            select(MetaCuenta.id).where(MetaCuenta.meta_id == meta.id).limit(1)
+        ).scalar_one_or_none()
+        is not None
+    )
+    if tiene_filas:
+        return False
+    return aportado_fuera(meta.monto_actual, meta.aportes_en_cuentas) > CERO
+
+
+def _cotizacion(
+    db: Session,
+    meta: Meta,
+    cuentas: Sequence[Billetera],
+    cotizacion: Decimal | None,
+) -> Decimal | None:
+    """Resuelve la cotización de referencia solo si alguna cuenta difiere en moneda."""
+    if not necesita_cotizacion(meta, cuentas):
+        return None
+    if cotizacion is not None and Decimal(str(cotizacion)) > CERO:
+        return Decimal(str(cotizacion))
+    cot_ref = meta_service._obtener_cotizacion_referencia_meta(db, "blue")
+    if cot_ref is None or Decimal(str(cot_ref)) <= CERO:
+        return None
+    return Decimal(str(cot_ref))
+
+
+def unir_cuenta(
+    db: Session,
+    usuario_id: UUID,
+    meta_id: UUID,
+    billetera_id: UUID,
+    plata_ya_en_cuenta: bool | None,
+    cotizacion: Decimal | None = None,
+    commit: bool = True,
+) -> MetaCuenta:
+    """Une un apartado de ahorro o cuenta de inversión a una meta del usuario."""
+    meta = meta_service.obtener_meta(db, usuario_id, meta_id)
+
+    cuenta = db.get(Billetera, billetera_id)
+    if cuenta is None or cuenta.usuario_id != usuario_id:
+        raise HTTPException(
+            status_code=404, detail="No se encontró esa cuenta."
+        )
+
+    if cuenta.estado != EstadoBilletera.ACTIVA:
+        raise HTTPException(
+            status_code=400, detail="Esa cuenta está archivada."
+        )
+
+    if not es_apartado_de_ahorro(cuenta) and not es_billetera_de_inversion(cuenta):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Solo se puede unir un apartado para ahorrar "
+                "o una cuenta de inversión."
+            ),
+        )
+
+    existente = db.execute(
+        select(MetaCuenta).where(MetaCuenta.billetera_id == billetera_id)
+    ).scalar_one_or_none()
+    if existente is not None:
+        if existente.meta_id == meta.id:
+            raise HTTPException(
+                status_code=400,
+                detail="Esa cuenta ya está unida a esta meta.",
+            )
+        otra_meta = db.get(Meta, existente.meta_id)
+        nombre_otra = otra_meta.nombre if otra_meta is not None else ""
+        raise HTTPException(
+            status_code=400,
+            detail=f"Esa cuenta ya es de la meta {nombre_otra}.",
+        )
+
+    corresponde_pregunta = pregunta_aportes_viejos(db, meta)
+    if corresponde_pregunta and plata_ya_en_cuenta is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Falta saber si lo que ya aportaste está en esa cuenta."
+            ),
+        )
+
+    cuentas_despues = cuentas_de_meta(db, meta.id) + [cuenta]
+    requiere_cot = necesita_cotizacion(meta, cuentas_despues)
+    cot_efectiva = _cotizacion(db, meta, cuentas_despues, cotizacion)
+    if requiere_cot and cot_efectiva is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "No pude conseguir el dólar de hoy. Probá de nuevo en un rato."
+            ),
+        )
+
+    vinculo = MetaCuenta(meta_id=meta.id, billetera_id=cuenta.id)
+    db.add(vinculo)
+    db.flush()
+
+    if corresponde_pregunta and plata_ya_en_cuenta is True:
+        saldo_en_meta = suma_cuentas(
+            [(cuenta.saldo_actual, cuenta.moneda)], meta.moneda, cot_efectiva
+        )
+        assert saldo_en_meta is not None
+        fuera = aportado_fuera(meta.monto_actual, meta.aportes_en_cuentas)
+        acomodo = min(fuera, saldo_en_meta)
+        actual_en_ctas = Decimal(str(meta.aportes_en_cuentas or 0))
+        meta.aportes_en_cuentas = (actual_en_ctas + acomodo).quantize(
+            CENTAVO, rounding=ROUND_HALF_UP
+        )
+
+    av = avance_meta(db, meta, cotizacion=cot_efectiva)
+    if av is not None:
+        meta.estado = estado_por_avance(meta.estado, av, meta.monto_objetivo)
+
+    if commit:
+        db.commit()
+        db.refresh(vinculo)
+    else:
+        db.flush()
+    return vinculo
+
+
+def separar_cuenta(
+    db: Session,
+    usuario_id: UUID,
+    meta_id: UUID,
+    billetera_id: UUID,
+    cotizacion: Decimal | None = None,
+    commit: bool = True,
+) -> None:
+    """Separa una cuenta de una meta sin cambiar aportes_en_cuentas ni saldos."""
+    meta = meta_service.obtener_meta(db, usuario_id, meta_id)
+
+    vinculo = db.execute(
+        select(MetaCuenta).where(
+            MetaCuenta.meta_id == meta.id,
+            MetaCuenta.billetera_id == billetera_id,
+        )
+    ).scalar_one_or_none()
+    if vinculo is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Esa cuenta no está unida a esta meta.",
+        )
+
+    db.delete(vinculo)
+    db.flush()
+
+    cuentas_restantes = cuentas_de_meta(db, meta.id)
+    cot_efectiva = _cotizacion(db, meta, cuentas_restantes, cotizacion)
+    av = avance_meta(db, meta, cotizacion=cot_efectiva)
+    if av is not None:
+        meta.estado = estado_por_avance(meta.estado, av, meta.monto_objetivo)
+
+    if commit:
+        db.commit()
+    else:
+        db.flush()

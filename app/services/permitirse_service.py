@@ -40,6 +40,7 @@ from app.services.definiciones_service import (
 from app.services.fin_de_mes_service import calcular_fin_de_mes, redondear_mil
 from app.services.inflacion_esperada_service import inflacion_esperada
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+from app.services.metas_cuentas_service import aportado_fuera
 from app.services.permitirse_dolares import (
     datos_dolares,
     finales_de_quien_cobra_en_dolares,
@@ -681,7 +682,8 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
 
     metas_total = Decimal("0.00")
     for m in metas_activas:
-        m_act = Decimal(str(m.monto_actual))
+        # Solo suma lo aportado fuera de cuentas para no contar dos veces.
+        m_act = aportado_fuera(m.monto_actual, m.aportes_en_cuentas)
         mon_m = m.moneda.value if hasattr(m.moneda, "value") else str(m.moneda).upper()
         if mon_m == "USD" and m_act != Decimal("0"):
             if cot_oficial_compra is None:
