@@ -26,7 +26,7 @@ URL_FCI_MM_PENULTIMO = "https://api.argentinadatos.com/v1/finanzas/fci/mercadoDi
 @dataclass
 class TasaEfectiva:
     tna: Optional[Decimal] = None
-    origen: Optional[str] = None  # "manual", "automatica" o None
+    origen: Optional[str] = None  # "manual", "automatica", "plazo_fijo" o None
     clave: Optional[str] = None
     fecha_dato: Optional[date] = None
     vieja: bool = False
@@ -263,21 +263,43 @@ def tasa_efectiva(
 ) -> TasaEfectiva:
     """
     Determina la tasa efectiva aplicable a una billetera (función pura).
-    - Si es efectivo: todo None.
-    - Si tiene tasa manual: origen='manual', tna manual, sin tope.
-    - Si no, resuelve clave según el catálogo y nivel:
-      - nivel_tasa si está entre las opciones; si no, la base.
-    - El tope es el de la opción si tiene uno; si no, el de la fila.
-    - Si la tasa tiene más de 7 días de antigüedad: tna=None, vieja=True.
+    Orden de precedencia:
+    1. Efectivo: todo None.
+    2. Plazo fijo (pf_monto no nulo): origen='plazo_fijo', tna propia, sin tope ni catálogo.
+    3. Tasa manual (tna no nula): origen='manual', tna manual y tope_tasa propio si existe.
+    4. Cuenta en dólares (moneda USD): sin tasa de catálogo (todo None salvo entidad_id).
+    5. Catálogo: nivel_tasa si está entre las opciones; si no, la base. Si tope_tasa no es
+       nulo pisa el tope de la opción y de la fila, incluso si está vieja o falta la fila.
+       Si la tasa tiene más de 7 días de antigüedad: tna=None, vieja=True.
     """
     if getattr(billetera, "es_efectivo", False):
         return TasaEfectiva(
-            tna=None, origen=None, clave=None, fecha_dato=None, vieja=False, tope=None, entidad_id=None
+            tna=None,
+            origen=None,
+            clave=None,
+            fecha_dato=None,
+            vieja=False,
+            tope=None,
+            entidad_id=None,
         )
 
     ent_id = entidad_de_billetera(billetera)
 
-    # 1. Tasa manual establecida
+    # 2. Plazo fijo: usa su propia tasa sin catálogo ni tope_tasa
+    if getattr(billetera, "pf_monto", None) is not None:
+        return TasaEfectiva(
+            tna=getattr(billetera, "tna", None),
+            origen="plazo_fijo",
+            clave=None,
+            fecha_dato=None,
+            vieja=False,
+            tope=None,
+            entidad_id=ent_id,
+        )
+
+    tope_propio = getattr(billetera, "tope_tasa", None)
+
+    # 3. Tasa manual establecida (respeta tope_tasa propio si existe)
     tna_manual = getattr(billetera, "tna", None)
     if tna_manual is not None:
         return TasaEfectiva(
@@ -286,21 +308,52 @@ def tasa_efectiva(
             clave=None,
             fecha_dato=None,
             vieja=False,
-            tope=None,
+            tope=tope_propio,
             entidad_id=ent_id,
         )
 
-    # 2. Tasa automática según catálogo
+    # 4. Cuenta en dólares: no toma tasas del catálogo (son en pesos)
+    moneda_raw = getattr(billetera, "moneda", None)
+    if moneda_raw is not None:
+        moneda_val = (
+            moneda_raw.value
+            if hasattr(moneda_raw, "value")
+            else str(moneda_raw)
+        )
+        if str(moneda_val).upper() == "USD":
+            return TasaEfectiva(
+                tna=None,
+                origen=None,
+                clave=None,
+                fecha_dato=None,
+                vieja=False,
+                tope=None,
+                entidad_id=ent_id,
+            )
+
+    # 5. Tasa automática según catálogo
     if not ent_id or ent_id not in ENTIDADES:
         return TasaEfectiva(
-            tna=None, origen=None, clave=None, fecha_dato=None, vieja=False, tope=None, entidad_id=ent_id
+            tna=None,
+            origen=None,
+            clave=None,
+            fecha_dato=None,
+            vieja=False,
+            tope=None,
+            entidad_id=ent_id,
         )
 
     info_ent = ENTIDADES[ent_id]
     fuente_info = info_ent.get("fuente")
     if not fuente_info or not isinstance(fuente_info, dict):
         return TasaEfectiva(
-            tna=None, origen=None, clave=None, fecha_dato=None, vieja=False, tope=None, entidad_id=ent_id
+            tna=None,
+            origen=None,
+            clave=None,
+            fecha_dato=None,
+            vieja=False,
+            tope=None,
+            entidad_id=ent_id,
         )
 
     base = fuente_info.get("base")
@@ -315,7 +368,13 @@ def tasa_efectiva(
 
     if not clave_elegida:
         return TasaEfectiva(
-            tna=None, origen=None, clave=None, fecha_dato=None, vieja=False, tope=None, entidad_id=ent_id
+            tna=None,
+            origen=None,
+            clave=None,
+            fecha_dato=None,
+            vieja=False,
+            tope=None,
+            entidad_id=ent_id,
         )
 
     opt_elegida = next((o for o in opciones if o["clave"] == clave_elegida), None)
@@ -323,12 +382,25 @@ def tasa_efectiva(
 
     fila = tasas_por_clave.get(clave_elegida)
     if not fila:
-        tope_inicial = Decimal(str(tope_fijo)) if tope_fijo is not None else None
+        if tope_propio is not None:
+            tope_inicial = tope_propio
+        elif tope_fijo is not None:
+            tope_inicial = Decimal(str(tope_fijo))
+        else:
+            tope_inicial = None
         return TasaEfectiva(
-            tna=None, origen=None, clave=clave_elegida, fecha_dato=None, vieja=False, tope=tope_inicial, entidad_id=ent_id
+            tna=None,
+            origen=None,
+            clave=clave_elegida,
+            fecha_dato=None,
+            vieja=False,
+            tope=tope_inicial,
+            entidad_id=ent_id,
         )
 
-    if tope_fijo is not None:
+    if tope_propio is not None:
+        tope = tope_propio
+    elif tope_fijo is not None:
         tope = Decimal(str(tope_fijo))
     else:
         tope = fila.tope

@@ -15,6 +15,7 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.rendimiento_billetera import RendimientoBilletera
 from app.schemas.billetera import RendimientoEstimadoResponse
 from app.services.conciliacion_service import movimientos_por_dia
+from app.services.plazo_fijo_service import es_plazo_fijo, rendimiento_hasta_hoy
 from app.services.tasas_service import (
     rendimiento_por_saldos,
     saldos_diarios,
@@ -41,6 +42,27 @@ def calcular_rendimiento_estimado(
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
 
     hoy = hoy_argentina()
+
+    # Plazo fijo: el rendimiento devengado sale de plazo_fijo_service
+    if es_plazo_fijo(billetera):
+        dias, rend = rendimiento_hasta_hoy(db, billetera, hoy)
+        return RendimientoEstimadoResponse(
+            billetera_id=billetera.id,
+            tiene_tna=billetera.tna is not None,
+            tna=billetera.tna,
+            saldo_actual=billetera.saldo_actual,
+            dias_transcurridos=dias,
+            fecha_ultimo_rendimiento=billetera.fecha_ultimo_rendimiento,
+            rendimiento_estimado=rend,
+            origen_tasa="plazo_fijo",
+            fecha_dato_tasa=None,
+            tasa_vieja=False,
+            tope=None,
+            entidad_id=entidad_de_billetera(billetera),
+            clave_tasa=None,
+            etiqueta_tasa=None,
+            tna_automatica=None,
+        )
 
     # 1. Determinación de fecha ancla
     if billetera.fecha_ultimo_rendimiento is not None:

@@ -50,7 +50,11 @@ from app.services import (
 )
 from app.services.datos_motor_service import cargar_datos_motor, ciclos_anteriores
 from app.utils.finanzas import clasificar_gastos
-from app.services.definiciones_service import cargar_contexto, es_gasto
+from app.services.definiciones_service import (
+    cargar_contexto,
+    es_billetera_de_inversion,
+    es_gasto,
+)
 from app.services.ingreso_habitual_service import (
     calcular_ingreso_esperado_ciclo,
     obtener_ingreso_habitual,
@@ -110,18 +114,18 @@ def medir_bloque_b(db: Session, usuario: Usuario) -> dict[str, str]:
         res[f"{prefix}.id"] = str(b.id)
         res[f"{prefix}.nombre"] = b.nombre
         res[f"{prefix}.moneda"] = b.moneda.value
-        res[f"{prefix}.es_inversion"] = _fmt_val(b.es_inversion)
+        res[f"{prefix}.es_inversion"] = _fmt_val(es_billetera_de_inversion(b))
         res[f"{prefix}.es_efectivo"] = _fmt_val(b.es_efectivo)
         res[f"{prefix}.saldo"] = _fmt_monto(b.saldo_actual)
 
         saldo = b.saldo_actual or Decimal("0")
         if b.moneda == Moneda.ARS:
             tot_ars_con_inv += saldo
-            if not b.es_inversion:
+            if not es_billetera_de_inversion(b):
                 tot_ars_sin_inv += saldo
         elif b.moneda == Moneda.USD:
             tot_usd_con_inv += saldo
-            if not b.es_inversion:
+            if not es_billetera_de_inversion(b):
                 tot_usd_sin_inv += saldo
 
     res["billeteras.total_ars_con_inversion"] = _fmt_monto(tot_ars_con_inv)
