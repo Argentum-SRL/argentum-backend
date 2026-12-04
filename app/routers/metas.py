@@ -17,7 +17,7 @@ from app.schemas.meta import (
     SimularMovimientoMetaResponse,
     TotalesMetasResponse,
 )
-from app.schemas.meta_cuentas import CuentasParaUnirRead, UnirCuentaBody
+from app.schemas.meta_cuentas import CuentasParaUnirRead, MetaPaseBody, UnirCuentaBody
 from app.schemas.movimiento_meta import (
     MovimientoMetaCreate,
     MovimientoMetaRead
@@ -167,6 +167,30 @@ def separar_cuenta_meta(
     meta = meta_service.obtener_meta(db, usuario.id, id)
     return metas_cuentas_service.meta_read(db, meta)
 
+@router.post("/{id}/pase", response_model=MetaRead)
+def registrar_pase_meta(
+    id: UUID,
+    request: Request,
+    body: MetaPaseBody,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Registra un pase de plata entre una cuenta del usuario y la meta."""
+    return idempotencia_service.ejecutar(
+        db=db,
+        request=request,
+        usuario_id=usuario.id,
+        cuerpo=body.model_dump(mode="json"),
+        operar=lambda: metas_cuentas_service.pase_meta(
+            db, usuario.id, id, body, commit=False
+        ),
+        serializar=lambda meta: metas_cuentas_service.meta_read(
+            db, meta
+        ).model_dump(mode="json"),
+        codigo=status.HTTP_200_OK,
+    )
+
+
 @router.post("/{id}/movimientos", response_model=MovimientoMetaRead)
 def registrar_movimiento(
     id: UUID,
@@ -175,6 +199,7 @@ def registrar_movimiento(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user)
 ):
+    metas_cuentas_service.validar_movimiento_web(db, usuario.id, id, data)
     cuerpo = data.model_dump(mode="json")
     return idempotencia_service.ejecutar(
         db=db,

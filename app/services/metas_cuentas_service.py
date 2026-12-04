@@ -13,9 +13,20 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.contenedor import Contenedor
 from app.models.meta import EstadoMeta, Meta
 from app.models.meta_cuenta import MetaCuenta
+from app.models.movimiento_meta import TipoMovimientoMeta
 from app.models.usuario import Moneda
-from app.schemas.meta_cuentas import CuentasParaUnirRead, MetaCuentaRead
-from app.services import meta_service, plazo_fijo_service
+from app.schemas.meta_cuentas import (
+    CuentasParaUnirRead,
+    MetaCuentaRead,
+    MetaPaseBody,
+)
+from app.schemas.movimiento_meta import MovimientoMetaCreate
+from app.schemas.transferencia_interna import TransferenciaInternaCreate
+from app.services import (
+    meta_service,
+    plazo_fijo_service,
+    transferencia_service,
+)
 from app.services.definiciones_service import (
     es_apartado_de_ahorro,
     es_billetera_de_inversion,
@@ -469,3 +480,138 @@ def cuentas_para_unir(
         ),
         cuentas=cuentas_read,
     )
+
+
+def validar_movimiento_web(
+    db: Session,
+    usuario_id: UUID,
+    meta_id: UUID,
+    data: MovimientoMetaCreate,
+) -> None:
+    """Valida las reglas web para aportar o retirar en una meta con cuentas."""
+    meta = meta_service.obtener_meta(db, usuario_id, meta_id)
+    if not tiene_cuentas(db, meta.id):
+        return
+
+    if data.tipo == TipoMovimientoMeta.APORTE:
+        raise HTTPException(
+            status_code=400,
+            detail="Esta meta tiene cuentas. Pasá la plata a una de ellas.",
+        )
+
+    # En retiros, topea contra lo aportado fuera de las cuentas de la meta.
+    mon_mov = _a_moneda(data.moneda_movimiento)
+    mon_meta = _a_moneda(meta.moneda)
+    if mon_mov == mon_meta:
+        monto_en_meta = Decimal(str(data.monto))
+    elif (
+        data.cotizacion_usada is not None
+        and Decimal(str(data.cotizacion_usada)) > CERO
+    ):
+        monto_en_meta = meta_service._convertir_monto_a_moneda_meta(
+            Decimal(str(data.monto)),
+            mon_mov,
+            mon_meta,
+            Decimal(str(data.cotizacion_usada)),
+        )
+    else:
+        return
+
+    if monto_en_meta > aportado_fuera(
+        meta.monto_actual, meta.aportes_en_cuentas
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Para sacar más, pasá la plata desde una cuenta de la meta.",
+        )
+
+
+def pase_meta(
+    db: Session,
+    usuario_id: UUID,
+    meta_id: UUID,
+    body: MetaPaseBody,
+    commit: bool = True,
+) -> Meta:
+    """Registra un pase entre una cuenta del usuario y una cuenta de la meta."""
+    meta = meta_service.obtener_meta(db, usuario_id, meta_id)
+    cuentas = cuentas_de_meta(db, meta.id)
+    if not cuentas:
+        raise HTTPException(
+            status_code=400, detail="Esta meta no tiene cuentas."
+        )
+
+    otra = db.get(Billetera, body.billetera_id)
+    if otra is None or otra.usuario_id != usuario_id:
+        raise HTTPException(
+            status_code=404, detail="No se encontró esa cuenta."
+        )
+
+    cuentas_por_id = {c.id: c for c in cuentas}
+    if otra.id in cuentas_por_id:
+        raise HTTPException(
+            status_code=400, detail="Esa cuenta ya es de esta meta."
+        )
+
+    if body.cuenta_meta_id is not None:
+        cuenta_meta = cuentas_por_id.get(body.cuenta_meta_id)
+        if cuenta_meta is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Esa cuenta no está unida a esta meta.",
+            )
+    elif len(cuentas) == 1:
+        cuenta_meta = cuentas[0]
+    else:
+        if body.tipo == TipoMovimientoMeta.APORTE:
+            raise HTTPException(
+                status_code=400,
+                detail="Elegí a qué cuenta de la meta va la plata.",
+            )
+        raise HTTPException(
+            status_code=400,
+            detail="Elegí de qué cuenta de la meta sale la plata.",
+        )
+
+    if plazo_fijo_service.es_plazo_fijo(
+        cuenta_meta
+    ) or plazo_fijo_service.es_plazo_fijo(otra):
+        raise HTTPException(
+            status_code=400,
+            detail="Un plazo fijo no recibe ni manda plata hasta que vence.",
+        )
+
+    if body.tipo == TipoMovimientoMeta.APORTE:
+        origen, destino = otra, cuenta_meta
+    else:
+        origen, destino = cuenta_meta, otra
+
+    if Decimal(str(origen.saldo_actual)) < Decimal(str(body.monto)):
+        raise HTTPException(
+            status_code=400,
+            detail=f"No te alcanza el saldo de {origen.nombre_visible}.",
+        )
+
+    transferencia_service.crear_transferencia(
+        db,
+        usuario_id,
+        TransferenciaInternaCreate(
+            billetera_origen_id=origen.id,
+            billetera_destino_id=destino.id,
+            monto=body.monto,
+            moneda=origen.moneda,
+            monto_destino=body.monto_destino,
+            cotizacion=body.cotizacion,
+            fecha=body.fecha,
+            notas=None,
+        ),
+        commit=False,
+    )
+    db.flush()
+    sincronizar_estado(db, meta)
+    if commit:
+        db.commit()
+        db.refresh(meta)
+    else:
+        db.flush()
+    return meta
