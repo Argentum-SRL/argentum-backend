@@ -25,7 +25,11 @@ from app.models.presupuesto import Presupuesto
 from app.models.presupuesto_categoria import PresupuestoCategoria
 from app.models.suscripcion import Suscripcion
 from app.models.tarjeta_credito import TarjetaCredito
-from app.services import historial_service, suscripcion_service
+from app.services import (
+    historial_service,
+    metas_cuentas_service,
+    suscripcion_service,
+)
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
@@ -241,7 +245,7 @@ def exportar_zip(db: Session, usuario_id: UUID, hoy: Optional[date] = None) -> b
     )
     for meta in metas:
         f_lim = meta.fecha_limite.strftime("%d/%m/%Y") if meta.fecha_limite else ""
-        ahorrado = getattr(meta, "monto_actual", getattr(meta, "monto_ahorrado", Decimal("0")))
+        ahorrado = metas_cuentas_service.ahorrado_sin_red(db, meta)
         met_filas.append([
             meta.nombre or "",
             formatear_monto_csv(meta.monto_objetivo),

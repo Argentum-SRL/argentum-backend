@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from app.models.meta import EstadoMeta
 from app.models.usuario import Moneda
+from app.schemas.meta_cuentas import MetaCuentaRead
 from app.schemas.movimiento_meta import MovimientoMetaRead
 from app.schemas.tipos import DecimalJSON
 
@@ -98,13 +99,18 @@ class MetaRead(MetaBase):
     usuario_id: UUID
     fecha_creacion: datetime
     movimientos: List[MovimientoMetaRead] = []
+    avance: DecimalJSON | None = None
+    aportado_fuera: DecimalJSON | None = None
+    cuentas: list[MetaCuentaRead] = []
+    pregunta_aportes_viejos: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
     @computed_field
     @property
     def restante(self) -> DecimalJSON:
-        diff = Decimal(str(self.monto_objetivo)) - Decimal(str(self.monto_actual))
+        base = self.avance if self.avance is not None else self.monto_actual
+        diff = Decimal(str(self.monto_objetivo)) - Decimal(str(base))
         return max(Decimal("0.00"), diff).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
@@ -112,7 +118,8 @@ class MetaRead(MetaBase):
     @computed_field
     @property
     def excedente(self) -> DecimalJSON:
-        diff = Decimal(str(self.monto_actual)) - Decimal(str(self.monto_objetivo))
+        base = self.avance if self.avance is not None else self.monto_actual
+        diff = Decimal(str(base)) - Decimal(str(self.monto_objetivo))
         return max(Decimal("0.00"), diff).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )

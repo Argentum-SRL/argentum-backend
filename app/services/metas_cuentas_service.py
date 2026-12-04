@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Iterable, Sequence
+from typing import TYPE_CHECKING, Iterable, Sequence
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -10,14 +10,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
+from app.models.contenedor import Contenedor
 from app.models.meta import EstadoMeta, Meta
 from app.models.meta_cuenta import MetaCuenta
 from app.models.usuario import Moneda
-from app.services import meta_service
+from app.schemas.meta_cuentas import CuentasParaUnirRead, MetaCuentaRead
+from app.services import meta_service, plazo_fijo_service
 from app.services.definiciones_service import (
     es_apartado_de_ahorro,
     es_billetera_de_inversion,
 )
+
+if TYPE_CHECKING:
+    from app.schemas.meta import MetaRead
 
 CERO = Decimal("0.00")
 CENTAVO = Decimal("0.01")
@@ -304,3 +309,163 @@ def separar_cuenta(
         db.commit()
     else:
         db.flush()
+
+
+def avance_con_cotizacion(
+    db: Session,
+    meta: Meta,
+    cotizacion: Decimal | None = None,
+) -> Decimal | None:
+    """Calcula el avance de la meta buscando cotización solo si hay otra moneda."""
+    cuentas = cuentas_de_meta(db, meta.id)
+    cot = _cotizacion(db, meta, cuentas, cotizacion)
+    return avance_meta(db, meta, cotizacion=cot)
+
+
+def ahorrado_meta(
+    db: Session,
+    meta: Meta,
+    cotizacion: Decimal | None = None,
+) -> Decimal:
+    """Devuelve el avance de la meta o monto_actual redondeado si falta dólar."""
+    av = avance_con_cotizacion(db, meta, cotizacion=cotizacion)
+    if av is not None:
+        return av
+    return Decimal(str(meta.monto_actual or 0)).quantize(
+        CENTAVO, rounding=ROUND_HALF_UP
+    )
+
+
+def ahorrado_sin_red(db: Session, meta: Meta) -> Decimal:
+    """Devuelve el avance sin consultar internet, con respaldo en monto_actual."""
+    av = avance_meta(db, meta, cotizacion=None)
+    if av is not None:
+        return av
+    return Decimal(str(meta.monto_actual or 0)).quantize(
+        CENTAVO, rounding=ROUND_HALF_UP
+    )
+
+
+def tiene_cuentas(db: Session, meta_id: UUID) -> bool:
+    """Indica si la meta tiene al menos una cuenta activa unida."""
+    return bool(cuentas_de_meta(db, meta_id))
+
+
+def sincronizar_estado(
+    db: Session,
+    meta: Meta,
+    cotizacion: Decimal | None = None,
+) -> bool:
+    """Actualiza el estado de una meta con cuentas según su avance actual."""
+    tiene_filas = (
+        db.execute(
+            select(MetaCuenta.id).where(MetaCuenta.meta_id == meta.id).limit(1)
+        ).scalar_one_or_none()
+        is not None
+    )
+    aportes_en_ctas = Decimal(str(meta.aportes_en_cuentas or 0))
+    if not tiene_filas and aportes_en_ctas == CERO:
+        return False
+    av = avance_con_cotizacion(db, meta, cotizacion=cotizacion)
+    if av is None:
+        return False
+    nuevo = estado_por_avance(meta.estado, av, meta.monto_objetivo)
+    actual = (
+        meta.estado
+        if isinstance(meta.estado, EstadoMeta)
+        else EstadoMeta(str(meta.estado))
+    )
+    if nuevo != actual:
+        meta.estado = nuevo
+        return True
+    return False
+
+
+def sincronizar_metas(db: Session, metas: Sequence[Meta]) -> int:
+    """Sincroniza el estado de todas las metas y devuelve cuántas cambiaron."""
+    cambiadas = 0
+    for meta in metas:
+        if sincronizar_estado(db, meta):
+            cambiadas += 1
+    return cambiadas
+
+
+def meta_read(
+    db: Session,
+    meta: Meta,
+    cotizacion: Decimal | None = None,
+) -> MetaRead:
+    """Construye MetaRead con avance, aportado fuera y cuentas de la meta."""
+    from app.schemas.meta import MetaRead as _MetaRead
+
+    cuentas = cuentas_de_meta(db, meta.id)
+    cot = _cotizacion(db, meta, cuentas, cotizacion)
+    cuentas_read = [
+        MetaCuentaRead(
+            billetera_id=c.id,
+            nombre_visible=c.nombre_visible,
+            moneda=c.moneda,
+            saldo_actual=c.saldo_actual,
+            tipo_cuenta=c.tipo_cuenta,
+            es_plazo_fijo=plazo_fijo_service.es_plazo_fijo(c),
+        )
+        for c in cuentas
+    ]
+    return _MetaRead.model_validate(meta).model_copy(
+        update={
+            "avance": avance_meta(db, meta, cotizacion=cot),
+            "aportado_fuera": aportado_fuera(
+                meta.monto_actual, meta.aportes_en_cuentas
+            ),
+            "cuentas": cuentas_read,
+            "pregunta_aportes_viejos": pregunta_aportes_viejos(db, meta),
+        }
+    )
+
+
+def cuentas_para_unir(
+    db: Session,
+    usuario_id: UUID,
+    meta_id: UUID,
+) -> CuentasParaUnirRead:
+    """Lista las cuentas activas elegibles para unir a una meta en orden de contenedores."""
+    meta = meta_service.obtener_meta(db, usuario_id, meta_id)
+    unidas_stmt = select(MetaCuenta.billetera_id)
+    stmt = (
+        select(Billetera)
+        .join(Contenedor, Contenedor.id == Billetera.contenedor_id)
+        .where(
+            Billetera.usuario_id == usuario_id,
+            Billetera.estado == EstadoBilletera.ACTIVA,
+            Billetera.id.not_in(unidas_stmt),
+        )
+        .order_by(
+            Contenedor.orden,
+            Billetera.orden_en_contenedor,
+            Billetera.id,
+        )
+    )
+    candidatas = list(db.execute(stmt).scalars().all())
+    elegibles = [
+        c
+        for c in candidatas
+        if es_apartado_de_ahorro(c) or es_billetera_de_inversion(c)
+    ]
+    cuentas_read = [
+        MetaCuentaRead(
+            billetera_id=c.id,
+            nombre_visible=c.nombre_visible,
+            moneda=c.moneda,
+            saldo_actual=c.saldo_actual,
+            tipo_cuenta=c.tipo_cuenta,
+            es_plazo_fijo=plazo_fijo_service.es_plazo_fijo(c),
+        )
+        for c in elegibles
+    ]
+    return CuentasParaUnirRead(
+        pregunta_aportes_viejos=pregunta_aportes_viejos(db, meta),
+        aportado_fuera=aportado_fuera(
+            meta.monto_actual, meta.aportes_en_cuentas
+        ),
+        cuentas=cuentas_read,
+    )

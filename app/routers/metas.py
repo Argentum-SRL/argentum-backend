@@ -2,10 +2,12 @@ from decimal import Decimal
 from uuid import UUID
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.auth import get_current_user
+from app.models.meta import Meta
 from app.models.movimiento_meta import TipoMovimientoMeta
 from app.models.usuario import Usuario
 from app.schemas.meta import (
@@ -15,11 +17,16 @@ from app.schemas.meta import (
     SimularMovimientoMetaResponse,
     TotalesMetasResponse,
 )
+from app.schemas.meta_cuentas import CuentasParaUnirRead, UnirCuentaBody
 from app.schemas.movimiento_meta import (
     MovimientoMetaCreate,
     MovimientoMetaRead
 )
-from app.services import meta_service, idempotencia_service
+from app.services import (
+    idempotencia_service,
+    meta_service,
+    metas_cuentas_service,
+)
 
 router = APIRouter(tags=["metas"])
 
@@ -31,7 +38,12 @@ def listar_metas(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user)
 ):
-    return meta_service.obtener_metas(db, usuario.id, activas_solo, skip=skip, limit=limit)
+    metas = meta_service.obtener_metas(
+        db, usuario.id, activas_solo, skip=skip, limit=limit
+    )
+    if metas_cuentas_service.sincronizar_metas(db, metas) > 0:
+        db.commit()
+    return [metas_cuentas_service.meta_read(db, m) for m in metas]
 
 @router.post("", response_model=MetaRead)
 def crear_meta(
@@ -39,7 +51,8 @@ def crear_meta(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user)
 ):
-    return meta_service.crear_meta(db, usuario.id, data)
+    meta = meta_service.crear_meta(db, usuario.id, data)
+    return metas_cuentas_service.meta_read(db, meta)
 
 @router.get("/totales", response_model=TotalesMetasResponse)
 def obtener_totales(
@@ -47,6 +60,13 @@ def obtener_totales(
     usuario: Usuario = Depends(get_current_user),
 ):
     """Devuelve totales de metas activas por moneda."""
+    metas = list(
+        db.execute(select(Meta).where(Meta.usuario_id == usuario.id))
+        .scalars()
+        .all()
+    )
+    if metas_cuentas_service.sincronizar_metas(db, metas) > 0:
+        db.commit()
     return meta_service.obtener_totales_metas(db, usuario.id)
 
 
@@ -78,7 +98,10 @@ def obtener_meta(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user)
 ):
-    return meta_service.obtener_meta(db, usuario.id, id)
+    meta = meta_service.obtener_meta(db, usuario.id, id)
+    if metas_cuentas_service.sincronizar_estado(db, meta):
+        db.commit()
+    return metas_cuentas_service.meta_read(db, meta)
 
 @router.patch("/{id}", response_model=MetaRead)
 def actualizar_meta(
@@ -87,7 +110,8 @@ def actualizar_meta(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user)
 ):
-    return meta_service.actualizar_meta(db, usuario.id, id, data)
+    meta = meta_service.actualizar_meta(db, usuario.id, id, data)
+    return metas_cuentas_service.meta_read(db, meta)
 
 @router.delete("/{id}")
 def eliminar_meta(
@@ -97,6 +121,51 @@ def eliminar_meta(
 ):
     meta_service.eliminar_meta(db, usuario.id, id)
     return {"detail": "Meta eliminada."}
+
+
+@router.get("/{id}/cuentas-para-unir", response_model=CuentasParaUnirRead)
+def cuentas_para_unir_meta(
+    id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Lista las cuentas elegibles para unir a la meta."""
+    return metas_cuentas_service.cuentas_para_unir(db, usuario.id, id)
+
+
+@router.post("/{id}/cuentas", response_model=MetaRead)
+def unir_cuenta_meta(
+    id: UUID,
+    body: UnirCuentaBody,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Une una cuenta de ahorro o inversión a la meta."""
+    metas_cuentas_service.unir_cuenta(
+        db,
+        usuario.id,
+        id,
+        body.billetera_id,
+        body.plata_ya_en_cuenta,
+        commit=True,
+    )
+    meta = meta_service.obtener_meta(db, usuario.id, id)
+    return metas_cuentas_service.meta_read(db, meta)
+
+
+@router.delete("/{id}/cuentas/{billetera_id}", response_model=MetaRead)
+def separar_cuenta_meta(
+    id: UUID,
+    billetera_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Separa una cuenta de la meta sin tocar su saldo ni aportes previos."""
+    metas_cuentas_service.separar_cuenta(
+        db, usuario.id, id, billetera_id, commit=True
+    )
+    meta = meta_service.obtener_meta(db, usuario.id, id)
+    return metas_cuentas_service.meta_read(db, meta)
 
 @router.post("/{id}/movimientos", response_model=MovimientoMetaRead)
 def registrar_movimiento(

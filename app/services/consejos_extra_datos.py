@@ -21,7 +21,7 @@ from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
-from app.services import gasto_filas
+from app.services import gasto_filas, metas_cuentas_service
 from app.services.consejos_extra import (
     DatosExtra,
     IngresoDato,
@@ -236,7 +236,7 @@ def recolectar_extra(
                 nombre=m.nombre,
                 moneda=m_moneda,
                 objetivo=Decimal(str(m.monto_objetivo)),
-                actual=Decimal(str(m.monto_actual)),
+                actual=metas_cuentas_service.ahorrado_sin_red(db, m),
                 fecha_limite=m.fecha_limite,
                 dias_desde_creacion=dias_desde_creacion,
                 aportes_ciclos=tuple(aportes_ciclos_list),

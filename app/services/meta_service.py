@@ -187,15 +187,35 @@ def actualizar_meta(db: Session, usuario_id: UUID, meta_id: UUID, data: MetaUpda
                 status_code=400, 
                 detail="No se puede cambiar la moneda de una meta que ya tiene movimientos registrados."
             )
+        from app.models.meta_cuenta import MetaCuenta
+
+        tiene_vinculo = (
+            db.execute(
+                select(MetaCuenta.id)
+                .where(MetaCuenta.meta_id == meta.id)
+                .limit(1)
+            ).scalar_one_or_none()
+            is not None
+        )
+        if tiene_vinculo:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Separá las cuentas de la meta "
+                    "antes de cambiarle la moneda."
+                ),
+            )
             
     if "fecha_limite" in update_data and update_data["fecha_limite"] and update_data["fecha_limite"] < hoy_argentina():
         raise HTTPException(status_code=400, detail="La fecha límite no puede ser en el pasado.")
 
     objetivo_final = update_data.get("monto_objetivo", meta.monto_objetivo)
 
+    from app.services import metas_cuentas_service
+
     # No permitir pasar a COMPLETADA manualmente si no tiene los fondos
     if "estado" in update_data and update_data["estado"] == EstadoMeta.COMPLETADA:
-        if meta.monto_actual < objetivo_final:
+        if metas_cuentas_service.ahorrado_meta(db, meta) < objetivo_final:
             raise HTTPException(
                 status_code=400, 
                 detail="No se puede marcar como completada una meta que no ha alcanzado su objetivo."
@@ -207,10 +227,11 @@ def actualizar_meta(db: Session, usuario_id: UUID, meta_id: UUID, data: MetaUpda
     for key, value in update_data.items():
         setattr(meta, key, value)
 
+    ahorrado_actual = metas_cuentas_service.ahorrado_meta(db, meta)
     # Ajuste automático si el nuevo objetivo se cumplió
-    if meta.monto_actual >= meta.monto_objetivo and meta.estado == EstadoMeta.ACTIVA:
+    if ahorrado_actual >= meta.monto_objetivo and meta.estado == EstadoMeta.ACTIVA:
         meta.estado = EstadoMeta.COMPLETADA
-    elif meta.monto_actual < meta.monto_objetivo and meta.estado == EstadoMeta.COMPLETADA:
+    elif ahorrado_actual < meta.monto_objetivo and meta.estado == EstadoMeta.COMPLETADA:
         meta.estado = EstadoMeta.ACTIVA
         
     db.commit()
@@ -220,8 +241,15 @@ def actualizar_meta(db: Session, usuario_id: UUID, meta_id: UUID, data: MetaUpda
 def eliminar_meta(db: Session, usuario_id: UUID, meta_id: UUID) -> None:
     meta = obtener_meta(db, usuario_id, meta_id)
     
-    # Si tiene plata ahorrada, obligamos a retirar antes de borrar
-    if meta.monto_actual > Decimal("0"):
+    from app.services import metas_cuentas_service
+
+    # Si tiene plata ahorrada fuera de sus cuentas, obligamos a retirar antes de borrar
+    if (
+        metas_cuentas_service.aportado_fuera(
+            meta.monto_actual, meta.aportes_en_cuentas
+        )
+        > Decimal("0")
+    ):
         raise HTTPException(
             status_code=400,
             detail="La meta todavía tiene plata. Retirala antes de eliminarla.",
@@ -341,10 +369,13 @@ def simular_movimiento(
         else:
             monto_en_meta = Decimal("0.00")
 
+    from app.services import metas_cuentas_service
+
+    base_actual = metas_cuentas_service.ahorrado_meta(db, meta)
     delta = monto_en_meta if tipo == TipoMovimientoMeta.APORTE else -monto_en_meta
     actual_despues = max(
         Decimal("0.00"),
-        (Decimal(str(meta.monto_actual)) + delta).quantize(
+        (base_actual + delta).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         ),
     )
@@ -369,6 +400,8 @@ def simular_movimiento(
 
 def obtener_totales_metas(db: Session, usuario_id: UUID) -> dict:
     """Devuelve objetivo y ahorrado de metas activas por moneda (solo con activas)."""
+    from app.services import metas_cuentas_service
+
     stmt = select(Meta).where(
         Meta.usuario_id == usuario_id,
         Meta.estado == EstadoMeta.ACTIVA,
@@ -381,7 +414,7 @@ def obtener_totales_metas(db: Session, usuario_id: UUID) -> dict:
             m_str, {"objetivo": Decimal("0.00"), "ahorrado": Decimal("0.00")}
         )
         bucket["objetivo"] += Decimal(str(m.monto_objetivo))
-        bucket["ahorrado"] += Decimal(str(m.monto_actual))
+        bucket["ahorrado"] += metas_cuentas_service.ahorrado_meta(db, m)
 
     orden = [m for m in ("ARS", "USD") if m in por_moneda] + sorted(
         m for m in por_moneda if m not in ("ARS", "USD")
