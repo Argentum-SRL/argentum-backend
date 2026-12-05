@@ -203,3 +203,115 @@ def test_tn15_migracion_informes():
 
     insp3 = inspect(engine)
     assert insp3.has_table("informes_personalizados") is False
+
+
+def _client_para_usuario(db: Session, usuario: Usuario):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.core.auth import get_current_user
+    from app.core.database import get_db
+    from app.routers.analisis import router as analisis_router
+
+    app = FastAPI()
+    app.include_router(analisis_router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: usuario
+    return TestClient(app)
+
+
+# ── CRUD HTTP y validaciones de informes personalizados ────────────────────
+def test_informes_http_crud_y_validaciones(db: Session):
+    usuario = _crear_usuario(db, "informes_crud@argentum.com")
+    client = _client_para_usuario(db, usuario)
+
+    # 1. Crear informe válido
+    payload = {
+        "nombre": "  Cierre mensual familiar  ",
+        "descripcion": "  Seguimiento de gastos y cuotas  ",
+        "icono": "pie-chart",
+        "configuracion": {
+            "moneda_modo": "solo_ars",
+            "ciclos": 6,
+            "naturaleza": "todos",
+            "bloques": [
+                {"id": "bloque-0-kpis", "tipo": "kpis", "titulo": "Números principales"},
+                {"id": "bloque-1-evolucion_ciclos", "tipo": "evolucion_ciclos", "titulo": "Evolución Ciclo a Ciclo"},
+            ],
+        },
+    }
+    res_create = client.post("/analisis/informes", json=payload)
+    assert res_create.status_code == 200
+    creado = res_create.json()
+    assert creado["nombre"] == "Cierre mensual familiar"
+    assert creado["descripcion"] == "Seguimiento de gastos y cuotas"
+    assert len(creado["configuracion"]["bloques"]) == 2
+
+    # 2. Listar devuelve el informe recién creado
+    res_list = client.get("/analisis/informes")
+    assert res_list.status_code == 200
+    assert [i["id"] for i in res_list.json()["items"]] == [creado["id"]]
+
+    # 3. Actualizar informe y limpiar descripción en blanco
+    res_update = client.put(
+        f"/analisis/informes/{creado['id']}",
+        json={
+            "nombre": "Resumen actualizado",
+            "descripcion": "   ",
+            "configuracion": {
+                "moneda_modo": "consolidado_usd",
+                "ciclos": 12,
+                "naturaleza": "fijos",
+                "bloques": [{"id": "bloque-0-kpis", "tipo": "kpis", "titulo": "Números principales"}],
+            },
+        },
+    )
+    assert res_update.status_code == 200
+    actualizado = res_update.json()
+    assert actualizado["nombre"] == "Resumen actualizado"
+    assert actualizado["descripcion"] is None
+    assert actualizado["configuracion"]["moneda_modo"] == "consolidado_usd"
+    assert actualizado["configuracion"]["ciclos"] == 12
+
+    # 4. Validaciones 422: nombre solo espacios, bloques vacíos, bloque inválido, ciclos fuera de rango
+    assert client.post("/analisis/informes", json={**payload, "nombre": "   "}).status_code == 422
+    assert client.put(f"/analisis/informes/{creado['id']}", json={"nombre": "   "}).status_code == 422
+    assert (
+        client.post(
+            "/analisis/informes",
+            json={**payload, "configuracion": {**payload["configuracion"], "bloques": []}},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/analisis/informes",
+            json={
+                **payload,
+                "configuracion": {
+                    **payload["configuracion"],
+                    "bloques": [{"id": "b0", "tipo": "inexistente", "titulo": "X"}],
+                },
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/analisis/informes",
+            json={**payload, "configuracion": {**payload["configuracion"], "ciclos": 24}},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/analisis/informes",
+            json={**payload, "configuracion": {**payload["configuracion"], "moneda_modo": "eur"}},
+        ).status_code
+        == 422
+    )
+
+    # 5. Eliminar informe y verificar 404 posterior
+    res_del = client.delete(f"/analisis/informes/{creado['id']}")
+    assert res_del.status_code == 200
+    assert res_del.json() == {"ok": True}
+    assert client.get(f"/analisis/informes/{creado['id']}").status_code == 404

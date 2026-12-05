@@ -8,7 +8,7 @@ from io import BytesIO
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
@@ -150,12 +150,69 @@ def get_proyeccion_compromisos(
     )
 
 
+_MODOS_MONEDA_VALIDOS = {"solo_ars", "solo_usd", "consolidado_ars", "consolidado_usd"}
+_NATURALEZAS_VALIDAS = {"todos", "variables", "fijos", "cuotas"}
+_BLOQUES_INFORME_VALIDOS = {
+    "kpis",
+    "evolucion_ciclos",
+    "desglose_categorias",
+    "desglose_comercios",
+    "comparativa_ciclos",
+    "proyeccion_cuotas",
+    "tabla_movimientos",
+}
+
+
+def _validar_configuracion_informe(cfg: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(cfg, dict):
+        raise ValueError("La configuración del informe no es válida.")
+    moneda_modo = cfg.get("moneda_modo")
+    if moneda_modo is not None and moneda_modo not in _MODOS_MONEDA_VALIDOS:
+        raise ValueError("Elegí una moneda válida para el informe.")
+    ciclos = cfg.get("ciclos")
+    if ciclos is not None:
+        if isinstance(ciclos, bool) or not isinstance(ciclos, int) or ciclos < 1 or ciclos > 12:
+            raise ValueError("Elegí entre 1 y 12 ciclos.")
+    naturaleza = cfg.get("naturaleza")
+    if naturaleza is not None and naturaleza not in _NATURALEZAS_VALIDAS:
+        raise ValueError("Elegí un tipo de gasto válido.")
+    if "bloques" in cfg:
+        bloques = cfg["bloques"]
+        if not isinstance(bloques, list) or len(bloques) == 0:
+            raise ValueError("Elegí al menos un bloque para el informe.")
+        for b in bloques:
+            if not isinstance(b, dict) or b.get("tipo") not in _BLOQUES_INFORME_VALIDOS:
+                raise ValueError("Uno de los bloques elegidos no existe.")
+    return cfg
+
+
 class InformeCreateSchema(BaseModel):
     nombre: str = Field(..., min_length=1, max_length=120)
     descripcion: str | None = Field(default=None, max_length=300)
     icono: str = Field(default="pie-chart", max_length=40)
     es_favorito: bool = Field(default=False)
     configuracion: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("nombre")
+    @classmethod
+    def _validar_nombre(cls, v: str) -> str:
+        limpio = v.strip()
+        if not limpio:
+            raise ValueError("Ingresá un nombre para el informe.")
+        return limpio
+
+    @field_validator("descripcion")
+    @classmethod
+    def _limpiar_descripcion(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = v.strip()
+        return limpio or None
+
+    @field_validator("configuracion")
+    @classmethod
+    def _validar_config(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _validar_configuracion_informe(v)
 
 
 class InformeUpdateSchema(BaseModel):
@@ -164,6 +221,31 @@ class InformeUpdateSchema(BaseModel):
     icono: str | None = Field(default=None, max_length=40)
     es_favorito: bool | None = None
     configuracion: dict[str, Any] | None = None
+
+    @field_validator("nombre")
+    @classmethod
+    def _validar_nombre(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = v.strip()
+        if not limpio:
+            raise ValueError("Ingresá un nombre para el informe.")
+        return limpio
+
+    @field_validator("descripcion")
+    @classmethod
+    def _limpiar_descripcion(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = v.strip()
+        return limpio or None
+
+    @field_validator("configuracion")
+    @classmethod
+    def _validar_config(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if v is None:
+            return None
+        return _validar_configuracion_informe(v)
 
 
 @router.get("/informes")
@@ -301,19 +383,10 @@ def exportar_excel(
         )
 
     # Validación de tipos de bloques solicitados
-    valid_bloques = {
-        "kpis",
-        "evolucion_ciclos",
-        "desglose_categorias",
-        "desglose_comercios",
-        "comparativa_ciclos",
-        "proyeccion_cuotas",
-        "tabla_movimientos",
-    }
     if bloques:
         bloques_items = [b.strip() for b in bloques.split(",") if b.strip()]
         for b_item in bloques_items:
-            if b_item not in valid_bloques:
+            if b_item not in _BLOQUES_INFORME_VALIDOS:
                 raise HTTPException(
                     status_code=422,
                     detail="Ese bloque no existe. Elegí otro.",

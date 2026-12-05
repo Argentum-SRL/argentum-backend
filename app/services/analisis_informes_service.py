@@ -58,7 +58,7 @@ def crear_informe_usuario(
     """
     nuevo = InformePersonalizado(
         usuario_id=usuario.id,
-        nombre=(nombre or "Informe sin título").strip()[:120],
+        nombre=((nombre or "").strip() or "Informe sin título")[:120],
         descripcion=(descripcion.strip()[:300] if descripcion else None),
         icono=(icono or "pie-chart")[:40],
         es_favorito=bool(es_favorito),
