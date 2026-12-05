@@ -473,7 +473,7 @@ def test_calcular_fin_de_mes_integracion(db: Session, usuario_test: Usuario, mon
     assert tt["linea_cobro"] == "Hasta tu cobro del 25/11 te quedan $485.000 libres."
     assert tt["linea_cobertura"] is None
 
-    assert linea_saldo(res) == "Empezaste el ciclo con $550.000 y se movieron -$50.000: hoy tenés $500.000."
+    assert linea_saldo(res) == "-$50.000 en el ciclo (empezaste con $550.000)."
 
     # Contrato del caso completo
     assert res.contrato.valor == Decimal("445000")
@@ -569,7 +569,7 @@ def test_paridad_y_ruta_fin_de_mes(client: TestClient, db: Session, usuario_test
     assert data_fin["libre_ars"] == 270000
     assert Decimal(str(data_fin["libre_ars"])) == Decimal(str(data_comp["saldo_disponible"]["ars"]["saldo_disponible"]))
     assert data_fin["fin_ciclo"] == data_comp["resumen"]["periodo"]["fecha_fin"]
-    assert data_fin["linea_saldo"] == "Empezaste el ciclo con $270.000 y se movieron $0: hoy tenés $270.000."
+    assert data_fin["linea_saldo"] == "Sin cambios en el ciclo."
     assert data_fin["mostrar_modal_bienvenida"] is False
 
     # total_compromisos vale 0 (como número o texto)
@@ -578,3 +578,109 @@ def test_paridad_y_ruta_fin_de_mes(client: TestClient, db: Session, usuario_test
     # GET /dashboard/resumen sigue respondiendo 200 y GET /dashboard/proyeccion ya no existe
     assert client.get("/dashboard/resumen").status_code == 200
     assert client.get("/dashboard/proyeccion").status_code == 404
+
+
+def test_linea_saldo_sin_redundancia():
+    from types import SimpleNamespace
+    from app.core.reglas_texto_web import problemas_texto_web
+
+    pos = SimpleNamespace(
+        saldo_inicio=Decimal("2889198"),
+        movimiento=Decimal("1221885"),
+        saldo_hoy=Decimal("4111083"),
+    )
+    neg = SimpleNamespace(
+        saldo_inicio=Decimal("550000"),
+        movimiento=Decimal("-50000"),
+        saldo_hoy=Decimal("500000"),
+    )
+    cero = SimpleNamespace(
+        saldo_inicio=Decimal("270000"),
+        movimiento=Decimal("0"),
+        saldo_hoy=Decimal("270000"),
+    )
+
+    t_pos = linea_saldo(pos)
+    t_neg = linea_saldo(neg)
+    t_cero = linea_saldo(cero)
+
+    assert t_pos == "+$1.221.885 en el ciclo (empezaste con $2.889.198)."
+    assert t_neg == "-$50.000 en el ciclo (empezaste con $550.000)."
+    assert t_cero == "Sin cambios en el ciclo."
+    for texto in (t_pos, t_neg, t_cero):
+        assert problemas_texto_web(texto) == []
+
+
+def test_textos_tarjeta_progreso_y_filas_completas():
+    from types import SimpleNamespace
+    from app.core.reglas_texto_web import problemas_texto_web
+
+    rango_ok = SimpleNamespace(
+        rango_bajo=Decimal("2573000"),
+        rango_alto=Decimal("2661000"),
+        gasto_restante_bajo=Decimal("1189000"),
+        gasto_restante_alto=Decimal("1277000"),
+    )
+    r = SimpleNamespace(
+        estado="completo",
+        hoy=date(2026, 12, 4),
+        inicio_ciclo=date(2026, 11, 25),
+        fin_ciclo=date(2026, 12, 24),
+        proximo_ingreso=date(2026, 12, 25),
+        cobra_en_ciclo=False,
+        libre_ars=Decimal("3850000"),
+        libre_hasta_cobro=None,
+        ingreso_esperado=Decimal("0"),
+        rango_bajo=Decimal("2573000"),
+        rango_alto=Decimal("2661000"),
+        rango=rango_ok,
+        ciclos=6,
+        veces=0,
+        factor_cobertura=Decimal("1.10"),
+        total_compromisos_ars=Decimal("261000"),
+        gasto_cotidiano_actual=Decimal("420000"),
+        ritmo_diario_actual=Decimal("42000"),
+        ritmo_diario_habitual=Decimal("59000"),
+        dias_transcurridos=10,
+        dias_totales=30,
+        dias_restantes=20,
+    )
+
+    tt = textos_tarjeta(r)
+    assert tt is not None
+    assert tt["progreso_ciclo"] == {
+        "porcentaje": 33,
+        "etiqueta_izq": "Día 10 de 30",
+        "etiqueta_der": "Faltan 20 días",
+    }
+    assert [f["id"] for f in tt["filas"]] == ["cuenta", "ritmo", "respaldo"]
+
+    f_cuenta, f_ritmo, f_respaldo = tt["filas"]
+    assert f_cuenta["estado"] == "neutral"
+    assert f_cuenta["texto"] == "Partís de $3.850.000 libres hoy, ya descontando $261.000 en pagos pendientes."
+    assert f_cuenta["notas"] == [
+        "Resta entre $1.189.000 y $1.277.000 de gastos cotidianos para los 20 días que faltan."
+    ]
+
+    assert f_ritmo["estado"] == "bien"
+    assert f_ritmo["texto"] == "Venís gastando unos $42.000 por día en gastos cotidianos."
+    assert f_ritmo["notas"] == [
+        "En tus últimos 6 meses fue de unos $59.000 por día: venís por debajo.",
+        "Si faltan gastos por cargar, tu ritmo real puede ser un poco mayor.",
+    ]
+
+    assert f_respaldo["estado"] == "bien"
+    assert f_respaldo["texto"] == "Con este margen, te habría alcanzado en tus últimos 6 meses."
+    assert f_respaldo["notas"] == [
+        "Tu próximo cobro habitual suele llegar alrededor del 25/12.",
+        "Como puede faltar algo por cargar, te doy un número más bajo y uno más alto.",
+    ]
+
+    # Validar reglas de texto web en todos los textos nuevos
+    for fila in tt["filas"]:
+        assert problemas_texto_web(fila["texto"]) == [], fila["texto"]
+        for nota in fila["notas"]:
+            if nota != tt["linea_cobertura"]:
+                assert problemas_texto_web(nota) == [], nota
+
+

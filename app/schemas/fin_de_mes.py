@@ -3,9 +3,23 @@ app/schemas/fin_de_mes.py — Esquemas de respuesta para la ruta GET /dashboard/
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel
 from app.schemas.tipos import DecimalJSON
+
+
+class FinDeMesProgresoCiclo(BaseModel):
+    porcentaje: int
+    etiqueta_izq: str
+    etiqueta_der: str
+
+
+class FinDeMesFila(BaseModel):
+    id: str
+    titulo: str
+    estado: Literal["bien", "atencion", "neutral"]
+    texto: str
+    notas: List[str] = []
 
 
 class FinDeMesTarjeta(BaseModel):
@@ -15,6 +29,8 @@ class FinDeMesTarjeta(BaseModel):
     linea_riesgo: Optional[str] = None
     linea_cobro: Optional[str] = None
     linea_cobertura: Optional[str] = None
+    progreso_ciclo: Optional[FinDeMesProgresoCiclo] = None
+    filas: List[FinDeMesFila] = []
 
 
 class FinDeMesResponse(BaseModel):
