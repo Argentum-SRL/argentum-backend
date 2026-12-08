@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.entidades import ALIAS_ENTIDADES, entidad_de_texto
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import Moneda
+from app.routers.whatsapp.cuentas_wpp import automaticas, es_apartado
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.utils.texto import normalizar_texto
@@ -21,8 +22,10 @@ def billeteras_para_transferir(usuario_id: UUID, db: Session) -> list[Billetera]
     """
     Retorna billeteras activas del usuario (incluidas las de inversión),
     ordenadas por es_principal desc, nombre asc, id asc.
+    Varias cuentas (fase_vc4b): primero las de día a día, después los apartados
+    y al final las de inversión (el orden de los menús).
     """
-    return (
+    lista = (
         db.query(Billetera)
         .filter(
             Billetera.usuario_id == usuario_id,
@@ -35,6 +38,32 @@ def billeteras_para_transferir(usuario_id: UUID, db: Session) -> list[Billetera]
         )
         .all()
     )
+    return sorted(lista, key=_orden_tipo)
+
+
+def _orden_tipo(b: Billetera) -> int:
+    """0 día a día, 1 apartado, 2 inversión (orden estable dentro de cada grupo)."""
+    if automaticas([b]):
+        return 0
+    return 1 if es_apartado(b) else 2
+
+
+def unica_de_moneda(cuentas: list[Billetera], moneda: Moneda | str | None) -> Billetera | None:
+    """
+    Una sola cuenta de esa moneda entre las candidatas (fase_vc4b, 5A): si hay varias,
+    la única de día a día o la principal de día a día de esa moneda; si no, None.
+    """
+    m_str = _moneda_str(moneda)
+    if not m_str:
+        return None
+    de_m = [b for b in cuentas if _moneda_str(b.moneda) == m_str]
+    if len(de_m) == 1:
+        return de_m[0]
+    autos = automaticas(de_m)
+    if len(autos) == 1:
+        return autos[0]
+    princ = [b for b in autos if getattr(b, "principal_de_moneda", False)]
+    return princ[0] if len(princ) == 1 else None
 
 
 def billetera_es_de_entidad(b: Billetera, ent_id: str) -> bool:

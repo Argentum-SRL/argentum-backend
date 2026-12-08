@@ -26,9 +26,14 @@ from app.routers.whatsapp.constantes import (
     FACTOR_MIN_COTIZACION_DOLAR,
 )
 from app.routers.whatsapp.db_lookups import _obtener_cotizacion_referencia_usuario
-from app.core.reglas_texto_wpp import fecha_corta_wpp
+from app.core.reglas_texto_wpp import (
+    LARGO_MAXIMO_LINEA_WPP,
+    fecha_corta_wpp,
+    partir_lineas_wpp,
+)
 from app.routers.whatsapp.parsers import _parsear_monto_argentino
-from app.routers.whatsapp.transferencias_cuentas import resolver_cuenta
+from app.routers.whatsapp.cuentas_wpp import nombre_wpp
+from app.routers.whatsapp.transferencias_cuentas import resolver_cuenta, unica_de_moneda
 from app.schemas.transferencia_interna import TransferenciaInternaCreate
 from app.services import transferencia_service, whatsapp_service
 from app.services.evento_service import emitir_evento_actualizacion
@@ -300,8 +305,8 @@ def resolver_transferencia_distinta_moneda(
 
         if es_compra:
             prop = (
-                f"Salen {pesos_fmt} de {b_orig.nombre} y entran {dolares_fmt} "
-                f"a {b_dest.nombre} (a {cotiz_fmt}).\n¿Anoto la compra?"
+                f"Salen {pesos_fmt} de {nombre_wpp(b_orig)} y entran {dolares_fmt} "
+                f"a {nombre_wpp(b_dest)} (a {cotiz_fmt}).\n¿Anoto la compra?"
             )
             entidades = {
                 "tipo_operacion": "compra_usd",
@@ -316,8 +321,8 @@ def resolver_transferencia_distinta_moneda(
             }
         else:
             prop = (
-                f"Salen {dolares_fmt} de {b_orig.nombre} y entran {pesos_fmt} "
-                f"a {b_dest.nombre} (a {cotiz_fmt}).\n¿Anoto la venta?"
+                f"Salen {dolares_fmt} de {nombre_wpp(b_orig)} y entran {pesos_fmt} "
+                f"a {nombre_wpp(b_dest)} (a {cotiz_fmt}).\n¿Anoto la venta?"
             )
             entidades = {
                 "tipo_operacion": "venta_usd",
@@ -349,7 +354,7 @@ def resolver_transferencia_distinta_moneda(
         else:
             entidades_sf["monto_pesos"] = float(monto) if monto else 0.0
             pregunta = (
-                f"¿A cuánto compraste o cuántos dólares entraron en {b_dest.nombre}?"
+                f"¿A cuánto compraste o cuántos dólares entraron en {nombre_wpp(b_dest)}?"
             )
     else:
         if dolares_explicit:
@@ -358,7 +363,7 @@ def resolver_transferencia_distinta_moneda(
             entidades_sf["monto_usd"] = float(monto) if monto else 0.0
         else:
             entidades_sf["monto_pesos"] = float(monto) if monto else 0.0
-        pregunta = f"¿A cuánto vendiste o cuántos pesos entraron en {b_dest.nombre}?"
+        pregunta = f"¿A cuánto vendiste o cuántos pesos entraron en {nombre_wpp(b_dest)}?"
 
     _guardar_conversacion_slot_filling(
         usuario, db, mensaje_texto, pregunta, entidades_sf, wamid, from_number
@@ -429,9 +434,15 @@ def _manejar_multiples_transferencias(
 
         b_orig = it.get("billetera_origen_obj")
         if not b_orig:
-            st_orig, b_orig, _, _ = resolver_cuenta(
+            st_orig, b_orig, cands_o, _ = resolver_cuenta(
                 it["origen"], billeteras, moneda_hint=it.get("moneda")
             )
+            # Varias cuentas (fase_vc4b): entre varias, la principal de la moneda (pesos si no dice)
+            una_o = None
+            if st_orig == "ambigua":
+                una_o = unica_de_moneda(cands_o, it.get("moneda") or "ARS")
+            if una_o is not None:
+                st_orig, b_orig = "ok", una_o
             if st_orig == "desconocida":
                 return False
             if st_orig != "ok" or not b_orig:
@@ -462,9 +473,14 @@ def _manejar_multiples_transferencias(
 
         b_dest = it.get("billetera_destino_obj")
         if not b_dest:
-            st_dest, b_dest, _, _ = resolver_cuenta(
+            st_dest, b_dest, cands_d, _ = resolver_cuenta(
                 it["destino"], billeteras, moneda_hint=b_orig.moneda.value
             )
+            una_d = None
+            if st_dest == "ambigua":
+                una_d = unica_de_moneda(cands_d, b_orig.moneda.value)
+            if una_d is not None:
+                st_dest, b_dest = "ok", una_d
             if st_dest == "desconocida":
                 return False
             if st_dest != "ok" or not b_dest:
@@ -586,7 +602,7 @@ def _manejar_multiples_transferencias(
         )
         com_sufijo = f", con {com_fmt} de comisión" if com else ""
         frases.append(
-            f"{monto_fmt} de {b_o.nombre} a {b_d.nombre}{fecha_sufijo}{com_sufijo}"
+            f"{monto_fmt} de {nombre_wpp(b_o)} a {nombre_wpp(b_d)}{fecha_sufijo}{com_sufijo}"
         )
 
     if len(frases) == 2:
@@ -595,6 +611,9 @@ def _manejar_multiples_transferencias(
         texto_unido = ", ".join(frases[:-1]) + f" y {frases[-1]}"
 
     msg_principal = f"Listo. Pasaste {texto_unido}."
+    if len(msg_principal) > LARGO_MAXIMO_LINEA_WPP:
+        # Con nombres visibles largos, un pase por renglón (fase_vc4b)
+        msg_principal = "\n".join(["Listo. Pasaste:"] + [f"- {f}" for f in frases])
 
     lineas_extra = []
     for it, _, _ in items_resueltos:
@@ -607,7 +626,7 @@ def _manejar_multiples_transferencias(
             origenes_vistos.add(b_o.id)
             db.refresh(b_o)
             if b_o.saldo_actual < Decimal("0"):
-                lineas_extra.append(f"{b_o.nombre} quedó en negativo.")
+                lineas_extra.append(f"{nombre_wpp(b_o)} quedó en negativo.")
 
     billeteras_vistas = set()
     for it, b_o, b_d in items_resueltos:
@@ -620,7 +639,8 @@ def _manejar_multiples_transferencias(
                     if txt_av not in lineas_extra:
                         lineas_extra.append(txt_av)
 
-    msg_final = "\n".join([msg_principal] + lineas_extra)
+    # Con nombres visibles largos la línea puede pasar de 90 caracteres (fase_vc4b)
+    msg_final = "\n".join([partir_lineas_wpp(msg_principal)] + lineas_extra)
     ids_str = ",".join(str(t.id) for t in trs_creadas)
     _guardar_conversacion_directa(
         usuario,
