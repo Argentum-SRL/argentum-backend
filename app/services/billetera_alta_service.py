@@ -5,12 +5,20 @@ Permite crear cuentas sin saldo cargado y sin punto de partida.
 """
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.billetera import Billetera, EstadoBilletera, TipoCuenta
+from app.models.billetera import (
+    Billetera,
+    EstadoBilletera,
+    ModalidadPlazoFijo,
+    PropositoApartado,
+    TipoCuenta,
+)
+from app.models.contenedor import Contenedor, OrigenContenedor
 from app.models.usuario import Moneda
 from app.utils import fecha as fecha_utils
 
@@ -105,6 +113,135 @@ def crear_cuenta_wpp(
             if any(o is not None for o in ordenes)
             else 0
         )
+    db.add(cuenta)
+    if commit:
+        db.commit()
+        db.refresh(cuenta)
+    else:
+        db.flush()
+    return cuenta
+
+
+def _orden_al_final(db: Session, contenedor_id: UUID) -> int:
+    """Lugar de una cuenta nueva al final de las cuentas de su billetera."""
+    ordenes = db.execute(
+        select(Billetera.orden_en_contenedor).where(
+            Billetera.contenedor_id == contenedor_id
+        )
+    ).scalars().all()
+    usados = [o for o in ordenes if o is not None]
+    return max(usados) + 1 if usados else 0
+
+
+def billetera_nueva_wpp(
+    db: Session, usuario_id: UUID, nombre: str, entidad_id: str | None
+) -> Contenedor:
+    """
+    Billetera nueva (sin cuentas todavía) para un apartado o un plazo fijo que se carga
+    por WhatsApp en una entidad que la persona no tiene: lleva el nombre de la entidad.
+    """
+    ordenes = db.execute(
+        select(Contenedor.orden).where(Contenedor.usuario_id == usuario_id)
+    ).scalars().all()
+    cont = Contenedor(
+        usuario_id=usuario_id,
+        nombre=nombre.strip(),
+        entidad_id=entidad_id,
+        es_efectivo=False,
+        orden=(max(ordenes) + 1) if ordenes else 0,
+        origen=OrigenContenedor.ALTA,
+        aviso_union_pendiente=False,
+    )
+    db.add(cont)
+    db.flush()
+    return cont
+
+
+def crear_apartado_wpp(
+    db: Session,
+    usuario_id: UUID,
+    contenedor: Contenedor,
+    nombre: str,
+    moneda: Moneda,
+    saldo: Decimal,
+    proposito: PropositoApartado,
+    commit: bool = True,
+) -> Billetera:
+    """
+    Crea un apartado desde WhatsApp (decisiones 3bA y 10A) dentro de la billetera dada,
+    al final de sus cuentas. El saldo es el punto de partida de hoy, como en la web.
+    La tasa no se guarda: sale sola del catálogo de la entidad (decisión 6A).
+    """
+    saldo_dec = Decimal(str(saldo))
+    cuenta = Billetera(
+        usuario_id=usuario_id,
+        nombre=nombre.strip(),
+        moneda=moneda,
+        saldo_inicial=saldo_dec,
+        saldo_actual=saldo_dec,
+        tiene_punto_partida=True,
+        fecha_saldo=fecha_utils.hoy_argentina(),
+        entidad_id=contenedor.entidad_id,
+        es_principal=False,
+        es_efectivo=False,
+        es_inversion=False,
+        tipo_cuenta=TipoCuenta.APARTADO,
+        proposito_apartado=proposito,
+        estado=EstadoBilletera.ACTIVA,
+        contenedor_id=contenedor.id,
+        orden_en_contenedor=_orden_al_final(db, contenedor.id),
+    )
+    db.add(cuenta)
+    if commit:
+        db.commit()
+        db.refresh(cuenta)
+    else:
+        db.flush()
+    return cuenta
+
+
+def crear_plazo_fijo_wpp(
+    db: Session,
+    usuario_id: UUID,
+    contenedor: Contenedor,
+    nombre: str,
+    moneda: Moneda,
+    monto: Decimal,
+    tna: Decimal,
+    vencimiento: date,
+    modalidad: ModalidadPlazoFijo,
+    commit: bool = True,
+) -> Billetera:
+    """
+    Crea un plazo fijo desde WhatsApp (decisión 7A): cuenta de inversión con monto,
+    tasa, inicio hoy y vencimiento. Entra con saldo igual al monto desde hoy, como el
+    alta de la web (V3a).
+    """
+    monto_dec = Decimal(str(monto))
+    hoy = fecha_utils.hoy_argentina()
+    cuenta = Billetera(
+        usuario_id=usuario_id,
+        nombre=nombre.strip(),
+        moneda=moneda,
+        saldo_inicial=monto_dec,
+        saldo_actual=monto_dec,
+        tiene_punto_partida=True,
+        fecha_saldo=hoy,
+        entidad_id=contenedor.entidad_id,
+        es_principal=False,
+        es_efectivo=False,
+        es_inversion=True,
+        tipo_cuenta=TipoCuenta.INVERSION,
+        tna=Decimal(str(tna)),
+        fecha_ultimo_rendimiento=datetime.now(timezone.utc),
+        pf_monto=monto_dec,
+        pf_fecha_constitucion=hoy,
+        pf_fecha_vencimiento=vencimiento,
+        pf_modalidad=modalidad,
+        estado=EstadoBilletera.ACTIVA,
+        contenedor_id=contenedor.id,
+        orden_en_contenedor=_orden_al_final(db, contenedor.id),
+    )
     db.add(cuenta)
     if commit:
         db.commit()

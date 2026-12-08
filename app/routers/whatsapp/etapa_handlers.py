@@ -20,9 +20,20 @@ from app.routers.whatsapp.alta_cuenta_wpp import (
     manejar_alta_cuenta,
     manejar_respuesta_alta_cuenta,
 )
+from app.routers.whatsapp.apartado_wpp import (
+    manejar_alta_apartado,
+    manejar_respuesta_apartado,
+)
 from app.routers.whatsapp.ayuda_wpp import manejar_ayuda
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.crearla_wpp import manejar_respuesta_crearla
+from app.routers.whatsapp.metas_cuentas_wpp import manejar_respuesta_unir, manejar_unir_meta
+from app.routers.whatsapp.plazo_fijo_wpp import (
+    manejar_alta_plazo_fijo,
+    manejar_plazo_fijo_vencido,
+    manejar_respuesta_plazo_fijo,
+    manejar_respuesta_vencido,
+)
 from app.routers.whatsapp.db_lookups import (
     PLAZO_DESHACER_CORREGIR_MINUTOS,
     _buscar_propuesta_pendiente,
@@ -129,6 +140,16 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
 
     # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c)
     if manejar_respuesta_alta_cuenta(ctx) or manejar_respuesta_crearla(ctx):
+        ctx.terminado = True
+        return
+
+    # 0.57 Respuesta pendiente de apartado, plazo fijo o unir una meta (fase_vc4d)
+    if (
+        manejar_respuesta_apartado(ctx)
+        or manejar_respuesta_plazo_fijo(ctx)
+        or manejar_respuesta_vencido(ctx)
+        or manejar_respuesta_unir(ctx)
+    ):
         ctx.terminado = True
         return
 
@@ -502,6 +523,16 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
     # 7. Si el mensaje es únicamente un número sin pregunta pendiente
     if manejar_numero_aislado(
         mensaje_texto, usuario, db, from_number, wamid=wamid, conv_activa=conv_activa, estado_previo=estado_previo
+    ):
+        ctx.terminado = True
+        return
+
+    # 7.29 Plazo fijo, apartado nuevo y unir una meta por WhatsApp (fase_vc4d)
+    if (
+        manejar_plazo_fijo_vencido(ctx)
+        or manejar_alta_plazo_fijo(ctx)
+        or manejar_alta_apartado(ctx)
+        or manejar_unir_meta(ctx)
     ):
         ctx.terminado = True
         return

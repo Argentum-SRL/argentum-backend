@@ -84,10 +84,16 @@ def _resumen_metas_activas_sync(db: Session, usuario_id: UUID) -> list[dict]:
     metas = db.execute(
         select(Meta).where(Meta.usuario_id == usuario_id, Meta.estado == EstadoMeta.ACTIVA).order_by(Meta.nombre)
     ).scalars().all()
-    return [
+    resumen = [
         {"nombre": m.nombre, "objetivo": float(m.monto_objetivo), "acumulado": float(m.monto_actual), "moneda": m.moneda.value}
         for m in metas
     ]
+    # Meta con cuentas: lo juntado es el avance (saldos de sus cuentas), sin internet (V4d)
+    from app.services.metas_cuentas_service import ahorrado_sin_red
+
+    for fila, m in zip(resumen, metas):
+        fila["acumulado"] = float(ahorrado_sin_red(db, m))
+    return resumen
 
 
 def _resumen_presupuestos_activos_sync(db: Session, usuario_id: UUID) -> list[dict]:

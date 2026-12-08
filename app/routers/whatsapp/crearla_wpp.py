@@ -243,3 +243,77 @@ def manejar_respuesta_crearla(ctx: ContextoMensaje) -> bool:
 def _uuid(valor: Any) -> UUID | None:
     """Convierte el id guardado como texto en UUID (o None)."""
     return UUID(str(valor)) if valor else None
+
+
+# ---------------------------------------------------------------------------
+# 5A dentro de un lote: varios movimientos en un mensaje (fase_vc4d)
+# ---------------------------------------------------------------------------
+
+
+def que_crear_en_lote(
+    ctx: ContextoMensaje, op: dict, billeteras_todas: list, billeteras_moneda: list
+) -> dict | None:
+    """
+    Si un movimiento del lote nombra una billetera sin cuenta de día a día en esa moneda
+    (o una entidad sin cargar), qué cuenta se ofrece crear; si no, None. El gasto en
+    dólares desde una billetera con pesos no entra (sigue como hasta ahora).
+    """
+    raw = op.get("billetera")
+    if not raw or op.get("monto") is None:
+        return None
+    moneda = "USD" if op.get("moneda") == "USD" else "ARS"
+    tipo = op.get("tipo") or "egreso"
+    if moneda == "USD" and tipo == "egreso":
+        cont = buscar_contenedor(ctx.db, ctx.usuario.id, str(raw))
+        if cont is not None and cuentas_service.cuenta_para_movimiento(
+            ctx.db, ctx.usuario.id, cont.id, Moneda.ARS
+        ) is not None:
+            return None
+    armado = _que_crear(ctx, str(raw), billeteras_todas, moneda)
+    if armado is None:
+        return None
+    crear, renglon = armado
+    crear.update(
+        {
+            "con_opciones": bool(billeteras_moneda),
+            "clave_bill": "billetera_lote",
+            "tipo": tipo,
+            "renglon": renglon,
+        }
+    )
+    return crear
+
+
+def preguntar_crearla_lote(
+    ctx: ContextoMensaje,
+    entidades: dict,
+    operaciones: list,
+    crear_lote: list,
+) -> bool:
+    """
+    Arma la pregunta de 5A para el primer movimiento del lote que la necesita; con
+    Crearla o Era otra sigue el lote como la pregunta de cuenta de siempre.
+    """
+    if not crear_lote:
+        return False
+    op, crear = crear_lote[0]
+    renglon = crear.pop("renglon")
+    texto = (
+        f"{renglon}\n{OPCIONES_CREARLA}"
+        if crear["con_opciones"]
+        else f"{renglon} ¿La creo?"
+    )
+    entidades["tipo_flujo"] = "lote_slot_filling"
+    entidades["operaciones"] = operaciones
+    entidades["ops_pendientes_ids"] = [op["id"]]
+    entidades["moneda"] = "USD" if op.get("moneda") == "USD" else "ARS"
+    entidades["tipo"] = crear["tipo"]
+    entidades["intent_origen"] = INTENT_ORIGEN_CREARLA
+    entidades["crearla"] = crear
+    entidades["datos_faltantes"] = ["crearla_cuenta"]
+    resultado_ia = ctx.resultado_ia
+    resultado_ia["intent"] = "slot_filling"
+    resultado_ia["slot_filling"] = True
+    resultado_ia["datos_faltantes"] = ["crearla_cuenta"]
+    resultado_ia["respuesta_usuario"] = partir_lineas_wpp(texto)
+    return True

@@ -272,6 +272,30 @@ D21 Cuentas nuevas por WhatsApp (fase_vc4c, decisiones 10A y 5A):
   Ya existe: Ya tenés {cuenta}.
   Falta dónde o cuánto: Para crearla mandame dónde y cuánto,
                         así: _abrí una cuenta en Brubank con 50000_.   (va en una sola línea)
+D22 Apartados y plazo fijo por WhatsApp (fase_vc4d, decisiones 3bA, 7A y 10A):
+  Apartado: Apartado {nombre} en {billetera} con {monto}. ¿Para qué es?
+            + "1. Para ahorrar" y "2. Para gastos del mes".   (sin nombre: Apartado en ...)
+  Hecho: Listo. Creé {cuenta} con {monto} para ahorrar.  (o: para gastos del mes.)
+  No: Listo, no lo creo.   Falta dónde o cuánto: Para crearlo mandame dónde y cuánto,
+                           así: _abrí un apartado en Galicia con 50000_.   (una sola línea)
+  Plazo fijo: ¿Creo el plazo fijo en {billetera} de {monto} a {días} días al {tasa}?
+              (UVA: ¿Creo el plazo fijo UVA en ...)
+  Hecho: Listo. Creé {cuenta} con {monto}.  + abajo: Vas a cobrar {total} el {d/mm}.
+         (UVA: Vas a cobrar unos {total} el {d/mm}.)
+  Falta un dato: Mandame dónde, cuánto, a cuántos días y la tasa, así:
+                 + abajo: _hice un plazo fijo de 500000 en Galicia a 30 días al 30%_.
+  Vencido (aviso al final, una vez cada 3 días):
+    Venció tu plazo fijo de {billetera}. ¿Lo renovaste o volvió a tu cuenta?
+  Vencido (si la persona lo nombra): Venció {cuenta}. ¿Lo renovaste o volvió a tu cuenta?
+                                     + "1. Lo renové" y "2. Volvió a mi cuenta".
+  Renovado: Listo. Lo renové con {total} hasta el {d/mm}.
+  Volvió: Listo. Pasé {total} a {cuenta}.   Sin vencidos: No tenés plazos fijos vencidos.
+D23 Metas con cuentas por WhatsApp (fase_vc4d, decisiones 4A y 14A):
+  Unir: Listo. Uní {cuenta} a tu meta {meta}.
+  Plata de antes: ¿La plata que ya juntaste para {meta} está en {cuenta}?
+  Cuenta no encontrada: No encontré esa cuenta. Decime su nombre, así: _Galicia Ahorro_.
+  Aporte a una meta con cuentas: los mismos textos de aportes (¿Aporto ...?); es un pase.
+  Mis metas: {actual} es el avance (saldos de las cuentas de la meta más lo aportado fuera).
 D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones. Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json). Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 

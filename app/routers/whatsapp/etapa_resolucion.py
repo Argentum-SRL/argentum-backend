@@ -23,7 +23,11 @@ from app.core.jerga import monedas_dolares_rx
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.models.usuario import Moneda
 from app.routers.whatsapp.contexto import ContextoMensaje
-from app.routers.whatsapp.crearla_wpp import preguntar_crearla
+from app.routers.whatsapp.crearla_wpp import (
+    preguntar_crearla,
+    preguntar_crearla_lote,
+    que_crear_en_lote,
+)
 from app.routers.whatsapp.cuentas_wpp import (
     nombre_busqueda,
     nombre_contenedor,
@@ -195,6 +199,7 @@ def _resolver_lote_movimientos(
     else:
         cands_tarj_lote = []
 
+    crear_lote: list = []
     for op in operaciones:
         m_norm_ia = _parsear_monto_ia(op.get("monto"))
         op["monto"] = float(m_norm_ia) if m_norm_ia is not None else None
@@ -227,6 +232,11 @@ def _resolver_lote_movimientos(
                 op["billetera"] = nombre_wpp(b_match)
                 op["resuelta"] = True
                 continue
+            # 5A: billetera nombrada sin cuenta en esa moneda o sin cargar (fase_vc4d)
+            crear = que_crear_en_lote(ctx, op, billeteras_todas, bills_mon)
+            if crear is not None:
+                crear_lote.append((op, crear))
+                continue
 
         b_ppal = principal_automatica(bills_mon)
         b_unica = unica_automatica(bills_mon)
@@ -241,6 +251,9 @@ def _resolver_lote_movimientos(
             op["resuelta"] = True
         else:
             op["resuelta"] = False
+
+    if preguntar_crearla_lote(ctx, entidades_actuales, operaciones, crear_lote):
+        return
 
     unresolved = [
         op for op in operaciones

@@ -37,6 +37,7 @@ from app.routers.whatsapp.db_lookups import (
 from app.routers.whatsapp.recordatorio_impago_wpp import agregar_recordatorio_impago
 from app.routers.whatsapp.aviso_personas_wpp import agregar_aviso_personas
 from app.routers.whatsapp.aviso_fin_de_mes_wpp import agregar_aviso_fin_de_mes
+from app.routers.whatsapp.plazo_fijo_wpp import agregar_aviso_plazo_fijo
 from app.routers.whatsapp.resolvers_cascada import (
     resolver_billetera_cascada,
 )
@@ -444,6 +445,7 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
                 agregar_recordatorio_impago(db, usuario)
                 agregar_aviso_personas(db, usuario, dt_inicio_mensaje)
                 agregar_aviso_fin_de_mes(db, usuario)
+                agregar_aviso_plazo_fijo(db, usuario)
 
             t_total = time.perf_counter() - t_inicio
             logger.info(

@@ -461,6 +461,12 @@ def _construir_contexto_financiero_uncached(usuario: Usuario, db: Session) -> di
         **totales_disponibles,
     }
 
+    # Meta con cuentas: lo juntado es el avance (saldos de sus cuentas), sin internet (V4d)
+    from app.services.metas_cuentas_service import ahorrado_sin_red
+
+    for fila, m in zip(res["metas_activas"], metas):
+        fila["acumulado"] = float(ahorrado_sin_red(db, m))
+
     try:
         from app.services.perfil_financiero_service import tarjeta_perfil
         from app.services.perfil_financiero_textos import texto_ia
