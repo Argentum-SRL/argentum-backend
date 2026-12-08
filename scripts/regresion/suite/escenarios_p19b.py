@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import time
 from unittest.mock import patch
+from uuid import uuid4
 
 from sqlalchemy import func, select, text
 
@@ -38,6 +39,24 @@ from scripts.regresion.suite.comun import (
     run_isolated,
 )
 from scripts.regresion.suite.escenarios_p19 import _preparar_base_escenario
+
+
+def _billetera_propia_mp(conn, uid, bid):
+    """Pone la cuenta renombrada Mercado Pago en una billetera propia (como una persona real).
+    Desde fase_vc4a el bot muestra el nombre visible; sin esto diría 'Efectivo · Mercado Pago'."""
+    cid = uuid4()
+    conn.execute(
+        text(
+            "INSERT INTO contenedores (id, usuario_id, nombre, entidad_id, es_efectivo, "
+            "orden, origen, aviso_union_pendiente, fecha_creacion) "
+            "VALUES (:cid, :uid, 'Mercado Pago', 'mercadopago', false, 99, 'alta', false, now())"
+        ),
+        {"cid": cid, "uid": uid},
+    )
+    conn.execute(
+        text("UPDATE billeteras SET contenedor_id = :cid WHERE id = :bid"),
+        {"cid": cid, "bid": bid},
+    )
 
 
 def p19_caso_10(datos):
@@ -687,6 +706,7 @@ def p19_caso_18(datos):
             select(Billetera.id).where(Billetera.usuario_id == u.id, Billetera.moneda == Moneda.ARS, Billetera.nombre != "Galicia", Billetera.es_inversion == False)
         ).scalar()
         conn.execute(text("UPDATE billeteras SET nombre = 'Mercado Pago', entidad_id = 'mercadopago' WHERE id = :bid"), {"bid": b_sec_id})
+        _billetera_propia_mp(conn, u.id, b_sec_id)
         b_galicia_id = conn.execute(select(Billetera.id).where(Billetera.usuario_id == u.id, Billetera.nombre == "Galicia")).scalar()
 
         saldo_mp_antes = conn.execute(select(Billetera.saldo_actual).where(Billetera.id == b_sec_id)).scalar()
@@ -750,6 +770,7 @@ def p19_caso_19(datos):
         ).scalar()
         if b_sec_id:
             conn.execute(text("UPDATE billeteras SET nombre = 'Mercado Pago', entidad_id = 'mercadopago' WHERE id = :bid"), {"bid": b_sec_id})
+            _billetera_propia_mp(conn, u.id, b_sec_id)
 
         txs_antes = conn.execute(select(func.count(Transaccion.id)).where(Transaccion.usuario_id == u.id)).scalar()
 
@@ -869,6 +890,7 @@ def p19_caso_21(datos):
             text("UPDATE billeteras SET nombre = 'Mercado Pago', entidad_id = 'mercadopago' WHERE id = :bid"),
             {"bid": b_sec_id},
         )
+        _billetera_propia_mp(conn, u.id, b_sec_id)
         b_galicia_id = conn.execute(
             select(Billetera.id).where(Billetera.usuario_id == u.id, Billetera.nombre == "Galicia")
         ).scalar()

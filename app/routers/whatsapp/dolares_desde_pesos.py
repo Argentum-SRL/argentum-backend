@@ -19,6 +19,7 @@ from app.models.billetera import Billetera
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.usuario import Moneda, Usuario
 from app.routers.whatsapp.contexto import ContextoMensaje
+from app.routers.whatsapp.cuentas_wpp import cuenta_por_defecto, nombre_wpp
 from app.routers.whatsapp.db_lookups import _buscar_propuesta_confirmable_mas_reciente
 from app.core.reglas_texto_wpp import fecha_corta_wpp
 from app.routers.whatsapp.parsers import (
@@ -75,16 +76,8 @@ def billetera_pesos_para_usd(
         if (b.moneda.value if hasattr(b.moneda, "value") else str(b.moneda)) == "ARS"
     ]
 
-    # Buscar la principal en pesos
-    principales_pesos = [b for b in billeteras_pesos if b.es_principal]
-    if principales_pesos:
-        return principales_pesos[0]
-
-    # Si no hay principal y hay una sola en pesos, esa
-    if len(billeteras_pesos) == 1:
-        return billeteras_pesos[0]
-
-    return None
+    # La principal en pesos (de día a día) o, si no hay, la única de día a día (5A)
+    return cuenta_por_defecto(billeteras_pesos)
 
 
 def texto_propuesta_usd_pesos(entidades: dict, billetera_nombre: str) -> str:
@@ -162,8 +155,8 @@ def armar_propuesta_usd_pesos(
     entidades["percepcion"] = percepcion
     entidades["tipo_flujo"] = "propuesta_usd_pesos"
     entidades["monto_editado"] = False
-    entidades[clave_bill] = billetera.nombre
-    entidades["billetera"] = billetera.nombre
+    entidades[clave_bill] = nombre_wpp(billetera)
+    entidades["billetera"] = nombre_wpp(billetera)
     entidades.pop(clave_otra, None)
 
     # Limpiar datos faltantes relacionados a billetera
@@ -185,7 +178,7 @@ def armar_propuesta_usd_pesos(
         conf_float = 0.85
     resultado_ia["confianza"] = max(conf_float, 0.85)
     resultado_ia["_asumio_principal"] = False
-    resultado_ia["respuesta_usuario"] = texto_propuesta_usd_pesos(entidades, billetera.nombre)
+    resultado_ia["respuesta_usuario"] = texto_propuesta_usd_pesos(entidades, nombre_wpp(billetera))
 
 
 def extraer_monto_pesos(texto: str | None) -> Decimal | None:

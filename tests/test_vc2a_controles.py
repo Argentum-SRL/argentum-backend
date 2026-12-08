@@ -25,12 +25,8 @@ PERMITIDOS_ES_INVERSION_ARCHIVOS = frozenset(
     }
 )
 
-# Lista exacta archivo:línea de lecturas en app/routers/whatsapp (pendientes de V4)
-WHATSAPP_ES_INVERSION_EXACTO = frozenset(
-    {
-        ("app/routers/whatsapp/lote_documento.py", 52),
-    }
-)
+# Lista exacta archivo:línea de lecturas en app/routers/whatsapp (vacía desde fase_vc4a)
+WHATSAPP_ES_INVERSION_EXACTO = frozenset()
 
 
 def _iterar_archivos_app():

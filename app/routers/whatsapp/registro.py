@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import MAX_MONTO_INTEGRIDAD
-from app.models.billetera import Billetera, EstadoBilletera
+from app.models.billetera import Billetera
 from app.models.categoria import Categoria
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.grupo_cuotas import GrupoCuotas
@@ -26,6 +26,7 @@ from app.models.transaccion import (
 from app.models.usuario import Moneda, Usuario
 from app.services.definiciones_service import Naturaleza, naturaleza
 from app.routers.whatsapp.constantes import MESES_ES_GEN
+from app.routers.whatsapp.cuentas_wpp import cuenta_por_defecto, nombre_wpp
 from app.routers.whatsapp.db_lookups import (
     PLAZO_EXPIRACION_ESTADO_MINUTOS,
     _obtener_billeteras_activas,
@@ -155,11 +156,9 @@ def _registrar_item_batch(
         billetera_item, _ = resolver_billetera_cascada(nom_b, [b for b in billeteras_usuario if b.moneda == moneda_sol])
 
     if not billetera_item:
-        billetera_item = next((b for b in billeteras_usuario if b.moneda == moneda_sol and b.es_principal), None)
-    if not billetera_item:
-        b_mon = [b for b in billeteras_usuario if b.moneda == moneda_sol]
-        if len(b_mon) == 1:
-            billetera_item = b_mon[0]
+        billetera_item = cuenta_por_defecto(
+            [b for b in billeteras_usuario if b.moneda == moneda_sol]
+        )
 
     if not billetera_item:
         nom_m = "dólares" if moneda_sol == Moneda.USD else "pesos"
@@ -171,14 +170,14 @@ def _registrar_item_batch(
         m_fmt = formatear_monto(monto_decimal, moneda_sol, con_decimales=False)
         return None, (
             f"No pude anotar {desc} ({m_fmt}): "
-            f"es en {nom_m_sol} y {billetera_item.nombre} es en {nom_m_b}."
+            f"es en {nom_m_sol} y {nombre_wpp(billetera_item)} es en {nom_m_b}."
         )
 
     billetera_db = db.execute(
         select(Billetera).where(Billetera.id == billetera_item.id).with_for_update()
     ).scalars().first()
     if not billetera_db:
-        return None, f"No encontré la cuenta {billetera_item.nombre}."
+        return None, f"No encontré la cuenta {nombre_wpp(billetera_item)}."
 
     tipo_item = datos.get("tipo") or "egreso"
 
@@ -291,13 +290,13 @@ def _formatear_confirmacion_lote_unificada(
             )
         else:
             b_obj = b_map.get(t.billetera_id)
-            b_nom = b_obj.nombre if b_obj else ""
+            b_nom = nombre_wpp(b_obj) if b_obj else ""
             b_suf = f" · {b_nom}" if b_nom else ""
             items_str.append(f"{m_fmt} en {cat_d}{ing_suf}{b_suf}{f_suf}")
 
     if todas_misma_billetera and b_ids:
         b_comun = b_map.get(b_ids[0])
-        nom_b = b_comun.nombre if b_comun else "tu cuenta"
+        nom_b = nombre_wpp(b_comun) if b_comun else "tu cuenta"
         if mismo_tipo:
             es_ing = txs_todas[0].tipo == TipoTransaccion.INGRESO
             sust = ("ingreso" if total_registrados == 1 else "ingresos") if es_ing else (
@@ -362,7 +361,7 @@ def _anotar_rendimientos_confirmados(
                 b_nom_r = r_item.get("billetera_nombre")
                 if not b_nom_r:
                     b_obj_r = db.get(Billetera, b_id_r)
-                    b_nom_r = b_obj_r.nombre if b_obj_r else "tu cuenta"
+                    b_nom_r = nombre_wpp(b_obj_r) if b_obj_r else "tu cuenta"
                 m_fmt_r = formatear_monto(float(m_r), Moneda.ARS, con_decimales=False)
                 texto_res += f"\nAnoté el rendimiento de {m_fmt_r} en {b_nom_r}."
             except HTTPException as e_rend:
@@ -522,7 +521,7 @@ def _confirmar_propuesta_transaccion(
         for bid in billeteras_tocadas:
             b_chk = b_map.get(bid)
             if b_chk and b_chk.saldo_actual < 0:
-                msg_resp += f"\n{b_chk.nombre} quedó en negativo."
+                msg_resp += f"\n{nombre_wpp(b_chk)} quedó en negativo."
 
         msg_resp += _anotar_rendimientos_confirmados(db, usuario, entidades)
         from app.routers.whatsapp.factura_wpp import linea_facturas_pagadas
@@ -650,19 +649,10 @@ def _confirmar_propuesta_transaccion(
 
     billetera_id = _resolver_billetera(nombre_billetera, usuario.id, db, moneda=moneda_solicitada)
     if not billetera_id:
-        billetera_id = db.execute(
-            select(Billetera.id).where(
-                Billetera.usuario_id == usuario.id,
-                Billetera.estado == EstadoBilletera.ACTIVA,
-                Billetera.moneda == moneda_solicitada,
-                Billetera.es_principal == True,
-            ).order_by(Billetera.nombre.asc(), Billetera.id.asc())
-        ).scalars().first()
-
-    if not billetera_id:
-        billeteras_moneda = _obtener_billeteras_activas(usuario.id, db, moneda=moneda_solicitada)
-        if len(billeteras_moneda) == 1:
-            billetera_id = billeteras_moneda[0].id
+        b_def = cuenta_por_defecto(
+            _obtener_billeteras_activas(usuario.id, db, moneda=moneda_solicitada)
+        )
+        billetera_id = b_def.id if b_def else None
 
     if not billetera_id:
         return None, "No encontré esa cuenta.", False
@@ -742,7 +732,7 @@ def _confirmar_propuesta_transaccion(
     else:
         m_tx = float(transaccion.monto)
         monto_str = formatear_monto(m_tx, transaccion.moneda, con_decimales=False)
-    bill_nombre = billetera.nombre
+    bill_nombre = nombre_wpp(billetera)
 
     if adicionales and isinstance(adicionales, list) and len(adicionales) > 0:
         txs_lote = [transaccion] + adicionales_registradas
@@ -780,7 +770,7 @@ def _confirmar_propuesta_transaccion(
         msg_resp += "\n" + "\n".join(descartadas)
 
     if billetera.saldo_actual < 0:
-        msg_resp += f"\n{billetera.nombre} quedó en negativo."
+        msg_resp += f"\n{nombre_wpp(billetera)} quedó en negativo."
 
     msg_resp += _anotar_rendimientos_confirmados(db, usuario, entidades)
 
@@ -1117,18 +1107,8 @@ def _registrar_movimiento_directo(
     )
     billetera_id = _resolver_billetera(nombre_billetera, usuario.id, db, moneda=moneda_sol)
     if not billetera_id:
-        billetera_id = db.execute(
-            select(Billetera.id).where(
-                Billetera.usuario_id == usuario.id,
-                Billetera.estado == EstadoBilletera.ACTIVA,
-                Billetera.moneda == moneda_sol,
-                Billetera.es_principal == True,
-            ).order_by(Billetera.nombre.asc(), Billetera.id.asc())
-        ).scalars().first()
-    if not billetera_id:
-        billeteras_moneda = _obtener_billeteras_activas(usuario.id, db, moneda=moneda_sol)
-        if len(billeteras_moneda) == 1:
-            billetera_id = billeteras_moneda[0].id
+        b_def = cuenta_por_defecto(_obtener_billeteras_activas(usuario.id, db, moneda=moneda_sol))
+        billetera_id = b_def.id if b_def else None
 
     if not billetera_id:
         return None, "No encontré esa cuenta."
@@ -1190,7 +1170,7 @@ def _registrar_movimiento_directo(
     db.flush()
 
     monto_str = formatear_monto(float(tx.monto), tx.moneda, con_decimales=False)
-    bill_nombre = billetera.nombre
+    bill_nombre = nombre_wpp(billetera)
 
     if adicionales and isinstance(adicionales, list) and len(adicionales) > 0:
         txs_lote = [tx] + adicionales_registradas
@@ -1223,7 +1203,7 @@ def _registrar_movimiento_directo(
         msg_resp += "\n" + "\n".join(descartadas)
 
     if billetera.saldo_actual < 0:
-        msg_resp += f"\n{billetera.nombre} quedó en negativo."
+        msg_resp += f"\n{nombre_wpp(billetera)} quedó en negativo."
 
     tx_ids = [t.id for t in ([tx] + adicionales_registradas) if t and t.id]
     if tx_ids:
@@ -1249,6 +1229,6 @@ def _crear_transaccion_adicional(
     tarjetas = _obtener_tarjetas_activas(usuario_id, db)
     datos_item = dict(datos)
     if not datos_item.get("billetera") and not datos_item.get("billetera_origen") and not datos_item.get("billetera_destino") and not datos_item.get("billetera_id"):
-        datos_item["billetera"] = billetera.nombre
+        datos_item["billetera"] = nombre_wpp(billetera)
         datos_item["billetera_id"] = str(billetera.id)
     return _registrar_item_batch(datos_item, usuario_id, billeteras, tarjetas, db)

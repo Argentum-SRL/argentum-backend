@@ -12,6 +12,16 @@ from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.models.billetera import Billetera
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.usuario import Moneda
+from app.routers.whatsapp.cuentas_wpp import (
+    claves_contenedores,
+    coincide_visible,
+    nombre_busqueda,
+    nombre_contenedor,
+    nombre_wpp,
+    resolver_apartado,
+    resolver_por_contenedor,
+    sin_apartados,
+)
 from app.routers.whatsapp.parsers import _nombre_corto_categoria
 from app.services import ai_service, whatsapp_service
 from app.utils.formato import formatear_monto
@@ -100,9 +110,10 @@ def _buscar_billetera_en_texto(
 
     claves: list[str] = []
     for b in cand_pool:
-        bn = normalizar_texto(b.nombre)
+        bn = nombre_busqueda(b)
         if bn and len(bn) >= 3:
             claves.append(bn)
+    claves.extend(claves_contenedores(cand_pool, excluir_efectivo))
     for alias, destino in ALIAS_BILLETERAS.items():
         if destino == "efectivo" and excluir_efectivo:
             continue
@@ -138,6 +149,10 @@ def resolver_billetera_cascada(
     1. Coincidencia exacta normalizada.
     2. Coincidencia por alias argentinos.
     3. Coincidencia por contención (substring bidireccional) SOLO si produce exactamente una candidata (mínimo 3 caracteres).
+    Varias cuentas (fase_vc4a, 5A): el nombre visible exacto vale como el nombre; alias y
+    contención no miran apartados; si nada coincide, se busca por el nombre
+    de la billetera (va a su cuenta principal de cada moneda) y por último un apartado
+    nombrado.
 
     Retorna:
     - (billetera, [billetera]) si se resolvió de forma unívoca.
@@ -157,6 +172,16 @@ def resolver_billetera_cascada(
         return exactas[0], exactas
     elif len(exactas) > 1:
         return None, exactas
+
+    # 1b. Nombre visible exacto ("Galicia · Pesos")
+    visibles = coincide_visible(nombre_norm, billeteras)
+    if len(visibles) == 1:
+        return visibles[0], visibles
+    elif len(visibles) > 1:
+        return None, visibles
+
+    todas = billeteras
+    billeteras = sin_apartados(todas)
 
     # Coincidencia de efectivo por moneda
     moneda_ef = _moneda_de_efectivo(nombre_norm)
@@ -197,6 +222,21 @@ def resolver_billetera_cascada(
         elif len(candidatas_contencion) > 1:
             return None, candidatas_contencion
 
+    # 4. Nombre de la billetera: su cuenta principal de cada moneda (5A)
+    alias_norm = normalizar_texto(alias_target) if alias_target else None
+    por_cont = resolver_por_contenedor(nombre_norm, alias_norm, todas)
+    if len(por_cont) == 1:
+        return por_cont[0], por_cont
+    elif len(por_cont) > 1:
+        return None, por_cont
+
+    # 5. Apartado nombrado por el usuario
+    apartados = resolver_apartado(nombre_norm, todas)
+    if len(apartados) == 1:
+        return apartados[0], apartados
+    elif len(apartados) > 1:
+        return None, apartados
+
     return None, []
 
 def construir_alias_tarjeta(t: TarjetaCredito) -> set[str]:
@@ -235,8 +275,14 @@ def construir_alias_tarjeta(t: TarjetaCredito) -> set[str]:
             alias.add(f"{r} {digitos[-4:]}")
 
     # 4. Banco de la billetera vinculada y combinaciones de red + banco
-    banco_norm = normalizar_texto(t.billetera.nombre) if t.billetera else ""
-    if banco_norm:
+    # (fase_vc4a: también el nombre de la billetera que agrupa la cuenta de la tarjeta)
+    bancos: list[str] = []
+    if t.billetera:
+        for nom_banco in (t.billetera.nombre, nombre_contenedor(t.billetera)):
+            bn = normalizar_texto(nom_banco) if nom_banco else ""
+            if bn and bn not in bancos:
+                bancos.append(bn)
+    for banco_norm in bancos:
         banco_variantes = [banco_norm] + ALIAS_BANCOS_ARGENTINOS.get(banco_norm, [])
         for b_var in banco_variantes:
             alias.add(f"del {b_var}")
@@ -417,7 +463,7 @@ def _generar_menu_billeteras(
         whatsapp_service.marcar_otra("cuenta")
     lineas = [encabezado]
     for i, b in enumerate(mostradas, 1):
-        lineas.append(f"{i}. {b.nombre}")
+        lineas.append(f"{i}. {nombre_wpp(b)}")
 
     return "\n".join(lineas)
 

@@ -5,10 +5,10 @@ from decimal import Decimal
 import re
 from uuid import UUID
 from sqlalchemy.orm import Session
-from app.models.billetera import Billetera
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.usuario import Moneda, Usuario
+from app.routers.whatsapp.cuentas_wpp import cuenta_para_suscripcion, nombre_wpp
 from app.routers.whatsapp.db_lookups import (
     _buscar_slot_filling_activo,
     _buscar_suscripcion_cobrada_periodo_actual,
@@ -180,13 +180,13 @@ def _manejar_billetera_o_tarjeta(
         )
         if orig_txt:
             estado_prev["mensaje_original"] = orig_txt
-        estado_prev[clave_b] = b_elegida.nombre
+        estado_prev[clave_b] = nombre_wpp(b_elegida)
         estado_prev.pop(clave_o, None)
         conv_activa.slot_filling_activo = False
         db.flush()
         prop_msg = _construir_propuesta_transaccion(
             estado_prev,
-            b_elegida.nombre,
+            nombre_wpp(b_elegida),
             se_asumio_principal=False,
             billetera_moneda=b_elegida.moneda,
             db=db,
@@ -557,7 +557,10 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
                 nom_otra = 'dólares' if b_otra.moneda == Moneda.USD else 'pesos'
                 nom_mov = 'pesos' if moneda_sel == Moneda.ARS else 'dólares'
                 sust_m = 'el ingreso' if tipo_mov == 'ingreso' else 'el gasto'
-                enc_m = f'{b_otra.nombre} es en {nom_otra} y {sust_m} es en {nom_mov}. Elegí otra:'
+                enc_m = (
+                    f'{nombre_wpp(b_otra)} es en {nom_otra} y {sust_m} '
+                    f'es en {nom_mov}. Elegí otra:'
+                )
                 menu = _generar_menu_billeteras(billeteras_activas, tipo=tipo_mov, encabezado=enc_m)
                 conv_activa.slot_filling_estado = {
                     **estado_previo_bill,
@@ -580,7 +583,7 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
             for op_idx in estado_previo_bill.get('ops_pendientes_ids', []):
                 for op in estado_previo_bill.get('operaciones', []):
                     if op.get('id') == op_idx:
-                        op['billetera'] = billetera_elegida.nombre
+                        op['billetera'] = nombre_wpp(billetera_elegida)
                         op['billetera_id'] = str(billetera_elegida.id)
                         op['resuelta'] = True
             ops_restantes = [op for op in estado_previo_bill.get('operaciones', []) if not op.get('resuelta')]
@@ -636,11 +639,12 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
                 intent_val = 'verificar_lote_duplicado'
                 slot_activo_val = True
                 slot_estado_val = {**entidades_lote, 'tipo_flujo': 'verificacion_lote_duplicado', 'billetera_resuelta_nombre': billetera_elegida.nombre, 'datos_faltantes': ['confirmar_lote']}
+                slot_estado_val['billetera_resuelta_nombre'] = nombre_wpp(billetera_elegida)
                 propuesta_msg = pregunta_lote
             else:
                 propuesta_msg = _construir_propuesta_transaccion(
                     entidades_lote,
-                    billetera_nombre=billetera_elegida.nombre,
+                    billetera_nombre=nombre_wpp(billetera_elegida),
                     se_asumio_principal=False,
                     billeteras_usuario=_obtener_billeteras_activas(usuario.id, db),
                     db=db,
@@ -663,7 +667,7 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
             return True
         clave_bill = 'billetera_destino' if tipo_mov == 'ingreso' else 'billetera_origen'
         clave_otra = 'billetera_origen' if tipo_mov == 'ingreso' else 'billetera_destino'
-        estado_previo_bill[clave_bill] = billetera_elegida.nombre
+        estado_previo_bill[clave_bill] = nombre_wpp(billetera_elegida)
         estado_previo_bill.pop(clave_otra, None)
         if 'datos_faltantes' in estado_previo_bill:
             estado_previo_bill['datos_faltantes'] = [d for d in estado_previo_bill['datos_faltantes'] if d not in ('billetera_origen', 'billetera_destino', 'billetera')]
@@ -680,6 +684,7 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
             intent_val = 'verificar_duplicado_suscripcion'
             slot_activo_val = True
             slot_estado_val = {**estado_previo_bill, 'tipo_flujo': 'verificacion_duplicado_suscripcion', 'suscripcion_id': str(sub_cobrada.id), 'servicio_nombre': sub_cobrada.nombre, 'billetera_resuelta_nombre': billetera_elegida.nombre, 'datos_faltantes': ['confirmar_gasto_aparte']}
+            slot_estado_val['billetera_resuelta_nombre'] = nombre_wpp(billetera_elegida)
         else:
             cat_id_chk, _ = _resolver_categoria_y_subcategoria(estado_previo_bill.get('categoria'), usuario.id, db, tipo=tipo_mov)
             tx_dup = _buscar_transaccion_duplicada_reciente(
@@ -702,10 +707,11 @@ Si aplica y procesa la selección o error de rango/moneda, persiste y retorna Tr
                 intent_val = 'verificar_duplicado'
                 slot_activo_val = True
                 slot_estado_val = {**estado_previo_bill, 'tipo_flujo': 'verificacion_duplicado', 'billetera_resuelta_nombre': billetera_elegida.nombre, 'hora_anterior': hora_dup, 'datos_faltantes': ['confirmar_duplicado']}
+                slot_estado_val['billetera_resuelta_nombre'] = nombre_wpp(billetera_elegida)
             else:
                 propuesta_msg = _construir_propuesta_transaccion(
                     estado_previo_bill,
-                    billetera_elegida.nombre,
+                    nombre_wpp(billetera_elegida),
                     se_asumio_principal=False,
                     billetera_moneda=billetera_elegida.moneda,
                     db=db,
@@ -846,14 +852,7 @@ def manejar_verificaciones_slot_filling(
             if es_si_sub:
                 srv_cat = buscar_servicio_por_texto(srv_nom) if srv_nom else None
                 if monto_guard is not None:
-                    billetera_obj = db.query(Billetera).filter(
-                        Billetera.usuario_id == usuario.id,
-                        Billetera.es_principal == True,
-                    ).first()
-                    if not billetera_obj:
-                        billetera_obj = db.query(Billetera).filter(
-                            Billetera.usuario_id == usuario.id
-                        ).first()
+                    billetera_obj = cuenta_para_suscripcion(db, usuario.id)
                     proximo_cobro = suscripcion_service.calcular_siguiente_cobro(
                         hoy_argentina(), 'mensual'
                     )
@@ -862,7 +861,7 @@ def manejar_verificaciones_slot_filling(
                     monto_fmt = formatear_monto(
                         float(monto_guard), mon_enum, con_decimales=False
                     )
-                    medio_pago_txt = f'desde {billetera_obj.nombre}' if billetera_obj else ''
+                    medio_pago_txt = f'desde {nombre_wpp(billetera_obj)}' if billetera_obj else ''
                     desde_suf = f' {medio_pago_txt}' if medio_pago_txt else ''
                     propuesta_msg = (
                         f'{srv_nom}: {monto_fmt} por mes{desde_suf}, '
@@ -983,9 +982,7 @@ def manejar_verificaciones_slot_filling(
                 monto_val = conv_activa_dup.slot_filling_estado.get('monto')
                 moneda_val = conv_activa_dup.slot_filling_estado.get('moneda', 'ARS')
                 if monto_val is not None:
-                    billetera_obj = db.query(Billetera).filter(Billetera.usuario_id == usuario.id, Billetera.es_principal == True).first()
-                    if not billetera_obj:
-                        billetera_obj = db.query(Billetera).filter(Billetera.usuario_id == usuario.id).first()
+                    billetera_obj = cuenta_para_suscripcion(db, usuario.id)
                     proximo_cobro = suscripcion_service.calcular_siguiente_cobro(hoy_argentina(), frec)
                     fecha_fmt = proximo_cobro.strftime('%d/%m')
                     mon_enum = Moneda.USD if moneda_val == 'USD' else Moneda.ARS
@@ -995,7 +992,7 @@ def manejar_verificaciones_slot_filling(
                         'trimestral': 'cada 3 meses', 'semestral': 'cada 6 meses',
                         'anual': 'por año',
                     }.get(frec, frec)
-                    medio_pago_txt = f'desde {billetera_obj.nombre}' if billetera_obj else ''
+                    medio_pago_txt = f'desde {nombre_wpp(billetera_obj)}' if billetera_obj else ''
                     desde_suf = f' {medio_pago_txt}' if medio_pago_txt else ''
                     propuesta_msg = (
                         f'{srv_nom}: {monto_fmt} {frec_txt}{desde_suf}, '
@@ -1038,9 +1035,7 @@ def manejar_verificaciones_slot_filling(
                 monto_val = conv_activa_dup.slot_filling_estado.get('monto')
                 moneda_val = conv_activa_dup.slot_filling_estado.get('moneda', 'ARS')
                 frec = conv_activa_dup.slot_filling_estado.get('frecuencia') or 'mensual'
-                billetera_obj = db.query(Billetera).filter(Billetera.usuario_id == usuario.id, Billetera.es_principal == True).first()
-                if not billetera_obj:
-                    billetera_obj = db.query(Billetera).filter(Billetera.usuario_id == usuario.id).first()
+                billetera_obj = cuenta_para_suscripcion(db, usuario.id)
                 proximo_cobro = suscripcion_service.calcular_siguiente_cobro(hoy_argentina(), frec)
                 fecha_fmt = proximo_cobro.strftime('%d/%m')
                 mon_enum = Moneda.USD if moneda_val == 'USD' else Moneda.ARS
@@ -1050,7 +1045,7 @@ def manejar_verificaciones_slot_filling(
                     'trimestral': 'cada 3 meses', 'semestral': 'cada 6 meses',
                     'anual': 'por año',
                 }.get(frec, frec)
-                medio_pago_txt = f'desde {billetera_obj.nombre}' if billetera_obj else ''
+                medio_pago_txt = f'desde {nombre_wpp(billetera_obj)}' if billetera_obj else ''
                 desde_suf = f' {medio_pago_txt}' if medio_pago_txt else ''
                 propuesta_msg = (
                     f'{srv_nom}: {monto_fmt} {frec_txt}{desde_suf}, primer cobro el {fecha_fmt}.\n'

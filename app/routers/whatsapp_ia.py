@@ -308,6 +308,7 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
 
             if ctx.extraccion is not None:
                 from app.routers.whatsapp.extraccion_documento import a_entidades
+                from app.routers.whatsapp.cuentas_wpp import cuenta_para_documento, nombre_wpp
                 from app.routers.whatsapp.etapa_ia import aplicar_marcas_y_memoria
                 from app.routers.whatsapp.lote_documento import (
                     separar_duplicados,
@@ -327,13 +328,10 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
                     b_final = b_match
                     se_asumio_defecto = False
                 else:
-                    b_ppal = next((b for b in billeteras_pesos if b.es_principal), None)
-                    if not b_ppal and billeteras_pesos:
-                        b_ppal = billeteras_pesos[0]
-                    b_final = b_ppal
+                    b_final = cuenta_para_documento(billeteras_pesos)
                     se_asumio_defecto = True
 
-                billetera_nombre = b_final.nombre if b_final else "tu cuenta"
+                billetera_nombre = nombre_wpp(b_final) if b_final else "tu cuenta"
 
                 se_asumio_principal = asignar_billeteras(
                     resultado=ctx.extraccion,

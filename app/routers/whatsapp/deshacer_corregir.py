@@ -21,6 +21,7 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda, Usuario
+from app.routers.whatsapp.cuentas_wpp import nombre_busqueda, nombre_wpp
 from app.routers.whatsapp.constantes import PREFIJOS_CORRECCION, logger
 from app.routers.whatsapp.db_lookups import (
     PLAZO_DESHACER_CORREGIR_MINUTOS,
@@ -105,7 +106,7 @@ def _evaluar_correccion_billetera(
     # 2. Si no hubo match por prefijo, buscar si alguna billetera o alias aparece en el texto
     if not b_match and not cands:
         for b in todas_billeteras:
-            b_norm = normalizar_texto(b.nombre)
+            b_norm = nombre_busqueda(b)
             if b_norm in norm_msg:
                 cands.append(b)
             else:
@@ -135,7 +136,7 @@ def _evaluar_correccion_billetera(
         menu_validas = _generar_menu_billeteras(billeteras_validas, tipo=tipo)
         sust = "el ingreso" if tipo == "ingreso" else "el gasto"
         msg_error = (
-            f"{b_otra.nombre} es en {nom_otra} y {sust} es en {nom_prop}. "
+            f"{nombre_wpp(b_otra)} es en {nom_otra} y {sust} es en {nom_prop}. "
             f"Elegí otra:\n{menu_validas}"
         )
         return True, None, [], msg_error
@@ -454,7 +455,7 @@ def _confirmar_propuesta_corregir(
 
     db.refresh(tx)
     b_res = db.get(Billetera, tx.billetera_id) if tx.billetera_id else None
-    b_nom = b_res.nombre if b_res else "tu cuenta"
+    b_nom = nombre_wpp(b_res) if b_res else "tu cuenta"
     c_res = db.get(Categoria, tx.categoria_id) if tx.categoria_id else None
     s_res = db.get(Subcategoria, tx.subcategoria_id) if tx.subcategoria_id else None
     cat_disp = s_res.nombre if s_res else (c_res.nombre if c_res else "Otros")
@@ -645,7 +646,7 @@ def _detectar_correccion_ultimo_movimiento(
             b for b in billeteras_activas if b not in billeteras_misma_moneda
         ]
         for b in orden_billeteras:
-            b_n = normalizar_texto(b.nombre)
+            b_n = nombre_busqueda(b)
             if b_n in norm.split() or b_n in norm:
                 b_encontrada = b
                 break
@@ -665,12 +666,12 @@ def _detectar_correccion_ultimo_movimiento(
             nom_act = "pesos" if tx_actual.moneda == Moneda.ARS else "dólares"
             tipo_lbl = "ingreso" if tx_actual.tipo == TipoTransaccion.INGRESO else "gasto"
             return True, {}, (
-                f"{b_encontrada.nombre} es en {nom_otra} "
+                f"{nombre_wpp(b_encontrada)} es en {nom_otra} "
                 f"y el {tipo_lbl} es en {nom_act}."
             )
         if b_encontrada.id != tx_actual.billetera_id:
             cambios["billetera_id"] = str(b_encontrada.id)
-            cambios["billetera_nombre"] = b_encontrada.nombre
+            cambios["billetera_nombre"] = nombre_wpp(b_encontrada)
 
     # 3. Detectar fecha con resolvedor completo: "ese ingreso es del 27/09", "el 18 de septiembre", "fue ayer", etc.
     candidato_fecha_str = None
@@ -775,8 +776,8 @@ def _construir_propuesta_deshacer(
             if tx_actual.billetera_destino_id
             else None
         )
-        bill_orig_nom = billetera_orig.nombre if billetera_orig else "origen"
-        bill_dest_nom = billetera_dest.nombre if billetera_dest else "destino"
+        bill_orig_nom = nombre_wpp(billetera_orig) if billetera_orig else "origen"
+        bill_dest_nom = nombre_wpp(billetera_dest) if billetera_dest else "destino"
         monto_fmt = formatear_monto(
             float(tx_actual.monto_origen), tx_actual.moneda_origen, con_decimales=False
         )
@@ -804,7 +805,7 @@ def _construir_propuesta_deshacer(
 
     monto_fmt = formatear_monto(float(tx_actual.monto), tx_actual.moneda, con_decimales=False)
     billetera = db.get(Billetera, tx_actual.billetera_id) if tx_actual.billetera_id else None
-    bill_nom = billetera.nombre if billetera else "tu cuenta"
+    bill_nom = nombre_wpp(billetera) if billetera else "tu cuenta"
     cat_nom = None
     if tx_actual.categoria_id:
         c = db.get(Categoria, tx_actual.categoria_id)
@@ -866,7 +867,7 @@ def _construir_propuesta_corregir(
     cat_vieja = db.get(Categoria, tx_actual.categoria_id) if tx_actual.categoria_id else None
     sub_vieja = db.get(Subcategoria, tx_actual.subcategoria_id) if tx_actual.subcategoria_id else None
     cat_vieja_disp = sub_vieja.nombre if sub_vieja else (cat_vieja.nombre if cat_vieja else "Otros")
-    b_vieja_nom = b_vieja.nombre if b_vieja else "tu cuenta"
+    b_vieja_nom = nombre_wpp(b_vieja) if b_vieja else "tu cuenta"
     f_vieja_corta = fecha_corta_wpp(tx_actual.fecha, hoy)
     m_viejo_fmt = formatear_monto(float(tx_actual.monto), tx_actual.moneda, con_decimales=False)
 
@@ -889,7 +890,7 @@ def _construir_propuesta_corregir(
         b_nueva_nom = cambios["billetera_nombre"]
     elif "billetera_id" in cambios:
         b_n = db.get(Billetera, UUID(cambios["billetera_id"]))
-        b_nueva_nom = b_n.nombre if b_n else b_vieja_nom
+        b_nueva_nom = nombre_wpp(b_n) if b_n else b_vieja_nom
 
     f_nueva_corta = f_vieja_corta
     if "fecha" in cambios and cambios["fecha"]:

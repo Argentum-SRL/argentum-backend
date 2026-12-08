@@ -15,6 +15,7 @@ from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
+from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.ayuda_wpp import manejar_ayuda
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.db_lookups import (
@@ -236,17 +237,17 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
                 clave_otra = "billetera_origen" if tipo_prop == "ingreso" else "billetera_destino"
 
                 entidades_nuevas = dict(prop_para_editar.entidades)
-                entidades_nuevas[clave_bill] = b_nueva.nombre
-                entidades_nuevas["billetera"] = b_nueva.nombre
+                entidades_nuevas[clave_bill] = nombre_wpp(b_nueva)
+                entidades_nuevas["billetera"] = nombre_wpp(b_nueva)
                 entidades_nuevas.pop(clave_otra, None)
 
                 if entidades_nuevas.get("tipo_flujo") == "propuesta_usd_pesos":
                     from app.routers.whatsapp.dolares_desde_pesos import texto_propuesta_usd_pesos
-                    nuevo_msg = texto_propuesta_usd_pesos(entidades_nuevas, b_nueva.nombre)
+                    nuevo_msg = texto_propuesta_usd_pesos(entidades_nuevas, nombre_wpp(b_nueva))
                 else:
                     nuevo_msg = _construir_propuesta_transaccion(
                         entidades_nuevas,
-                        b_nueva.nombre,
+                        nombre_wpp(b_nueva),
                         se_asumio_principal=False,
                         billetera_moneda=b_nueva.moneda,
                         db=db,

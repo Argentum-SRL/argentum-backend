@@ -9,12 +9,12 @@ from decimal import Decimal
 from uuid import UUID
 
 import structlog
-from sqlalchemy import desc, or_, select
+from sqlalchemy import case, desc, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.catalogo_suscripciones import buscar_servicio_por_texto
 from app.core.constants import CATEGORIAS_SISTEMA
-from app.models.billetera import Billetera, EstadoBilletera
+from app.models.billetera import Billetera, EstadoBilletera, TipoCuenta
 from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.conversacion_wpp import ConversacionWpp
 from app.models.cotizacion_dolar import CotizacionDolar
@@ -334,8 +334,15 @@ def _obtener_billeteras_activas(usuario_id: UUID, db: Session, moneda: Moneda | 
     )
     if moneda:
         query = query.where(Billetera.moneda == moneda)
+    # Primero las cuentas de día a día; los apartados al final (fase_vc4a, 5A)
+    dia_a_dia_primero = case((Billetera.tipo_cuenta == TipoCuenta.DIA_A_DIA, 0), else_=1)
     return db.execute(
-        query.order_by(Billetera.es_principal.desc(), Billetera.nombre.asc(), Billetera.id.asc())
+        query.order_by(
+            dia_a_dia_primero,
+            Billetera.es_principal.desc(),
+            Billetera.nombre.asc(),
+            Billetera.id.asc(),
+        )
     ).scalars().all()
 
 def _obtener_tarjetas_activas(usuario_id: UUID, db: Session) -> list[TarjetaCredito]:

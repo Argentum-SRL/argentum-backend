@@ -973,7 +973,7 @@ def test_f31_alias_bna_ambigua(db, usuario, datos_base, mensajes_wpp):
     assert mensajes_wpp[0] == (
         "¿Desde qué cuenta pasaste los $20.000 a Galicia?\n"
         "1. Banco Nación\n"
-        "2. Nación Ahorro"
+        "2. Banco Nación · Nación Ahorro"
     )
 
 

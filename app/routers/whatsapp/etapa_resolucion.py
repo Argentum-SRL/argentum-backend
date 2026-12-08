@@ -23,6 +23,13 @@ from app.core.jerga import monedas_dolares_rx
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.models.usuario import Moneda
 from app.routers.whatsapp.contexto import ContextoMensaje
+from app.routers.whatsapp.cuentas_wpp import (
+    nombre_busqueda,
+    nombre_contenedor,
+    nombre_wpp,
+    principal_automatica,
+    unica_automatica,
+)
 from app.routers.whatsapp.db_lookups import (
     _buscar_suscripcion_cobrada_periodo_actual,
     _buscar_transaccion_duplicada_reciente,
@@ -216,19 +223,20 @@ def _resolver_lote_movimientos(
             b_match, _ = resolver_billetera_cascada(op["billetera"], bills_mon)
             if b_match:
                 op["billetera_id"] = str(b_match.id)
-                op["billetera"] = b_match.nombre
+                op["billetera"] = nombre_wpp(b_match)
                 op["resuelta"] = True
                 continue
 
-        b_ppal = next((b for b in bills_mon if b.es_principal), None)
+        b_ppal = principal_automatica(bills_mon)
+        b_unica = unica_automatica(bills_mon)
         if b_ppal:
             op["billetera_id"] = str(b_ppal.id)
-            op["billetera"] = b_ppal.nombre
+            op["billetera"] = nombre_wpp(b_ppal)
             op["se_asumio_principal"] = True
             op["resuelta"] = True
-        elif len(bills_mon) == 1:
-            op["billetera_id"] = str(bills_mon[0].id)
-            op["billetera"] = bills_mon[0].nombre
+        elif b_unica:
+            op["billetera_id"] = str(b_unica.id)
+            op["billetera"] = nombre_wpp(b_unica)
             op["resuelta"] = True
         else:
             op["resuelta"] = False
@@ -653,7 +661,7 @@ def _billetera_ia_permitida(
     cands_tok = list(tokens) + [
         f"{tokens[i]} {tokens[i + 1]}" for i in range(len(tokens) - 1)
     ]
-    nombres_exactos = {normalizar_texto(b.nombre) for b in pool_txt}
+    nombres_exactos = {nombre_busqueda(b) for b in pool_txt}
     for tok in cands_tok:
         if (
             tok in palabras_ignorar
@@ -773,7 +781,7 @@ def _resolver_billetera_y_duplicados(
                         billeteras_moneda
                     )
                     enc_mon = (
-                        f"{b_otra.nombre} es en {nom_otra} y el {sust_mov} "
+                        f"{nombre_wpp(b_otra)} es en {nom_otra} y el {sust_mov} "
                         f"es en {nom_mov}. Elegí otra:"
                     )
                     resultado_ia["respuesta_usuario"] = _generar_menu_billeteras(
@@ -798,11 +806,11 @@ def _resolver_billetera_y_duplicados(
             if b_texto_nombrada:
                 billetera_final = b_texto_nombrada
                 se_asumio_principal = False
-            elif len(billeteras_moneda) == 1:
-                billetera_final = billeteras_moneda[0]
+            elif unica_automatica(billeteras_moneda):
+                billetera_final = unica_automatica(billeteras_moneda)
                 se_asumio_principal = False
             else:
-                b_ppal = next((b for b in billeteras_moneda if b.es_principal), None)
+                b_ppal = principal_automatica(billeteras_moneda)
                 if b_ppal:
                     billetera_final = b_ppal
                     se_asumio_principal = True
@@ -819,7 +827,13 @@ def _resolver_billetera_y_duplicados(
                     resultado_ia["respuesta_usuario"] = _generar_menu_billeteras(billeteras_moneda, tipo=tipo_act)
 
         if billetera_final:
-            entidades_actuales[clave_bill] = billetera_final.nombre
+            entidades_actuales[clave_bill] = nombre_wpp(billetera_final)
+            if (
+                entidades_actuales.get("billetera")
+                and nombre_wpp(billetera_final) != billetera_final.nombre
+            ):
+                # Cuenta dentro de una billetera con varias: se muestra "Galicia · Pesos"
+                entidades_actuales["billetera"] = nombre_wpp(billetera_final)
             entidades_actuales.pop(clave_otra, None)
             if "datos_faltantes" in entidades_actuales:
                 entidades_actuales["datos_faltantes"] = [
@@ -841,7 +855,7 @@ def _resolver_billetera_y_duplicados(
                 resultado_ia["slot_filling"] = True
                 resultado_ia["datos_faltantes"] = ["confirmar_lote"]
                 entidades_actuales["tipo_flujo"] = "verificacion_lote_duplicado"
-                entidades_actuales["billetera_resuelta_nombre"] = billetera_final.nombre
+                entidades_actuales["billetera_resuelta_nombre"] = nombre_wpp(billetera_final)
                 resultado_ia["respuesta_usuario"] = pregunta_lote
             else:
                 monto_act_val = _parsear_monto_ia(entidades_actuales.get("monto"))
@@ -877,7 +891,7 @@ def _resolver_billetera_y_duplicados(
                     entidades_actuales["tipo_flujo"] = "verificacion_duplicado_suscripcion"
                     entidades_actuales["suscripcion_id"] = str(sub_cobrada.id)
                     entidades_actuales["servicio_nombre"] = sub_cobrada.nombre
-                    entidades_actuales["billetera_resuelta_nombre"] = billetera_final.nombre
+                    entidades_actuales["billetera_resuelta_nombre"] = nombre_wpp(billetera_final)
                     resultado_ia["respuesta_usuario"] = aviso_dup_sub
                 else:
                     cat_id_chk, _ = _resolver_categoria_y_subcategoria(
@@ -925,7 +939,9 @@ def _resolver_billetera_y_duplicados(
                         resultado_ia["slot_filling"] = True
                         resultado_ia["datos_faltantes"] = ["confirmar_duplicado"]
                         entidades_actuales["tipo_flujo"] = "verificacion_duplicado"
-                        entidades_actuales["billetera_resuelta_nombre"] = billetera_final.nombre
+                        entidades_actuales["billetera_resuelta_nombre"] = nombre_wpp(
+                            billetera_final
+                        )
                         entidades_actuales["hora_anterior"] = hora_dup
                         resultado_ia["respuesta_usuario"] = pregunta_dup
                     else:
@@ -937,7 +953,7 @@ def _resolver_billetera_y_duplicados(
                         resultado_ia["_asumio_principal"] = se_asumio_principal
                         resultado_ia["respuesta_usuario"] = _construir_propuesta_transaccion(
                             entidades_actuales,
-                            billetera_final.nombre,
+                            nombre_wpp(billetera_final),
                             se_asumio_principal=se_asumio_principal,
                             billetera_moneda=billetera_final.moneda,
                             db=db,
@@ -1006,7 +1022,7 @@ def procesar_resolucion_billetera_y_propuestas(ctx: ContextoMensaje) -> None:
             billeteras_todas = _obtener_billeteras_activas(ctx.usuario.id, ctx.db)
             bill_raw_cands = []
             for b in billeteras_todas:
-                b_nom_norm = normalizar_texto(b.nombre)
+                b_nom_norm = nombre_busqueda(b)
                 if b_nom_norm in m_norm:
                     bill_raw_cands.append(b)
 
@@ -1033,7 +1049,7 @@ def procesar_resolucion_billetera_y_propuestas(ctx: ContextoMensaje) -> None:
                 nom_t = nombre_tarjeta_wpp(t_col) or t_col.nombre
                 resultado_ia["respuesta_usuario"] = (
                     "¿Fue con la cuenta o con la tarjeta?\n"
-                    f"1. Cuenta {b_col.nombre}\n"
+                    f"1. Cuenta {nombre_wpp(b_col)}\n"
                     f"2. Tarjeta {nom_t}"
                 )
                 ctx.es_credito = False
@@ -1068,6 +1084,7 @@ def procesar_resolucion_billetera_y_propuestas(ctx: ContextoMensaje) -> None:
                         + ALIAS_BANCOS_ARGENTINOS.get(
                             normalizar_texto(t.billetera.nombre), []
                         )
+                        + [normalizar_texto(nombre_contenedor(t.billetera) or "")]
                     )
                     if bv
                 )

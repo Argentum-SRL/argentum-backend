@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from decimal import Decimal
 from sqlalchemy.orm import Session
-from app.models.billetera import Billetera
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.usuario import Moneda, Usuario
+from app.routers.whatsapp.cuentas_wpp import cuenta_para_suscripcion, nombre_wpp
 from app.routers.whatsapp.db_lookups import (
     _buscar_suscripcion_activa_por_nombre,
 )
@@ -389,9 +389,7 @@ def manejar_alta_suscripcion(
 
             if monto_sub is not None:
                 # Todo listo para proponer suscripción (Tarea 4.6)
-                billetera_obj = db.query(Billetera).filter(Billetera.usuario_id == usuario.id, Billetera.es_principal == True).first()
-                if not billetera_obj:
-                    billetera_obj = db.query(Billetera).filter(Billetera.usuario_id == usuario.id).first()
+                billetera_obj = cuenta_para_suscripcion(db, usuario.id)
 
                 proximo_cobro = suscripcion_service.calcular_siguiente_cobro(hoy_argentina(), frecuencia)
                 fecha_fmt = proximo_cobro.strftime("%d/%m")
@@ -402,7 +400,7 @@ def manejar_alta_suscripcion(
                     "trimestral": "cada 3 meses", "semestral": "cada 6 meses",
                     "anual": "por año",
                 }.get(frecuencia, frecuencia)
-                medio_pago_txt = f"desde {billetera_obj.nombre}" if billetera_obj else ""
+                medio_pago_txt = f"desde {nombre_wpp(billetera_obj)}" if billetera_obj else ""
                 desde_suf = f" {medio_pago_txt}" if medio_pago_txt else ""
                 propuesta_msg = (
                     f"{srv_nom}: {monto_fmt} {frec_txt}{desde_suf}, primer cobro el {fecha_fmt}.\n"
