@@ -381,13 +381,13 @@ def prepagar_grupo(
                     usuario_id=usuario_id,
                     tipo=TipoNotificacion.SALDO_CERO,
                     nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                    mensaje=texto_billetera_sin_saldo(billetera.nombre),
+                    mensaje=texto_billetera_sin_saldo(billetera.nombre_visible),
                     entidad_tipo="billetera",
                     entidad_id=billetera.id,
                     deep_link="/app/billeteras",
                     canal_web=canal_web,
                     canal_whatsapp=canal_whatsapp,
-                    datos_template={"billetera_nombre": billetera.nombre},
+                    datos_template={"billetera_nombre": billetera.nombre_visible},
                     commit=False,
                 )
         except Exception:

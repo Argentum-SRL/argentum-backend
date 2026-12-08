@@ -452,6 +452,8 @@ def registrar_movimiento(
     from app.models.billetera import EstadoBilletera
     if billetera.estado != EstadoBilletera.ACTIVA:
         raise HTTPException(status_code=400, detail="La billetera seleccionada no está activa.")
+    from app.services.plazo_fijo_service import controlar_plazo_fijo
+    controlar_plazo_fijo(billetera)
 
     from app.services.transaccion_service import _validar_moneda_coincide
     _validar_moneda_coincide(data.moneda_movimiento, billetera)
@@ -515,7 +517,7 @@ def registrar_movimiento(
         if billetera.saldo_actual < data.monto:
             raise HTTPException(
                 status_code=400,
-                detail=f"No te alcanza el saldo de {billetera.nombre}.",
+                detail=f"No te alcanza el saldo de {billetera.nombre_visible}.",
             )
             
         # Crear la transacción vinculada (EGRESO)

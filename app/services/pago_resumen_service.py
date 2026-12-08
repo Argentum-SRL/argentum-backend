@@ -306,6 +306,22 @@ def pagar_resumen_tarjeta(
                     cond_cuenta_automatica(),
                 ).all()
                 if not billeteras_usd:
+                    # Si hay otra cuenta en dólares que puede pagar (un apartado),
+                    # se pide elegirla en vez de decir que no hay ninguna.
+                    otras_usd = [
+                        b
+                        for b in db.query(Billetera).filter(
+                            Billetera.usuario_id == usuario_id,
+                            Billetera.moneda == Moneda.USD,
+                            Billetera.estado == "activa",
+                        ).all()
+                        if not es_billetera_de_inversion(b)
+                    ]
+                    if otras_usd:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Elegí de qué cuenta en dólares pagás.",
+                        )
                     raise HTTPException(
                         status_code=400,
                         detail=(

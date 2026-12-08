@@ -254,3 +254,31 @@ def validar_plazo_fijo(
             status_code=400,
             detail="El plazo fijo UVA es solo en pesos.",
         )
+
+
+TEXTO_PLAZO_FIJO_SIN_MOVER = "Un plazo fijo no recibe ni manda plata hasta que vence."
+
+
+def plazo_fijo_vencido(b: Any, hoy: date) -> bool:
+    """Indica si la cuenta es un plazo fijo que ya venció (vencimiento <= hoy)."""
+    if not es_plazo_fijo(b):
+        return False
+    vencimiento = getattr(b, "pf_fecha_vencimiento", None)
+    return vencimiento is not None and vencimiento <= hoy
+
+
+def controlar_plazo_fijo(
+    b: Any,
+    puede_salir_vencido: bool = False,
+    hoy: date | None = None,
+) -> None:
+    """
+    Frena con 400 si la cuenta es un plazo fijo que no puede mover plata.
+    Un plazo fijo nunca recibe plata; solo la manda cuando ya venció y quien
+    llama lo permite (puede_salir_vencido=True con la fecha de hoy).
+    """
+    if not es_plazo_fijo(b):
+        return
+    if puede_salir_vencido and hoy is not None and plazo_fijo_vencido(b, hoy):
+        return
+    raise HTTPException(status_code=400, detail=TEXTO_PLAZO_FIJO_SIN_MOVER)

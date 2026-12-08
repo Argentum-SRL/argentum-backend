@@ -38,6 +38,11 @@ from app.utils.fecha import hoy_argentina
 logger = logging.getLogger(__name__)
 
 
+def _nombre_billetera_tarjeta(tarjeta) -> str | None:
+    """Nombre visible de la cuenta de la tarjeta, o None si no tiene."""
+    return tarjeta.billetera.nombre_visible if tarjeta.billetera else None
+
+
 def listar_pagos_proximos(
     db: Session,
     usuario: Usuario,
@@ -276,7 +281,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": dias_rest < 0,
                     "factura_id": None,
@@ -319,7 +324,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": dias_rest < 0,
                     "factura_id": None,
@@ -353,7 +358,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": True,
                     "factura_id": None,
@@ -384,7 +389,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": True,
                     "factura_id": None,

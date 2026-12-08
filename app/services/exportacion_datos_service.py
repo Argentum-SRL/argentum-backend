@@ -193,7 +193,7 @@ def exportar_zip(db: Session, usuario_id: UUID, hoy: Optional[date] = None) -> b
         tarj_filas.append([
             t.nombre or "",
             _enum_o_str(t.red),
-            t.billetera.nombre if t.billetera else "",
+            t.billetera.nombre_visible if t.billetera else "",
             str(t.dia_cierre) if t.dia_cierre is not None else "",
             str(t.dia_vencimiento) if t.dia_vencimiento is not None else "",
             formatear_monto_csv(t.limite_credito) if t.limite_credito is not None else "",
@@ -271,7 +271,7 @@ def exportar_zip(db: Session, usuario_id: UUID, hoy: Optional[date] = None) -> b
     for mm in movs_metas:
         f_mm = mm.fecha.strftime("%d/%m/%Y") if mm.fecha else ""
         meta_nom = mm.meta.nombre if mm.meta else ""
-        bill_nom = mm.billetera.nombre if mm.billetera else ""
+        bill_nom = mm.billetera.nombre_visible if mm.billetera else ""
         mm_filas.append([
             meta_nom,
             _enum_o_str(mm.tipo),
@@ -335,7 +335,9 @@ def exportar_zip(db: Session, usuario_id: UUID, hoy: Optional[date] = None) -> b
         precio_str = formatear_monto_csv(precio_hist.monto) if precio_hist else ""
         moneda_str = _enum_o_str(precio_hist.moneda) if precio_hist else ""
 
-        se_cobra_en = s.tarjeta.nombre if s.tarjeta else (s.billetera.nombre if s.billetera else "")
+        se_cobra_en = s.tarjeta.nombre if s.tarjeta else (
+            s.billetera.nombre_visible if s.billetera else ""
+        )
         f_prox = s.proximo_cobro.strftime("%d/%m/%Y") if s.proximo_cobro else ""
 
         susc_filas.append([

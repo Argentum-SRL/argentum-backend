@@ -234,6 +234,8 @@ def crear_tarjeta(db: Session, usuario_id: UUID, data: TarjetaCreditoCreate) -> 
     
     if not billetera:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+    from app.services.plazo_fijo_service import controlar_plazo_fijo
+    controlar_plazo_fijo(billetera)
     
     # Validar que la billetera no sea de efectivo
     if billetera.es_efectivo:

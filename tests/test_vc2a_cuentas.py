@@ -58,6 +58,7 @@ ERR_SIN_USD = (
     "No tenés una billetera en dólares. "
     "Podés pagar en pesos los consumos en dólares."
 )
+ERR_ELEGI_USD = "Elegí de qué cuenta en dólares pagás."
 
 
 @pytest.fixture(autouse=True)
@@ -439,7 +440,7 @@ def test_c3_pago_resumen_usd_automatico_ignora_apartados(db: Session):
             pesificar=False,
         )
     assert exc.value.status_code == 400
-    assert exc.value.detail == ERR_SIN_USD
+    assert exc.value.detail == ERR_ELEGI_USD
 
     # Al sumar una cuenta día a día en dólares, paga desde esa y no toca el apartado
     dia_usd = Billetera(

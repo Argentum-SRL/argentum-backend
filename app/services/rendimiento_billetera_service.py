@@ -15,7 +15,11 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.rendimiento_billetera import RendimientoBilletera
 from app.schemas.billetera import RendimientoEstimadoResponse
 from app.services.conciliacion_service import movimientos_por_dia
-from app.services.plazo_fijo_service import es_plazo_fijo, rendimiento_hasta_hoy
+from app.services.plazo_fijo_service import (
+    es_plazo_fijo,
+    plazo_fijo_vencido,
+    rendimiento_hasta_hoy,
+)
 from app.services.tasas_service import (
     rendimiento_por_saldos,
     saldos_diarios,
@@ -185,6 +189,13 @@ def confirmar_rendimiento(
         raise HTTPException(
             status_code=400,
             detail="No se pueden registrar rendimientos en una billetera archivada."
+        )
+
+    # Plazo fijo: el interés se cobra recién cuando vence
+    if es_plazo_fijo(billetera) and not plazo_fijo_vencido(billetera, hoy_argentina()):
+        raise HTTPException(
+            status_code=400,
+            detail="El interés de un plazo fijo se cobra cuando vence.",
         )
 
     if monto <= Decimal("0"):

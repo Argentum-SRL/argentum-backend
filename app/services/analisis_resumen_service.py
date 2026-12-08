@@ -550,7 +550,7 @@ def obtener_movimientos_drilldown(
             "tipo": tipo_str,
             "categoria_nombre": tx.categoria.nombre if tx.categoria else "Otros",
             "subcategoria_nombre": tx.subcategoria.nombre if tx.subcategoria else None,
-            "billetera_nombre": tx.billetera.nombre if tx.billetera else "Billetera",
+            "billetera_nombre": tx.billetera.nombre_visible if tx.billetera else "Billetera",
             "tarjeta_nombre": tx.tarjeta.nombre if tx.tarjeta else None,
             "cuota_texto": cuota_txt,
             "es_suscripcion": bool(tx.suscripcion_id is not None),

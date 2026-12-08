@@ -75,14 +75,14 @@ def aplicar_movimientos_con_fecha_llegada(db: Session) -> int:
                             usuario_id=tx.usuario_id,
                             tipo=TipoNotificacion.SALDO_CERO,
                             nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                            mensaje=texto_billetera_sin_saldo(billetera.nombre),
+                            mensaje=texto_billetera_sin_saldo(billetera.nombre_visible),
                             entidad_tipo="billetera",
                             entidad_id=billetera.id,
                             deep_link="/app/billeteras",
                             canal_web=canal_web,
                             canal_whatsapp=canal_whatsapp,
                             commit=False,
-                            datos_template={"billetera_nombre": billetera.nombre},
+                            datos_template={"billetera_nombre": billetera.nombre_visible},
                         )
                 except Exception:
                     logger.warning("No se pudo crear la notificación de saldo en cero al aplicar movimiento con fecha llegada", exc_info=True)

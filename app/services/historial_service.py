@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 from app.models.ajuste_saldo import AjusteSaldo
 from app.models.billetera import Billetera
 from app.models.categoria import Categoria
+from app.models.contenedor import Contenedor
 from app.models.cuota import Cuota
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.meta import Meta
@@ -84,6 +85,19 @@ def _norm_dt(dt: Optional[datetime]) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _nombres_visibles(filas) -> Dict[UUID, str]:
+    """Nombre visible de cada cuenta (D-1) a partir de filas (cuenta, nombre de su billetera)."""
+    from app.services.contenedores_service import nombre_visible
+
+    cantidad: Dict[UUID, int] = {}
+    for b, _ in filas:
+        cantidad[b.contenedor_id] = cantidad.get(b.contenedor_id, 0) + 1
+    return {
+        b.id: nombre_visible(b.nombre, nombre_c, cantidad[b.contenedor_id])
+        for b, nombre_c in filas
+    }
+
+
 def listar_movimientos(
     db: Session,
     usuario_id: UUID,
@@ -110,10 +124,15 @@ def listar_movimientos(
     ctx = cargar_contexto(db, usuario_id, hoy=ref_hoy)
 
     # 1. Billeteras del usuario para resolución rápida de nombres y monedas
-    billeteras = db.execute(
-        select(Billetera).where(Billetera.usuario_id == usuario_id)
-    ).scalars().all()
+    # (con el nombre de su billetera visible, para el nombre visible sin más consultas)
+    filas_billeteras = db.execute(
+        select(Billetera, Contenedor.nombre)
+        .outerjoin(Contenedor, Billetera.contenedor_id == Contenedor.id)
+        .where(Billetera.usuario_id == usuario_id)
+    ).all()
+    billeteras = [b for b, _ in filas_billeteras]
     billeteras_map: Dict[UUID, Billetera] = {b.id: b for b in billeteras}
+    nombres_visibles = _nombres_visibles(filas_billeteras)
 
     # Billetera específica si estamos en modo billetera
     billetera_actual: Optional[Billetera] = billeteras_map.get(billetera_id) if billetera_id else None
@@ -317,7 +336,7 @@ def listar_movimientos(
             sentido = "entra" if tipo_str == "ingreso" else "sale"
 
         b_obj = billeteras_map.get(tx.billetera_id)
-        b_nom = b_obj.nombre if b_obj else None
+        b_nom = nombres_visibles[b_obj.id] if b_obj else None
 
         # Evaluación de impacto en saldo
         est_val = (
@@ -434,8 +453,8 @@ def listar_movimientos(
         for tr in tr_list:
             orig = billeteras_map.get(tr.billetera_origen_id)
             dest = billeteras_map.get(tr.billetera_destino_id)
-            orig_nombre = orig.nombre if orig else "Origen"
-            dest_nombre = dest.nombre if dest else "Destino"
+            orig_nombre = nombres_visibles[orig.id] if orig else "Origen"
+            dest_nombre = nombres_visibles[dest.id] if dest else "Destino"
 
             m_orig = tr.monto_origen if tr.monto_origen is not None else tr.monto
             m_dest = tr.monto_destino if tr.monto_destino is not None else tr.monto
@@ -552,7 +571,7 @@ def listar_movimientos(
 
         for r in rend_list:
             b_obj = billeteras_map.get(r.billetera_id)
-            b_nom = b_obj.nombre if b_obj else None
+            b_nom = nombres_visibles[b_obj.id] if b_obj else None
             mon_b = (
                 b_obj.moneda.value
                 if (b_obj and hasattr(b_obj.moneda, "value"))
@@ -617,7 +636,7 @@ def listar_movimientos(
 
         for aj in aj_list:
             b_obj = billeteras_map.get(aj.billetera_id)
-            b_nom = b_obj.nombre if b_obj else None
+            b_nom = nombres_visibles[b_obj.id] if b_obj else None
             mon_b = (
                 b_obj.moneda.value
                 if (b_obj and hasattr(b_obj.moneda, "value"))
@@ -699,7 +718,7 @@ def listar_movimientos(
                     "cuota_texto": None,
                     "grupo_cuotas_id": None,
                     "billetera_id": billetera_actual.id,
-                    "billetera_nombre": billetera_actual.nombre,
+                    "billetera_nombre": nombres_visibles[billetera_actual.id],
                     "billetera_destino_nombre": None,
                     "monto_destino": None,
                     "moneda_destino": None,
