@@ -50,6 +50,8 @@ SI_NO: tuple[str, ...] = (
     "¿La doy de baja",
     "¿Doy de baja ",
     "¿Querés sumar otra",
+    "¿Creo ",
+    "¿La creo",
 )
 
 # Preguntas de sí o no cuyo comienzo es un nombre variable (D18 ambigüedad).

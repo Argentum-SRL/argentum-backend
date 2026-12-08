@@ -23,6 +23,7 @@ from app.core.jerga import monedas_dolares_rx
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.models.usuario import Moneda
 from app.routers.whatsapp.contexto import ContextoMensaje
+from app.routers.whatsapp.crearla_wpp import preguntar_crearla
 from app.routers.whatsapp.cuentas_wpp import (
     nombre_busqueda,
     nombre_contenedor,
@@ -713,6 +714,13 @@ def _resolver_billetera_y_duplicados(
         if b_pesos is not None:
             armar_propuesta_usd_pesos(ctx, entidades_actuales, b_pesos, clave_bill, clave_otra)
             return
+
+    # 5A: billetera nombrada sin cuenta en esa moneda, o entidad sin cargar (fase_vc4c)
+    if preguntar_crearla(
+        ctx, entidades_actuales, clave_bill, clave_otra,
+        billeteras_todas, billeteras_moneda, tipo_act,
+    ):
+        return
 
     if not billeteras_moneda:
         nom_moneda = "dólares" if moneda_sol == Moneda.USD else "pesos"

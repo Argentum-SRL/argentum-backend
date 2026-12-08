@@ -16,8 +16,13 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
+from app.routers.whatsapp.alta_cuenta_wpp import (
+    manejar_alta_cuenta,
+    manejar_respuesta_alta_cuenta,
+)
 from app.routers.whatsapp.ayuda_wpp import manejar_ayuda
 from app.routers.whatsapp.contexto import ContextoMensaje
+from app.routers.whatsapp.crearla_wpp import manejar_respuesta_crearla
 from app.routers.whatsapp.db_lookups import (
     PLAZO_DESHACER_CORREGIR_MINUTOS,
     _buscar_propuesta_pendiente,
@@ -119,6 +124,11 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
 
     # 0.55 Respuesta a pregunta pendiente de 'Cuotas vs contado' (bloque T2)
     if manejar_respuesta_pendiente_conveniencia(ctx):
+        ctx.terminado = True
+        return
+
+    # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c)
+    if manejar_respuesta_alta_cuenta(ctx) or manejar_respuesta_crearla(ctx):
         ctx.terminado = True
         return
 
@@ -493,6 +503,11 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
     if manejar_numero_aislado(
         mensaje_texto, usuario, db, from_number, wamid=wamid, conv_activa=conv_activa, estado_previo=estado_previo
     ):
+        ctx.terminado = True
+        return
+
+    # 7.3 Alta de cuenta con saldo: "abrí una cuenta en Brubank con 50000" (fase_vc4c, 10A)
+    if manejar_alta_cuenta(ctx):
         ctx.terminado = True
         return
 

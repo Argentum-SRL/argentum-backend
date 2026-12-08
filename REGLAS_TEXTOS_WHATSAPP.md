@@ -99,6 +99,11 @@ D7 Preguntas de cuenta:
   No encontrada: No encontré esa cuenta. Elegí una:  + la lista.  (tarjeta: No encontré esa tarjeta. Elegí una: + la lista.)
   Otra moneda: {cuenta} es en {moneda de la cuenta} y el gasto es en {moneda del gasto}. Elegí otra:  + la lista.
   ¿Cuenta o tarjeta?: ¿Fue con la cuenta o con la tarjeta?  + "1. Cuenta {cuenta}" y "2. Tarjeta {tarjeta sin "la "}".
+  Billetera sin esa moneda (5A, fase_vc4c): {billetera} no tiene cuenta en {pesos | dólares}.
+                                            + "1. Crearla" y "2. Era otra de tus cuentas".
+  Entidad sin cargar: No tenés {entidad} cargada.  + las mismas dos opciones.
+  Sin ninguna cuenta en esa moneda: {billetera} no tiene cuenta en {pesos | dólares}. ¿La creo?
+  (El gasto en dólares desde una billetera con solo pesos sigue con la pregunta de los pesos.)
 D8 Duplicados:
   A las {hora} ya anotaste {monto} en {subcategoria}. ¿Lo anoto otra vez?
   Lista con dos iguales: Mandaste 2 veces {monto} en {subcategoria}. ¿Anoto los dos?
@@ -260,6 +265,13 @@ D20 Saludo, bienvenida y cuenta:
   No registrado: No encontré tu cuenta. Creala en miargentum.com
   Cambio de contraseña (texto de respaldo): Se cambió la contraseña de tu cuenta de Argentum.
                                             Si no fuiste vos, cambiala ya: https://miargentum.com/auth/recuperar-password
+D21 Cuentas nuevas por WhatsApp (fase_vc4c, decisiones 10A y 5A):
+  Alta con saldo: ¿Creo la cuenta {cuenta} con {monto}?
+                  ({cuenta} es el nombre visible: Brubank o Galicia · Dólares)
+  Hecho: Listo. Creé {cuenta} con {monto}.   /   No: Listo, no la creo.
+  Ya existe: Ya tenés {cuenta}.
+  Falta dónde o cuánto: Para crearla mandame dónde y cuánto,
+                        así: _abrí una cuenta en Brubank con 50000_.   (va en una sola línea)
 D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones. Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json). Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 
