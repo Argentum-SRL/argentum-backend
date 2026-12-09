@@ -877,12 +877,16 @@ def eliminar_transaccion(
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
     cuotas_revertir = (
         db.query(Cuota)
+        .options(joinedload(Cuota.transaccion))
         .filter(Cuota.transaccion_pago_id == transaccion.id)
         .all()
     )
     for c in cuotas_revertir:
         c.pagada = False
         c.transaccion_pago_id = None
+        tx_hija = getattr(c, "transaccion", None)
+        if tx_hija is not None and isinstance(c.fecha_vencimiento, date) and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento:
+            tx_hija.fecha = c.fecha_vencimiento
 
     # 4. Reversión de percepción impositiva vinculada a este pago (Etapa 3C - Tarea 4.2 y 4.3)
     percepciones_vinculadas = (
@@ -982,6 +986,7 @@ def confirmar_transaccion_ia(
         cuotas_a_pagar = (
             db.query(Cuota)
             .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+            .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
             .filter(
                 GrupoCuotas.tarjeta_id == transaccion.tarjeta_id,
                 Cuota.pagada == False,
@@ -992,6 +997,15 @@ def confirmar_transaccion_ia(
         for c in cuotas_a_pagar:
             c.pagada = True
             c.transaccion_pago_id = transaccion.id
+            tx_hija = getattr(c, "transaccion", None)
+            fecha_hija = getattr(tx_hija, "fecha", None)
+            if isinstance(fecha_hija, date) and isinstance(transaccion.fecha, date) and fecha_hija > transaccion.fecha:
+                tx_hija.fecha = transaccion.fecha
+                cant_cuotas = c.grupo.cantidad_cuotas if c.grupo else 1
+                if isinstance(cant_cuotas, int) and cant_cuotas > 1:
+                    presupuesto_service.registrar_impacto_presupuesto(
+                        db, tx_hija, revertir=False, commit=False
+                    )
 
         # 2. Cancelar cualquier saldo arrastrado activo para esta tarjeta hasta este vencimiento (Tarea 6.2)
         if _tabla_saldo_arrastrado_existe(db):
