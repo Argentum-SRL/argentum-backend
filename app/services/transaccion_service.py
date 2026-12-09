@@ -1,6 +1,6 @@
 import logging
 from uuid import UUID
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import HTTPException
@@ -17,7 +17,10 @@ from app.models.cuota import Cuota
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, PagoSaldoArrastrado, EstadoSaldoArrastrado
 from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate
-from app.services.resumen_tarjeta_service import _tabla_saldo_arrastrado_existe
+from app.services.resumen_tarjeta_service import (
+    _tabla_saldo_arrastrado_existe,
+    filtrar_por_resumen_hasta,
+)
 from app.services import calendario_tarjeta_service, cuotas_service, presupuesto_service
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
@@ -983,16 +986,28 @@ def confirmar_transaccion_ia(
     # Si esta transacción es un pago de resumen de tarjeta (creada por job o manual):
     # 1. Marcar como pagadas las cuotas de dicho resumen (incluye atrasadas que arrastre el resumen) y vincularlas
     if transaccion.pago_resumen_vencimiento and transaccion.tarjeta_id:
-        cuotas_a_pagar = (
+        tarjeta_pago = db.get(TarjetaCredito, transaccion.tarjeta_id)
+        cota_sql = transaccion.pago_resumen_vencimiento + timedelta(days=28)
+        cuotas_candidatas = (
             db.query(Cuota)
             .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
             .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
             .filter(
                 GrupoCuotas.tarjeta_id == transaccion.tarjeta_id,
                 Cuota.pagada == False,
-                Cuota.fecha_vencimiento <= transaccion.pago_resumen_vencimiento
+                Cuota.fecha_vencimiento <= cota_sql
             )
             .all()
+        )
+        cuotas_a_pagar = (
+            filtrar_por_resumen_hasta(
+                tarjeta_pago,
+                transaccion.pago_resumen_vencimiento,
+                cuotas_candidatas,
+                lambda c: c.fecha_vencimiento,
+            )
+            if tarjeta_pago is not None
+            else [c for c in cuotas_candidatas if c.fecha_vencimiento <= transaccion.pago_resumen_vencimiento]
         )
         for c in cuotas_a_pagar:
             c.pagada = True

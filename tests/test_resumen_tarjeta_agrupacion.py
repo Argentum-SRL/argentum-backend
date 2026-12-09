@@ -33,6 +33,7 @@ from app.models.categoria import Categoria, TipoCategoria
 from app.models.cuota import Cuota
 from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 from app.models.grupo_cuotas import GrupoCuotas
+from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import EstadoTarjeta, RedTarjeta, TarjetaCredito
 from app.models.transaccion import (
     EstadoVerificacionTransaccion,
@@ -42,7 +43,7 @@ from app.models.transaccion import (
     Transaccion,
 )
 from app.models.usuario import AuthProvider, EstadoUsuario, Moneda, RolUsuario, Usuario
-from app.services import dias_habiles_service, resumen_tarjeta_service
+from app.services import dias_habiles_service, historial_service, pago_resumen_service, resumen_tarjeta_service
 
 
 @pytest.fixture(autouse=True)
@@ -386,3 +387,87 @@ def test_cambio_brusco_dia_vencimiento_20_a_2_conserva_mes_calendario(
     assert [c.numero_cuota for c in res.resumenes_anteriores[0].cuotas] == [1]
     assert [c.numero_cuota for c in res.cuotas_resumen_actual] == [2]
     assert [c.numero_cuota for c in res.cuotas_resumen_siguiente] == [3]
+
+
+def test_pagar_resumen_04_12_salda_cuotas_impagas_del_11_12_sin_tocar_enero(
+    db: Session, monkeypatch
+):
+    """
+    Escenario exacto reportado: tarjeta con vencimiento actual 04/12 (regla nueva día 3/4),
+    cuota impaga de diciembre con fecha_vencimiento heredada 11/12 y cuota impaga de enero 05/01.
+    Al pagar fecha_resumen=04/12 con fecha_pago=05/12:
+    - NO debe fallar con "Este resumen ya está completamente saldado."
+    - Debe saldar la cuota del 11/12 y adelantar su transaccion.fecha al 05/12.
+    - NO debe tocar la cuota de enero (05/01).
+    """
+    u, b, cat, t = _crear_base(db, dia_cierre=30, dia_vencimiento=4)
+    cat_banco = Categoria(id=uuid4(), nombre="Banco", tipo=TipoCategoria.EGRESO)
+    db.add(cat_banco)
+    db.flush()
+    db.add(
+        Subcategoria(
+            id=uuid4(),
+            categoria_id=cat_banco.id,
+            nombre="Tarjeta de crédito",
+            orden=1,
+            es_sistema=True,
+        )
+    )
+    db.commit()
+
+    _agregar_grupo_cuotas(
+        db,
+        u,
+        b,
+        cat,
+        t,
+        "Aire",
+        [
+            (1, date(2026, 12, 11), Decimal("70444.34"), False),
+            (2, date(2027, 1, 5), Decimal("70444.34"), False),
+        ],
+    )
+
+    hoy = date(2026, 12, 9)
+    monkeypatch.setattr(resumen_tarjeta_service, "hoy_argentina", lambda: hoy)
+
+    # 1. En el resumen anterior de Diciembre (04/12) aparece la cuota 1 impaga ($70.444,34)
+    res_antes = resumen_tarjeta_service.calcular_resumen_actual(db, t)
+    assert len(res_antes.resumenes_anteriores) == 1
+    assert res_antes.resumenes_anteriores[0].fecha_vencimiento == date(2026, 12, 4)
+    assert res_antes.resumenes_anteriores[0].pagado is False
+    assert [c.numero_cuota for c in res_antes.resumenes_anteriores[0].cuotas] == [1]
+
+    # 2. Pagar ese resumen (fecha_resumen=04/12) con fecha_pago=05/12 funciona sin 400
+    tx_pago = pago_resumen_service.pagar_resumen_tarjeta(
+        db=db,
+        usuario_id=u.id,
+        tarjeta_id=t.id,
+        fecha_pago=date(2026, 12, 5),
+        fecha_resumen=date(2026, 12, 4),
+        moneda=Moneda.ARS,
+        billetera_id=b.id,
+    )
+    assert tx_pago.monto == Decimal("70444.34")
+
+    cuotas_db = db.query(Cuota).order_by(Cuota.numero_cuota.asc()).all()
+    assert cuotas_db[0].pagada is True
+    assert cuotas_db[0].transaccion_pago_id == tx_pago.id
+    assert cuotas_db[0].fecha_vencimiento == date(2026, 12, 11)
+    assert cuotas_db[0].transaccion.fecha == date(2026, 12, 5)
+
+    # Cuota 2 (enero) intacta e impaga
+    assert cuotas_db[1].pagada is False
+    assert cuotas_db[1].transaccion.fecha == date(2027, 1, 5)
+
+    # 3. En Transacciones hoy (09/12), la cuota 1 ya cuenta como egreso y salió de Próximos
+    hist = historial_service.listar_movimientos(
+        db=db,
+        usuario_id=u.id,
+        modo="general",
+        fecha_desde=date(2026, 12, 1),
+        fecha_hasta=date(2026, 12, 31),
+        hoy=hoy,
+    )
+    assert hist.totales["ARS"].gastos == Decimal("70444.34")
+    assert len(hist.proximos) == 0

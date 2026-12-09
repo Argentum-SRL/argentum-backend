@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import Decimal
+from typing import Callable, TypeVar
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy.orm import Session, joinedload
@@ -88,6 +89,67 @@ def _asignar_indice_resumen(
             mejor_clave = clave
             mejor_idx = idx
     return mejor_idx
+
+
+_T = TypeVar("_T")
+
+
+def filtrar_por_resumen_hasta(
+    tarjeta: TarjetaCredito,
+    limite_vencimiento: date,
+    items: list[_T],
+    obtener_fecha: Callable[[_T], date],
+) -> list[_T]:
+    """
+    Filtra los ítems (cuotas o saldos arrastrados) cuyo resumen asignado según el
+    calendario real de la tarjeta sea igual o anterior al de limite_vencimiento.
+
+    Garantiza paridad 100% entre calcular_resumen_actual y pagar_resumen_tarjeta
+    incluso cuando se cambió el día de vencimiento de la tarjeta y quedaron cuotas
+    del mismo mes unos días después de limite_vencimiento (p.ej. cuota 11/12 en
+    resumen con vencimiento 04/12).
+    """
+    if not items or not isinstance(limite_vencimiento, date):
+        return items
+
+    fechas_posteriores = [
+        f
+        for it in items
+        if isinstance((f := obtener_fecha(it)), date) and f > limite_vencimiento
+    ]
+    if not fechas_posteriores:
+        return items
+
+    fechas_validas = [limite_vencimiento] + [
+        f for it in items if isinstance((f := obtener_fecha(it)), date)
+    ]
+    min_f = min(fechas_validas)
+    max_f = max(fechas_validas)
+    desde_cal = date(min_f.year, min_f.month, 1) - relativedelta(months=2)
+    hasta_cal = date(max_f.year, max_f.month, 1) + relativedelta(months=2)
+    lista_resumenes = calendario_tarjeta_service.resumenes(tarjeta, desde_cal, hasta_cal)
+    if not lista_resumenes:
+        return [
+            it
+            for it in items
+            if not isinstance((f := obtener_fecha(it)), date) or f <= limite_vencimiento
+        ]
+
+    idx_limite = next(
+        (i for i, (_, v) in enumerate(lista_resumenes) if v == limite_vencimiento),
+        None,
+    )
+    if idx_limite is None:
+        idx_limite = _asignar_indice_resumen(limite_vencimiento, lista_resumenes)
+
+    resultado: list[_T] = []
+    for it in items:
+        f = obtener_fecha(it)
+        if not isinstance(f, date) or f <= limite_vencimiento:
+            resultado.append(it)
+        elif _asignar_indice_resumen(f, lista_resumenes) <= idx_limite:
+            resultado.append(it)
+    return resultado
 
 
 def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preloaded: list[Cuota] = None) -> ResumenTarjeta:
