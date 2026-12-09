@@ -4,7 +4,6 @@ Servicio para el cálculo y consulta del resumen de tarjetas de crédito.
 from __future__ import annotations
 
 import logging
-from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 
@@ -49,6 +48,48 @@ def _tabla_saldo_arrastrado_existe(db: Session) -> bool:
 
 
 
+def _asignar_indice_resumen(
+    f_cuota: date,
+    lista_resumenes: list[tuple[date, date]],
+) -> int:
+    """
+    Asigna una fecha de vencimiento de cuota al índice de resumen correspondiente
+    dentro de lista_resumenes [(cierre, vencimiento)].
+
+    Orden de prioridad:
+    1. Coincidencia exacta con un vencimiento del calendario real (incluye regla
+       dia_semana y excepciones puntuales de fechas_resumen_tarjeta).
+    2. Mismo (año, mes) que el vencimiento del resumen (protege cuotas ya pagadas
+       cuyo día de vencimiento quedó con una regla anterior tras cambiar las fechas
+       de la tarjeta, evitando que se corran al resumen del mes siguiente).
+    3. Resumen con vencimiento más cercano en días (respaldo ante corrimientos de
+       fin de mes por feriados/fines de semana).
+    """
+    for idx, (_, venc) in enumerate(lista_resumenes):
+        if f_cuota == venc:
+            return idx
+
+    mismo_mes = [
+        (abs((f_cuota - venc).days), idx)
+        for idx, (_, venc) in enumerate(lista_resumenes)
+        if venc.year == f_cuota.year and venc.month == f_cuota.month
+    ]
+    if mismo_mes:
+        mismo_mes.sort()
+        return mismo_mes[0][1]
+
+    mejor_idx = 0
+    mejor_clave: tuple[int, int] | None = None
+    for idx, (_, venc) in enumerate(lista_resumenes):
+        dist = abs((f_cuota - venc).days)
+        antes = 0 if venc >= f_cuota else 1
+        clave = (dist, antes)
+        if mejor_clave is None or clave < mejor_clave:
+            mejor_clave = clave
+            mejor_idx = idx
+    return mejor_idx
+
+
 def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preloaded: list[Cuota] = None) -> ResumenTarjeta:
     hoy = hoy_argentina()
 
@@ -82,20 +123,23 @@ def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preload
             .all()
         )
 
-    # ── Agrupar cuotas por período de resumen ─────────────────────────
-    from app.services.dias_habiles_service import ajustar_fecha_habil_sync
+    # ── Agrupar cuotas por período usando el calendario real de la tarjeta ──
+    fechas_ref = [one_year_ago, fecha_vencimiento_proximo]
+    if cuotas:
+        fechas_ref.append(min(c.fecha_vencimiento for c in cuotas))
+        fechas_ref.append(max(c.fecha_vencimiento for c in cuotas))
+    min_ref = min(fechas_ref)
+    max_ref = max(fechas_ref)
+    desde_cal = date(min_ref.year, min_ref.month, 1) - relativedelta(months=2)
+    hasta_cal = date(max_ref.year, max_ref.month, 1) + relativedelta(months=2)
+    lista_resumenes = calendario_tarjeta_service.resumenes(tarjeta, desde_cal, hasta_cal)
 
-    # Período del Resumen Actual: (venc_anterior, fecha_vencimiento_proximo]
-    proximo_mes_ant = date(fecha_vencimiento_proximo.year, fecha_vencimiento_proximo.month, 1) - relativedelta(months=1)
-    ultimo_dia_anterior = monthrange(proximo_mes_ant.year, proximo_mes_ant.month)[1]
-    venc_ant_nom = date(proximo_mes_ant.year, proximo_mes_ant.month, min(tarjeta.dia_vencimiento, ultimo_dia_anterior))
-    venc_anterior = ajustar_fecha_habil_sync(venc_ant_nom, direccion="posterior")
-
-    # Período del Próximo Resumen: (fecha_vencimiento_proximo, venc_siguiente]
-    proximo_mes_sig = date(fecha_vencimiento_proximo.year, fecha_vencimiento_proximo.month, 1) + relativedelta(months=1)
-    ultimo_dia_siguiente = monthrange(proximo_mes_sig.year, proximo_mes_sig.month)[1]
-    venc_sig_nom = date(proximo_mes_sig.year, proximo_mes_sig.month, min(tarjeta.dia_vencimiento, ultimo_dia_siguiente))
-    venc_siguiente = ajustar_fecha_habil_sync(venc_sig_nom, direccion="posterior")
+    idx_actual = next(
+        (i for i, (_, v) in enumerate(lista_resumenes) if v == fecha_vencimiento_proximo),
+        None,
+    )
+    if idx_actual is None:
+        idx_actual = _asignar_indice_resumen(fecha_vencimiento_proximo, lista_resumenes)
 
     cuotas_actual = []
     cuotas_siguiente = []
@@ -128,38 +172,23 @@ def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preload
         )
 
         f_cuota = cuota.fecha_vencimiento
+        idx_cuota = _asignar_indice_resumen(f_cuota, lista_resumenes)
 
-        if venc_anterior < f_cuota <= fecha_vencimiento_proximo:
+        if idx_cuota == idx_actual:
             # Resumen actual: cae en el período propio del resumen actual
             cuotas_actual.append(cuota_data)
-        elif fecha_vencimiento_proximo < f_cuota <= venc_siguiente:
+        elif idx_cuota == idx_actual + 1:
             # Resumen siguiente: cae en el período propio del próximo resumen
             cuotas_siguiente.append(cuota_data)
-        elif f_cuota <= venc_anterior:
-            # Resumen anterior: identificar el período mensual de cierre/vencimiento que lo contiene
-            base_m = date(f_cuota.year, f_cuota.month, 1)
-            p_year, p_month, p_venc = base_m.year, base_m.month, None
-            for offset in [0, -1, 1, 2, -2]:
-                m_curr = base_m + relativedelta(months=offset)
-                m_prev = m_curr - relativedelta(months=1)
-                u_p = monthrange(m_prev.year, m_prev.month)[1]
-                v_p = ajustar_fecha_habil_sync(date(m_prev.year, m_prev.month, min(tarjeta.dia_vencimiento, u_p)), direccion="posterior")
-                u_c = monthrange(m_curr.year, m_curr.month)[1]
-                v_c = ajustar_fecha_habil_sync(date(m_curr.year, m_curr.month, min(tarjeta.dia_vencimiento, u_c)), direccion="posterior")
-                if v_p < f_cuota <= v_c:
-                    p_year, p_month, p_venc = m_curr.year, m_curr.month, v_c
-                    break
-            if p_venc is None:
-                p_venc = f_cuota
-
-            venc_key = f"{p_year}-{p_month:02d}"
+        elif idx_cuota < idx_actual:
+            # Resumen anterior: usar cierre y vencimiento reales del calendario
+            cierre_date, p_venc = lista_resumenes[idx_cuota]
+            p_year, p_month = p_venc.year, p_venc.month
+            venc_key = p_venc.isoformat()
             nombre_mes_es = MESES_ES.get(p_venc.strftime("%B"), p_venc.strftime("%B"))
             mes_label = f"{nombre_mes_es} {p_year}"
-            
+
             if venc_key not in anteriores_dict:
-                cierre_date = calendario_tarjeta_service.cierre_de_vencimiento(
-                    tarjeta, p_venc
-                )
                 anteriores_dict[venc_key] = {
                     "mes": mes_label,
                     "fecha_vencimiento": p_venc,
@@ -172,7 +201,7 @@ def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preload
                     "total_usd": Decimal(0),
                     "totales_por_moneda": {"ARS": Decimal(0), "USD": Decimal(0)}
                 }
-            
+
             # Tarea 2.3: Separar por moneda en resúmenes anteriores (no mezclar ARS + USD)
             if cuota_data.moneda == "ARS":
                 anteriores_dict[venc_key]["total_ars"] += cuota_data.monto
@@ -188,26 +217,13 @@ def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preload
                 anteriores_dict[venc_key]["pagado"] = False
             anteriores_dict[venc_key]["cuotas"].append(cuota_data)
         else:
-            # Resumen futuro: identificar el período mensual que lo contiene
-            base_m = date(f_cuota.year, f_cuota.month, 1)
-            p_year, p_month, p_venc = base_m.year, base_m.month, None
-            for offset in [0, 1, -1, 2, -2]:
-                m_curr = base_m + relativedelta(months=offset)
-                m_prev = m_curr - relativedelta(months=1)
-                u_p = monthrange(m_prev.year, m_prev.month)[1]
-                v_p = ajustar_fecha_habil_sync(date(m_prev.year, m_prev.month, min(tarjeta.dia_vencimiento, u_p)), direccion="posterior")
-                u_c = monthrange(m_curr.year, m_curr.month)[1]
-                v_c = ajustar_fecha_habil_sync(date(m_curr.year, m_curr.month, min(tarjeta.dia_vencimiento, u_c)), direccion="posterior")
-                if v_p < f_cuota <= v_c:
-                    p_year, p_month, p_venc = m_curr.year, m_curr.month, v_c
-                    break
-            if p_venc is None:
-                p_venc = f_cuota
-
-            mes_key = f"{p_year}-{p_month:02d}"
+            # Resumen futuro: usar vencimiento real del calendario
+            _, p_venc = lista_resumenes[idx_cuota]
+            p_year, p_month = p_venc.year, p_venc.month
+            mes_key = p_venc.isoformat()
             nombre_mes_es = MESES_ES.get(p_venc.strftime("%B"), p_venc.strftime("%B"))
             mes_label = f"{nombre_mes_es} {p_year}"
-            
+
             if mes_key not in futuros_dict:
                 futuros_dict[mes_key] = {
                     "mes": mes_label,
