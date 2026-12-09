@@ -39,7 +39,6 @@ from app.models.tasa_entidad import TasaEntidad
 from app.models.transaccion import Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda
-from app.routers.whatsapp import plazo_fijo_wpp
 from app.routers.whatsapp.apartado_wpp import TEXTO_APARTADO_FALTA_DATO, detectar_apartado
 from app.routers.whatsapp.metas_cuentas_wpp import TEXTO_CUENTA_NO_ENCONTRADA, detectar_unir
 from app.routers.whatsapp.plazo_fijo_wpp import (

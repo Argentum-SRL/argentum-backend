@@ -10,11 +10,12 @@ from uuid import UUID
 from fastapi import HTTPException
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.utils.fecha import hoy_argentina
 from app.models.usuario import Usuario, CicloTipo, Moneda
 from app.models.billetera import Billetera, EstadoBilletera
+from app.models.contenedor import Contenedor
 from app.models.transaccion import Transaccion
 from app.models.categoria import Categoria
 from app.models.subcategoria import Subcategoria, EstadoSubcategoria
@@ -529,6 +530,22 @@ def get_cotizacion_usuario(usuario: Usuario) -> Dict[str, Any]:
     }
 
 
+def _datos_de_cuenta(b: Billetera) -> Dict[str, Any]:
+    """Datos de cuenta que el Inicio necesita para nombrarla y saber cómo usarla."""
+    vence = b.pf_fecha_vencimiento
+    return {
+        "nombre_visible": b.nombre_visible,
+        "entidad_efectiva": b.entidad_efectiva,
+        "contenedor_id": str(b.contenedor_id) if b.contenedor_id else None,
+        "tipo_cuenta": b.tipo_cuenta.value,
+        "proposito_apartado": (
+            b.proposito_apartado.value if b.proposito_apartado else None
+        ),
+        "pf_monto": float(b.pf_monto) if b.pf_monto is not None else None,
+        "pf_fecha_vencimiento": vence.isoformat() if vence else None,
+    }
+
+
 def get_resumen_completo(
     db: Session, 
     usuario: Usuario, 
@@ -546,7 +563,11 @@ def get_resumen_completo(
     exists_tx = exists().where(Transaccion.billetera_id == Billetera.id)
     exists_tr = exists().where((TransferenciaInterna.billetera_origen_id == Billetera.id) | (TransferenciaInterna.billetera_destino_id == Billetera.id))
     
-    stmt_billeteras = select(Billetera, (exists_tx | exists_tr).label("has_tx")).where(Billetera.usuario_id == usuario.id)
+    stmt_billeteras = (
+        select(Billetera, (exists_tx | exists_tr).label("has_tx"))
+        .options(selectinload(Billetera.contenedor).selectinload(Contenedor.cuentas))
+        .where(Billetera.usuario_id == usuario.id)
+    )
     rows_billeteras = db.execute(stmt_billeteras).all()
     
     billeteras_data = []
@@ -569,7 +590,8 @@ def get_resumen_completo(
             "estado": b.estado.value,
             "fecha_creacion": b.fecha_creacion.isoformat() if getattr(b, "fecha_creacion", None) else None,
             "bank_id": getattr(b, "bank_id", None),
-            "tiene_transacciones": bool(has_tx)
+            "tiene_transacciones": bool(has_tx),
+            **_datos_de_cuenta(b),
         })
 
     # QUERY 2 y 3: Se ejecutan dentro de get_dashboard_resumen
