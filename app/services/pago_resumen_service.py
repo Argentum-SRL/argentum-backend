@@ -4,7 +4,7 @@ Servicio para el pago de resúmenes de tarjeta de crédito y simulación de pesi
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID
@@ -34,6 +34,7 @@ from app.schemas.tarjeta_credito import (
 from app.services.resumen_tarjeta_service import (
     _tabla_saldo_arrastrado_existe,
     calcular_resumen_actual,
+    filtrar_por_resumen_hasta,
 )
 from app.services.tarjeta_service import (
     get_info_transaccion,
@@ -170,38 +171,62 @@ def pagar_resumen_tarjeta(
         limite_vencimiento = calendario_tarjeta_service.vencimiento_proximo(tarjeta, hoy)
 
     # 2.1 Buscar saldos arrastrados activos de la tarjeta de ESTA moneda hasta este vencimiento (Tarea 3.2 y 3.9)
+    cota_sql = limite_vencimiento + timedelta(days=28)
     if _tabla_saldo_arrastrado_existe(db):
-        saldos_activos = (
+        saldos_candidatos = (
             db.query(SaldoArrastradoTarjeta)
             .filter(
                 SaldoArrastradoTarjeta.tarjeta_id == tarjeta.id,
                 SaldoArrastradoTarjeta.estado == EstadoSaldoArrastrado.ACTIVO,
                 SaldoArrastradoTarjeta.moneda == moneda_a_pagar,
-                SaldoArrastradoTarjeta.fecha_vencimiento_resumen <= limite_vencimiento
+                SaldoArrastradoTarjeta.fecha_vencimiento_resumen <= cota_sql
             )
             .order_by(SaldoArrastradoTarjeta.fecha_vencimiento_resumen.asc())
             .all()
         )
+        saldos_activos = filtrar_por_resumen_hasta(
+            tarjeta,
+            limite_vencimiento,
+            saldos_candidatos,
+            lambda s: s.fecha_vencimiento_resumen,
+        )
     else:
         saldos_activos = []
 
-    saldo_actual_activo = next((s for s in saldos_activos if s.fecha_vencimiento_resumen == limite_vencimiento), None)
-    saldos_anteriores_activos = [s for s in saldos_activos if s.fecha_vencimiento_resumen < limite_vencimiento]
+    saldo_actual_activo = next(
+        (
+            s
+            for s in saldos_activos
+            if s.fecha_vencimiento_resumen == limite_vencimiento
+            or (
+                s.fecha_vencimiento_resumen.year == limite_vencimiento.year
+                and s.fecha_vencimiento_resumen.month == limite_vencimiento.month
+            )
+        ),
+        None,
+    )
+    saldos_anteriores_activos = [s for s in saldos_activos if s is not saldo_actual_activo]
 
-    # 3. Obtener cuotas impagas hasta el límite de vencimiento
-    cuotas_a_pagar = (
+    # 3. Obtener cuotas impagas hasta el límite de vencimiento (con la misma regla de período que calcular_resumen_actual)
+    cuotas_candidatas = (
         db.query(Cuota)
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
         .filter(
             GrupoCuotas.tarjeta_id == tarjeta.id,
             Cuota.pagada == False,
-            Cuota.fecha_vencimiento <= limite_vencimiento
+            Cuota.fecha_vencimiento <= cota_sql
         )
         .options(
             joinedload(Cuota.grupo),
             joinedload(Cuota.transaccion).joinedload(Transaccion.subcategoria)
         )
         .all()
+    )
+    cuotas_a_pagar = filtrar_por_resumen_hasta(
+        tarjeta,
+        limite_vencimiento,
+        cuotas_candidatas,
+        lambda c: c.fecha_vencimiento,
     )
 
     cuotas_coincidentes = []
@@ -555,9 +580,23 @@ def pagar_resumen_tarjeta(
             saldo_restante_final = saldo_actual_activo.monto_restante
         else:
             # Primer pago sobre este resumen para esta moneda:
+            from app.services import presupuesto_service
+
             for cuota in cuotas_coincidentes:
                 cuota.pagada = True
                 cuota.transaccion_pago_id = tx.id
+                # Si se paga el resumen antes del vencimiento, adelantamos la fecha contable
+                # de la cuota hija a la fecha del pago manteniendo Cuota.fecha_vencimiento intacto
+                # para el historial del resumen y una reversión exacta si se elimina el pago.
+                tx_hija = getattr(cuota, "transaccion", None)
+                fecha_hija = getattr(tx_hija, "fecha", None)
+                if isinstance(fecha_hija, date) and fecha_hija > fecha_transaccion:
+                    tx_hija.fecha = fecha_transaccion
+                    cant_cuotas = cuota.grupo.cantidad_cuotas if cuota.grupo else 1
+                    if isinstance(cant_cuotas, int) and cant_cuotas > 1:
+                        presupuesto_service.registrar_impacto_presupuesto(
+                            db, tx_hija, revertir=False, commit=False
+                        )
 
             # Tarea 3.8 y 3.9: Si el pago no cubrió el total a pagar, lo que queda impago se registra
             # como saldo arrastrado conservando la moneda del resumen (un saldo en dólares se arrastra en dólares).

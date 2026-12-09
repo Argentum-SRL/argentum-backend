@@ -1,6 +1,6 @@
 import logging
 from uuid import UUID
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import HTTPException
@@ -17,7 +17,10 @@ from app.models.cuota import Cuota
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, PagoSaldoArrastrado, EstadoSaldoArrastrado
 from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate
-from app.services.resumen_tarjeta_service import _tabla_saldo_arrastrado_existe
+from app.services.resumen_tarjeta_service import (
+    _tabla_saldo_arrastrado_existe,
+    filtrar_por_resumen_hasta,
+)
 from app.services import calendario_tarjeta_service, cuotas_service, presupuesto_service
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
@@ -881,12 +884,16 @@ def eliminar_transaccion(
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
     cuotas_revertir = (
         db.query(Cuota)
+        .options(joinedload(Cuota.transaccion))
         .filter(Cuota.transaccion_pago_id == transaccion.id)
         .all()
     )
     for c in cuotas_revertir:
         c.pagada = False
         c.transaccion_pago_id = None
+        tx_hija = getattr(c, "transaccion", None)
+        if tx_hija is not None and isinstance(c.fecha_vencimiento, date) and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento:
+            tx_hija.fecha = c.fecha_vencimiento
 
     # 4. Reversión de percepción impositiva vinculada a este pago (Etapa 3C - Tarea 4.2 y 4.3)
     percepciones_vinculadas = (
@@ -985,19 +992,41 @@ def confirmar_transaccion_ia(
     # Si esta transacción es un pago de resumen de tarjeta (creada por job o manual):
     # 1. Marcar como pagadas las cuotas de dicho resumen (incluye atrasadas que arrastre el resumen) y vincularlas
     if transaccion.pago_resumen_vencimiento and transaccion.tarjeta_id:
-        cuotas_a_pagar = (
+        tarjeta_pago = db.get(TarjetaCredito, transaccion.tarjeta_id)
+        cota_sql = transaccion.pago_resumen_vencimiento + timedelta(days=28)
+        cuotas_candidatas = (
             db.query(Cuota)
             .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+            .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
             .filter(
                 GrupoCuotas.tarjeta_id == transaccion.tarjeta_id,
                 Cuota.pagada == False,
-                Cuota.fecha_vencimiento <= transaccion.pago_resumen_vencimiento
+                Cuota.fecha_vencimiento <= cota_sql
             )
             .all()
+        )
+        cuotas_a_pagar = (
+            filtrar_por_resumen_hasta(
+                tarjeta_pago,
+                transaccion.pago_resumen_vencimiento,
+                cuotas_candidatas,
+                lambda c: c.fecha_vencimiento,
+            )
+            if tarjeta_pago is not None
+            else [c for c in cuotas_candidatas if c.fecha_vencimiento <= transaccion.pago_resumen_vencimiento]
         )
         for c in cuotas_a_pagar:
             c.pagada = True
             c.transaccion_pago_id = transaccion.id
+            tx_hija = getattr(c, "transaccion", None)
+            fecha_hija = getattr(tx_hija, "fecha", None)
+            if isinstance(fecha_hija, date) and isinstance(transaccion.fecha, date) and fecha_hija > transaccion.fecha:
+                tx_hija.fecha = transaccion.fecha
+                cant_cuotas = c.grupo.cantidad_cuotas if c.grupo else 1
+                if isinstance(cant_cuotas, int) and cant_cuotas > 1:
+                    presupuesto_service.registrar_impacto_presupuesto(
+                        db, tx_hija, revertir=False, commit=False
+                    )
 
         # 2. Cancelar cualquier saldo arrastrado activo para esta tarjeta hasta este vencimiento (Tarea 6.2)
         if _tabla_saldo_arrastrado_existe(db):

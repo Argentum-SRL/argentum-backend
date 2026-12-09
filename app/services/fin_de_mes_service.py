@@ -49,6 +49,8 @@ class ResultadoRango:
     veces_no_alcanza: Optional[int]
     factor_cobertura: Decimal
     finales: tuple[Decimal, ...] = ()
+    gasto_restante_bajo: Optional[Decimal] = None
+    gasto_restante_alto: Optional[Decimal] = None
 
     @property
     def rango(self) -> tuple[Decimal, Decimal] | None:
@@ -103,6 +105,13 @@ class ResultadoFinDeMes:
     saldo_hoy: Decimal
     frescura: Frescura
     contrato: ContratoNumero
+    total_compromisos_ars: Decimal = Decimal("0")
+    gasto_cotidiano_actual: Decimal = Decimal("0")
+    ritmo_diario_actual: Optional[Decimal] = None
+    ritmo_diario_habitual: Optional[Decimal] = None
+    dias_transcurridos: int = 1
+    dias_totales: int = 30
+    dias_restantes: int = 0
 
     @property
     def mostrar_tarjeta(self) -> bool:
@@ -272,6 +281,7 @@ def rango_fin_de_mes(
     # Cálculo para estado "completo"
     dias_rest_dec = Decimal(str(dias_restantes))
     finales: list[Decimal] = []
+    restantes: list[Decimal] = []
     for gasto, dias_del_ciclo in ciclos:
         if dias_del_ciclo <= 0:
             continue
@@ -280,11 +290,13 @@ def rango_fin_de_mes(
         restante = (gasto_dec * dias_rest_dec / dias_ciclo_dec * factor_cobertura).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
+        restantes.append(restante)
         final = libre - restante
         finales.append(final)
 
     finales_orden = tuple(Decimal(f) for f in finales)
     finales.sort()
+    restantes.sort()
     if not finales:
         return ResultadoRango(
             estado=estado,
@@ -294,14 +306,20 @@ def rango_fin_de_mes(
             veces_no_alcanza=None,
             factor_cobertura=factor_cobertura,
             finales=(),
+            gasto_restante_bajo=None,
+            gasto_restante_alto=None,
         )
 
     if len(ciclos) < 10:
         rango_bajo = redondear_mil(finales[0])
         rango_alto = redondear_mil(finales[-1])
+        gasto_restante_bajo = max(Decimal("0"), redondear_mil(restantes[0]))
+        gasto_restante_alto = max(Decimal("0"), redondear_mil(restantes[-1]))
     else:
         rango_bajo = redondear_mil(percentil(finales, Decimal("0.10")))
         rango_alto = redondear_mil(percentil(finales, Decimal("0.90")))
+        gasto_restante_bajo = max(Decimal("0"), redondear_mil(percentil(restantes, Decimal("0.10"))))
+        gasto_restante_alto = max(Decimal("0"), redondear_mil(percentil(restantes, Decimal("0.90"))))
 
     veces_no_alcanza = sum(1 for f in finales if f < Decimal("0"))
 
@@ -313,6 +331,8 @@ def rango_fin_de_mes(
         veces_no_alcanza=veces_no_alcanza,
         factor_cobertura=factor_cobertura,
         finales=finales_orden,
+        gasto_restante_bajo=gasto_restante_bajo,
+        gasto_restante_alto=gasto_restante_alto,
     )
 
 
@@ -395,6 +415,7 @@ def calcular_fin_de_mes(
     disponible = calcular_disponible_libre(db, usuario, fecha_fin_ciclo=fin_ciclo, hoy=fecha_ref)
     libre_ars = Decimal(str(disponible["ars"]["saldo_disponible"]))
     libre_usd = Decimal(str(disponible["usd"]["saldo_disponible"]))
+    total_compromisos_ars = Decimal(str(disponible["ars"].get("total_compromisos", 0)))
 
     if en_ciclo:
         disp_cobro = calcular_disponible_libre(db, usuario, fecha_fin_ciclo=limite, hoy=fecha_ref)
@@ -418,14 +439,14 @@ def calcular_fin_de_mes(
             fin_k = inicio_k - timedelta(days=1)
 
     ciclos: list[tuple[Decimal, int]] = []
+    gasto_cotidiano_actual = Decimal("0")
     if ciclos_fechas:
         ventana_inicio = ciclos_fechas[-1][0]
-        ventana_fin = ciclos_fechas[0][1]
 
         cond_g = condicion_gasto(
             usuario_id=usuario.id,
             desde=ventana_inicio,
-            hasta=ventana_fin,
+            hasta=fecha_ref,
             moneda="ARS",
             hoy=fecha_ref,
         )
@@ -449,10 +470,17 @@ def calcular_fin_de_mes(
             dias_k = (fin_k - inicio_k).days + 1
             ciclos.append((gasto_k, dias_k))
 
+        gasto_cotidiano_actual = sum(
+            (Decimal(str(m)) for f, m in filas if inicio_ciclo <= f <= fecha_ref and m is not None),
+            Decimal("0"),
+        )
+
     # 6. Cobertura, frescura y rango
     cobertura = cobertura_usuario(db, usuario.id, fecha_ref)
     frescura = calcular_frescura(db, usuario.id, hoy=fecha_ref)
-    dias_restantes = (fin_ciclo - fecha_ref).days
+    dias_totales = max((fin_ciclo - inicio_ciclo).days + 1, 1)
+    dias_transcurridos = max(1, min((fecha_ref - inicio_ciclo).days + 1, dias_totales))
+    dias_restantes = max((fin_ciclo - fecha_ref).days, 0)
     rango = rango_fin_de_mes(
         libre=libre_ars + ingreso_esperado,
         dias_restantes=dias_restantes,
@@ -460,6 +488,18 @@ def calcular_fin_de_mes(
         cobertura=cobertura,
         ingreso_deducible=ingreso_deducible,
         datos_viejos=frescura.datos_viejos,
+    )
+
+    ritmo_diario_actual = (gasto_cotidiano_actual / Decimal(dias_transcurridos)).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP
+    )
+    ritmos_hist = sorted(
+        (gasto_k / Decimal(dias_k) for gasto_k, dias_k in ciclos if dias_k > 0)
+    )
+    ritmo_diario_habitual = (
+        percentil(ritmos_hist, Decimal("0.50")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        if ritmos_hist
+        else None
     )
 
     # 7. Saldo del ciclo (ARS, billeteras activas no de inversión)
@@ -535,5 +575,12 @@ def calcular_fin_de_mes(
         saldo_hoy=saldo_hoy,
         frescura=frescura,
         contrato=contrato,
+        total_compromisos_ars=total_compromisos_ars,
+        gasto_cotidiano_actual=gasto_cotidiano_actual,
+        ritmo_diario_actual=ritmo_diario_actual,
+        ritmo_diario_habitual=ritmo_diario_habitual,
+        dias_transcurridos=dias_transcurridos,
+        dias_totales=dias_totales,
+        dias_restantes=dias_restantes,
     )
 
