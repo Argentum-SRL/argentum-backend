@@ -24,6 +24,7 @@ from app.services.tasas_service import (
     rendimiento_por_saldos,
     saldos_diarios,
     tasa_efectiva,
+    tasas_por_dia,
     ultimas_tasas,
 )
 from app.services.saldo_billetera_service import aplicar_rendimiento_en_saldo
@@ -158,7 +159,8 @@ def calcular_rendimiento_estimado(
             netos_por_dia[f_aj] = netos_por_dia.get(f_aj, Decimal("0.00")) + m_aj
 
         saldos = saldos_diarios(billetera.saldo_actual, netos_por_dia, ancla, hoy)
-        rendimiento_estimado = rendimiento_por_saldos(saldos, tasa_ef.tna, tasa_ef.tope)
+        tna_dias, tope_dias = _tasa_de_cada_dia(db, tasa_ef, ancla, hoy)
+        rendimiento_estimado = rendimiento_por_saldos(saldos, tna_dias, tope_dias)
 
     return RendimientoEstimadoResponse(
         billetera_id=billetera.id,
@@ -179,6 +181,25 @@ def calcular_rendimiento_estimado(
         fecha_tasa_manual=fecha_tasa_manual,
         revisar_tasa=revisar_tasa,
     )
+
+
+def _tasa_de_cada_dia(db: Session, tasa_ef, desde: date, hoy: date):
+    """
+    Tasa y tope de cada día para el rendimiento estimado (VF, D-REN). Tasa automática: la que
+    publicó la fuente cada día (historial de tasas_entidades; tope de la fila si la cuenta y el
+    catálogo no ponen uno). Tasa manual: la misma todos los días. Sin historial: la de hoy.
+    """
+    if tasa_ef.origen != "automatica" or not tasa_ef.clave:
+        return tasa_ef.tna, tasa_ef.tope
+    filas = tasas_por_dia(db, tasa_ef.clave, desde, hoy)
+    if not filas:
+        return tasa_ef.tna, tasa_ef.tope
+    tna_dias = {d: f.tna for d, f in filas.items()}
+    if tasa_ef.tope_de_fila:
+        tope_dias = {d: f.tope for d, f in filas.items()}
+    else:
+        tope_dias = {d: tasa_ef.tope for d in filas}
+    return tna_dias, tope_dias
 
 
 def confirmar_rendimiento(

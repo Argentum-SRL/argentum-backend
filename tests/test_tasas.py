@@ -276,11 +276,12 @@ def test_d4_saldos_diarios_y_rendimiento():
     hoy = date(2026, 10, 10)
     desde = hoy - timedelta(days=10)  # 2026-09-30
 
-    # Caso 1: saldo de hoy 100.000, ingreso de 20.000 el día hoy - 5, desde hoy - 10, tna 36.5 -> 900.00
+    # Caso 1: saldo de hoy 100.000, ingreso de 20.000 en hoy - 5, desde hoy - 10, tna 36.5 -> 903.81
+    # (VF: capitalización diaria; con interés simple daba 900.00)
     netos = {hoy - timedelta(days=5): Decimal("20000.00")}
     saldos_1 = saldos_diarios(Decimal("100000.00"), netos, desde, hoy)
     rend_1 = rendimiento_por_saldos(saldos_1, tna=Decimal("36.5"), tope=None)
-    assert rend_1 == Decimal("900.00")
+    assert rend_1 == Decimal("903.81")
 
     # Caso 2: saldo constante 1.500.000, tna 19, tope 1.000.000, 10 días -> 5205.48
     saldos_2 = {hoy - timedelta(days=i): Decimal("1500000.00") for i in range(1, 11)}
@@ -314,9 +315,10 @@ def test_d5_calcular_rendimiento_estimado(db_session):
     db_session.commit()
 
     resp = calcular_rendimiento_estimado(db_session, u.id, b.id)
-    esperado = (Decimal("100000.00") * Decimal("36.50") / Decimal("100") / Decimal("365") * Decimal("10")).quantize(
-        Decimal("0.01")
-    )
+    # VF: capitalización diaria (con interés simple daba 1000.00)
+    esperado = (
+        Decimal("100000.00") * ((1 + Decimal("36.50") / Decimal("100") / Decimal("365")) ** 10 - 1)
+    ).quantize(Decimal("0.01"))
     assert resp.rendimiento_estimado == esperado
     assert resp.dias_transcurridos == 10
     assert resp.origen_tasa == "manual"
@@ -830,13 +832,14 @@ def test_b4_estimar_rendimiento_endpoint(db_session):
     assert d1["por_mes"] == 15616.44
     assert d1["vieja"] is False
 
-    # 2. tna 36,5 sin entidad y saldo 100.000: origen "manual", por_dia 100.00 y por_mes 3000.00
+    # 2. tna 36,5 sin entidad y saldo 100.000: origen "manual", por_dia 100.00 y por_mes 3043.91
+    # (VF: capitalización diaria; con interés simple daba 3000.00)
     r2 = client.get("/billeteras/estimar-rendimiento", params={"saldo": "100000", "tna": "36.5"})
     assert r2.status_code == 200
     d2 = r2.json()
     assert d2["origen"] == "manual"
     assert d2["por_dia"] == 100.00
-    assert d2["por_mes"] == 3000.00
+    assert d2["por_mes"] == 3043.91
 
     # 3. Entidad galicia: tna None y por_dia None
     r3 = client.get("/billeteras/estimar-rendimiento", params={"saldo": "100000", "entidad_id": "galicia"})

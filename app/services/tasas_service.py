@@ -53,6 +53,8 @@ class TasaEfectiva:
     vieja: bool = False
     tope: Optional[Decimal] = None
     entidad_id: Optional[str] = None
+    # VF: el tope sale de la fila de la tasa (no de la cuenta ni del catálogo) y cambia por día
+    tope_de_fila: bool = False
 
 
 @dataclass(frozen=True)
@@ -593,6 +595,7 @@ def tasa_efectiva(
     else:
         tope = fila.tope
 
+    tope_de_fila = tope_propio is None and tope_fijo is None
     es_vieja = (hoy - fila.fecha_dato).days > 7
     if es_vieja:
         return TasaEfectiva(
@@ -603,6 +606,7 @@ def tasa_efectiva(
             vieja=True,
             tope=tope,
             entidad_id=ent_id,
+            tope_de_fila=tope_de_fila,
         )
 
     return TasaEfectiva(
@@ -613,7 +617,50 @@ def tasa_efectiva(
         vieja=False,
         tope=tope,
         entidad_id=ent_id,
+        tope_de_fila=tope_de_fila,
     )
+
+
+def tasas_por_dia(
+    db: Session, clave: str, desde: date, hasta: date
+) -> dict[date, TasaEntidad]:
+    """
+    Fila de tasa que valía cada día d de [desde, hasta] (VF, tasa de cada día): la de
+    fecha_dato más reciente que no pasa de d (si hay dos del mismo día, la última consultada).
+    Los días anteriores al primer dato guardado usan ese primer dato. Sin datos: {}.
+    Solo lee la base.
+    """
+    if desde > hasta:
+        return {}
+    previa = db.execute(
+        select(TasaEntidad)
+        .where(TasaEntidad.clave == clave, TasaEntidad.fecha_dato <= desde)
+        .order_by(TasaEntidad.fecha_dato.desc(), TasaEntidad.fecha_consulta.desc())
+        .limit(1)
+    ).scalars().first()
+    siguientes = db.execute(
+        select(TasaEntidad)
+        .where(
+            TasaEntidad.clave == clave,
+            TasaEntidad.fecha_dato > desde,
+            TasaEntidad.fecha_dato <= hasta,
+        )
+        .order_by(TasaEntidad.fecha_dato, TasaEntidad.fecha_consulta)
+    ).scalars().all()
+    filas = ([previa] if previa is not None else []) + list(siguientes)
+    if not filas:
+        return {}
+    resultado: dict[date, TasaEntidad] = {}
+    i = 0
+    vigente = filas[0]
+    d = desde
+    while d <= hasta:
+        while i < len(filas) and filas[i].fecha_dato <= d:
+            vigente = filas[i]
+            i += 1
+        resultado[d] = vigente
+        d += timedelta(days=1)
+    return resultado
 
 
 def saldos_diarios(
@@ -649,27 +696,32 @@ def saldos_diarios(
 
 def rendimiento_por_saldos(
     saldos: dict[date, Decimal],
-    tna: Decimal,
-    tope: Optional[Decimal] = None,
+    tna: Decimal | dict[date, Decimal],
+    tope: Optional[Decimal] | dict[date, Optional[Decimal]] = None,
 ) -> Decimal:
     """
-    Calcula la suma de los rendimientos diarios devengados:
-    suma de max(0, min(saldo_d, tope)) × tna / 100 / 365 de cada día.
+    Rendimiento devengado con capitalización diaria (VF, decisión D-REN): las cuentas
+    remuneradas acreditan el interés todos los días y ese interés también rinde.
+    Cada día d, en orden: base = saldo_d + interés ya devengado y todavía sin confirmar,
+    con tope si lo hay (el tope es sobre toda la plata de la cuenta); el día suma
+    max(0, min(base, tope)) × tna_d / 100 / 365. tna y tope pueden ser un valor para
+    todos los días o uno por día (la tasa de cada día); un día sin tasa no rinde.
     Redondea a 0.01 (ROUND_HALF_UP) solo al final.
     """
-    if not saldos or tna <= Decimal("0"):
+    if not saldos:
         return Decimal("0.00")
 
-    tna_factor = tna / Decimal("100") / Decimal("365")
     acumulador = Decimal("0")
 
     for d in sorted(saldos.keys()):
-        saldo_d = saldos[d]
-        if saldo_d <= Decimal("0"):
+        tna_d = tna.get(d) if isinstance(tna, dict) else tna
+        if tna_d is None or tna_d <= Decimal("0"):
             continue
-
-        base_remunerable = min(saldo_d, tope) if tope is not None else saldo_d
+        tope_d = tope.get(d) if isinstance(tope, dict) else tope
+        base_remunerable = saldos[d] + acumulador
+        if tope_d is not None:
+            base_remunerable = min(base_remunerable, tope_d)
         if base_remunerable > Decimal("0"):
-            acumulador += base_remunerable * tna_factor
+            acumulador += base_remunerable * tna_d / Decimal("100") / Decimal("365")
 
     return acumulador.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
