@@ -31,6 +31,9 @@ from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
 logger = logging.getLogger(__name__)
 
+# A los 30 días de cargada o confirmada una tasa manual se pregunta si sigue igual (VE).
+DIAS_REVISAR_TASA = 30
+
 
 def calcular_rendimiento_estimado(
     db: Session, usuario_id: UUID, billetera_id: UUID | str
@@ -125,6 +128,16 @@ def calcular_rendimiento_estimado(
 
     tiene_tna = (tasa_ef.tna is not None and not tasa_ef.vieja)
 
+    # 4b. Tasa manual: cuándo se cargó y si ya hay que preguntar si sigue igual
+    fecha_tasa_manual: date | None = None
+    revisar_tasa = False
+    if tasa_ef.origen == "manual":
+        fecha_tasa_manual = billetera.fecha_tna
+        revisar_tasa = (
+            fecha_tasa_manual is None
+            or (hoy - fecha_tasa_manual).days >= DIAS_REVISAR_TASA
+        )
+
     # 5. Rendimiento estimado por saldos diarios
     if not tiene_tna:
         rendimiento_estimado = None
@@ -163,6 +176,8 @@ def calcular_rendimiento_estimado(
         clave_tasa=tasa_ef.clave,
         etiqueta_tasa=etiqueta_tasa,
         tna_automatica=tna_automatica,
+        fecha_tasa_manual=fecha_tasa_manual,
+        revisar_tasa=revisar_tasa,
     )
 
 

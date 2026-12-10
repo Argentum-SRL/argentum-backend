@@ -95,6 +95,7 @@ class BilleteraRead(BilleteraBase):
     pf_fecha_vencimiento: date | None = None
     pf_modalidad: ModalidadPlazoFijo | None = None
     nombre_visible: str | None = None
+    fecha_tna: date | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -116,6 +117,9 @@ class RendimientoEstimadoResponse(BaseModel):
     clave_tasa: str | None = None
     etiqueta_tasa: str | None = None
     tna_automatica: DecimalJSON | None = None
+    # Tasa manual (VE): día en que se cargó o confirmó, y si ya pasaron 30 días.
+    fecha_tasa_manual: date | None = None
+    revisar_tasa: bool = False
 
 
 class ConfirmarRendimientoRequest(BaseModel):

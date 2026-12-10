@@ -1,6 +1,6 @@
 """
-Servicio para actualización y consulta de tasas de entidades financieras públicas (ArgentinaDatos)
-y cálculo del rendimiento devengado por saldo diario.
+Servicio para actualización y consulta de tasas de entidades financieras públicas (ArgentinaDatos
+y, para plazos fijos, el BCRA) y cálculo del rendimiento devengado por saldo diario.
 """
 from __future__ import annotations
 
@@ -8,19 +8,40 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import logging
+import re
 from typing import Any, Optional
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.entidades import ENTIDADES, entidad_de_billetera
+from app.core.entidades_plazo_fijo import (
+    clave_plazo_fijo,
+    entidad_por_codigo_bcra,
+    entidad_por_nombre_argentinadatos,
+)
 from app.models.tasa_entidad import TasaEntidad
+from app.utils.fecha import TZ_ARGENTINA
 
 logger = logging.getLogger(__name__)
 
 URL_FCI_OTROS = "https://api.argentinadatos.com/v1/finanzas/fci/otros/ultimo"
 URL_FCI_MM_ULTIMO = "https://api.argentinadatos.com/v1/finanzas/fci/mercadoDinero/ultimo"
 URL_FCI_MM_PENULTIMO = "https://api.argentinadatos.com/v1/finanzas/fci/mercadoDinero/penultimo"
+URL_PF_ARGENTINADATOS = "https://api.argentinadatos.com/v1/finanzas/tasas/plazoFijo"
+URL_PF_BCRA = "https://api.bcra.gob.ar/transparencia/v1.0/PlazosFijos"
+
+FUENTE_PF_ARGENTINADATOS = "argentinadatos_pf"
+FUENTE_PF_BCRA = "bcra_pf"
+# Una tasa de plazo fijo se propone si el dato tiene hasta 30 días (el BCRA actualiza su
+# régimen de transparencia cuando cada banco cambia la tasa, no todos los días).
+DIAS_VIGENCIA_PF = 30
+# Plazo de referencia para pasar la TEA del BCRA a TNA: el plazo fijo más común (30 días).
+DIAS_PF_REFERENCIA = 30
+# Lo que no es un plazo fijo tradicional en pesos (UVA, dólares, precancelable).
+_RX_NO_TRADICIONAL = re.compile(
+    r"\b(?:uva|cer|usd|u\$s)\b|unidades de valor|dolar|moneda extranjera|precancelable"
+)
 
 
 @dataclass
@@ -32,6 +53,14 @@ class TasaEfectiva:
     vieja: bool = False
     tope: Optional[Decimal] = None
     entidad_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class TasaPlazoFijo:
+    entidad_id: str
+    tna: Decimal
+    fecha_dato: date
+    fuente: str
 
 
 def _fetch_url_con_reintento(url: str, cliente: httpx.Client) -> Optional[list[dict]]:
@@ -221,6 +250,8 @@ def actualizar_tasas(
                     db.add(nueva_fila)
                     res_fci["nuevas"] += 1
 
+        res_pf = _actualizar_plazos_fijos(db, cliente, ahora_utc)
+
         if commit:
             db.commit()
         else:
@@ -229,10 +260,167 @@ def actualizar_tasas(
         return {
             "argentinadatos_cuentas": res_cuentas,
             "argentinadatos_fci": res_fci,
+            "plazo_fijo": res_pf,
         }
     finally:
         if cliente_creado:
             cliente.close()
+
+
+def tna_desde_tea(tea: Decimal, dias: int = DIAS_PF_REFERENCIA) -> Decimal:
+    """
+    Pasa una TEA (en porcentaje) a la TNA de un plazo fijo de `dias` días:
+    TNA = ((1 + TEA)^(dias / 365) − 1) × 365 / dias, en porcentaje con 4 decimales.
+    Ejemplo: TEA 19,86% a 30 días → TNA 18,25%.
+    """
+    factor = (Decimal("1") + Decimal(str(tea)) / Decimal("100")) ** (
+        Decimal(dias) / Decimal("365")
+    )
+    tna = (factor - Decimal("1")) * Decimal("365") / Decimal(dias) * Decimal("100")
+    return tna.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+
+def _fetch_json(url: str, cliente: httpx.Client) -> Any:
+    """Consulta una URL con timeout de 20s y 1 reintento. Devuelve el JSON o None."""
+    for intento in range(2):
+        try:
+            resp = cliente.get(url, timeout=20.0)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as e:
+            if intento == 0:
+                logger.warning("Reintentando consulta a %s tras error: %s", url, e)
+                continue
+            logger.warning("Fallo definitivo al consultar %s: %s", url, e)
+    return None
+
+
+def _guardar_tasa_pf(
+    db: Session, fuente: str, ent_id: str, tna: Decimal, fecha_dato: date,
+    condiciones: Optional[str], ahora_utc: datetime, res: dict,
+) -> None:
+    """Upsert de la tasa de plazo fijo de una entidad por (fuente, clave, fecha_dato)."""
+    clave = clave_plazo_fijo(ent_id)
+    existente = db.execute(
+        select(TasaEntidad).where(
+            TasaEntidad.fuente == fuente,
+            TasaEntidad.clave == clave,
+            TasaEntidad.fecha_dato == fecha_dato,
+        )
+    ).scalar_one_or_none()
+    if existente:
+        existente.tna = tna
+        existente.condiciones = condiciones
+        existente.fecha_consulta = ahora_utc
+        res["actualizadas"] += 1
+        return
+    db.add(TasaEntidad(
+        fuente=fuente, clave=clave, tna=tna, tope=None, condiciones=condiciones,
+        fecha_dato=fecha_dato, vcp=None, vcp_anterior=None, fecha_dato_anterior=None,
+        fecha_consulta=ahora_utc,
+    ))
+    res["nuevas"] += 1
+
+
+def _es_pf_tradicional_en_pesos(fila: dict) -> bool:
+    """True si la fila del BCRA es un plazo fijo tradicional en pesos (no UVA ni dólares)."""
+    texto = " ".join(
+        str(fila.get(k) or "") for k in ("nombreCompleto", "nombreCorto", "denominacion")
+    )
+    texto = texto.lower().replace("ó", "o")
+    return _RX_NO_TRADICIONAL.search(texto) is None
+
+
+def _actualizar_plazos_fijos(
+    db: Session, cliente: httpx.Client, ahora_utc: datetime
+) -> dict:
+    """
+    Guarda la tasa de plazo fijo en pesos de cada entidad del catálogo (VE, D-TNA):
+    1. ArgentinaDatos (tasas/plazoFijo): TNA para clientes (si es 0, la de no clientes);
+       la fecha del dato es la de la consulta.
+    2. BCRA (Transparencia, PlazosFijos): TEA mínima publicada; por entidad se toma la más
+       alta de sus plazos fijos tradicionales en pesos y se pasa a TNA a 30 días.
+    Si una fuente no responde, se sigue con la otra. Nunca levanta excepción.
+    """
+    res = {"nuevas": 0, "actualizadas": 0}
+    hoy_dato = ahora_utc.astimezone(TZ_ARGENTINA).date()
+
+    data_ad = _fetch_json(URL_PF_ARGENTINADATOS, cliente)
+    if isinstance(data_ad, list):
+        for item in data_ad:
+            if not isinstance(item, dict):
+                continue
+            ent_id = entidad_por_nombre_argentinadatos(item.get("entidad"))
+            if not ent_id:
+                continue
+            try:
+                tna_raw = item.get("tnaClientes") or item.get("tnaNoClientes")
+                if not tna_raw:
+                    continue
+                tna = (Decimal(str(tna_raw)) * Decimal("100")).quantize(
+                    Decimal("0.0001"), rounding=ROUND_HALF_UP
+                )
+            except Exception:
+                continue
+            if tna <= Decimal("0"):
+                continue
+            cond_raw = item.get("condicionesCorto") or item.get("condiciones")
+            condiciones = str(cond_raw)[:300] if cond_raw else None
+            _guardar_tasa_pf(db, FUENTE_PF_ARGENTINADATOS, ent_id, tna, hoy_dato,
+                             condiciones, ahora_utc, res)
+
+    data_bcra = _fetch_json(URL_PF_BCRA, cliente)
+    filas = data_bcra.get("results") if isinstance(data_bcra, dict) else None
+    if isinstance(filas, list):
+        mejores: dict[str, tuple[Decimal, date]] = {}
+        for fila in filas:
+            if not isinstance(fila, dict) or not _es_pf_tradicional_en_pesos(fila):
+                continue
+            ent_id = entidad_por_codigo_bcra(fila.get("codigoEntidad"))
+            if not ent_id:
+                continue
+            try:
+                tea = Decimal(str(fila.get("tasaEfectivaAnualMinima")))
+                fecha = date.fromisoformat(str(fila.get("fechaInformacion"))[:10])
+            except Exception:
+                continue
+            if tea <= Decimal("0"):
+                continue
+            previo = mejores.get(ent_id)
+            if previo is None or tea > previo[0] or (tea == previo[0] and fecha > previo[1]):
+                mejores[ent_id] = (tea, fecha)
+        for ent_id, (tea, fecha) in mejores.items():
+            _guardar_tasa_pf(db, FUENTE_PF_BCRA, ent_id, tna_desde_tea(tea), fecha,
+                             None, ahora_utc, res)
+    return res
+
+
+def tasa_plazo_fijo(db: Session, entidad_id: Optional[str], hoy: date) -> Optional[TasaPlazoFijo]:
+    """
+    Tasa de plazo fijo en pesos que se propone para una entidad (VE, D-TNA): la más reciente
+    de las dos fuentes con hasta 30 días; si las dos tienen la misma fecha, la de
+    ArgentinaDatos. Sin dato vigente, None. Solo lee la base (nunca llama afuera).
+    """
+    if not entidad_id:
+        return None
+    desde = hoy - timedelta(days=DIAS_VIGENCIA_PF)
+    filas = db.execute(
+        select(TasaEntidad).where(
+            TasaEntidad.clave == clave_plazo_fijo(entidad_id),
+            TasaEntidad.fuente.in_([FUENTE_PF_ARGENTINADATOS, FUENTE_PF_BCRA]),
+            TasaEntidad.fecha_dato >= desde,
+            TasaEntidad.fecha_dato <= hoy,
+        )
+    ).scalars().all()
+    if not filas:
+        return None
+    mejor = max(
+        filas,
+        key=lambda f: (f.fecha_dato, f.fuente == FUENTE_PF_ARGENTINADATOS),
+    )
+    return TasaPlazoFijo(
+        entidad_id=entidad_id, tna=mejor.tna, fecha_dato=mejor.fecha_dato, fuente=mejor.fuente
+    )
 
 
 def ultimas_tasas(db: Session, claves: list[str] | set[str]) -> dict[str, TasaEntidad]:

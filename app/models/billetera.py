@@ -184,6 +184,9 @@ class Billetera(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     tope_tasa: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
+    # Día en que la persona cargó o confirmó su tasa manual (VE): a los 30 días se le pregunta
+    # si sigue siendo la misma. Sin tasa manual, None.
+    fecha_tna: Mapped[date | None] = mapped_column(Date, nullable=True)
     pf_monto: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
     pf_fecha_constitucion: Mapped[date | None] = mapped_column(Date, nullable=True)
     pf_fecha_vencimiento: Mapped[date | None] = mapped_column(Date, nullable=True)

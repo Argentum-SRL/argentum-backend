@@ -5,8 +5,9 @@ Plazo fijo por WhatsApp (fase_vc4d, decisiones 7A, 10A y 20A).
 Cargar: "hice un plazo fijo de 500000 en galicia a 30 días al 30%" pregunta
 "¿Creo el plazo fijo en Galicia de $500.000 a 30 días al 30%?" (Sí o No). Con Sí lo
 crea como cuenta de inversión con monto, tasa, inicio hoy y vencimiento, y dice cuánto
-va a cobrar. Hace falta dónde, cuánto, a cuántos días y la tasa (los plazos fijos no
-tienen tasa de catálogo). "uva" lo carga como UVA (solo en pesos).
+va a cobrar. Hace falta dónde, cuánto y a cuántos días; sin tasa, si es tradicional en
+pesos se propone la de hoy del banco ("al 18,25%, la tasa de hoy?", VE) y si no hay dato
+se pide. "uva" lo carga como UVA (solo en pesos).
 Al vencer: una vez cada 3 días, al final de una respuesta, el bot pregunta
 "Venció tu plazo fijo de Galicia. ¿Lo renovaste o volvió a tu cuenta?". También se
 puede avisar sin que pregunte ("renové el plazo fijo", "volvió el plazo fijo a mi
@@ -18,13 +19,14 @@ from __future__ import annotations
 import logging
 import re
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.entidades import inferir_entidad
 from app.core.jerga import PALABRAS_DOLARES
 from app.core.reglas_texto_wpp import ejemplo_wpp, fecha_corta_wpp, partir_lineas_wpp
 from app.models.billetera import Billetera, ModalidadPlazoFijo, TipoCuenta
@@ -58,6 +60,7 @@ from app.services import (
     whatsapp_service,
 )
 from app.services.billetera_alta_service import billetera_nueva_wpp, crear_plazo_fijo_wpp
+from app.services.tasas_service import tasa_plazo_fijo
 from app.utils import fecha as fecha_utils
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto
@@ -178,12 +181,7 @@ def manejar_alta_plazo_fijo(ctx: ContextoMensaje) -> bool:
     pedido = detectar_plazo_fijo(ctx.mensaje_texto)
     if pedido is None:
         return False
-    if (
-        not pedido["donde"]
-        or pedido["monto"] is None
-        or not pedido["dias"]
-        or pedido["tna"] is None
-    ):
+    if not pedido["donde"] or pedido["monto"] is None or not pedido["dias"]:
         _guardar(ctx, TEXTO_PF_FALTA_DATO, None, "alta_plazo_fijo")
         return True
 
@@ -193,6 +191,21 @@ def manejar_alta_plazo_fijo(ctx: ContextoMensaje) -> bool:
     hoy = fecha_utils.hoy_argentina()
     vence = hoy + timedelta(days=pedido["dias"])
     cont = buscar_contenedor(db, ctx.usuario.id, pedido["donde"])
+    if cont is not None:
+        nombre_bill, entidad = cont.nombre, cont.entidad_id
+    else:
+        nombre_bill, entidad = nombre_billetera_nueva(pedido["donde"])
+    tasa_de_hoy = False
+    if pedido["tna"] is None:
+        # VE: sin tasa, se propone la de hoy del banco (solo tradicional en pesos)
+        sugerida = None
+        if mon_enum == Moneda.ARS and not pedido["uva"]:
+            sugerida = tasa_plazo_fijo(db, entidad or inferir_entidad(nombre_bill), hoy)
+        if sugerida is None:
+            _guardar(ctx, TEXTO_PF_FALTA_DATO, None, "alta_plazo_fijo")
+            return True
+        pedido["tna"] = sugerida.tna.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        tasa_de_hoy = True
     try:
         if cont is not None:
             contenedores_service.validar_tipo_cuenta(
@@ -205,10 +218,6 @@ def manejar_alta_plazo_fijo(ctx: ContextoMensaje) -> bool:
     except HTTPException as exc:
         _guardar(ctx, str(exc.detail), None, "alta_plazo_fijo")
         return True
-    if cont is not None:
-        nombre_bill, entidad = cont.nombre, cont.entidad_id
-    else:
-        nombre_bill, entidad = nombre_billetera_nueva(pedido["donde"])
     estado = {
         "intent_origen": INTENT_ORIGEN_PF,
         "monto": float(pedido["monto"]),
@@ -225,7 +234,8 @@ def manejar_alta_plazo_fijo(ctx: ContextoMensaje) -> bool:
     uva = " UVA" if pedido["uva"] else ""
     texto = (
         f"¿Creo el plazo fijo{uva} en {nombre_bill} de {monto_fmt} "
-        f"a {pedido['dias']} días al {formato_tasa(pedido['tna'])}?"
+        f"a {pedido['dias']} días al {formato_tasa(pedido['tna'])}"
+        + (", la tasa de hoy?" if tasa_de_hoy else "?")
     )
     _guardar(ctx, texto, estado, "alta_plazo_fijo")
     return True

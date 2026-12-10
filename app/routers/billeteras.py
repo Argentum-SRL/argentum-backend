@@ -35,6 +35,7 @@ from app.schemas.billetera import (
     TotalesBilleterasResponse,
 )
 from app.schemas.entidades import EntidadResponse, OpcionTasaEntidad, EstimacionRendimientoResponse
+from app.schemas.entidades import TasaPlazoFijoResponse
 from app.schemas.ajuste_saldo import (
     ActualizarSaldoRequest,
     AjusteSaldoRead,
@@ -47,6 +48,7 @@ from app.schemas.pregunta_saldo import PreguntaSaldoResponse
 from app.services import usuario_service, rendimiento_billetera_service, ajuste_saldo_service, idempotencia_service, pregunta_saldo_service
 from app.services import apartado_proposito_service, contenedores_service, plazo_fijo_service
 from app.services.tasas_service import ultimas_tasas, tasa_efectiva, rendimiento_por_saldos
+from app.services.tasas_service import tasa_plazo_fijo
 from app.utils.fecha import hoy_argentina
 
 
@@ -250,6 +252,21 @@ def estimar_rendimiento(
         tope=tasa_ef.tope,
         por_dia=por_dia,
         por_mes=por_mes,
+    )
+
+
+@router.get("/tasa-plazo-fijo", response_model=TasaPlazoFijoResponse)
+def obtener_tasa_plazo_fijo(
+    entidad_id: str = Query(..., max_length=50),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Tasa de plazo fijo en pesos de hoy para una entidad, para proponerla al crearlo (VE)."""
+    tasa = tasa_plazo_fijo(db, entidad_id, hoy_argentina())
+    if tasa is None:
+        return TasaPlazoFijoResponse(entidad_id=entidad_id)
+    return TasaPlazoFijoResponse(
+        entidad_id=entidad_id, tna=tasa.tna, fecha_dato=tasa.fecha_dato, fuente=tasa.fuente
     )
 
 
@@ -533,6 +550,10 @@ def create_billetera(
         pf_fecha_vencimiento=body.pf_fecha_vencimiento,
         pf_modalidad=body.pf_modalidad,
         tna=body.tna,
+        # VE: día de la tasa manual (un plazo fijo tiene su tasa, no se le pregunta)
+        fecha_tna=(
+            hoy_argentina() if body.tna is not None and body.pf_monto is None else None
+        ),
         entidad_id=entidad_id,
         fecha_ultimo_rendimiento=fecha_ultimo_rendimiento,
         fecha_saldo=fecha_saldo_creacion,
@@ -758,10 +779,13 @@ def update_billetera(
     if "tna" in body.model_fields_set:
         if body.tna is not None:
             billetera.tna = body.tna
+            # VE: cargar o volver a mandar la misma tasa la confirma desde hoy
+            billetera.fecha_tna = hoy_argentina() if billetera.pf_monto is None else None
             if billetera.fecha_ultimo_rendimiento is None:
                 billetera.fecha_ultimo_rendimiento = datetime.now(timezone.utc)
         else:
             billetera.tna = None
+            billetera.fecha_tna = None
             # No borrar fecha_ultimo_rendimiento si tna pasa a None
 
     if "tope_tasa" in body.model_fields_set:
