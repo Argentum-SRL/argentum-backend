@@ -27,6 +27,10 @@ from app.routers.whatsapp.apartado_wpp import (
 from app.routers.whatsapp.ayuda_wpp import manejar_ayuda
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.crearla_wpp import manejar_respuesta_crearla
+from app.routers.whatsapp.renombrar_cuenta_wpp import (
+    manejar_renombrar,
+    manejar_respuesta_renombrar,
+)
 from app.routers.whatsapp.metas_cuentas_wpp import manejar_respuesta_unir, manejar_unir_meta
 from app.routers.whatsapp.plazo_fijo_wpp import (
     manejar_alta_plazo_fijo,
@@ -139,7 +143,11 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         return
 
     # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c)
-    if manejar_respuesta_alta_cuenta(ctx) or manejar_respuesta_crearla(ctx):
+    if (
+        manejar_respuesta_alta_cuenta(ctx)
+        or manejar_respuesta_crearla(ctx)
+        or manejar_respuesta_renombrar(ctx)
+    ):
         ctx.terminado = True
         return
 
@@ -534,6 +542,11 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         or manejar_alta_apartado(ctx)
         or manejar_unir_meta(ctx)
     ):
+        ctx.terminado = True
+        return
+
+    # 7.25 Cambiar el nombre de una cuenta o billetera (09/12/2026)
+    if manejar_renombrar(ctx):
         ctx.terminado = True
         return
 

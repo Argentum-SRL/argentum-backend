@@ -27,7 +27,6 @@ from app.models.transaccion import Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.tarjeta_credito import TarjetaCredito
 from app.core.entidades import ENTIDADES, entidad_de_billetera, opciones_de_entidad
-from app.schemas.tipos import DecimalJSON
 from app.schemas.billetera import (
     BilleteraRead,
     BilleteraUpdate,
@@ -63,7 +62,6 @@ class CrearBilleteraRequest(BaseModel):
     es_inversion: bool = False
     tna: Decimal | None = Field(default=None, ge=Decimal("0"), decimal_places=2, max_digits=6)
     bank_id: str | None = Field(default=None, max_length=50)
-    fecha_saldo: date | None = None
     contenedor_id: UUID | None = None
     tipo_cuenta: TipoCuenta | None = None
     proposito_apartado: PropositoApartado | None = None
@@ -84,18 +82,6 @@ class CrearBilleteraRequest(BaseModel):
         if not v_clean:
             raise ValueError("El nombre de la billetera no puede estar vacío.")
         return v_clean
-
-
-class FechaSaldoBody(BaseModel):
-    fecha_saldo: date
-
-
-class PrevisualizarFechaSaldoResponse(BaseModel):
-    saldo_actual: DecimalJSON
-    saldo_nuevo: DecimalJSON
-    cantidad_movimientos: int
-    fecha_actual: date
-    fecha_nueva: date
 
 
 @router.get("", response_model=List[BilleteraRead])
@@ -482,7 +468,9 @@ def create_billetera(
         )
     )
     saldo_inicial_final = body.saldo_inicial
-    fecha_saldo_input = body.fecha_saldo
+    # D-FS (09/12/2026): el usuario no elige la fecha del saldo. El punto de partida
+    # es el día del alta; un plazo fijo conserva su fecha de constitución.
+    fecha_saldo_input = hoy_argentina()
     if es_pf:
         plazo_fijo_service.validar_plazo_fijo(
             tipo_final,
@@ -504,33 +492,15 @@ def create_billetera(
     if saldo_inicial_final and saldo_inicial_final > Decimal("0"):
         tiene_punto_partida = True
         fecha_saldo_creacion = fecha_saldo_input
-        if fecha_saldo_creacion is not None:
-            hoy = hoy_argentina()
-            if fecha_saldo_creacion > hoy:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail={
-                        "detail": "La fecha del saldo no puede ser futura.",
-                        "error": {
-                            "code": "UNPROCESSABLE",
-                            "message": "La fecha del saldo no puede ser futura.",
-                        },
-                    },
-                )
-            if (hoy - fecha_saldo_creacion).days > 730:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail={
-                        "detail": "La fecha del saldo no puede ser de hace más de 2 años.",
-                        "error": {
-                            "code": "UNPROCESSABLE",
-                            "message": "La fecha del saldo no puede ser de hace más de 2 años.",
-                        },
-                    },
-                )
     else:
         tiene_punto_partida = False
         fecha_saldo_creacion = None
+
+    # Nombres únicos dentro de cada billetera (09/12/2026), después de las demás reglas
+    if contenedor_destino is not None:
+        contenedores_service.validar_nombre_libre(
+            db, contenedor_destino.id, body.nombre
+        )
 
     if body.tna is not None:
         fecha_ultimo_rendimiento = datetime.now(timezone.utc)
@@ -772,6 +742,12 @@ def update_billetera(
         raise HTTPException(
             status_code=400,
             detail="Una billetera de efectivo no puede tener tasa.",
+        )
+
+    # Nombres únicos dentro de cada billetera (09/12/2026)
+    if body.nombre is not None and billetera.contenedor_id is not None:
+        contenedores_service.validar_nombre_libre(
+            db, billetera.contenedor_id, body.nombre, excluir_id=billetera.id
         )
 
     # Escrituras (todas después de validar)
@@ -1101,33 +1077,3 @@ def eliminar_ajuste_billetera(
         db, current_user.id, ajuste_id, billetera_id=billetera_id, commit=True
     )
     return None
-
-
-@router.post(
-    "/{billetera_id}/fecha-saldo/previsualizar",
-    response_model=PrevisualizarFechaSaldoResponse,
-)
-def previsualizar_cambio_fecha_endpoint(
-    billetera_id: str,
-    body: FechaSaldoBody,
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
-):
-    """Previsualiza el impacto de retroceder la fecha de saldo sin modificar datos."""
-    from app.services.fecha_saldo_service import previsualizar_cambio_fecha
-    return previsualizar_cambio_fecha(db, current_user.id, billetera_id, body.fecha_saldo)
-
-
-@router.patch(
-    "/{billetera_id}/fecha-saldo",
-    response_model=BilleteraRead,
-)
-def cambiar_fecha_saldo_endpoint(
-    billetera_id: str,
-    body: FechaSaldoBody,
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
-):
-    """Cambia la fecha de saldo hacia atrás, actualizando saldo actual e inicial."""
-    from app.services.fecha_saldo_service import cambiar_fecha_saldo
-    return cambiar_fecha_saldo(db, current_user.id, billetera_id, body.fecha_saldo)

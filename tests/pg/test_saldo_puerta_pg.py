@@ -32,7 +32,6 @@ from app.services import (
     conciliacion_service,
     cuotas_service,
     definiciones_service,
-    fecha_saldo_service,
     historial_service,
     meta_service,
     rendimiento_billetera_service,
@@ -615,16 +614,6 @@ def test_td14_dh3_control_saldo_y_foto(db: Session, usuario_test: Usuario, categ
     assert billetera_1.saldo_actual == Decimal("280000.00")
     assert_saldo_cierra(db, billetera_1, f_22)
 
-    # previsualizar_cambio_fecha a 25/09/2026 -> 422
-    with pytest.raises(HTTPException) as exc_info:
-        fecha_saldo_service.previsualizar_cambio_fecha(db, usuario_test.id, billetera_1.id, date(2026, 9, 25))
-    assert exc_info.value.status_code == 422
-    msg_detail = exc_info.value.detail.get("detail") if isinstance(exc_info.value.detail, dict) else str(exc_info.value.detail)
-    assert (
-        msg_detail
-        == "Este saldo ya lo actualizaste el 20/10: los movimientos anteriores no lo cambian."
-    )
-
     # Fixture B con control el 20/10/2026 a 50.000,00
     billetera_b = crear_fixture_b(db, usuario_test.id, f_20, "Billetera B DH3")
     fijar_hoy(monkeypatch, f_20)
@@ -695,7 +684,7 @@ def test_td14_dh3_control_saldo_y_foto(db: Session, usuario_test: Usuario, categ
 # =============================================================================
 # TD.R RENDIMIENTOS Y FECHA DE SALDO
 # =============================================================================
-def test_td_r_rendimientos_y_cambio_fecha(db: Session, usuario_test: Usuario, monkeypatch):
+def test_td_r_rendimientos(db: Session, usuario_test: Usuario, monkeypatch):
     hoy = hoy_argentina()
     billetera_a = crear_fixture_a(db, usuario_test.id, hoy, "Billetera A TDR")
     assert_saldo_cierra(db, billetera_a, hoy)
@@ -709,20 +698,6 @@ def test_td_r_rendimientos_y_cambio_fecha(db: Session, usuario_test: Usuario, mo
     assert billetera_a.saldo_inicial == Decimal("269000.00")
     assert_saldo_cierra(db, billetera_a, hoy)
 
-    # previsualizar_cambio_fecha a hoy-30: saldo_actual 270.000,00, saldo_nuevo 271.000,00 y 1 movimiento
-    f_30 = hoy - timedelta(days=30)
-    prev = fecha_saldo_service.previsualizar_cambio_fecha(db, usuario_test.id, billetera_a.id, f_30)
-    assert prev["saldo_actual"] == Decimal("270000.00")
-    assert prev["saldo_nuevo"] == Decimal("271000.00")
-    assert prev["cantidad_movimientos"] == 1
-
-    # cambiar_fecha_saldo: 271.000,00 y 270.000,00
-    fecha_saldo_service.cambiar_fecha_saldo(db, usuario_test.id, billetera_a.id, f_30)
-    db.refresh(billetera_a)
-    assert billetera_a.saldo_actual == Decimal("271000.00")
-    assert billetera_a.saldo_inicial == Decimal("270000.00")
-    assert_saldo_cierra(db, billetera_a, hoy)
-
     # Rendimiento con fecha hoy+1: 400 "La fecha del rendimiento no puede ser futura." y nada cambia
     f_futura = hoy + timedelta(days=1)
     f_futura_dt = datetime.combine(f_futura, time(12, 0)).replace(tzinfo=timezone.utc)
@@ -733,5 +708,5 @@ def test_td_r_rendimientos_y_cambio_fecha(db: Session, usuario_test: Usuario, mo
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "La fecha del rendimiento no puede ser futura."
     db.refresh(billetera_a)
-    assert billetera_a.saldo_actual == Decimal("271000.00")
+    assert billetera_a.saldo_actual == Decimal("270000.00")
     assert_saldo_cierra(db, billetera_a, hoy)

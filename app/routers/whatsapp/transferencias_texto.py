@@ -34,6 +34,20 @@ _PREFIXES_CUENTA = [
 ]
 
 
+# Verbos de un pase. "pasa" (imperativo: "pasá 5k a gimnasio") cuenta solo si no
+# lo dice otra persona ("me pasa", "le pasa").
+_VERBOS_FUERTES = (
+    r"\b(?:pase|me\s+pase|transferi|me\s+transferi|transferencia|mande|movi|envie|gire)\b"
+    r"|(?<!\bme )(?<!\bte )(?<!\ble )(?<!\bse )\bpasa\b"
+)
+# Destinos genéricos cuyo "de" es parte del nombre ("la cuenta de mi viejo")
+_SUSTANTIVOS_CUENTA = frozenset({"cuenta", "caja", "billetera", "reserva", "cuenta sueldo"})
+# Billetera dicha antes del verbo: "de mp pasá...", "en galicia transferí..."
+_RX_AMBITO = re.compile(
+    r"^(?:en|de|desde)\s+(.+?)\s+(?=(?:me\s+)?(?:pase|pasa|transferi|mande|movi|envie|gire)\b)"
+)
+
+
 def normalizar_basico(texto: str) -> str:
     """Normaliza quitando tildes, pasando a minúsculas y colapsando espacios."""
     if not texto:
@@ -226,6 +240,13 @@ def _procesar_parte_transferencia(
     # 3. Monto y moneda
     monto, moneda, t = _extraer_monto_y_moneda(t)
 
+    # 3b. Billetera dicha al principio: "de mp pasá de gimnasio a súper" (09/12/2026)
+    ambito = None
+    m_amb = _RX_AMBITO.match(t)
+    if m_amb:
+        ambito = _limpiar_nombre_cuenta(m_amb.group(1)) or None
+        t = t[m_amb.end():].strip()
+
     # 4. Cuentas y tipos
     t_limpio = re.sub(r"\b(?:en\s+el\s+cajero|del\s+cajero|al\s+cajero)\b", "", t)
     t_limpio = re.sub(r"\s+y\s*$", "", t_limpio)
@@ -253,6 +274,7 @@ def _procesar_parte_transferencia(
             "tipo": tipo,
             "fecha": fecha,
             "comision": comision,
+            **({"ambito": ambito} if ambito else {}),
         }
 
     # Detectar posiciones relativas de conectores
@@ -274,6 +296,15 @@ def _procesar_parte_transferencia(
         if m_dest_orig:
             destino = _limpiar_nombre_cuenta(m_dest_orig.group(1))
             origen = _limpiar_nombre_cuenta(m_dest_orig.group(2))
+            # "a la cuenta de mi viejo", "a la caja de ahorro": el "de" es del destino
+            if destino in _SUSTANTIVOS_CUENTA:
+                resto_dest = m_dest_orig.group(2)
+                origen = None
+                m_desde = re.search(r"\s+desde\s+", resto_dest)
+                if m_desde:
+                    origen = _limpiar_nombre_cuenta(resto_dest[m_desde.end():])
+                    resto_dest = resto_dest[:m_desde.start()]
+                destino = _limpiar_nombre_cuenta(m_dest_orig.group(1) + " de " + resto_dest)
     elif pos_de is not None and pos_a is not None and pos_de < pos_a:
         m_orig_dest = re.search(
             r"\b(?:desde|del|de)\s+(.+?)\s+(?:a|al|hacia|para)\s+(.+)$",
@@ -311,10 +342,7 @@ def _procesar_parte_transferencia(
         if destino and not origen:
             tipo = "deposito"
 
-    verbos_fuertes = bool(re.search(
-        r"\b(?:pase|me\s+pase|transferi|me\s+transferi|transferencia|mande|movi|envie|gire)\b",
-        t,
-    ))
+    verbos_fuertes = bool(re.search(_VERBOS_FUERTES, t))
     verbos_dos_cuentas = bool(re.search(
         r"\b(?:cargue|ingrese|meti|puse)\b",
         t,
@@ -353,6 +381,7 @@ def _procesar_parte_transferencia(
         "tipo": tipo,
         "fecha": fecha,
         "comision": comision,
+        **({"ambito": ambito} if ambito else {}),
     }
 
 
@@ -408,10 +437,7 @@ def extraer_transferencias(texto: str, hoy: date) -> list[dict] | None:
             partes.append(p)
         i += 1
 
-    primer_verbo_fuerte = bool(re.search(
-        r"\b(?:pase|me\s+pase|transferi|me\s+transferi|transferencia|mande|movi|envie|gire)\b",
-        raw_norm,
-    ))
+    primer_verbo_fuerte = bool(re.search(_VERBOS_FUERTES, raw_norm))
 
     resultados = []
     for parte in partes:

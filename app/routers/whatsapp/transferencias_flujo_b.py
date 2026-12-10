@@ -435,7 +435,8 @@ def _manejar_multiples_transferencias(
         b_orig = it.get("billetera_origen_obj")
         if not b_orig:
             st_orig, b_orig, cands_o, _ = resolver_cuenta(
-                it["origen"], billeteras, moneda_hint=it.get("moneda")
+                it["origen"], billeteras, moneda_hint=it.get("moneda"),
+                ambito=it.get("ambito"),
             )
             # Varias cuentas (fase_vc4b): entre varias, la principal de la moneda (pesos si no dice)
             una_o = None
@@ -474,7 +475,8 @@ def _manejar_multiples_transferencias(
         b_dest = it.get("billetera_destino_obj")
         if not b_dest:
             st_dest, b_dest, cands_d, _ = resolver_cuenta(
-                it["destino"], billeteras, moneda_hint=b_orig.moneda.value
+                it["destino"], billeteras, moneda_hint=b_orig.moneda.value,
+                ambito=it.get("ambito"),
             )
             una_d = None
             if st_dest == "ambigua":

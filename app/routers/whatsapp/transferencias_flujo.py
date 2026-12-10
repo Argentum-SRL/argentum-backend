@@ -15,9 +15,9 @@ from sqlalchemy.orm import Session
 from app.core.entidades import ENTIDADES
 from app.core.jerga import monedas_dolares_rx, monedas_pesos_rx
 from app.models.billetera import Billetera
-from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
+from app.models.conversacion_wpp import ConversacionWpp
 from app.models.usuario import Moneda, Usuario
-from app.routers.whatsapp import aviso_personas_wpp, aviso_saldo_wpp, registro
+from app.routers.whatsapp import aviso_saldo_wpp, pase_o_persona
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.montos_palabras import buscar_monto
 from app.core.reglas_texto_wpp import ejemplo_wpp, fecha_corta_wpp, partir_lineas_wpp
@@ -270,7 +270,8 @@ def _ejecutar_tabla_flujo(
         st_orig, cands_orig, ent_orig = "ok", [], None
     elif item.get("origen"):
         st_orig, b_orig, cands_orig, ent_orig = resolver_cuenta(
-            item["origen"], billeteras, moneda_hint=item.get("moneda")
+            item["origen"], billeteras, moneda_hint=item.get("moneda"),
+            ambito=item.get("ambito"),
         )
         item["billetera_origen_obj"] = b_orig
     else:
@@ -282,7 +283,8 @@ def _ejecutar_tabla_flujo(
     elif item.get("destino"):
         mon_hint_dest = item.get("moneda") or (b_orig.moneda.value if b_orig else None)
         st_dest, b_dest, cands_dest, ent_dest = resolver_cuenta(
-            item["destino"], billeteras, moneda_hint=mon_hint_dest
+            item["destino"], billeteras, moneda_hint=mon_hint_dest,
+            ambito=item.get("ambito"),
         )
         item["billetera_destino_obj"] = b_dest
     else:
@@ -313,6 +315,28 @@ def _ejecutar_tabla_flujo(
     if pf_dest or (pf_orig and not plazo_fijo_vencido(b_orig, hoy_argentina())):
         _guardar_conversacion_sin_efecto(
             usuario, db, mensaje_texto, TEXTO_PLAZO_FIJO_SIN_MOVER, wamid, from_number
+        )
+        return True
+
+    # 3d. Destino que no es una cuenta tuya: pago a otra persona o pregunta (09/12/2026)
+    nombre_dest = item.get("raw_destino") or item.get("destino")
+    if (
+        st_dest == "desconocida"
+        and st_orig in ("ok", "falta")
+        and item.get("tipo") == "transferencia"
+        and item.get("monto") is not None
+        and pase_o_persona.destino_simple(nombre_dest)
+    ):
+        if pase_o_persona.es_persona(nombre_dest):
+            return pase_o_persona.registrar_pago_a_persona(
+                item, b_orig, mensaje_texto, usuario, db, from_number, wamid
+            )
+        msg = pase_o_persona.texto_pregunta(pase_o_persona.nombre_para_pregunta(nombre_dest))
+        estado_sf = _armar_slot_filling_estado(
+            item, paso=pase_o_persona.PASO_DESTINO_DESCONOCIDO, origen_ia=origen_ia
+        )
+        _guardar_conversacion_slot_filling(
+            usuario, db, mensaje_texto, msg, estado_sf, wamid, from_number
         )
         return True
 
@@ -652,6 +676,8 @@ def _es_opcion_1_4a(t: str) -> bool:
 
 
 def _es_opcion_2_4a(t: str) -> bool:
+    if "persona" in t:
+        return False
     return t in ("2", "2.") or any(
         w in t for w in ["otra cuenta", "era otra", "otra"]
     )
@@ -816,37 +842,36 @@ def continuar_transferencia(
             if conv_activa:
                 conv_activa.slot_filling_activo = False
                 db.flush()
-            entidades_gasto = {
-                "monto": float(item["monto"]),
-                "tipo": "egreso",
-                "moneda": item.get("moneda") or (b_orig.moneda.value if b_orig else "ARS"),
-                "billetera_origen": b_orig.nombre if b_orig else "Galicia",
-                "categoria": "Pagos a personas",
-                "descripcion": "Pago a otra persona",
-                "fecha": (item["fecha"] or hoy_argentina()).isoformat(),
-            }
-            tr_obj, msg_gasto = registro._registrar_movimiento_directo(
-                usuario, entidades_gasto, db, registrar_adicionales=False
+            return pase_o_persona.registrar_pago_a_persona(
+                item, b_orig, mensaje_texto, usuario, db, from_number, wamid
             )
-            msg_final = f"{msg_gasto}\n{aviso_personas_wpp.TEXTO_AVISO_PAGOS}"
-            nueva_conv = ConversacionWpp(
-                usuario_id=usuario.id,
-                wamid=wamid,
-                mensaje_usuario=mensaje_texto,
-                tipo_mensaje=TipoMensajeWpp.TEXTO,
-                transcripcion=None,
-                mensaje_bot=msg_final,
-                intent_detectado="transferir_fondos",
-                entidades=entidades_gasto,
-                accion_ejecutada=str(tr_obj.id) if tr_obj else None,
-                confianza=Decimal("1.000"),
-                slot_filling_activo=False,
-                slot_filling_estado=None,
+        return False
+
+    # ¿Otra persona o una cuenta tuya? (09/12/2026)
+    if paso == pase_o_persona.PASO_DESTINO_DESCONOCIDO:
+        if pase_o_persona.es_respuesta_persona(t_norm):
+            if conv_activa:
+                conv_activa.slot_filling_activo = False
+                db.flush()
+            return pase_o_persona.registrar_pago_a_persona(
+                item, b_orig, mensaje_texto, usuario, db, from_number, wamid
             )
-            db.add(nueva_conv)
-            db.commit()
-            whatsapp_service.enviar_whatsapp(from_number, msg_final)
-            return True
+        if pase_o_persona.es_respuesta_cuenta(t_norm):
+            if conv_activa:
+                conv_activa.slot_filling_activo = False
+                db.flush()
+            item["billetera_destino_obj"] = None
+            item["destino"] = None
+            return _ejecutar_tabla_flujo(
+                item,
+                mensaje_texto,
+                usuario,
+                db,
+                from_number,
+                wamid,
+                billeteras,
+                origen_ia=origen_ia,
+            )
         return False
 
     # Elegir origen o destino desde menú

@@ -27,6 +27,7 @@ from app.models.usuario import Moneda
 from app.schemas.billetera import BilleteraRead
 from app.schemas.contenedor import ContenedorRead
 from app.services import cuentas_service, metas_cuentas_service
+from app.utils.texto import normalizar_texto
 
 CERO = Decimal("0.00")
 CENTAVO = Decimal("0.01")
@@ -57,6 +58,51 @@ def nombre_visible(
     if nombre_cuenta.strip().lower().startswith(nombre_contenedor.lower()):
         return nombre_cuenta
     return f"{nombre_contenedor} · {nombre_cuenta}"
+
+
+def cuenta_con_nombre(
+    db: Session,
+    contenedor_id: UUID,
+    nombre: str,
+    excluir_id: UUID | None = None,
+) -> Billetera | None:
+    """
+    Cuenta de la billetera que ya usa ese nombre (sin mirar mayúsculas ni tildes), o
+    None. Los nombres de las cuentas son únicos dentro de cada billetera (09/12/2026),
+    para que un pase o un cambio de nombre por WhatsApp no quede ambiguo.
+    """
+    buscado = normalizar_texto(nombre)
+    cuentas = db.execute(
+        select(Billetera).where(Billetera.contenedor_id == contenedor_id)
+    ).scalars().all()
+    for c in cuentas:
+        if excluir_id is not None and c.id == excluir_id:
+            continue
+        if normalizar_texto(c.nombre) == buscado:
+            return c
+    return None
+
+
+def texto_nombre_tomado(nombre: str, nombre_billetera: str) -> str:
+    """Texto del error cuando la billetera ya tiene una cuenta con ese nombre."""
+    return f"Ya tenés una cuenta {nombre.strip()} en {nombre_billetera}. Usá otro nombre."
+
+
+def validar_nombre_libre(
+    db: Session,
+    contenedor_id: UUID,
+    nombre: str,
+    excluir_id: UUID | None = None,
+) -> None:
+    """400 si la billetera ya tiene otra cuenta con ese nombre."""
+    if cuenta_con_nombre(db, contenedor_id, nombre, excluir_id) is None:
+        return
+    cont = db.get(Contenedor, contenedor_id)
+    nombre_billetera = cont.nombre if cont is not None else ""
+    raise HTTPException(
+        status_code=400,
+        detail=f"Ya tenés una cuenta {nombre.strip()} en {nombre_billetera}. Usá otro nombre.",
+    )
 
 
 def puede_separar(contenedor: Contenedor, cantidad_cuentas: int) -> bool:

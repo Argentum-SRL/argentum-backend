@@ -199,3 +199,76 @@ def claves_contenedores(billeteras: list[Any], excluir_efectivo: bool) -> list[s
             if cn and len(cn) >= 3:
                 claves.append(cn)
     return claves
+
+
+def cuentas_de_billetera_nombrada(texto_norm: str, billeteras: list[Any]) -> list[Any]:
+    """
+    Cuentas de la billetera que nombra el texto: nombre exacto, alias ("mp") o entidad
+    ("banco galicia"). Si el texto no nombra una sola billetera, devuelve [].
+    """
+    from app.core.entidades import entidad_de_texto
+    from app.routers.whatsapp.resolvers_cascada import ALIAS_BILLETERAS
+
+    t = normalizar_texto(texto_norm)
+    if not t:
+        return []
+    alias = ALIAS_BILLETERAS.get(t)
+    alias_norm = normalizar_texto(alias) if alias else None
+    ent = entidad_de_texto(t)
+    grupos: dict[Any, list[Any]] = {}
+    nombres: dict[Any, str] = {}
+    entidades: dict[Any, Any] = {}
+    for b in billeteras:
+        cid = _id_contenedor(b)
+        cnom = nombre_contenedor(b)
+        if cid is None or not cnom:
+            continue
+        grupos.setdefault(cid, []).append(b)
+        nombres[cid] = normalizar_texto(cnom)
+        try:
+            entidades[cid] = getattr(b.contenedor, "entidad_id", None)
+        except Exception:
+            entidades[cid] = None
+    for pred in (
+        lambda cid: nombres[cid] == t,
+        lambda cid: bool(alias_norm) and nombres[cid] == alias_norm,
+        lambda cid: bool(ent) and entidades.get(cid) == ent,
+    ):
+        ids = [cid for cid in nombres if pred(cid)]
+        if len(ids) == 1:
+            return grupos[ids[0]]
+        if len(ids) > 1:
+            return []
+    return []
+
+
+_CONECTORES_BILLETERA = (" en ", " de ", " del ")
+
+
+def separar_cuenta_y_billetera(
+    texto_norm: str, billeteras: list[Any]
+) -> tuple[str, list[Any]] | None:
+    """
+    Separa un texto como "ahorro de galicia", "gimnasio en mp" o "mp gimnasio" en el
+    nombre de la cuenta y las cuentas de esa billetera. None si el texto no nombra
+    una billetera junto a otra cosa.
+    """
+    t = " ".join(normalizar_texto(texto_norm).split())
+    for con in _CONECTORES_BILLETERA:
+        inicio = 0
+        while True:
+            pos = t.find(con, inicio)
+            if pos <= 0:
+                break
+            izq, der = t[:pos].strip(), t[pos + len(con):].strip()
+            cuentas = cuentas_de_billetera_nombrada(der, billeteras) if der else []
+            if izq and cuentas:
+                return izq, cuentas
+            inicio = pos + 1
+    palabras = t.split()
+    for k in range(1, len(palabras)):
+        izq, der = " ".join(palabras[:k]), " ".join(palabras[k:])
+        cuentas = cuentas_de_billetera_nombrada(izq, billeteras)
+        if cuentas:
+            return der, cuentas
+    return None

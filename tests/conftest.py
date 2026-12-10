@@ -58,3 +58,18 @@ def _guardian_session_local(request, monkeypatch):
         if hasattr(mod, "SessionLocal"):
             monkeypatch.setattr(mod, "SessionLocal", _session_local_prohibida)
 
+
+    # Feriados sin base (09/12/2026): fuera de tests/pg, si un test no cargó los
+    # feriados del año en la caché, se usan "sin feriados" en lugar de abrir la base
+    # real. Así el resultado no depende de que tests/pg haya corrido antes.
+    from app.services import dias_habiles_service as _dh
+
+    _feriados_desde_base = _dh._obtener_feriados_db_sync
+
+    def _feriados_sin_base_real(anio):
+        try:
+            return _feriados_desde_base(anio)
+        except RuntimeError:
+            return []
+
+    monkeypatch.setattr(_dh, "_obtener_feriados_db_sync", _feriados_sin_base_real)

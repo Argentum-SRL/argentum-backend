@@ -62,7 +62,6 @@ from app.schemas.transferencia_interna import TransferenciaInternaCreate
 from app.services import transaccion_service, transferencia_service
 from app.services.conciliacion_service import calcular_saldo_teorico
 from app.services.dashboard_service import calcular_balance_ciclo
-from app.services.fecha_saldo_service import cambiar_fecha_saldo, previsualizar_cambio_fecha
 from app.services.historial_service import listar_movimientos
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.saldo_billetera_service import (
@@ -301,16 +300,15 @@ def test_regresion_saldo_sin_fecha(db_session: Session, monkeypatch):
     assert b.saldo_inicial == Decimal("292000.00")
 
 
-def test_con_saldo_y_fecha_y_previsualizar_aplicar(db_session: Session):
+def test_con_saldo_y_fecha_anterior_al_alta(db_session: Session):
     """
+    Billeteras viejas con fecha de saldo anterior al alta (D-FS 09/12/2026: ya no se
+    crean ni se mueven, pero las que existen conservan su regla):
     - Con saldo y fecha (270.000, fecha_saldo hoy-20):
       egreso 22.000 hoy-10 da actual 248.000;
       egreso 7.000 hoy-25 deja actual 248.000 e inicial 277.000.
-    - Sobre ese estado, previsualizar con fecha hoy-30 devuelve
-      saldo_actual 248.000, saldo_nuevo 241.000, cantidad_movimientos 1;
-      aplicar deja actual 241.000, inicial 270.000, fecha_saldo hoy-30, teórico 241.000.
-      Una compra con crédito y un movimiento pendiente con fecha dentro del tramo
-      no cambian ni la cantidad ni el saldo nuevo.
+    - Una compra con crédito y un movimiento pendiente anteriores no cambian nada;
+      el teórico queda en 248.000.
     """
     hoy = hoy_argentina()
     u, c = _crear_usuario_y_categoria(db_session)
@@ -402,31 +400,21 @@ def test_con_saldo_y_fecha_y_previsualizar_aplicar(db_session: Session):
     db_session.add(tx_pendiente)
     db_session.commit()
 
-    # Previsualizar con fecha hoy-30
-    prev = previsualizar_cambio_fecha(db_session, u.id, b.id, hoy - timedelta(days=30))
-    assert prev["saldo_actual"] == Decimal("248000.00")
-    assert prev["saldo_nuevo"] == Decimal("241000.00")
-    assert prev["cantidad_movimientos"] == 1
-
-    # Aplicar cambio de fecha
-    b_actualizada = cambiar_fecha_saldo(db_session, u.id, b.id, hoy - timedelta(days=30))
-    assert b_actualizada.saldo_actual == Decimal("241000.00")
-    assert b_actualizada.saldo_inicial == Decimal("270000.00")
-    assert b_actualizada.fecha_saldo == (hoy - timedelta(days=30))
+    db_session.refresh(b)
+    assert b.saldo_actual == Decimal("248000.00")
+    assert b.saldo_inicial == Decimal("277000.00")
+    assert b.fecha_saldo == fecha_saldo_ini
 
     teorico = calcular_saldo_teorico(db_session, b.id, hasta=hoy)
-    assert teorico == Decimal("241000.00")
+    assert teorico == Decimal("248000.00")
 
 
-def test_transferencia_y_cambio_fecha(db_session: Session):
+def test_transferencia_anterior_al_saldo(db_session: Session):
     """
     Transferencia:
     - A con 100.000 y fecha_saldo hoy-10; B sin saldo;
     - transferencia de 5.000 de A a B con fecha hoy-15:
       A queda 100.000 (inicial 105.000) y B queda en 5.000.
-    - Mover la fecha de A a hoy-20:
-      previsualizar da {100.000, 95.000, 1};
-      aplicar deja A en 95.000 (inicial 100.000).
     """
     hoy = hoy_argentina()
     u, _ = _crear_usuario_y_categoria(db_session)
@@ -475,36 +463,19 @@ def test_transferencia_y_cambio_fecha(db_session: Session):
     assert b_a.saldo_inicial == Decimal("105000.00")
     assert b_b.saldo_actual == Decimal("5000.00")
 
-    # Previsualizar mover la fecha de A a hoy-20
-    prev_a = previsualizar_cambio_fecha(db_session, u.id, b_a.id, hoy - timedelta(days=20))
-    assert prev_a["saldo_actual"] == Decimal("100000.00")
-    assert prev_a["saldo_nuevo"] == Decimal("95000.00")
-    assert prev_a["cantidad_movimientos"] == 1
 
-    # Aplicar
-    b_a_act = cambiar_fecha_saldo(db_session, u.id, b_a.id, hoy - timedelta(days=20))
-    assert b_a_act.saldo_actual == Decimal("95000.00")
-    assert b_a_act.saldo_inicial == Decimal("100000.00")
-
-
-def test_validaciones_422_y_404(db_session: Session):
+def test_ya_no_se_puede_cambiar_la_fecha_del_saldo(db_session: Session):
     """
-    Validaciones (422, textos exactos y en este orden):
-    - billetera sin punto de partida "Esta billetera no tiene saldo inicial."
-    - fecha futura "La fecha del saldo no puede ser futura."
-    - de hace más de 730 días "La fecha del saldo no puede ser de hace más de 2 años."
-    - fecha igual o posterior a la efectiva actual "Solo se puede mover la fecha hacia atrás."
-    - 404 con billetera de otro usuario o inexistente.
+    D-FS (09/12/2026): las rutas para previsualizar y cambiar la fecha del saldo ya no
+    existen; la fecha y los saldos quedan como estaban.
     """
     hoy = hoy_argentina()
     u, _ = _crear_usuario_y_categoria(db_session)
-    u_otro, _ = _crear_usuario_y_categoria(db_session)
 
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_current_user] = lambda: u
     client = TestClient(app)
 
-    # Billetera con punto de partida
     b_con_pp = Billetera(
         id=uuid4(),
         usuario_id=u.id,
@@ -515,67 +486,24 @@ def test_validaciones_422_y_404(db_session: Session):
         fecha_saldo=hoy - timedelta(days=10),
         tiene_punto_partida=True,
     )
-    # Billetera sin punto de partida
-    b_sin_pp = Billetera(
-        id=uuid4(),
-        usuario_id=u.id,
-        nombre="Sin PP",
-        moneda=Moneda.ARS,
-        saldo_inicial=Decimal("0.00"),
-        saldo_actual=Decimal("0.00"),
-        fecha_saldo=None,
-        tiene_punto_partida=False,
-    )
-    db_session.add_all([b_con_pp, b_sin_pp])
+    db_session.add(b_con_pp)
     db_session.commit()
 
-    # 1. 404 billetera de otro usuario o inexistente
-    res_404 = client.post(
-        f"/billeteras/{uuid4()}/fecha-saldo/previsualizar",
+    res_prev = client.post(
+        f"/billeteras/{b_con_pp.id}/fecha-saldo/previsualizar",
         json={"fecha_saldo": (hoy - timedelta(days=15)).isoformat()},
     )
-    assert res_404.status_code == 404
-
-    # 2. 422 sin punto de partida: "Esta billetera no tiene saldo inicial."
-    res_sin_pp = client.post(
-        f"/billeteras/{b_sin_pp.id}/fecha-saldo/previsualizar",
-        json={"fecha_saldo": (hoy - timedelta(days=15)).isoformat()},
-    )
-    assert res_sin_pp.status_code == 422
-    assert "Esta billetera no tiene saldo inicial." in res_sin_pp.text
-
-    # 3. 422 fecha futura: "La fecha del saldo no puede ser futura."
-    res_futura = client.post(
-        f"/billeteras/{b_con_pp.id}/fecha-saldo/previsualizar",
-        json={"fecha_saldo": (hoy + timedelta(days=1)).isoformat()},
-    )
-    assert res_futura.status_code == 422
-    assert "La fecha del saldo no puede ser futura." in res_futura.text
-
-    # 4. 422 hace más de 730 días (731 días): "La fecha del saldo no puede ser de hace más de 2 años."
-    res_vieja = client.post(
-        f"/billeteras/{b_con_pp.id}/fecha-saldo/previsualizar",
-        json={"fecha_saldo": (hoy - timedelta(days=731)).isoformat()},
-    )
-    assert res_vieja.status_code == 422
-    assert "La fecha del saldo no puede ser de hace más de 2 años." in res_vieja.text
-
-    # 5. 422 fecha igual o posterior: "Solo se puede mover la fecha hacia atrás."
-    # Fecha igual (hoy-10)
-    res_igual = client.post(
-        f"/billeteras/{b_con_pp.id}/fecha-saldo/previsualizar",
-        json={"fecha_saldo": (hoy - timedelta(days=10)).isoformat()},
-    )
-    assert res_igual.status_code == 422
-    assert "Solo se puede mover la fecha hacia atrás." in res_igual.text
-
-    # Fecha posterior (hoy-5)
-    res_posterior = client.patch(
+    assert res_prev.status_code in (404, 405)
+    res_cambio = client.patch(
         f"/billeteras/{b_con_pp.id}/fecha-saldo",
-        json={"fecha_saldo": (hoy - timedelta(days=5)).isoformat()},
+        json={"fecha_saldo": (hoy - timedelta(days=15)).isoformat()},
     )
-    assert res_posterior.status_code == 422
-    assert "Solo se puede mover la fecha hacia atrás." in res_posterior.text
+    assert res_cambio.status_code in (404, 405)
+    db_session.refresh(b_con_pp)
+    assert b_con_pp.fecha_saldo == hoy - timedelta(days=10)
+    assert b_con_pp.saldo_actual == Decimal("50000.00")
+    assert b_con_pp.saldo_inicial == Decimal("50000.00")
+    app.dependency_overrides.clear()
 
 
 def test_historial_fila_saldo_inicial(db_session: Session):

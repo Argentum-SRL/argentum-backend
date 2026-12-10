@@ -12,7 +12,13 @@ from sqlalchemy.orm import Session
 from app.core.entidades import ALIAS_ENTIDADES, entidad_de_texto
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import Moneda
-from app.routers.whatsapp.cuentas_wpp import automaticas, es_apartado
+from app.routers.whatsapp.cuentas_wpp import (
+    automaticas,
+    coincide_visible,
+    cuentas_de_billetera_nombrada,
+    es_apartado,
+    separar_cuenta_y_billetera,
+)
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.utils.texto import normalizar_texto
@@ -91,13 +97,64 @@ def _moneda_str(m: Moneda | str | None) -> str | None:
     return m.value if hasattr(m, "value") else str(m)
 
 
+def _en_billetera(
+    texto: str,
+    cuentas: list[Billetera],
+    m_hint: str | None,
+) -> tuple[str, Billetera | None, list[Billetera], str | None] | None:
+    """La cuenta nombrada dentro de las cuentas de una billetera (o None si no está)."""
+    b, cands = resolver_billetera_cascada(texto, cuentas)
+    if b is None and len(cands) > 1 and m_hint:
+        de_m = [c for c in cands if _moneda_str(c.moneda) == m_hint]
+        if len(de_m) == 1:
+            b = de_m[0]
+        elif len(de_m) > 1:
+            cands = de_m
+    if b is not None:
+        ent = getattr(b, "entidad_efectiva", None) or entidad_de_texto(b.nombre)
+        return "ok", b, [b], ent
+    if len(cands) > 1:
+        return "ambigua", None, cands, None
+    return None
+
+
+def _cuenta_con_billetera(
+    texto: str,
+    billeteras: list[Billetera],
+    m_hint: str | None,
+    ambito: str | None,
+) -> tuple[str, Billetera | None, list[Billetera], str | None] | None:
+    """
+    Cuenta nombrada junto con su billetera (09/12/2026): "ahorro de galicia",
+    "gimnasio en mp", "mp gimnasio", o una billetera dicha al principio del mensaje
+    ("de mp pasá de gimnasio a súper"). Un nombre exacto de cuenta manda.
+    """
+    t = normalizar_texto(texto)
+    exactas = [b for b in billeteras if normalizar_texto(b.nombre) == t]
+    if len(exactas) == 1 or coincide_visible(t, billeteras):
+        return None
+    sep = separar_cuenta_y_billetera(t, billeteras)
+    if sep is not None:
+        res = _en_billetera(sep[0], sep[1], m_hint)
+        if res is not None:
+            return res
+    if ambito:
+        cuentas = cuentas_de_billetera_nombrada(normalizar_texto(ambito), billeteras)
+        if cuentas:
+            return _en_billetera(texto, cuentas, m_hint)
+    return None
+
+
 def resolver_cuenta(
     texto: str,
     billeteras: list[Billetera],
     moneda_hint: Moneda | str | None = None,
+    ambito: str | None = None,
 ) -> tuple[str, Billetera | None, list[Billetera], str | None]:
     """
     Resuelve una cuenta entre las billeteras disponibles:
+    0) Cuenta nombrada con su billetera ("ahorro de galicia") o dentro de la
+       billetera dicha al principio del mensaje (ambito).
     1) Cascada de nombres y alias existentes.
     2) Efectivo / cash / cajero según moneda_hint o ARS.
     3) Catálogo oficial de entidades bancarias.
@@ -109,6 +166,11 @@ def resolver_cuenta(
 
     t = normalizar_texto(texto)
     m_hint = _moneda_str(moneda_hint)
+
+    # 0. Cuenta con su billetera
+    con_billetera = _cuenta_con_billetera(texto, billeteras, m_hint, ambito)
+    if con_billetera is not None:
+        return con_billetera
 
     # 1. resolver_billetera_cascada
     b_cascada, cands_cascada = resolver_billetera_cascada(texto, billeteras)

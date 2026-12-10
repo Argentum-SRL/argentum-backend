@@ -1105,7 +1105,10 @@ def _registrar_movimiento_directo(
     nombre_billetera = entidades.get("billetera_resuelta_nombre") or (
         entidades.get("billetera_destino") if tipo_val == "ingreso" else entidades.get("billetera_origen")
     )
-    billetera_id = _resolver_billetera(nombre_billetera, usuario.id, db, moneda=moneda_sol)
+    # Cuenta ya elegida por id (pago a otra persona desde la cuenta del pase)
+    billetera_id = UUID(str(entidades["billetera_id"])) if entidades.get("billetera_id") else None
+    if not billetera_id:
+        billetera_id = _resolver_billetera(nombre_billetera, usuario.id, db, moneda=moneda_sol)
     if not billetera_id:
         b_def = cuenta_por_defecto(_obtener_billeteras_activas(usuario.id, db, moneda=moneda_sol))
         billetera_id = b_def.id if b_def else None
@@ -1114,7 +1117,9 @@ def _registrar_movimiento_directo(
         return None, "No encontré esa cuenta."
 
     billetera = db.execute(
-        select(Billetera).where(Billetera.id == billetera_id).with_for_update()
+        select(Billetera).where(
+            Billetera.id == billetera_id, Billetera.usuario_id == usuario.id
+        ).with_for_update()
     ).scalars().first()
     if not billetera:
         return None, "No encontré esa cuenta."

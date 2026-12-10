@@ -715,7 +715,16 @@ def test_f20_le_pase_no_transferencia(db, usuario, datos_base, mensajes_wpp):
 
 
 def test_f21_cuenta_desconocida_deterministico(db, usuario, datos_base, mensajes_wpp):
+    # Desde el 09/12/2026 (paso VC): un nombre que no es cuenta ni banco no va a la IA;
+    # pregunta si es otra persona o una cuenta propia (pase_o_persona).
     res = simular_mensaje("pasé 20k a juan", usuario, db)
+    assert res is True
+    assert mensajes_wpp == [
+        "¿Juan es otra persona o una cuenta tuya?\n1. Otra persona\n2. Una cuenta mía"
+    ]
+    # Con para qué ("por el asado") lo sigue entendiendo la IA
+    mensajes_wpp.clear()
+    res = simular_mensaje("pasé 20k a juan por el asado", usuario, db)
     assert res is False
     assert len(mensajes_wpp) == 0
 
@@ -866,9 +875,11 @@ def test_f27_camino_ia_cuenta_desconocida(db, usuario, datos_base, mensajes_wpp)
         "5491100000000",
         "wamid_ia_27",
     )
+    # Desde el 09/12/2026 (paso VC): la IA dijo pase, pero Juan no es una cuenta tuya:
+    # pregunta si es otra persona o una cuenta propia en lugar de "No encontré la cuenta".
     assert len(mensajes_wpp) == 1
     assert mensajes_wpp[0] == (
-        "No encontré la cuenta Juan. Mandámelo así: _pasé 20 mil de Galicia a Mercado Pago_."
+        "¿Juan es otra persona o una cuenta tuya?\n1. Otra persona\n2. Una cuenta mía"
     )
 
     trs = db.execute(select(TransferenciaInterna)).scalars().all()
