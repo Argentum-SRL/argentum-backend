@@ -22,6 +22,7 @@ class GrupoCuotasResumen(BaseModel):
     # VG: compra en cuotas sin tarjeta (Mercado Crédito y parecidos) y la cuenta de la que salen
     sin_tarjeta: bool = False
     billetera_nombre: str | None = None
+    billetera_id: UUID | None = None
     fecha_compra: date
     transaccion_padre_id: UUID
     tiene_interes: bool

@@ -145,6 +145,7 @@ def mapear_grupo_resumen(
         "tarjeta_nombre": tarjeta_nombre,
         "sin_tarjeta": grupo.tarjeta_id is None,
         "billetera_nombre": cuotas_sin_tarjeta_service.nombre_cuenta(grupo),
+        "billetera_id": cuotas_sin_tarjeta_service.cuenta_id(grupo),
         "fecha_compra": grupo.transaccion_padre.fecha if grupo.transaccion_padre else _hoy_argentina(),
         "transaccion_padre_id": grupo.transaccion_padre_id,
         "tiene_interes": grupo.tiene_interes,

@@ -558,6 +558,11 @@ def actualizar_grupo(
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
 
+    # VG2: sin tarjeta, cambiar la cuenta no toca fechas ni montos de las cuotas que faltan
+    from app.services import cuotas_sin_tarjeta_service as cst
+    if cst.es_grupo_sin_tarjeta(grupo) and cst.editar_cuenta(db, grupo, data):
+        data = data.model_copy(update={"billetera_id": None})
+
     cambia_tarjeta_o_fecha = (
         data.tarjeta_id is not None or
         data.billetera_id is not None or

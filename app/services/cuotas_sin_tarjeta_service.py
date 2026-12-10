@@ -26,6 +26,8 @@ from app.utils.fecha import hoy_argentina
 
 TEXTO_SOLO_GASTOS = "Las cuotas sin tarjeta son solo para gastos."
 TEXTO_CUENTA_INVERSION = "Las cuotas no pueden salir de una cuenta de inversión. Elegí otra cuenta."
+TEXTO_NO_USA_TARJETA = "Esta compra en cuotas no usa tarjeta. Elegí una cuenta."
+TEXTO_YA_PAGADA = "Esta compra ya está completamente pagada, no se puede cambiar la cuenta."
 
 
 def es_sin_tarjeta(tarjeta_id: object, metodo_pago: object) -> bool:
@@ -79,6 +81,58 @@ def marcar_cuota_debitada(db: Session, tx: Transaccion) -> None:
     ).first()
     if quedan is None:
         grupo.estado = EstadoGrupoCuotas.COMPLETADO
+
+
+def es_grupo_sin_tarjeta(grupo: GrupoCuotas) -> bool:
+    """True si la compra en cuotas sale de una cuenta y no de una tarjeta."""
+    padre = grupo.transaccion_padre
+    return grupo.tarjeta_id is None and padre is not None and es_sin_tarjeta(None, padre.metodo_pago)
+
+
+def cuenta_id(grupo: GrupoCuotas):
+    """La cuenta de la que salen las cuotas sin tarjeta (None si tiene tarjeta)."""
+    if grupo.tarjeta_id is not None or grupo.transaccion_padre is None:
+        return None
+    return grupo.transaccion_padre.billetera_id
+
+
+def cambiar_cuenta(db: Session, grupo: GrupoCuotas, billetera_id) -> None:
+    """
+    VG2: las cuotas que faltan pasan a salir de otra cuenta, con las mismas fechas y montos.
+    Las que ya salieron quedan en la cuenta de antes. No mueve ningún saldo (las que faltan
+    todavía no salieron).
+    """
+    from app.models.billetera import Billetera
+    from app.services.transaccion_service import _validar_moneda_coincide
+
+    billetera = db.execute(
+        select(Billetera).where(Billetera.id == billetera_id, Billetera.usuario_id == grupo.usuario_id)
+    ).scalar_one_or_none()
+    if billetera is None:
+        raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+    validar_cuenta(billetera, TipoTransaccion.EGRESO)
+    _validar_moneda_coincide(grupo.moneda, billetera)
+    pendientes = [c for c in grupo.cuotas if not c.pagada]
+    if not pendientes:
+        raise HTTPException(status_code=400, detail=TEXTO_YA_PAGADA)
+    grupo.transaccion_padre.billetera_id = billetera.id
+    for c in pendientes:
+        if c.transaccion is not None and not c.transaccion.saldo_aplicado:
+            c.transaccion.billetera_id = billetera.id
+    db.flush()
+
+
+def editar_cuenta(db: Session, grupo: GrupoCuotas, data) -> bool:
+    """
+    VG2: al editar una compra sin tarjeta, frena el paso a una tarjeta y, si viene una cuenta
+    nueva sin fecha de referencia, mueve ahí las cuotas que faltan. True si cambió la cuenta.
+    """
+    if data.tarjeta_id is not None:
+        raise HTTPException(status_code=400, detail=TEXTO_NO_USA_TARJETA)
+    if data.billetera_id is None or data.fecha_referencia is not None:
+        return False
+    cambiar_cuenta(db, grupo, data.billetera_id)
+    return True
 
 
 def nombre_cuenta(grupo: GrupoCuotas) -> str | None:
