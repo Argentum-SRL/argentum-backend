@@ -399,15 +399,6 @@ def test_uc4_validaciones_unir_cuenta(db: Session):
     dia_a_dia = _crear_cuenta(
         db, u.id, "Galicia", Moneda.ARS, Decimal("100000"), TipoCuenta.DIA_A_DIA
     )
-    ap_gastos = _crear_cuenta(
-        db,
-        u.id,
-        "Servicios",
-        Moneda.ARS,
-        Decimal("50000"),
-        TipoCuenta.APARTADO,
-        PropositoApartado.GASTOS_MES,
-    )
     ap_arch = _crear_cuenta(
         db,
         u.id,
@@ -444,12 +435,7 @@ def test_uc4_validaciones_unir_cuenta(db: Session):
         (
             dia_a_dia.id,
             400,
-            "Solo se puede unir un apartado para ahorrar o una cuenta de inversión.",
-        ),
-        (
-            ap_gastos.id,
-            400,
-            "Solo se puede unir un apartado para ahorrar o una cuenta de inversión.",
+            "Solo se puede unir un apartado o una cuenta de inversión.",
         ),
         (ap_arch.id, 400, "Esa cuenta está archivada."),
         (cta_otro.id, 404, "No se encontró esa cuenta."),

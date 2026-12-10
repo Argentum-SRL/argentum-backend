@@ -13,6 +13,7 @@ from app.core.database import SessionLocal
 from app.core.job_lock import intentar_tomar_lock_job, liberar_lock_job
 from app.models.notificacion import TipoNotificacion, NivelNotificacion
 from app.models.transaccion import Transaccion, TipoTransaccion, OrigenTransaccion
+from app.services import apartado_proposito_service
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services.notificacion_service import (
     obtener_configuracion,
@@ -109,6 +110,7 @@ def aplicar_movimientos_con_fecha_llegada(db: Session) -> int:
 def _job_aplicar_movimientos_con_fecha_llegada(db: Optional[Session] = None) -> int:
     """
     Job que corre todos los días a las 00:05 de Argentina.
+    Después vuelve a deducir para qué es cada apartado (D-AP).
     Utiliza advisory lock para coordinar instancias y asegurar idempotencia.
     """
     sesion_propia = False
@@ -126,7 +128,10 @@ def _job_aplicar_movimientos_con_fecha_llegada(db: Optional[Session] = None) -> 
             return 0
         lock_adquirido = True
 
-        return aplicar_movimientos_con_fecha_llegada(db)
+        aplicados = aplicar_movimientos_con_fecha_llegada(db)
+        # D-AP: cada día se vuelve a deducir para qué es cada apartado
+        apartado_proposito_service.recalcular_todos(db)
+        return aplicados
     except Exception as e:
         logger.exception("Error en job _job_aplicar_movimientos_con_fecha_llegada: %s", e)
         if sesion_propia:

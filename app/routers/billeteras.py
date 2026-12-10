@@ -45,7 +45,7 @@ from app.schemas.ajuste_saldo import (
 )
 from app.schemas.pregunta_saldo import PreguntaSaldoResponse
 from app.services import usuario_service, rendimiento_billetera_service, ajuste_saldo_service, idempotencia_service, pregunta_saldo_service
-from app.services import contenedores_service, plazo_fijo_service
+from app.services import apartado_proposito_service, contenedores_service, plazo_fijo_service
 from app.services.tasas_service import ultimas_tasas, tasa_efectiva, rendimiento_por_saldos
 from app.utils.fecha import hoy_argentina
 
@@ -64,7 +64,6 @@ class CrearBilleteraRequest(BaseModel):
     bank_id: str | None = Field(default=None, max_length=50)
     contenedor_id: UUID | None = None
     tipo_cuenta: TipoCuenta | None = None
-    proposito_apartado: PropositoApartado | None = None
     tope_tasa: Decimal | None = Field(
         default=None, ge=Decimal("0"), decimal_places=2, max_digits=15
     )
@@ -432,9 +431,7 @@ def create_billetera(
             TipoCuenta.INVERSION if body.es_inversion else TipoCuenta.DIA_A_DIA
         )
 
-    contenedores_service.validar_tipo_y_proposito(
-        tipo_final, body.proposito_apartado, body.es_efectivo
-    )
+    contenedores_service.validar_tipo_cuenta(tipo_final, body.es_efectivo)
 
     contenedor_destino = None
     orden_destino = 0
@@ -526,7 +523,10 @@ def create_billetera(
         es_efectivo=body.es_efectivo,
         es_inversion=(tipo_final == TipoCuenta.INVERSION),
         tipo_cuenta=tipo_final,
-        proposito_apartado=body.proposito_apartado,
+        # D-AP: un apartado nuevo no tiene gastos ni meta, así que es para ahorrar
+        proposito_apartado=(
+            PropositoApartado.AHORRO if tipo_final == TipoCuenta.APARTADO else None
+        ),
         tope_tasa=body.tope_tasa,
         pf_monto=body.pf_monto,
         pf_fecha_constitucion=body.pf_fecha_constitucion,
@@ -642,24 +642,16 @@ def update_billetera(
     else:
         tipo_final = tipo_actual
 
-    # 2. Propósito final (D-6)
-    if tipo_final == TipoCuenta.APARTADO:
-        if (
-            "proposito_apartado" in body.model_fields_set
-            and body.proposito_apartado is not None
-        ):
-            proposito_final = body.proposito_apartado
-        else:
-            proposito_final = billetera.proposito_apartado
+    # 2. Propósito final: lo deduce la app (D-AP, 09/12/2026)
+    if tipo_final != TipoCuenta.APARTADO:
+        proposito_final = None
+    elif tipo_actual == TipoCuenta.APARTADO:
+        proposito_final = billetera.proposito_apartado
     else:
-        proposito_final = (
-            body.proposito_apartado if body.proposito_apartado is not None else None
-        )
+        proposito_final = apartado_proposito_service.proposito_deducido(db, billetera)
 
-    # 3. Reglas de tipo y propósito (D-6)
-    contenedores_service.validar_tipo_y_proposito(
-        tipo_final, proposito_final, bool(es_efectivo_target)
-    )
+    # 3. Reglas del tipo de cuenta (D-6)
+    contenedores_service.validar_tipo_cuenta(tipo_final, bool(es_efectivo_target))
 
     # 4. Plazo fijo final (D-6)
     pf_campos = (
@@ -712,11 +704,8 @@ def update_billetera(
             detail="Un plazo fijo tiene que ser una cuenta de inversión.",
         )
 
-    # 5. Meta vinculada (D-6)
-    es_respaldo = tipo_final == TipoCuenta.INVERSION or (
-        tipo_final == TipoCuenta.APARTADO
-        and proposito_final == PropositoApartado.AHORRO
-    )
+    # 5. Meta vinculada (D-6; con D-AP todo apartado puede respaldar una meta)
+    es_respaldo = tipo_final in (TipoCuenta.INVERSION, TipoCuenta.APARTADO)
     if not es_respaldo:
         mc = db.execute(
             select(MetaCuenta).where(MetaCuenta.billetera_id == billetera.id)

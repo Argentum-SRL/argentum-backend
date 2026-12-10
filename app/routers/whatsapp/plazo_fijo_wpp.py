@@ -195,8 +195,8 @@ def manejar_alta_plazo_fijo(ctx: ContextoMensaje) -> bool:
     cont = buscar_contenedor(db, ctx.usuario.id, pedido["donde"])
     try:
         if cont is not None:
-            contenedores_service.validar_tipo_y_proposito(
-                TipoCuenta.INVERSION, None, bool(cont.es_efectivo)
+            contenedores_service.validar_tipo_cuenta(
+                TipoCuenta.INVERSION, bool(cont.es_efectivo)
             )
         plazo_fijo_service.validar_plazo_fijo(
             TipoCuenta.INVERSION, mon_enum, pedido["monto"], pedido["tna"],

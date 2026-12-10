@@ -2,8 +2,8 @@
 """
 Pruebas de V4d: apartados, plazo fijo y metas con cuentas por WhatsApp.
 
-3bA: "abrí una reserva para viaje en mercado pago con 20000" pregunta "¿Para qué es?"
-(1. Para ahorrar / 2. Para gastos del mes) y crea el apartado con ese saldo.
+10A y D-AP: "abrí una reserva para viaje en mercado pago con 20000" pregunta Sí o No
+("¿Creo el apartado Viaje en Mercado Pago con $20.000?") y crea el apartado con ese saldo.
 7A: "hice un plazo fijo de 500000 en santander a 30 días al 30%" pregunta Sí o No y lo
 crea; al vencer, "renové el plazo fijo" lo renueva con el total y "volvió a mi cuenta"
 pasa el total a la cuenta de día a día de esa billetera.
@@ -212,19 +212,16 @@ def test_dp4_detecta_unir_meta():
 
 
 def test_ap1_reserva_para_ahorrar_con_tasa_sola(db, monkeypatch):
-    """AP1: pregunta para qué es; con 1 crea el apartado para ahorrar con la tasa de MP."""
+    """AP1: pregunta Sí o No (D-AP: sin "¿Para qué es?"); con 1 la crea para ahorrar."""
     esc = _escenario(db)
     _tasa(db, "Mercado Fondo - Clase A", "28.5")
     enviados = instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
     _enviar(TEL, "abrí una reserva para viaje en mercado pago con 20000")
-    assert enviados[-1] == (
-        "Apartado Viaje en Mercado Pago con $20.000. ¿Para qué es?\n"
-        "1. Para ahorrar\n2. Para gastos del mes"
-    )
+    assert enviados[-1] == "¿Creo el apartado Viaje en Mercado Pago con $20.000?"
     assert _buscar(db, "Viaje") is None
     _enviar(TEL, "1")
-    assert enviados[-1] == "Listo. Creé Mercado Pago · Viaje con $20.000 para ahorrar."
+    assert enviados[-1] == "Listo. Creé Mercado Pago · Viaje con $20.000."
     b = _buscar(db, "Viaje")
     assert b.tipo_cuenta == TipoCuenta.APARTADO
     assert b.proposito_apartado == PropositoApartado.AHORRO
@@ -236,17 +233,17 @@ def test_ap1_reserva_para_ahorrar_con_tasa_sola(db, monkeypatch):
     assert tasa.origen == "automatica" and tasa.tna == Decimal("28.5")
 
 
-def test_ap2_para_gastos_del_mes_con_palabras(db, monkeypatch):
-    """AP2: sin nombre y con 'para gastos del mes': se llama Gastos del mes."""
+def test_ap2_sin_nombre_se_llama_apartado(db, monkeypatch):
+    """AP2: sin nombre y con Sí: se llama Apartado y nace para ahorrar."""
     esc = _escenario(db)
     enviados = instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
     _enviar(TEL, "creá un apartado en galicia con 30000")
-    assert enviados[-1].startswith("Apartado en Galicia con $30.000. ¿Para qué es?")
-    _enviar(TEL, "para gastos del mes")
-    assert enviados[-1] == "Listo. Creé Galicia · Gastos del mes con $30.000 para gastos del mes."
-    b = _buscar(db, "Gastos del mes", esc["pesos"].contenedor_id)
-    assert b.proposito_apartado == PropositoApartado.GASTOS_MES
+    assert enviados[-1] == "¿Creo un apartado en Galicia con $30.000?"
+    _enviar(TEL, "sí")
+    assert enviados[-1] == "Listo. Creé Galicia · Apartado con $30.000."
+    b = _buscar(db, "Apartado", esc["pesos"].contenedor_id)
+    assert b.proposito_apartado == PropositoApartado.AHORRO
 
 
 def test_ap3_nombre_repetido_suma_un_numero(db, monkeypatch):
@@ -254,9 +251,9 @@ def test_ap3_nombre_repetido_suma_un_numero(db, monkeypatch):
     esc = _escenario(db)
     enviados = instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
-    _enviar(TEL, "abrí un apartado en galicia con 1000")
-    _enviar(TEL, "ahorrar")
-    assert enviados[-1] == "Listo. Creé Galicia · Ahorro 2 con $1.000 para ahorrar."
+    _enviar(TEL, "abrí un apartado ahorro en galicia con 1000")
+    _enviar(TEL, "sí")
+    assert enviados[-1] == "Listo. Creé Galicia · Ahorro 2 con $1.000."
     assert _buscar(db, "Ahorro 2", esc["pesos"].contenedor_id) is not None
 
 
@@ -290,16 +287,17 @@ def test_ap5_no_y_otro_mensaje(db, monkeypatch):
     assert _cantidad(db, Billetera) == antes
 
 
-def test_ap6_numero_fuera_de_la_lista_deja_la_pregunta(db, monkeypatch):
-    """AP6: '3' avisa y la pregunta sigue; '2' la crea para gastos del mes."""
+def test_ap6_un_numero_que_no_es_si_cierra_la_pregunta(db, monkeypatch):
+    """AP6: '3' no es Sí: la pregunta se cierra y no se crea nada."""
     _escenario(db)
-    enviados = instalar_enviados(monkeypatch)
+    instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
+    antes = _cantidad(db, Billetera)
     _enviar(TEL, "abrí un apartado super en santander con 8000")
     _enviar(TEL, "3")
-    assert enviados[-1] == "Ese número no está en la lista. Elegí del 1 al 2."
-    _enviar(TEL, "2")
-    assert enviados[-1] == "Listo. Creé Santander · Super con $8.000 para gastos del mes."
+    _enviar(TEL, "1")
+    assert _cantidad(db, Billetera) == antes
+    assert _buscar(db, "Super") is None
 
 
 def test_ap7_billetera_nueva_y_efectivo(db, monkeypatch):
@@ -310,10 +308,10 @@ def test_ap7_billetera_nueva_y_efectivo(db, monkeypatch):
     _ia(monkeypatch, NADA)
     _enviar(TEL, "abrí un apartado en brubank con 7000")
     _enviar(TEL, "1")
-    b = _buscar(db, "Ahorro", None)
+    b = _buscar(db, "Apartado", None)
     nuevo = [c for c in db.execute(select(Contenedor)).scalars() if c.nombre == "Brubank"]
     assert len(nuevo) == 1 and nuevo[0].entidad_id == "brubank"
-    assert enviados[-1] == "Listo. Creé Ahorro con $7.000 para ahorrar."
+    assert enviados[-1] == "Listo. Creé Apartado con $7.000."
     assert b is not None
     antes = _cantidad(db, Billetera)
     _enviar(TEL, "abrí un apartado en efectivo con 1000")
@@ -323,18 +321,15 @@ def test_ap7_billetera_nueva_y_efectivo(db, monkeypatch):
 
 
 def test_ap8_botones_y_reglas_de_texto():
-    """AP8: '¿Para qué es?' sale con dos botones; los textos cumplen las reglas."""
-    pregunta = (
-        "Apartado Viaje en Mercado Pago con $20.000. ¿Para qué es?\n"
-        "1. Para ahorrar\n2. Para gastos del mes"
-    )
+    """AP8: '¿Creo el apartado...?' sale con Sí y No; los textos cumplen las reglas."""
+    pregunta = "¿Creo el apartado Viaje en Mercado Pago con $20.000?"
     bloque = armar_interactivo(pregunta)
     titulos = [b["reply"]["title"] for b in bloque["action"]["buttons"]]
-    assert bloque["type"] == "button" and titulos == ["Para ahorrar", "Para gastos del mes"]
+    assert bloque["type"] == "button" and titulos == ["Sí", "No"]
     for texto in (
         pregunta,
         TEXTO_APARTADO_FALTA_DATO,
-        "Listo. Creé Mercado Pago · Viaje con $20.000 para ahorrar.",
+        "Listo. Creé Mercado Pago · Viaje con $20.000.",
         TEXTO_PF_FALTA_DATO,
         "¿Creo el plazo fijo en Santander de $500.000 a 30 días al 30%?",
         "Listo. Creé Santander · Plazo fijo con $500.000.\nVas a cobrar $512.329 el 19/12.",
@@ -662,9 +657,7 @@ def test_me4_cuenta_que_no_se_puede_unir_o_no_existe(db, monkeypatch):
     enviados = instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
     _enviar(TEL, "uní la meta viaje con santander")
-    assert enviados[-1] == (
-        "Solo se puede unir un apartado para ahorrar o una cuenta de inversión."
-    )
+    assert enviados[-1] == "Solo se puede unir un apartado o una cuenta de inversión."
     _enviar(TEL, "uní la meta viaje con brubank")
     assert enviados[-1] == TEXTO_CUENTA_NO_ENCONTRADA
     _enviar(TEL, "uní la meta auto con galicia ahorro")

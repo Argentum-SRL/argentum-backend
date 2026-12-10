@@ -228,25 +228,11 @@ def _crear_meta(
 
 
 def test_al1_alta_apartado_en_contenedor(db_sqlite: Session):
-    """AL.1: alta de apartado en Galicia exige propósito y asigna orden y nombre visible."""
+    """AL.1: alta de apartado en Galicia: el propósito lo deduce la app (D-AP)."""
     u, ctas = _armar_p1(db_sqlite)
     cont_gal_id = str(ctas["galicia"].contenedor_id)
     client = _cliente_con_usuario(db_sqlite, u)
     try:
-        antes = _conteos(db_sqlite)
-        r_err = client.post(
-            "/billeteras",
-            json={
-                "nombre": "Para el alquiler",
-                "moneda": "ARS",
-                "tipo_cuenta": "apartado",
-                "contenedor_id": cont_gal_id,
-            },
-        )
-        assert r_err.status_code == 400
-        assert _mensaje_error(r_err) == "Falta elegir para qué es el apartado."
-        assert _conteos(db_sqlite) == antes
-
         r_ok = client.post(
             "/billeteras",
             json={
@@ -260,7 +246,7 @@ def test_al1_alta_apartado_en_contenedor(db_sqlite: Session):
         assert r_ok.status_code == 201, r_ok.text
         d = r_ok.json()
         assert d["tipo_cuenta"] == "apartado"
-        assert d["proposito_apartado"] == "gastos_mes"
+        assert d["proposito_apartado"] == "ahorro"
         assert d["contenedor_id"] == cont_gal_id
         assert d["orden_en_contenedor"] == 3
         assert d["principal_de_moneda"] is False
@@ -291,16 +277,6 @@ def test_al2_validaciones_alta(db_sqlite: Session):
     client = _cliente_con_usuario(db_sqlite, u)
     try:
         casos = [
-            (
-                {
-                    "nombre": "Mala 1",
-                    "moneda": "ARS",
-                    "tipo_cuenta": "dia_a_dia",
-                    "proposito_apartado": "ahorro",
-                },
-                400,
-                "Solo los apartados llevan para qué son.",
-            ),
             (
                 {
                     "nombre": "Ef Malo",
@@ -475,7 +451,7 @@ def test_al4_plazo_fijo_alta_y_validaciones(db_sqlite: Session):
 
 
 def test_ed1_patch_tipo_con_meta(db_sqlite: Session):
-    """ED.1: PATCH bloquea cambiar tipo/propósito si respalda meta, permite inversión."""
+    """ED.1: con meta no pasa a día a día; el propósito no se edita (D-AP)."""
     u, ctas = _armar_p1(db_sqlite)
     reserva = ctas["reserva"]
     viaje = _crear_meta(db_sqlite, u.id, "Viaje", Decimal("500000.00"))
@@ -495,8 +471,8 @@ def test_ed1_patch_tipo_con_meta(db_sqlite: Session):
         r2 = client.patch(
             f"/billeteras/{reserva.id}", json={"proposito_apartado": "gastos_mes"}
         )
-        assert r2.status_code == 400
-        assert _mensaje_error(r2) == esperado
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["proposito_apartado"] == "ahorro"
 
         r3 = client.patch(
             f"/billeteras/{reserva.id}", json={"tipo_cuenta": "inversion"}
@@ -515,7 +491,7 @@ def test_ed1_patch_tipo_con_meta(db_sqlite: Session):
 
 
 def test_ed2_patch_tipo_sin_meta(db_sqlite: Session):
-    """ED.2: PATCH de tipo sin meta valida propósito y mantiene compatibilidad es_inversion."""
+    """ED.2: PATCH de tipo sin meta deduce el propósito (D-AP) y mantiene es_inversion."""
     u, ctas = _armar_p1(db_sqlite)
     iol = ctas["iol"]
     galicia = ctas["galicia"]
@@ -533,15 +509,9 @@ def test_ed2_patch_tipo_sin_meta(db_sqlite: Session):
 
     client = _cliente_con_usuario(db_sqlite, u)
     try:
-        r1 = client.patch(f"/billeteras/{iol.id}", json={"tipo_cuenta": "apartado"})
-        assert r1.status_code == 400
-        assert _mensaje_error(r1) == "Falta elegir para qué es el apartado."
-
-        r2 = client.patch(
-            f"/billeteras/{iol.id}",
-            json={"tipo_cuenta": "apartado", "proposito_apartado": "ahorro"},
-        )
+        r2 = client.patch(f"/billeteras/{iol.id}", json={"tipo_cuenta": "apartado"})
         assert r2.status_code == 200, r2.text
+        assert r2.json()["proposito_apartado"] == "ahorro"
         db_sqlite.expire_all()
         iol_db = db_sqlite.get(Billetera, iol.id)
         assert iol_db is not None
@@ -550,8 +520,8 @@ def test_ed2_patch_tipo_sin_meta(db_sqlite: Session):
         r3 = client.patch(
             f"/billeteras/{galicia.id}", json={"proposito_apartado": "ahorro"}
         )
-        assert r3.status_code == 400
-        assert _mensaje_error(r3) == "Solo los apartados llevan para qué son."
+        assert r3.status_code == 200, r3.text
+        assert r3.json()["proposito_apartado"] is None
 
         r4 = client.patch(
             f"/billeteras/{gastos.id}", json={"es_inversion": True}

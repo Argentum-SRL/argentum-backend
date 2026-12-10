@@ -57,7 +57,6 @@ class BilleteraUpdate(BaseModel):
     bank_id: str | None = Field(default=None, max_length=50)
     nivel_tasa: str | None = Field(default=None, max_length=120)
     tipo_cuenta: TipoCuenta | None = None
-    proposito_apartado: PropositoApartado | None = None
     tope_tasa: Decimal | None = Field(
         default=None, ge=Decimal("0"), decimal_places=2, max_digits=15
     )

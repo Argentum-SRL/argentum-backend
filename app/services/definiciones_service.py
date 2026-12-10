@@ -157,6 +157,13 @@ def cond_billetera_operativa() -> BinaryExpression:
     return Billetera.tipo_cuenta != TipoCuenta.INVERSION
 
 
+def es_apartado(b: Any) -> bool:
+    """Indica en memoria si la cuenta es un apartado (para qué es lo deduce la app, D-AP)."""
+    if b is None:
+        return False
+    return _valor_enum_o_texto(getattr(b, "tipo_cuenta", None)) == TipoCuenta.APARTADO.value
+
+
 def es_apartado_de_ahorro(b: Any) -> bool:
     """Indica en memoria si la cuenta es un apartado con propósito de ahorro."""
     if b is None:

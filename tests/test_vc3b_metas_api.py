@@ -622,9 +622,12 @@ def test_cu1_cuentas_para_unir_filtro_orden_y_404(db_sqlite: Session):
     assert _dec(data["aportado_fuera"]) == Decimal("0.00")
 
     ids = [c["billetera_id"] for c in data["cuentas"]]
-    esperados = {str(ctas["iol"].id), str(ctas["plazo_fijo"].id)}
+    # D-AP (09/12/2026): cualquier apartado se puede unir, también el de gastos (Alquiler)
+    esperados = {
+        str(ctas["alquiler"].id), str(ctas["iol"].id), str(ctas["plazo_fijo"].id)
+    }
     assert set(ids) == esperados
-    assert len(ids) == 2
+    assert len(ids) == 3
 
     pf_item = [
         c for c in data["cuentas"] if c["billetera_id"] == str(ctas["plazo_fijo"].id)
@@ -648,7 +651,7 @@ def test_cu1_cuentas_para_unir_filtro_orden_y_404(db_sqlite: Session):
     assert resp_404.status_code == 404
     assert _mensaje_error(resp_404) == "No se encontró esa meta."
 
-    # Escenario P1 + Auto (sin Viaje): pregunta_aportes_viejos True y 3 cuentas
+    # Escenario P1 + Auto (sin Viaje): pregunta_aportes_viejos True y 4 cuentas
     p1_b, ctas_b = _armar_p1(db_sqlite)
     auto = _crear_auto(db_sqlite, p1_b.id, ctas_b["galicia"])
     client_b = _cliente_con_usuario(db_sqlite, p1_b)
@@ -660,6 +663,7 @@ def test_cu1_cuentas_para_unir_filtro_orden_y_404(db_sqlite: Session):
     ids_auto = {c["billetera_id"] for c in data_auto["cuentas"]}
     assert ids_auto == {
         str(ctas_b["reserva"].id),
+        str(ctas_b["alquiler"].id),
         str(ctas_b["iol"].id),
         str(ctas_b["plazo_fijo"].id),
     }
@@ -722,7 +726,7 @@ def test_un1_unir_cuenta_y_validaciones(db_sqlite: Session):
             auto.id,
             ctas["galicia"].id,
             400,
-            "Solo se puede unir un apartado para ahorrar o una cuenta de inversión.",
+            "Solo se puede unir un apartado o una cuenta de inversión.",
         ),
         (
             auto.id,

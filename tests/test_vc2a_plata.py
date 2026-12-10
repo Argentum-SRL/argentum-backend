@@ -570,7 +570,12 @@ def test_u3_contexto_financiero_wallets_override(
 def test_u4_fin_de_mes_y_transferencias_a_apartados(
     db: Session, persona_a: PersonaA
 ):
-    """U.4: pasar plata a apartado ahorro baja saldo_hoy sin alterar saldo_inicio; gastos_mes no."""
+    """U.4: pasar plata a un apartado de ahorro baja saldo_hoy sin alterar saldo_inicio.
+
+    D-AP (09/12/2026): G3 no tuvo gastos en los últimos 2 meses, así que al guardar el pase
+    la app deduce que es para ahorrar y deja de contar como plata para gastar: saldo_hoy baja
+    sus 30.000 más los 10.000 del pase y saldo_inicio baja sus 30.000.
+    """
     fdm0 = fin_de_mes_service.calcular_fin_de_mes(
         db, persona_a.usuario, hoy=HOY_TEST
     )
@@ -610,8 +615,10 @@ def test_u4_fin_de_mes_y_transferencias_a_apartados(
     fdm2 = fin_de_mes_service.calcular_fin_de_mes(
         db, persona_a.usuario, hoy=HOY_TEST
     )
-    assert fdm2.saldo_hoy == Decimal("120000.00")
-    assert fdm2.saldo_inicio == saldo_inicio_antes
+    assert fdm2.saldo_hoy == Decimal("80000.00")
+    assert fdm2.saldo_inicio == saldo_inicio_antes - Decimal("30000.00")
+    db.refresh(persona_a.g3)
+    assert persona_a.g3.proposito_apartado == PropositoApartado.AHORRO
 
 
 def test_u5_monedas_con_saldo_apartados(db: Session):

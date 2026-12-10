@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Apartados nuevos por WhatsApp (fase_vc4d, decisiones 3bA, 10A, 6A y 20A).
+Apartados nuevos por WhatsApp (fase_vc4d y fase_vb_apartado; decisiones 10A, D-AP, 6A y 20A).
 
 "abrí una reserva para vacaciones en mercado pago con 20000" pregunta:
-  Apartado Vacaciones en Mercado Pago con $20.000. ¿Para qué es?
-  1. Para ahorrar
-  2. Para gastos del mes
-La respuesta crea el apartado con ese saldo desde hoy (como el alta de la web) y con
-ese propósito: para ahorrar no es plata libre; para gastos del mes sí cuenta para
-gastar (3bA). Solo si el mensaje dice dónde y cuánto (10A). Sin nombre, se llama
-"Ahorro" o "Gastos del mes". La tasa no se pregunta: sale sola de la entidad (6A).
+  ¿Creo el apartado Vacaciones en Mercado Pago con $20.000?
+Sí crea el apartado con ese saldo desde hoy (como el alta de la web); No no lo crea.
+No se pregunta para qué es: lo deduce la app (D-AP, apartado_proposito_service).
+Solo si el mensaje dice dónde y cuánto (10A). Sin nombre, se llama "Apartado".
+La tasa no se pregunta: sale sola de la entidad (6A).
 """
 from __future__ import annotations
 
@@ -24,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.jerga import PALABRAS_DOLARES
 from app.core.reglas_texto_wpp import ejemplo_wpp
-from app.models.billetera import Billetera, PropositoApartado, TipoCuenta
+from app.models.billetera import Billetera, TipoCuenta
 from app.models.contenedor import Contenedor
 from app.models.conversacion_wpp import ConversacionWpp
 from app.models.usuario import Moneda
@@ -38,12 +36,12 @@ from app.routers.whatsapp.alta_cuenta_wpp import (
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.db_lookups import _buscar_slot_filling_activo
-from app.routers.whatsapp.detectors import _es_cancelacion
+from app.routers.whatsapp.detectors import _es_cancelacion, _es_confirmacion
 from app.routers.whatsapp.transferencias_texto import (
     _extraer_monto_y_moneda,
     normalizar_basico,
 )
-from app.services import contenedores_service, whatsapp_service
+from app.services import contenedores_service
 from app.services.billetera_alta_service import billetera_nueva_wpp, crear_apartado_wpp
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto
@@ -56,14 +54,7 @@ TEXTO_APARTADO_FALTA_DATO = (
     + "."
 )
 TEXTO_APARTADO_NO = "Listo, no lo creo."
-NOMBRE_POR_PROPOSITO = {
-    PropositoApartado.AHORRO: "Ahorro",
-    PropositoApartado.GASTOS_MES: "Gastos del mes",
-}
-TEXTO_POR_PROPOSITO = {
-    PropositoApartado.AHORRO: "para ahorrar",
-    PropositoApartado.GASTOS_MES: "para gastos del mes",
-}
+NOMBRE_APARTADO = "Apartado"
 
 # "abrí un apartado ...", "creá una reserva ...", "nuevo apartado ..."
 _RX_APARTADO = re.compile(
@@ -75,11 +66,6 @@ _RX_APARTADO = re.compile(
 )
 _RX_EN = re.compile(r"\ben\b")
 _PALABRAS_NOMBRE = {"para", "de", "del", "llamado", "llamada", "que", "se", "llama", "el", "la"}
-_AHORRAR = {"para ahorrar", "ahorrar", "ahorro", "ahorros", "es para ahorrar"}
-_GASTOS = {
-    "para gastos del mes", "gastos del mes", "para gastos", "gastos",
-    "para pagar gastos del mes", "para pagar gastos", "gastos del mes que viene",
-}
 
 
 def _limpiar_nombre(texto: str) -> str | None:
@@ -140,7 +126,7 @@ def nombre_libre(db: Session, contenedor_id: Any, base: str) -> str:
 
 
 def manejar_alta_apartado(ctx: ContextoMensaje) -> bool:
-    """Pedido de apartado nuevo: pregunta para qué es o explica qué falta."""
+    """Pedido de apartado nuevo: pregunta Sí/No (10A) o explica qué falta."""
     if not ctx.usuario or not ctx.mensaje_texto:
         return False
     pedido = detectar_apartado(ctx.mensaje_texto)
@@ -156,8 +142,8 @@ def manejar_alta_apartado(ctx: ContextoMensaje) -> bool:
     cont = buscar_contenedor(db, ctx.usuario.id, pedido["donde"])
     if cont is not None:
         try:
-            contenedores_service.validar_tipo_y_proposito(
-                TipoCuenta.APARTADO, PropositoApartado.AHORRO, bool(cont.es_efectivo)
+            contenedores_service.validar_tipo_cuenta(
+                TipoCuenta.APARTADO, bool(cont.es_efectivo)
             )
         except HTTPException as exc:
             _guardar(ctx, str(exc.detail), None, "alta_apartado")
@@ -173,13 +159,10 @@ def manejar_alta_apartado(ctx: ContextoMensaje) -> bool:
         "contenedor_id": str(cont.id) if cont is not None else None,
         "nombre_billetera": nombre_bill,
         "entidad_id": entidad,
-        "datos_faltantes": ["proposito_apartado"],
+        "datos_faltantes": ["confirmar_apartado"],
     }
-    quien = f"Apartado {pedido['nombre']}" if pedido["nombre"] else "Apartado"
-    texto = (
-        f"{quien} en {nombre_bill} con {monto_fmt}. ¿Para qué es?\n"
-        "1. Para ahorrar\n2. Para gastos del mes"
-    )
+    quien = f"el apartado {pedido['nombre']}" if pedido["nombre"] else "un apartado"
+    texto = f"¿Creo {quien} en {nombre_bill} con {monto_fmt}?"
     _guardar(ctx, texto, estado, "alta_apartado")
     return True
 
@@ -194,18 +177,8 @@ def _buscar_pendiente(db: Session, usuario_id: Any) -> ConversacionWpp | None:
     return conv
 
 
-def _proposito(texto: str) -> PropositoApartado | None:
-    """Para ahorrar (1) o para gastos del mes (2), o None si no es ninguna."""
-    norm = normalizar_texto(texto).strip(" .!¡")
-    if norm == "1" or norm in _AHORRAR:
-        return PropositoApartado.AHORRO
-    if norm == "2" or norm in _GASTOS:
-        return PropositoApartado.GASTOS_MES
-    return None
-
-
 def manejar_respuesta_apartado(ctx: ContextoMensaje) -> bool:
-    """Respuesta a "¿Para qué es?": crea el apartado, no lo crea o sigue su camino."""
+    """Sí: crea el apartado con su saldo. No: no lo crea. Otra cosa: sigue su camino."""
     if not ctx.usuario:
         return False
     db = ctx.db
@@ -213,21 +186,13 @@ def manejar_respuesta_apartado(ctx: ContextoMensaje) -> bool:
     if conv is None:
         return False
     estado = dict(conv.slot_filling_estado)
+    conv.slot_filling_activo = False
     texto = (ctx.mensaje_texto or "").strip()
-    norm = normalizar_texto(texto).strip(" .!¡")
     if _es_cancelacion(texto):
-        conv.slot_filling_activo = False
         conv.accion_ejecutada = "cancelada"
         _guardar(ctx, TEXTO_APARTADO_NO, None, "alta_apartado")
         return True
-    if norm.isdigit() and norm not in ("1", "2"):
-        whatsapp_service.enviar_whatsapp(
-            ctx.from_number, "Ese número no está en la lista. Elegí del 1 al 2."
-        )
-        return True
-    proposito = _proposito(texto)
-    conv.slot_filling_activo = False
-    if proposito is None:
+    if not (_es_confirmacion(texto) or texto == "1"):
         db.commit()
         return False
 
@@ -239,7 +204,7 @@ def manejar_respuesta_apartado(ctx: ContextoMensaje) -> bool:
         cont = billetera_nueva_wpp(
             db, ctx.usuario.id, estado["nombre_billetera"], estado.get("entidad_id")
         )
-    base = estado.get("nombre") or NOMBRE_POR_PROPOSITO[proposito]
+    base = estado.get("nombre") or NOMBRE_APARTADO
     cuenta = crear_apartado_wpp(
         db,
         ctx.usuario.id,
@@ -247,13 +212,11 @@ def manejar_respuesta_apartado(ctx: ContextoMensaje) -> bool:
         nombre_libre(db, cont.id, base),
         mon_enum,
         Decimal(str(estado["monto"])),
-        proposito,
         commit=False,
     )
     db.expire(cont, ["cuentas"])
     conv.accion_ejecutada = "apartado_creado"
     monto_fmt = formatear_monto(float(estado["monto"]), mon_enum, con_decimales=False)
-    para = TEXTO_POR_PROPOSITO[proposito]
-    hecho = f"Listo. Creé {nombre_wpp(cuenta)} con {monto_fmt} {para}."
+    hecho = f"Listo. Creé {nombre_wpp(cuenta)} con {monto_fmt}."
     _guardar(ctx, hecho, None, "alta_apartado")
     return True

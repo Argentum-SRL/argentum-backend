@@ -164,12 +164,12 @@ def crear_apartado_wpp(
     nombre: str,
     moneda: Moneda,
     saldo: Decimal,
-    proposito: PropositoApartado,
     commit: bool = True,
 ) -> Billetera:
     """
-    Crea un apartado desde WhatsApp (decisiones 3bA y 10A) dentro de la billetera dada,
+    Crea un apartado desde WhatsApp (decisiones 10A y D-AP) dentro de la billetera dada,
     al final de sus cuentas. El saldo es el punto de partida de hoy, como en la web.
+    Nace para ahorrar (sin gastos ni meta); después lo deduce la app (D-AP).
     La tasa no se guarda: sale sola del catálogo de la entidad (decisión 6A).
     """
     saldo_dec = Decimal(str(saldo))
@@ -186,7 +186,7 @@ def crear_apartado_wpp(
         es_efectivo=False,
         es_inversion=False,
         tipo_cuenta=TipoCuenta.APARTADO,
-        proposito_apartado=proposito,
+        proposito_apartado=PropositoApartado.AHORRO,
         estado=EstadoBilletera.ACTIVA,
         contenedor_id=contenedor.id,
         orden_en_contenedor=_orden_al_final(db, contenedor.id),

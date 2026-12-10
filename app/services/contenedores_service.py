@@ -15,7 +15,6 @@ from app.models.ajuste_saldo import AjusteSaldo
 from app.models.billetera import (
     Billetera,
     EstadoBilletera,
-    PropositoApartado,
     TipoCuenta,
 )
 from app.models.contenedor import Contenedor, OrigenContenedor
@@ -215,27 +214,12 @@ def _contenedor_de(
     return cont
 
 
-def validar_tipo_y_proposito(
-    tipo_cuenta: TipoCuenta | str,
-    proposito_apartado: PropositoApartado | str | None,
-    es_efectivo: bool,
-) -> None:
-    """Valida las reglas de negocio entre efectivo, tipo de cuenta y propósito."""
-    tipo_val = _val(tipo_cuenta)
-    if es_efectivo and tipo_val != TipoCuenta.DIA_A_DIA.value:
+def validar_tipo_cuenta(tipo_cuenta: TipoCuenta | str, es_efectivo: bool) -> None:
+    """Valida el tipo de cuenta del efectivo (para qué es un apartado lo deduce la app, D-AP)."""
+    if es_efectivo and _val(tipo_cuenta) != TipoCuenta.DIA_A_DIA.value:
         raise HTTPException(
             status_code=400,
             detail="El efectivo solo puede ser una cuenta del día a día.",
-        )
-    if tipo_val == TipoCuenta.APARTADO.value and proposito_apartado is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Falta elegir para qué es el apartado.",
-        )
-    if tipo_val != TipoCuenta.APARTADO.value and proposito_apartado is not None:
-        raise HTTPException(
-            status_code=400,
-            detail="Solo los apartados llevan para qué son.",
         )
 
 

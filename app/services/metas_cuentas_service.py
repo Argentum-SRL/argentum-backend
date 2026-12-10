@@ -28,7 +28,7 @@ from app.services import (
     transferencia_service,
 )
 from app.services.definiciones_service import (
-    es_apartado_de_ahorro,
+    es_apartado,
     es_billetera_de_inversion,
 )
 
@@ -197,7 +197,7 @@ def unir_cuenta(
     cotizacion: Decimal | None = None,
     commit: bool = True,
 ) -> MetaCuenta:
-    """Une un apartado de ahorro o cuenta de inversión a una meta del usuario."""
+    """Une un apartado o una cuenta de inversión a una meta (unido, el apartado es de ahorro)."""
     meta = meta_service.obtener_meta(db, usuario_id, meta_id)
 
     cuenta = db.get(Billetera, billetera_id)
@@ -211,13 +211,10 @@ def unir_cuenta(
             status_code=400, detail="Esa cuenta está archivada."
         )
 
-    if not es_apartado_de_ahorro(cuenta) and not es_billetera_de_inversion(cuenta):
+    if not es_apartado(cuenta) and not es_billetera_de_inversion(cuenta):
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Solo se puede unir un apartado para ahorrar "
-                "o una cuenta de inversión."
-            ),
+            detail="Solo se puede unir un apartado o una cuenta de inversión.",
         )
 
     existente = db.execute(
@@ -460,7 +457,7 @@ def cuentas_para_unir(
     elegibles = [
         c
         for c in candidatas
-        if es_apartado_de_ahorro(c) or es_billetera_de_inversion(c)
+        if es_apartado(c) or es_billetera_de_inversion(c)
     ]
     cuentas_read = [
         MetaCuentaRead(
