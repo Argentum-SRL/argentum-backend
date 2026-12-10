@@ -347,10 +347,7 @@ def test_td5_cuotas_y_grupos(db: Session, usuario_test: Usuario, categoria_test:
     tx_deb = transaccion_service.crear_transaccion(db, usuario_test.id, tx_deb_data)
     grupo_deb_id = tx_deb.grupo_cuotas_id
 
-    # Buscar hijas del grupo
-    hijas = db.query(Transaccion).filter(Transaccion.grupo_cuotas_id == grupo_deb_id, Transaccion.es_cuota_hija.is_(True)).order_by(Transaccion.fecha.asc()).all()
-    # Confirmar hija 1
-    transaccion_service.confirmar_transaccion_ia(db, usuario_test.id, hijas[0].id)
+    # VG (D-CST): la cuota 1 ya vencida sale sola de la cuenta al anotar la compra
     db.refresh(billetera_a2)
     assert billetera_a2.saldo_actual == Decimal("260000.00")
     assert_saldo_cierra(db, billetera_a2, hoy)
@@ -394,8 +391,7 @@ def test_td5_cuotas_y_grupos(db: Session, usuario_test: Usuario, categoria_test:
     )
     tx_canc = transaccion_service.crear_transaccion(db, usuario_test.id, tx_canc_data)
     g3_id = tx_canc.grupo_cuotas_id
-    hijas3 = db.query(Transaccion).filter(Transaccion.grupo_cuotas_id == g3_id, Transaccion.es_cuota_hija.is_(True)).order_by(Transaccion.fecha.asc()).all()
-    transaccion_service.confirmar_transaccion_ia(db, usuario_test.id, hijas3[0].id)
+    # VG (D-CST): la cuota 1 ya vencida sale sola de la cuenta al anotar la compra
     db.refresh(billetera_a3)
     assert billetera_a3.saldo_actual == Decimal("260000.00")
     assert_saldo_cierra(db, billetera_a3, hoy)

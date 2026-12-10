@@ -28,6 +28,7 @@ from app.routers.whatsapp.parsers import (
     _nombre_corto_categoria,
 )
 from app.services import whatsapp_service
+from app.services.definiciones_service import cond_sin_cuota_hija
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.formato import formatear_monto
 
@@ -123,6 +124,8 @@ def manejar_cancelacion(
             Transaccion.usuario_id == usuario.id,
             Transaccion.origen == OrigenTransaccion.IA_WPP,
             Transaccion.estado_verificacion == EstadoVerificacionTransaccion.PENDIENTE,
+            # VG: las cuotas de una compra ya anotada nunca se borran al cancelar
+            cond_sin_cuota_hija(),
         )
     ).scalars().all()
     for tx in txs_pend:

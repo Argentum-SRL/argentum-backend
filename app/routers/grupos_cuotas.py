@@ -19,7 +19,7 @@ from app.schemas.grupos_cuotas import (
     SimularCuotasResponse,
     TotalesGruposCuotasResponse,
 )
-from app.services import calendario_tarjeta_service
+from app.services import calendario_tarjeta_service, cuotas_sin_tarjeta_service
 from app.services.transaccion_service import (
     _hoy_argentina,
     precargar_espejos_reintegro,
@@ -143,6 +143,8 @@ def mapear_grupo_resumen(
         "total_pendiente": total_pendiente,
         "moneda": grupo.moneda.value,
         "tarjeta_nombre": tarjeta_nombre,
+        "sin_tarjeta": grupo.tarjeta_id is None,
+        "billetera_nombre": cuotas_sin_tarjeta_service.nombre_cuenta(grupo),
         "fecha_compra": grupo.transaccion_padre.fecha if grupo.transaccion_padre else _hoy_argentina(),
         "transaccion_padre_id": grupo.transaccion_padre_id,
         "tiene_interes": grupo.tiene_interes,

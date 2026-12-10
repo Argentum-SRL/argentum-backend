@@ -154,6 +154,7 @@ def listar_pagos_proximos(
             monto_efectivo_cuota_sql().label("monto"),
             cast(GrupoCuotas.moneda, String).label("moneda"),
             Cuota.fecha_vencimiento.label("fecha"),
+            Transaccion.billetera_id.label("billetera_id"),
         )
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
         .join(Transaccion, GrupoCuotas.transaccion_padre_id == Transaccion.id)
@@ -163,8 +164,13 @@ def listar_pagos_proximos(
     )
 
     cuotas_rows = db.execute(c_stmt).all()
+    # VG: la cuenta de la que sale cada cuota sin tarjeta
+    cuentas_cuotas = {
+        bid: db.get(Billetera, bid) for bid in {r.billetera_id for r in cuotas_rows if r.billetera_id}
+    }
     for r in cuotas_rows:
         dias_rest = (r.fecha - hoy).days
+        cuenta_cuota = cuentas_cuotas.get(r.billetera_id)
         proximos_pagos.append({
             "id": r.id,
             "nombre": r.nombre,
@@ -175,8 +181,8 @@ def listar_pagos_proximos(
             "tipo": "cuota",
             "color": None,
             "red": None,
-            "billetera_nombre": None,
-            "billetera_id": None,
+            "billetera_nombre": cuenta_cuota.nombre_visible if cuenta_cuota else None,
+            "billetera_id": str(cuenta_cuota.id) if cuenta_cuota else None,
             "es_vencido": dias_rest < 0,
             "factura_id": None,
             "estado_factura": None,

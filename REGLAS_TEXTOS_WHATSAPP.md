@@ -83,6 +83,21 @@ D5 Tarjeta de crédito:
   Sin tarjetas: No tenés tarjetas de crédito cargadas.
                 Agregala en miargentum.com o decime de qué cuenta salió y lo anoto como gasto.
   Pago del resumen: El pago del resumen se carga en miargentum.com, no por acá.
+D5b Cuotas sin tarjeta (VG, D-CST: Mercado Crédito y parecidos; cada cuota sale sola de la cuenta):
+  Propuesta en cuotas: {n} cuotas de {cuota} en {subcategoria} desde {cuenta} ({total}).
+                       Sin tarjeta: la primera sale sola el {dd/mm}. ¿Las anoto?
+  Propuesta en un pago: {total} en {subcategoria} desde {cuenta}, en un pago.
+                        Sin tarjeta: sale solo el {dd/mm}. ¿Lo anoto?
+  Anotado en cuotas: Listo, anoté {n} cuotas de {cuota} en {subcategoria} desde {cuenta}.
+                     Sin tarjeta: cada cuota sale sola de esa cuenta; la primera, el {dd/mm}.
+  Anotado en un pago: Listo, anoté {total} en {subcategoria} desde {cuenta}, en un pago.
+                      Sin tarjeta: sale solo de esa cuenta el {dd/mm}.
+  ¿De qué cuenta?: ¿De qué cuenta salen las cuotas?  + lista numerada de cuentas (sin inversión ni plazo fijo).
+  ¿Total o cuota?: como en D5.  Sin monto: Decime cuánto salió y en cuántas cuotas.
+  Sin cuentas: No tenés cuentas para pagar las cuotas. Creala en miargentum.com
+  Cuándo: el mensaje dice Mercado Crédito, cuotas sin tarjeta o sin tarjeta; o habla de cuotas, no nombra
+  una tarjeta y la persona no tiene tarjetas cargadas (antes contestaba Sin tarjetas). Mercado Crédito elige
+  sola la cuenta de día a día de Mercado Pago. Nunca se anota directo: siempre se confirma.
 D6 Propuestas (cuando hay que confirmar):
   Gasto: ¿Anoto {monto} en {subcategoria} desde {cuenta}{fecha}?
   Ingreso: ¿Anoto un ingreso de {monto} en {cuenta} ({subcategoria})?

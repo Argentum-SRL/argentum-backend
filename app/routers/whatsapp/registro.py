@@ -26,6 +26,7 @@ from app.models.transaccion import (
 from app.models.usuario import Moneda, Usuario
 from app.services.definiciones_service import Naturaleza, naturaleza
 from app.routers.whatsapp.constantes import MESES_ES_GEN
+from app.routers.whatsapp import cuotas_sin_tarjeta_wpp
 from app.routers.whatsapp.cuentas_wpp import cuenta_por_defecto, nombre_wpp
 from app.routers.whatsapp.db_lookups import (
     PLAZO_EXPIRACION_ESTADO_MINUTOS,
@@ -540,6 +541,9 @@ def _confirmar_propuesta_transaccion(
 
         return txs_registradas[0], msg_resp, False
 
+    if entidades.get("cuotas_sin_tarjeta"):  # VG: compra en cuotas sin tarjeta
+        tx_cst, msg_cst = cuotas_sin_tarjeta_wpp.registrar(usuario, entidades, db, conv_previa=conv_previa)
+        return tx_cst, msg_cst, False
     tarjeta_id_raw = entidades.get("tarjeta_id")
     if tarjeta_id_raw:
         tarjeta_id = UUID(str(tarjeta_id_raw))
@@ -853,7 +857,7 @@ def _es_registro_directo(
     if tipo_flujo in ("verificacion_duplicado", "verificacion_lote_duplicado", "verificacion_duplicado_suscripcion", "propuesta_usd_pesos"):
         return False
 
-    if tipo_flujo == "propuesta_credito":
+    if tipo_flujo in ("propuesta_credito", "propuesta_cuotas_sin_tarjeta"):
         return False
     if es_credito or entidades.get("tarjeta_id") or entidades.get("tarjeta") or entidades.get("tarjeta_nombre"):
         return False
@@ -1006,6 +1010,8 @@ def _registrar_movimiento_directo(
     tipo_val = entidades.get("tipo") or "egreso"
     moneda_sol = Moneda.USD if entidades.get("moneda") == "USD" else Moneda.ARS
 
+    if entidades.get("cuotas_sin_tarjeta"):  # VG: compra en cuotas sin tarjeta
+        return cuotas_sin_tarjeta_wpp.registrar(usuario, entidades, db, mensaje_original=mensaje_original)
     tarjeta_id_raw = entidades.get("tarjeta_id")
     if tarjeta_id_raw:
         tarjeta_id = UUID(str(tarjeta_id_raw))

@@ -15,6 +15,7 @@ from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
+from app.routers.whatsapp import cuotas_sin_tarjeta_wpp
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.alta_cuenta_wpp import (
     manejar_alta_cuenta,
@@ -506,6 +507,13 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         if conv_activa and conv_activa.slot_filling_estado
         else None
     )
+
+    # 4.9 VG: preguntas de una compra en cuotas sin tarjeta (total o cuota; de qué cuenta salen)
+    if cuotas_sin_tarjeta_wpp.manejar_respuesta(
+        mensaje_texto, usuario, db, from_number, wamid=wamid, conv_activa=conv_activa
+    ):
+        ctx.terminado = True
+        return
 
     # 5. Si hay pregunta de billetera pendiente activa, resolver selección numérica o por nombre
     if manejar_menu_billetera(

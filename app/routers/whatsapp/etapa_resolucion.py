@@ -22,6 +22,7 @@ from app.core.entidades import entidad_de_texto
 from app.core.jerga import monedas_dolares_rx
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.models.usuario import Moneda
+from app.routers.whatsapp import cuotas_sin_tarjeta_wpp
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.crearla_wpp import (
     preguntar_crearla,
@@ -1029,6 +1030,10 @@ def procesar_resolucion_billetera_y_propuestas(ctx: ContextoMensaje) -> None:
             _resolver_lote_movimientos(ctx, entidades_actuales, tarjetas_usuario, billeteras_todas, adicionales)
         else:
             es_debito_explicito = any(d in m_norm for d in PALABRAS_FUERZAN_DEBITO)
+            # VG (D-CST): compra en cuotas sin tarjeta (Mercado Crédito y parecidos)
+            if cuotas_sin_tarjeta_wpp.corresponde(m_norm, tarjetas_usuario, tipo_act):
+                cuotas_sin_tarjeta_wpp.resolver(ctx, entidades_actuales)
+                return
             tiene_cuotas = bool(re.search(r"\b\d+\s*(?:cuotas?|pagos)\b", m_norm))
             tiene_palabras_credito = any(w in m_norm for w in PALABRAS_FUERZAN_CREDITO)
             tiene_mencion_tarjeta = any(g in m_norm for g in FORMAS_GENERICAS_TARJETA)

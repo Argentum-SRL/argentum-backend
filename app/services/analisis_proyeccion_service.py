@@ -12,7 +12,7 @@ from app.models.grupo_cuotas import EstadoGrupoCuotas, GrupoCuotas
 from app.models.suscripcion import EstadoSuscripcion, FrecuenciaSuscripcion, Suscripcion
 from app.models.transaccion import Transaccion
 from app.models.usuario import Usuario
-from app.services import dolar_service
+from app.services import cuotas_sin_tarjeta_service, dolar_service
 from app.services.analisis_ciclos_service import MESES_CORTOS
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.excel_estilos import mes_corto
@@ -110,7 +110,11 @@ def _armar_plan_activo(
         "id": str(grupo.id),
         "nombre": nombre_plan,
         "descripcion": nombre_plan,
-        "tarjeta_nombre": grupo.tarjeta.nombre if grupo.tarjeta else "Tarjeta",
+        # VG: sin tarjeta se muestra la cuenta de la que salen las cuotas
+        "tarjeta_nombre": (
+            grupo.tarjeta.nombre if grupo.tarjeta
+            else (cuotas_sin_tarjeta_service.nombre_cuenta(grupo) or "Tarjeta")
+        ),
         "cuotas_restantes": cuotas_restantes,
         "cantidad_cuotas": grupo.cantidad_cuotas,
         "monto_cuota": round(float(monto_cuota_ref_dec), 2),

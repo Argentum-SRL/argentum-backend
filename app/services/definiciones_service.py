@@ -224,6 +224,16 @@ def cond_cuenta_automatica() -> BinaryExpression:
     return Billetera.tipo_cuenta == TipoCuenta.DIA_A_DIA
 
 
+def cond_sin_cuota_hija() -> BinaryExpression:
+    """Condición SQLAlchemy para movimientos que no son una cuota de una compra en cuotas (VG)."""
+    return Transaccion.es_cuota_hija.is_(False)
+
+
+def cond_sin_padre_cuotas() -> BinaryExpression:
+    """Condición SQLAlchemy para movimientos que no son el padre de una compra en cuotas (VG)."""
+    return Transaccion.es_padre_cuotas.is_(False)
+
+
 def ids_billeteras_inversion(db: Session, usuario_id: UUID) -> set[UUID]:
     """Devuelve los IDs de las billeteras de inversión del usuario."""
     filas = db.execute(

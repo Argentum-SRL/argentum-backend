@@ -13,7 +13,8 @@ from app.core.database import SessionLocal
 from app.core.job_lock import intentar_tomar_lock_job, liberar_lock_job
 from app.models.notificacion import TipoNotificacion, NivelNotificacion
 from app.models.transaccion import Transaccion, TipoTransaccion, OrigenTransaccion
-from app.services import apartado_proposito_service
+from app.services import apartado_proposito_service, cuotas_sin_tarjeta_service
+from app.services.definiciones_service import cond_sin_padre_cuotas
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services.notificacion_service import (
     obtener_configuracion,
@@ -38,6 +39,8 @@ def aplicar_movimientos_con_fecha_llegada(db: Session) -> int:
     pendientes = db.execute(
         select(Transaccion)
         .where(Transaccion.saldo_aplicado.is_(False))
+        # VG: el padre de una compra en cuotas nunca mueve el saldo (lo mueven sus cuotas)
+        .where(cond_sin_padre_cuotas())
         .order_by(Transaccion.fecha, Transaccion.fecha_creacion)
     ).scalars().all()
 
@@ -89,6 +92,8 @@ def aplicar_movimientos_con_fecha_llegada(db: Session) -> int:
                     logger.warning("No se pudo crear la notificación de saldo en cero al aplicar movimiento con fecha llegada", exc_info=True)
 
         tx.saldo_aplicado = True
+        # VG: una cuota sin tarjeta que salió de la cuenta queda pagada
+        cuotas_sin_tarjeta_service.marcar_cuota_debitada(db, tx)
         aplicados_count += 1
         usuarios_afectados.add(tx.usuario_id)
 

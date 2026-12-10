@@ -378,8 +378,9 @@ def test_te10_dashboard_una_sola_lista_y_respuesta_identica(db: Session, monkeyp
                 "tipo": "cuota",
                 "color": None,
                 "red": None,
-                "billetera_nombre": None,
-                "billetera_id": None,
+                # VG: la cuota sin tarjeta dice de qué cuenta sale
+                "billetera_nombre": "Banco Pesos",
+                "billetera_id": str(b_ars.id),
                 "es_vencido": False,
                 "factura_id": None,
                 "estado_factura": None,

@@ -354,14 +354,19 @@ def crear_transaccion(
     if data.es_padre_cuotas:
         if not data.info_cuotas:
             raise HTTPException(status_code=400, detail="Para registrar una compra en cuotas, completá los datos de las cuotas.")
-        
+        from app.services import cuotas_sin_tarjeta_service as cst
+        sin_tarjeta = cst.es_sin_tarjeta(data.tarjeta_id, data.metodo_pago)
+        if sin_tarjeta:
+            cst.validar_cuenta(billetera, data.tipo)
+
         # Crear transaccion padre (no impacta saldo)
         nueva_transaccion = Transaccion(
             **data.model_dump(exclude={"usuario_id", "info_cuotas", "monto", "factura_id"}),
             usuario_id=usuario_id,
             monto=data.info_cuotas.monto_total # Guardamos el total en el padre para registro
         )
-        nueva_transaccion.saldo_aplicado = not _queda_pendiente_por_fecha(nueva_transaccion)
+        # VG: el padre sin tarjeta nunca mueve el saldo (lo mueven sus cuotas)
+        nueva_transaccion.saldo_aplicado = sin_tarjeta or not _queda_pendiente_por_fecha(nueva_transaccion)
         db.add(nueva_transaccion)
         db.flush()
 

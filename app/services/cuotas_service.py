@@ -124,6 +124,17 @@ def crear_cuotas(
         tarjeta = db.get(TarjetaCredito, t_id)
     dia_nominal = tarjeta.dia_vencimiento if tarjeta else primer_vencimiento.day
 
+    # VG (D-CST): sin tarjeta, cada cuota sale sola de la cuenta del padre el día que vence
+    from app.services import cuotas_sin_tarjeta_service as cst
+    sin_tarjeta = tarjeta is None and cst.es_sin_tarjeta(None, transaccion_padre.metodo_pago)
+    billetera_cst = None
+    if sin_tarjeta and transaccion_padre.billetera_id is not None:
+        from app.models.billetera import Billetera
+        billetera_cst = db.get(Billetera, transaccion_padre.billetera_id)
+    estado_hija = (
+        EstadoVerificacionTransaccion.CONFIRMADA if sin_tarjeta else EstadoVerificacionTransaccion.PENDIENTE
+    )
+
     res_stmts: list[tuple[date, date]] = []
     idx_cuota_n = 0
     if tarjeta is not None:
@@ -176,7 +187,7 @@ def crear_cuotas(
             suscripcion_id=transaccion_padre.suscripcion_id,
             grupo_cuotas_id=grupo.id,
             origen=transaccion_padre.origen,
-            estado_verificacion=EstadoVerificacionTransaccion.PENDIENTE
+            estado_verificacion=estado_hija
         )
         db.add(hija)
         db.flush()
@@ -192,6 +203,8 @@ def crear_cuotas(
             fecha_vencimiento=fecha_cuota,
             pagada=es_anterior
         )
+        if billetera_cst is not None:
+            cst.preparar_cuota(hija, cuota_reg, billetera_cst)
         db.add(cuota_reg)
         cuotas.append(cuota_reg)
 
