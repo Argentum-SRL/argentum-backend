@@ -88,7 +88,7 @@ def crear_cuenta_wpp(
     con_saldo = saldo_dec > Decimal("0")
     cuenta = Billetera(
         usuario_id=usuario_id,
-        nombre=nombre.strip(),
+        nombre=_nombre_libre(db, contenedor_id, nombre),
         moneda=moneda_enum,
         saldo_inicial=saldo_dec,
         saldo_actual=saldo_dec,
@@ -120,6 +120,16 @@ def crear_cuenta_wpp(
     else:
         db.flush()
     return cuenta
+
+
+def _nombre_libre(db: Session, contenedor_id: UUID | None, nombre: str) -> str:
+    """
+    VD: las altas por WhatsApp nunca repiten el nombre de otra cuenta de la misma billetera
+    (si ya existe, la nueva se llama "Pesos 2", "Apartado 2"...).
+    """
+    from app.services import contenedores_service
+
+    return contenedores_service.nombre_libre(db, contenedor_id, nombre.strip())
 
 
 def _orden_al_final(db: Session, contenedor_id: UUID) -> int:
@@ -175,7 +185,7 @@ def crear_apartado_wpp(
     saldo_dec = Decimal(str(saldo))
     cuenta = Billetera(
         usuario_id=usuario_id,
-        nombre=nombre.strip(),
+        nombre=_nombre_libre(db, contenedor.id, nombre),
         moneda=moneda,
         saldo_inicial=saldo_dec,
         saldo_actual=saldo_dec,
@@ -221,7 +231,7 @@ def crear_plazo_fijo_wpp(
     hoy = fecha_utils.hoy_argentina()
     cuenta = Billetera(
         usuario_id=usuario_id,
-        nombre=nombre.strip(),
+        nombre=_nombre_libre(db, contenedor.id, nombre),
         moneda=moneda,
         saldo_inicial=monto_dec,
         saldo_actual=monto_dec,

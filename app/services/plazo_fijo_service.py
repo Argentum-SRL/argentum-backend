@@ -215,11 +215,19 @@ def validar_plazo_fijo(
     constitucion: date | None,
     vencimiento: date | None,
     modalidad: Any,
+    hoy: date | None = None,
+    controlar_fechas: bool = True,
 ) -> None:
     """
     Valida los datos de un plazo fijo en orden estricto y lanza HTTPException 400
     ante la primera regla incumplida.
+
+    VD: con controlar_fechas, el inicio no puede ser futuro y el plazo va de 30 días (mínimo
+    del BCRA para un plazo fijo a tasa fija) a 10 años (control de tipeo). Al editar un plazo
+    fijo sin cambiar sus fechas no se controlan, para no trabar los que ya estaban cargados.
     """
+    from app.services import reglas_cuenta_service
+
     if _a_texto(tipo_cuenta).lower() != TipoCuenta.INVERSION.value:
         raise HTTPException(
             status_code=400,
@@ -235,6 +243,7 @@ def validar_plazo_fijo(
             status_code=400,
             detail="La tasa no puede ser negativa.",
         )
+    reglas_cuenta_service.validar_tasa(tna)
     if (
         constitucion is None
         or vencimiento is None
@@ -246,6 +255,8 @@ def validar_plazo_fijo(
                 "La fecha de vencimiento tiene que ser posterior a la de inicio."
             ),
         )
+    if controlar_fechas:
+        _validar_fechas_plazo_fijo(constitucion, vencimiento, hoy)
     if (
         _a_texto(modalidad).lower() == ModalidadPlazoFijo.UVA.value
         and _a_texto(moneda).upper() == Moneda.USD.value
@@ -254,6 +265,29 @@ def validar_plazo_fijo(
             status_code=400,
             detail="El plazo fijo UVA es solo en pesos.",
         )
+
+
+PLAZO_MINIMO_DIAS = 30
+PLAZO_MAXIMO_ANIOS = 10
+TEXTO_INICIO_FUTURO = "La fecha de inicio no puede ser futura."
+TEXTO_PLAZO_MINIMO = "El plazo fijo tiene que ser de 30 días o más."
+TEXTO_PLAZO_MAXIMO = "El vencimiento no puede ser más de 10 años después del inicio."
+
+
+def _validar_fechas_plazo_fijo(constitucion: date, vencimiento: date, hoy: date | None) -> None:
+    """VD: inicio no futuro; plazo de 30 días (BCRA, tasa fija) a 10 años (control de tipeo)."""
+    from dateutil.relativedelta import relativedelta
+
+    from app.utils.fecha import hoy_argentina
+
+    if hoy is None:
+        hoy = hoy_argentina()
+    if constitucion > hoy:
+        raise HTTPException(status_code=400, detail=TEXTO_INICIO_FUTURO)
+    if (vencimiento - constitucion).days < PLAZO_MINIMO_DIAS:
+        raise HTTPException(status_code=400, detail=TEXTO_PLAZO_MINIMO)
+    if vencimiento > constitucion + relativedelta(years=PLAZO_MAXIMO_ANIOS):
+        raise HTTPException(status_code=400, detail=TEXTO_PLAZO_MAXIMO)
 
 
 TEXTO_PLAZO_FIJO_SIN_MOVER = "Un plazo fijo no recibe ni manda plata hasta que vence."

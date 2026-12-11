@@ -17,12 +17,11 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.jerga import PALABRAS_DOLARES
 from app.core.reglas_texto_wpp import ejemplo_wpp
-from app.models.billetera import Billetera, TipoCuenta
+from app.models.billetera import TipoCuenta
 from app.models.contenedor import Contenedor
 from app.models.conversacion_wpp import ConversacionWpp
 from app.models.usuario import Moneda
@@ -44,7 +43,6 @@ from app.routers.whatsapp.transferencias_texto import (
 from app.services import contenedores_service
 from app.services.billetera_alta_service import billetera_nueva_wpp, crear_apartado_wpp
 from app.utils.formato import formatear_monto
-from app.utils.texto import normalizar_texto
 
 INTENT_ORIGEN_APARTADO = "alta_apartado"
 
@@ -108,21 +106,9 @@ def detectar_apartado(mensaje: str) -> dict | None:
 
 
 def nombre_libre(db: Session, contenedor_id: Any, base: str) -> str:
-    """El nombre pedido o, si la billetera ya tiene una cuenta así, el siguiente libre."""
-    if contenedor_id is None:
-        return base
-    usados = {
-        normalizar_texto(n)
-        for n in db.execute(
-            select(Billetera.nombre).where(Billetera.contenedor_id == contenedor_id)
-        ).scalars().all()
-    }
-    if normalizar_texto(base) not in usados:
-        return base
-    n = 2
-    while normalizar_texto(f"{base} {n}") in usados:
-        n += 1
-    return f"{base} {n}"
+    """El nombre pedido o, si la billetera ya tiene una cuenta así, el siguiente libre (VD:
+    la regla es una sola, contenedores_service.nombre_libre con cuenta_con_nombre)."""
+    return contenedores_service.nombre_libre(db, contenedor_id, base)
 
 
 def manejar_alta_apartado(ctx: ContextoMensaje) -> bool:

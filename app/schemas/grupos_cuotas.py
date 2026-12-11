@@ -49,6 +49,8 @@ class GrupoCuotasUpdate(BaseModel):
     tarjeta_id: UUID | None = None
     billetera_id: UUID | None = None
     fecha_referencia: date | None = None
+    # VD: compra sin tarjeta; día en que sale la próxima cuota (las siguientes, una por mes)
+    proxima_cuota: date | None = None
 
     @field_validator("descripcion")
     @classmethod

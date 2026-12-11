@@ -47,6 +47,7 @@ from app.schemas.ajuste_saldo import (
 from app.schemas.pregunta_saldo import PreguntaSaldoResponse
 from app.services import usuario_service, rendimiento_billetera_service, ajuste_saldo_service, idempotencia_service, pregunta_saldo_service
 from app.services import apartado_proposito_service, contenedores_service, plazo_fijo_service
+from app.services import reglas_cuenta_service
 from app.services.tasas_service import ultimas_tasas, tasa_efectiva, rendimiento_por_saldos
 from app.services.tasas_service import tasa_plazo_fijo
 from app.utils.fecha import hoy_argentina
@@ -435,6 +436,9 @@ def create_billetera(
             status_code=400,
             detail="Una billetera de efectivo no puede tener tasa.",
         )
+    # VD: tasa entre 0% y 1.000% por año y tope mayor a 0
+    reglas_cuenta_service.validar_tasa(body.tna)
+    reglas_cuenta_service.validar_tope(body.tope_tasa)
 
     if body.tipo_cuenta is not None:
         if body.es_inversion and body.tipo_cuenta != TipoCuenta.INVERSION:
@@ -494,12 +498,8 @@ def create_billetera(
             body.pf_fecha_constitucion,
             body.pf_fecha_vencimiento,
             body.pf_modalidad,
+            hoy=hoy_argentina(),
         )
-        if body.pf_fecha_constitucion > hoy_argentina():
-            raise HTTPException(
-                status_code=400,
-                detail="La fecha de inicio no puede ser futura.",
-            )
         saldo_inicial_final = body.pf_monto
         fecha_saldo_input = body.pf_fecha_constitucion
 
@@ -601,6 +601,12 @@ def update_billetera(
             status_code=400,
             detail="Una billetera de efectivo no puede tener tasa.",
         )
+
+    # VD: tasa entre 0% y 1.000% por año y tope mayor a 0
+    if "tna" in body.model_fields_set:
+        reglas_cuenta_service.validar_tasa(body.tna)
+    if "tope_tasa" in body.model_fields_set:
+        reglas_cuenta_service.validar_tope(body.tope_tasa)
 
     # Validación de bank_id
     if "bank_id" in body.model_fields_set and body.bank_id is not None:
@@ -707,6 +713,11 @@ def update_billetera(
 
     if viene_pf:
         if not all(v is None for v in (pf_monto_f, pf_const_f, pf_venc_f, pf_mod_f)):
+            # VD: las fechas se controlan solo si cambian (no trabar lo ya cargado)
+            cambian_fechas = (pf_const_f, pf_venc_f) != (
+                billetera.pf_fecha_constitucion,
+                billetera.pf_fecha_vencimiento,
+            )
             plazo_fijo_service.validar_plazo_fijo(
                 tipo_final,
                 moneda_final,
@@ -715,6 +726,8 @@ def update_billetera(
                 pf_const_f,
                 pf_venc_f,
                 pf_mod_f,
+                hoy=hoy_argentina(),
+                controlar_fechas=cambian_fechas,
             )
     elif (
         plazo_fijo_service.es_plazo_fijo(billetera)

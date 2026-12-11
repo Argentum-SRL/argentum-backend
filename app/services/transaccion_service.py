@@ -358,6 +358,9 @@ def crear_transaccion(
         sin_tarjeta = cst.es_sin_tarjeta(data.tarjeta_id, data.metodo_pago)
         if sin_tarjeta:
             cst.validar_cuenta(billetera, data.tipo)
+            # VD: la cuota elegida no sale antes de la compra ni más de un año después de hoy
+            if data.primer_vencimiento_manual is not None:
+                cst.validar_primera_cuota(data.primer_vencimiento_manual, data.fecha)
 
         # Crear transaccion padre (no impacta saldo)
         nueva_transaccion = Transaccion(

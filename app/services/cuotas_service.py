@@ -88,6 +88,24 @@ def calcular_tasas_cuotas(tasa_tna: Decimal | float | None) -> dict[str, Decimal
     }
 
 
+def fecha_de_cuota(primer_vencimiento: date, desplazamiento: int, dia_nominal: int) -> date:
+    """
+    Fecha de la cuota que está `desplazamiento` meses después de primer_vencimiento: el día
+    nominal de ese mes (o el último, si no existe) pasado al hábil siguiente. Con
+    desplazamiento 0 es primer_vencimiento tal cual. El mes se deriva siempre del calendario,
+    nunca de una fecha ya ajustada.
+    """
+    from calendar import monthrange
+    from app.services.dias_habiles_service import ajustar_fecha_habil_sync
+
+    if desplazamiento == 0:
+        return primer_vencimiento
+    mes_anchor = date(primer_vencimiento.year, primer_vencimiento.month, 1) + relativedelta(months=desplazamiento)
+    ultimo_dia = monthrange(mes_anchor.year, mes_anchor.month)[1]
+    f_nom = date(mes_anchor.year, mes_anchor.month, min(dia_nominal, ultimo_dia))
+    return ajustar_fecha_habil_sync(f_nom, direccion="posterior")
+
+
 def crear_cuotas(
     db: Session,
     transaccion_padre: Transaccion,
@@ -113,8 +131,6 @@ def crear_cuotas(
     else:
         diferencia = Decimal('0.00')
 
-    from calendar import monthrange
-    from app.services.dias_habiles_service import ajustar_fecha_habil_sync
     from app.models.tarjeta_credito import TarjetaCredito
     from app.services import calendario_tarjeta_service
 
@@ -158,11 +174,7 @@ def crear_cuotas(
             if tarjeta is not None and 0 <= k < len(res_stmts):
                 fecha_cuota = res_stmts[k][1]
             else:
-                # Derivar mes ancla estrictamente desde el calendario, nunca de una fecha ya ajustada
-                mes_anchor = date(primer_vencimiento.year, primer_vencimiento.month, 1) + relativedelta(months=i - cuota_inicial)
-                ultimo_dia = monthrange(mes_anchor.year, mes_anchor.month)[1]
-                f_nom = date(mes_anchor.year, mes_anchor.month, min(dia_nominal, ultimo_dia))
-                fecha_cuota = ajustar_fecha_habil_sync(f_nom, direccion="posterior")
+                fecha_cuota = fecha_de_cuota(primer_vencimiento, i - cuota_inicial, dia_nominal)
         
         # Determinar el monto de esta cuota
         if i == cantidad_cuotas:
@@ -558,9 +570,12 @@ def actualizar_grupo(
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
 
-    # VG2: sin tarjeta, cambiar la cuenta no toca fechas ni montos de las cuotas que faltan
+    # VG2: sin tarjeta, cambiar la cuenta no toca fechas ni montos de las cuotas que faltan.
+    # VD: sin tarjeta también se cambia la fecha de la próxima cuota; con tarjeta, no.
     from app.services import cuotas_sin_tarjeta_service as cst
-    if cst.es_grupo_sin_tarjeta(grupo) and cst.editar_cuenta(db, grupo, data):
+    if not cst.es_grupo_sin_tarjeta(grupo):
+        cst.frenar_fecha_con_tarjeta(data)
+    elif cst.editar_cuenta(db, grupo, data):
         data = data.model_copy(update={"billetera_id": None})
 
     cambia_tarjeta_o_fecha = (

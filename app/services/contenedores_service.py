@@ -104,6 +104,22 @@ def validar_nombre_libre(
     )
 
 
+def nombre_libre(db: Session, contenedor_id: UUID | None, base: str) -> str:
+    """
+    El nombre pedido o, si la billetera ya tiene una cuenta así, el siguiente libre
+    ("Apartado", "Apartado 2", ...). Lo usan las altas por WhatsApp (VD), con la misma
+    comparación que cuenta_con_nombre.
+    """
+    if contenedor_id is None:
+        return base
+    nombre = base
+    n = 2
+    while cuenta_con_nombre(db, contenedor_id, nombre) is not None:
+        nombre = f"{base} {n}"
+        n += 1
+    return nombre
+
+
 def puede_separar(contenedor: Contenedor, cantidad_cuentas: int) -> bool:
     """Indica si el contenedor puede separarse en billeteras individuales (8A)."""
     return (
@@ -428,6 +444,8 @@ def mover_cuenta(
                 status_code=400,
                 detail="Esa cuenta ya está en esa billetera.",
             )
+        # VD: nombres únicos dentro de cada billetera también al mover una cuenta
+        validar_nombre_libre(db, destino.id, cuenta.nombre)
         ordenes_dest = list(
             db.execute(
                 select(Billetera.orden_en_contenedor).where(
