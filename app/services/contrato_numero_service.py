@@ -88,7 +88,7 @@ def contrato_disponible_libre(
     base_desde, base_hasta = get_ciclo_fechas(usuario, hoy)
     cobertura = cobertura_usuario(db, usuario.id, hoy)
     supuestos = (
-        "Suma solo billeteras activas que no son de inversión.",
+        "Suma solo la plata para gastar: cuentas del día a día y apartados de los que salen gastos.",
         f"Descuenta lo que vence hasta el {base_hasta:%d/%m}.",
     )
 

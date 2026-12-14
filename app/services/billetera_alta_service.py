@@ -175,22 +175,26 @@ def crear_apartado_wpp(
     moneda: Moneda,
     saldo: Decimal,
     commit: bool = True,
+    sin_punto_partida: bool = False,
 ) -> Billetera:
     """
     Crea un apartado desde WhatsApp (decisiones 10A y D-AP) dentro de la billetera dada,
     al final de sus cuentas. El saldo es el punto de partida de hoy, como en la web.
     Nace para ahorrar (sin gastos ni meta); después lo deduce la app (D-AP).
     La tasa no se guarda: sale sola del catálogo de la entidad (decisión 6A).
+    V6: sin_punto_partida crea el apartado vacío y sin punto de partida, para que un pase
+    con fecha anterior a hoy (el vencimiento de un plazo fijo) mueva su saldo.
     """
     saldo_dec = Decimal(str(saldo))
+    con_punto = not sin_punto_partida
     cuenta = Billetera(
         usuario_id=usuario_id,
         nombre=_nombre_libre(db, contenedor.id, nombre),
         moneda=moneda,
         saldo_inicial=saldo_dec,
         saldo_actual=saldo_dec,
-        tiene_punto_partida=True,
-        fecha_saldo=fecha_utils.hoy_argentina(),
+        tiene_punto_partida=con_punto,
+        fecha_saldo=fecha_utils.hoy_argentina() if con_punto else None,
         entidad_id=contenedor.entidad_id,
         es_principal=False,
         es_efectivo=False,

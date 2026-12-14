@@ -7,6 +7,7 @@ from app.models.notificacion import TipoNotificacion, NivelNotificacion, Notific
 from app.models.configuracion_notificacion import ConfiguracionNotificacion
 from app.models.usuario import Usuario, Moneda
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
+from app.services import cuotas_sin_tarjeta_service
 from app.services.notificacion_service import crear_notificacion
 from app.services.textos_avisos_web import (
     texto_cuota_sin_tarjeta_vence,
@@ -150,6 +151,13 @@ def _job_notificaciones_cuotas(db_session_factory):
 
                 moneda_cuota = getattr(grupo, 'moneda', None) or getattr(cuota, 'moneda', None) or "ARS"
                 monto_fmt = formatear_monto(monto, moneda_cuota)
+                # V6: si la compra es sin tarjeta (Mercado Crédito...), el aviso dice de qué
+                # cuenta sale la cuota y lleva a Compras en cuotas
+                cuenta_cuota = (
+                    cuotas_sin_tarjeta_service.nombre_cuenta(grupo)
+                    if grupo is not None and cuotas_sin_tarjeta_service.es_grupo_sin_tarjeta(grupo)
+                    else None
+                )
                 mensaje = texto_cuota_sin_tarjeta_vence(
                     numero,
                     cantidad,
@@ -157,6 +165,7 @@ def _job_notificaciones_cuotas(db_session_factory):
                     fecha_objetivo,
                     monto,
                     moneda_cuota,
+                    cuenta=cuenta_cuota,
                 )
 
                 crear_notificacion(
@@ -167,7 +176,7 @@ def _job_notificaciones_cuotas(db_session_factory):
                     mensaje=mensaje,
                     entidad_tipo="cuota",
                     entidad_id=cuota.id,
-                    deep_link="/app/tarjetas",
+                    deep_link="/app/transacciones?tab=cuotas" if cuenta_cuota else "/app/tarjetas",
                     canal_web=config.cuota_vence_web,
                     canal_whatsapp=config.cuota_vence_whatsapp,
                     datos_template={"cuota_progreso": f"{numero}/{cantidad}", "descripcion": descripcion, "fecha": fecha_objetivo.strftime('%d/%m/%Y'), "monto_fmt": monto_fmt},

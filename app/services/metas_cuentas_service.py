@@ -364,7 +364,10 @@ def sincronizar_estado(
     meta: Meta,
     cotizacion: Decimal | None = None,
 ) -> bool:
-    """Actualiza el estado de una meta con cuentas según su avance actual."""
+    """
+    Actualiza el estado de una meta con cuentas según su avance actual. V6: si pasa a
+    COMPLETADA, crea el aviso de meta cumplida una sola vez por meta (sin commit).
+    """
     tiene_filas = (
         db.execute(
             select(MetaCuenta.id).where(MetaCuenta.meta_id == meta.id).limit(1)
@@ -385,6 +388,11 @@ def sincronizar_estado(
     )
     if nuevo != actual:
         meta.estado = nuevo
+        if nuevo == EstadoMeta.COMPLETADA:
+            # V6: la meta se completó por el saldo de sus cuentas (rendimientos, pases...)
+            meta_service.notificar_meta_cumplida(
+                db, meta.usuario_id, meta, grupo=f"META_ALCANZADA_{meta.id}"
+            )
         return True
     return False
 

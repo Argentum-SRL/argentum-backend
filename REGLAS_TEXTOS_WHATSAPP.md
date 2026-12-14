@@ -303,8 +303,11 @@ D22 Apartados y plazo fijo por WhatsApp (fase_vc4d, decisiones 3bA, 7A y 10A):
     Venció tu plazo fijo de {billetera}. ¿Lo renovaste o volvió a tu cuenta?
   Vencido (si la persona lo nombra): Venció {cuenta}. ¿Lo renovaste o volvió a tu cuenta?
                                      + "1. Lo renové" y "2. Volvió a mi cuenta".
-  Renovado: Listo. Lo renové con {total} hasta el {d/mm}.
+  Renovado (V6, 3A: sin tasa dicha, la de hoy del banco): Listo. Lo renové con {total} al {tasa} hasta el {d/mm}.
+  Días fuera de rango: El plazo fijo va de 30 días a 10 años. Elegí otro plazo.
   Volvió: Listo. Pasé {total} a {cuenta}.   Sin vencidos: No tenés plazos fijos vencidos.
+  Plazo fijo de una meta que volvió (V6, 4A): ¿Sigue siendo para la meta {meta}? + "1. Sí" y "2. No".
+    Sí: Listo. Pasé {total} a {apartado}, para tu meta {meta}.   No: Listo. Pasé {total} a {cuenta}.
 D23 Metas con cuentas por WhatsApp (fase_vc4d, decisiones 4A y 14A):
   Unir: Listo. Uní {cuenta} a tu meta {meta}.
   Plata de antes: ¿La plata que ya juntaste para {meta} está en {cuenta}?

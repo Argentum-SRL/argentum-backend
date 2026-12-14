@@ -526,7 +526,7 @@ def calcular_fin_de_mes(
 
     # 8. Contrato de número
     supuestos = [
-        "Suma solo billeteras activas que no son de inversión.",
+        "Suma solo la plata para gastar: cuentas del día a día y apartados de los que salen gastos.",
         f"Descuenta lo que vence hasta el {fin_ciclo:%d/%m}.",
     ]
     if en_ciclo:

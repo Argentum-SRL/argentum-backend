@@ -52,6 +52,7 @@ N4 Meta cumplida:
 N5 Factura: a 3 días: La factura de {descripcion} de {monto exacto} vence el {fecha}.   El día: La factura de {descripcion} de {monto exacto} vence hoy.
 N6 Resumen de tarjeta por vencer: El resumen de tu {tarjeta} cierra el {fecha cierre} y vence el {fecha vencimiento}.
 N7 Cuota sin tarjeta por vencer: La cuota {n} de {total} de {descripcion} vence el {fecha}: {monto exacto}.
+   Desde V6, si la compra es sin tarjeta (Mercado Crédito y parecidos): La cuota {n} de {total} de {descripcion} sale de {cuenta} el {fecha}: {monto exacto}. (deep_link /app/transacciones?tab=cuotas)
 N8 Suscripción, el día del cobro: Hoy se cobra {nombre}: {monto}.
 N9 Suscripción, aviso antes: {nombre} se cobra el {fecha}: {monto}.   Con 1 día de anticipación: Mañana se cobra {nombre}: {monto}.
 N10 Inactividad (deep_link /app/transacciones):
@@ -81,6 +82,15 @@ N16 Resumen sin pagar:
   ¿Ya lo pagaste?
 N17 Cobros de suscripción que faltaban: Se anotaron {n} cobros de {nombre} que faltaban.   Con 1: Se anotó 1 cobro de {nombre} que faltaba.
 N18 Aviso de fin de mes (PROYECCION_NEGATIVA): queda igual (texto_aviso_fin_de_mes, compartido con WhatsApp).
+N19 Aviso del mes de una cuenta (AVISO_CUENTA, V6, decisiones 16A, 1A y 2A; como mucho uno por mes, el de más plata; deep_link /app/billeteras/{id de la cuenta}):
+  No rinde: {monto} de {cuenta} no rinden nada.
+  Tope: {monto} de {cuenta} están por encima del tope y no rinden.
+  Inflación: {cuenta} rinde menos que la inflación.
+             Rinde {r}% por mes y la inflación esperada es {i}%: pierde unos {monto} por mes.
+  Comisiones: {cuenta} te cobra comisiones todos los meses.
+              Te cobra unos {monto} por mes de comisiones ({monto anual} al año).
+              La caja de ahorro en pesos es gratis por norma del Banco Central: pedila en tu banco.
+  Los textos del detalle de la cuenta son los mismos sin el renglón con la cuenta: texto_cuenta_no_rinde, texto_cuenta_tope, texto_cuenta_inflacion y texto_cuenta_mantenimiento (textos_avisos_web.py, como texto_aviso_cuenta).
 
 Los datos de las plantillas de Meta (datos_template) no cambian: las plantillas viven en Meta.
 

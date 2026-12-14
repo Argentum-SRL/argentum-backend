@@ -40,6 +40,8 @@ MAPA_INTERRUPTOR: dict[TipoNotificacion, str] = {
     TipoNotificacion.GASTO_INUSUAL: "gasto_inusual_activo",
     TipoNotificacion.RESUMEN_SEMANAL: "resumen_semanal_activo",
     TipoNotificacion.RESUMEN_CICLO: "resumen_ciclo_activo",
+    # V6: el aviso del mes de una cuenta se apaga junto con los consejos del Inicio
+    TipoNotificacion.AVISO_CUENTA: "consejos_activo",
 }
 
 # Subconjunto de tipos cuyos emisores consultan aviso_activo desde fase_k1.
@@ -53,6 +55,7 @@ TIPOS_CONTROLADOS_K1: frozenset[TipoNotificacion] = frozenset({
     TipoNotificacion.REINTEGRO_PENDIENTE,
     TipoNotificacion.PRESUPUESTO_LIMITE,
     TipoNotificacion.PRESUPUESTO_AGOTADO,
+    TipoNotificacion.AVISO_CUENTA,
 })
 
 

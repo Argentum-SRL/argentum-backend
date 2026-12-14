@@ -497,6 +497,15 @@ def _job_consejos_diarios():
                         error_persona = True
                         logger.error(f"Error procesando aviso fin de mes para usuario {uid}: {e_aviso}")
                         db_sub.rollback()
+
+                    try:
+                        # V6: meta completa por el saldo de sus cuentas y aviso del mes (16A)
+                        from app.services.avisos_diarios_v6 import correr_avisos_v6
+                        correr_avisos_v6(db_sub, u_sub, hoy)
+                    except Exception as e_v6:
+                        error_persona = True
+                        logger.error(f"Error procesando avisos de cuentas para usuario {uid}: {e_v6}")
+                        db_sub.rollback()
             finally:
                 db_sub.close()
             if error_persona:
@@ -1135,6 +1144,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 from app.routers import auth, onboarding, usuarios, billeteras, transacciones, transferencias, categorias, dashboard, tarjetas, presupuestos, suscripciones, metas, notificaciones, tools, grupos_cuotas, whatsapp_ia, admin, perfil_financiero, importacion, reporte_error, memoria_comercios, facturas, patrones, salud, movimientos, uso, consejos, analisis
 from app.routers import contenedores
+from app.routers import avisos_cuentas, plazos_fijos
 
 app.include_router(salud.router)
 app.include_router(auth.router)
@@ -1167,6 +1177,8 @@ app.include_router(reporte_error.router)
 app.include_router(reporte_error.router, prefix="/api")
 app.include_router(uso.router)
 app.include_router(consejos.router)
+app.include_router(plazos_fijos.router)
+app.include_router(avisos_cuentas.router)
 
 # Servir archivos estáticos de media (Ignorado por git)
 os.makedirs("media/fotos", exist_ok=True)

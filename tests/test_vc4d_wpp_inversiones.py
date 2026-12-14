@@ -336,7 +336,7 @@ def test_ap8_botones_y_reglas_de_texto():
         "Venció tu plazo fijo de Galicia. ¿Lo renovaste o volvió a tu cuenta?",
         "Venció Galicia · Plazo fijo vencido. ¿Lo renovaste o volvió a tu cuenta?\n"
         "1. Lo renové\n2. Volvió a mi cuenta",
-        "Listo. Lo renové con $102.466 hasta el 18/12.",
+        "Listo. Lo renové con $102.466 al 30% hasta el 18/12.",
         "Listo. Pasé $102.466 a Galicia · Pesos.",
         TEXTO_SIN_VENCIDOS,
         "¿La plata que ya juntaste para Viaje está en Galicia · Ahorro?",
@@ -466,7 +466,7 @@ def test_ve1_renovar_con_el_total(db, monkeypatch):
     enviados = instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
     _enviar(TEL, "renové el plazo fijo")
-    assert enviados[-1] == "Listo. Lo renové con $102.466 hasta el 18/12."
+    assert enviados[-1] == "Listo. Lo renové con $102.466 al 30% hasta el 18/12."
     db.expire_all()
     pf = db.get(Billetera, pf.id)
     assert pf.pf_monto == Decimal("102465.75") and pf.saldo_actual == Decimal("102465.75")
@@ -519,7 +519,7 @@ def test_ve4_renovar_con_otros_dias_y_tasa(db, monkeypatch):
     enviados = instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
     _enviar(TEL, "renové el plazo fijo a 60 días al 28%")
-    assert enviados[-1] == "Listo. Lo renové con $102.466 hasta el 17/01."
+    assert enviados[-1] == "Listo. Lo renové con $102.466 al 28% hasta el 17/01."
     db.expire_all()
     pf = db.get(Billetera, pf.id)
     assert pf.tna == Decimal("28") and pf.pf_fecha_vencimiento == date(2027, 1, 17)
@@ -581,7 +581,7 @@ def test_ve7_volvio_con_monto_dicho(db, monkeypatch):
 
 
 def test_ve8_sin_cuenta_de_dia_a_dia_la_crea_y_separa_la_meta(db, monkeypatch):
-    """VE8: plazo fijo solo en Brubank y unido a una meta: crea Brubank · Pesos y lo separa."""
+    """VE8: plazo fijo solo en Brubank y de una meta; con No crea Brubank · Pesos y lo separa."""
     esc = _escenario(db)
     pf = _cuenta(
         db, esc["usuario"], "Plazo fijo", 9, entidad_id="brubank", saldo=Decimal("100000"),
@@ -597,6 +597,9 @@ def test_ve8_sin_cuenta_de_dia_a_dia_la_crea_y_separa_la_meta(db, monkeypatch):
     enviados = instalar_enviados(monkeypatch)
     _ia(monkeypatch, NADA)
     _enviar(TEL, "volvió el plazo fijo de brubank")
+    # V6 (4A): el plazo fijo es de una meta: primero pregunta si sigue siendo para ella
+    assert enviados[-1] == "¿Sigue siendo para la meta Casa?\n1. Sí\n2. No"
+    _enviar(TEL, "no")
     assert enviados[-1] == "Listo. Pasé $102.466 a Brubank · Pesos."
     nueva = _buscar(db, "Pesos", pf.contenedor_id)
     assert nueva.saldo_actual == Decimal("102465.75")

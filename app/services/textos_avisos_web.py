@@ -83,9 +83,15 @@ def texto_cuota_sin_tarjeta_vence(
     fecha_vencimiento: date,
     monto: Monto,
     moneda: Union[Moneda, str] = Moneda.ARS,
+    cuenta: str | None = None,
 ) -> str:
-    """N7: Cuota sin tarjeta por vencer."""
+    """N7: Cuota sin tarjeta por vencer. V6: con la cuenta de la que sale, la nombra."""
     monto_fmt = formatear_monto(monto, moneda)
+    if cuenta:
+        return (
+            f"La cuota {numero} de {total} de {descripcion} sale de {cuenta} "
+            f"el {fecha_dm(fecha_vencimiento)}: {monto_fmt}."
+        )
     return (
         f"La cuota {numero} de {total} de {descripcion} "
         f"vence el {fecha_dm(fecha_vencimiento)}: {monto_fmt}."
@@ -291,3 +297,46 @@ def texto_cobros_suscripcion_faltaban(cantidad: int, nombre: str) -> str:
     if cantidad == 1:
         return f"Se anotó 1 cobro de {nombre} que faltaba."
     return f"Se anotaron {cantidad} cobros de {nombre} que faltaban."
+
+
+
+# N19 (V6, decisiones 16A, 1A y 2A): avisos de una cuenta. Los montos y porcentajes llegan
+# ya formateados desde avisos_cuentas_service. El detalle de la cuenta usa los cuatro
+# primeros; la campana, texto_aviso_cuenta (el primer renglón nombra la cuenta).
+
+
+def texto_cuenta_no_rinde(monto: str) -> str:
+    return f"{monto} de esta cuenta no rinden nada."
+
+
+def texto_cuenta_tope(exceso: str, tope: str) -> str:
+    return f"{exceso} están por encima del tope de {tope} y no rinden."
+
+
+def texto_cuenta_inflacion(rinde: str, inflacion: str, perdida: str) -> str:
+    return (
+        f"Rinde {rinde}% por mes y la inflación esperada es {inflacion}%: "
+        f"pierde unos {perdida} por mes."
+    )
+
+
+def texto_cuenta_mantenimiento(por_mes: str, anual: str) -> str:
+    return (
+        f"Te cobra unos {por_mes} por mes de comisiones ({anual} al año).\n"
+        "La caja de ahorro en pesos es gratis por norma del Banco Central: "
+        "pedila en tu banco."
+    )
+
+
+def texto_aviso_cuenta(tipo: str, cuenta: str, a: str, b: str = "", c: str = "") -> str:
+    """
+    N19: aviso del mes de una cuenta. Piezas según el tipo: no_rinde (monto), tope (exceso),
+    inflacion (rinde, inflación, pérdida) y mantenimiento (por mes, por año).
+    """
+    if tipo == "no_rinde":
+        return f"{a} de {cuenta} no rinden nada."
+    if tipo == "tope":
+        return f"{a} de {cuenta} están por encima del tope y no rinden."
+    if tipo == "inflacion":
+        return f"{cuenta} rinde menos que la inflación.\n" + texto_cuenta_inflacion(a, b, c)
+    return f"{cuenta} te cobra comisiones todos los meses.\n" + texto_cuenta_mantenimiento(a, b)

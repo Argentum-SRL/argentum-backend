@@ -13,6 +13,8 @@ Al vencer: una vez cada 3 días, al final de una respuesta, el bot pregunta
 puede avisar sin que pregunte ("renové el plazo fijo", "volvió el plazo fijo a mi
 cuenta", "venció mi plazo fijo"). Renovar sigue con el total cobrado; volver pasa el
 total a la cuenta de día a día de esa billetera (plazo_fijo_vencimiento_service).
+V6: renovar sin decir la tasa usa la de hoy del banco (3A); si el plazo fijo es de una meta
+y volvió a la cuenta, pregunta "¿Sigue siendo para la meta X?" (4A).
 """
 from __future__ import annotations
 
@@ -341,27 +343,58 @@ def _que_hizo(norm: str) -> str | None:
     return None
 
 
-def _ejecutar(ctx: ContextoMensaje, pf: Billetera, accion: str, norm: str) -> None:
-    """Renueva o pasa a la cuenta y responde."""
+def _ejecutar(
+    ctx: ContextoMensaje,
+    pf: Billetera,
+    accion: str,
+    norm: str,
+    sigue_para_meta: bool | None = None,
+    monto: Decimal | None = None,
+) -> None:
+    """
+    Renueva o pasa a la cuenta y responde. V6 (3A): sin tasa, renovar toma la de hoy del
+    banco y la dice. V6 (4A): si el plazo fijo es de una meta y volvió a la cuenta, primero
+    pregunta "¿Sigue siendo para la meta X?" (Sí o No).
+    """
     db = ctx.db
     uid = ctx.usuario.id
     hoy = fecha_utils.hoy_argentina()
     if accion == "renovar":
         dias, resto = extraer_dias(norm)
         tna, _ = extraer_tasa(resto)
-        plazo_fijo_vencimiento_service.renovar(
-            db, uid, pf, hoy, dias=dias, tna=tna, commit=False
-        )
+        try:
+            plazo_fijo_vencimiento_service.renovar(
+                db, uid, pf, hoy, dias=dias, tna=tna, commit=False
+            )
+        except ValueError as e:
+            db.rollback()
+            _guardar(ctx, str(e), None, "plazo_fijo_vencido")
+            return
         total = formatear_monto(float(pf.pf_monto), pf.moneda, con_decimales=False)
         vence = fecha_corta_wpp(pf.pf_fecha_vencimiento, hoy) or "hoy"
-        texto = f"Listo. Lo renové con {total} hasta el {vence}."
+        tasa = f" al {formato_tasa(pf.tna)}" if pf.tna is not None else ""
+        texto = f"Listo. Lo renové con {total}{tasa} hasta el {vence}."
     else:
-        monto, _, _ = _extraer_monto_y_moneda(norm)
+        if monto is None:
+            monto, _, _ = _extraer_monto_y_moneda(norm)
+        meta = plazo_fijo_vencimiento_service.meta_del_plazo_fijo(db, pf)
+        if meta is not None and sigue_para_meta is None:
+            estado = {
+                "intent_origen": INTENT_ORIGEN_VENCIDO,
+                "billetera_id": str(pf.id),
+                "datos_faltantes": ["plazo_fijo_meta"],
+                "monto": str(monto) if monto is not None else None,
+            }
+            pregunta = f"¿Sigue siendo para la meta {meta.nombre}?\n1. Sí\n2. No"
+            _guardar(ctx, pregunta, estado, "plazo_fijo_vencido")
+            return
         destino, pasado = plazo_fijo_vencimiento_service.pasar_a_cuenta(
-            db, uid, pf, hoy, total=monto, commit=False
+            db, uid, pf, hoy, total=monto, commit=False, sigue_para_meta=sigue_para_meta
         )
         total = formatear_monto(float(pasado), pf.moneda, con_decimales=False)
         texto = f"Listo. Pasé {total} a {nombre_wpp(destino)}."
+        if meta is not None and sigue_para_meta:
+            texto = f"Listo. Pasé {total} a {nombre_wpp(destino)}, para tu meta {meta.nombre}."
     _guardar(ctx, texto, None, "plazo_fijo_vencido")
 
 
@@ -400,7 +433,10 @@ def manejar_plazo_fijo_vencido(ctx: ContextoMensaje) -> bool:
 
 
 def manejar_respuesta_vencido(ctx: ContextoMensaje) -> bool:
-    """Respuesta a '¿Lo renovaste o volvió a tu cuenta?' (de la pregunta o del aviso)."""
+    """
+    Respuesta a '¿Lo renovaste o volvió a tu cuenta?' (de la pregunta o del aviso) y, si el
+    plazo fijo es de una meta, a '¿Sigue siendo para la meta X?' (V6, 4A).
+    """
     if not ctx.usuario:
         return False
     db = ctx.db
@@ -408,17 +444,36 @@ def manejar_respuesta_vencido(ctx: ContextoMensaje) -> bool:
     if conv is None:
         return False
     conv.slot_filling_activo = False
+    estado = conv.slot_filling_estado
     norm = normalizar_basico(ctx.mensaje_texto or "").strip(" .!¡?¿")
-    accion = _que_hizo(norm)
-    pf_id = conv.slot_filling_estado.get("billetera_id")
+    pf_id = estado.get("billetera_id")
     pf = db.get(Billetera, UUID(str(pf_id))) if pf_id else None
     hoy = fecha_utils.hoy_argentina()
+    if "plazo_fijo_meta" in (estado.get("datos_faltantes") or []):
+        sigue = _sigue_para_meta(norm)
+        if sigue is None or pf is None or not plazo_fijo_service.plazo_fijo_vencido(pf, hoy):
+            db.commit()
+            return False
+        conv.accion_ejecutada = "plazo_fijo_volver"
+        monto = Decimal(estado["monto"]) if estado.get("monto") else None
+        _ejecutar(ctx, pf, "volver", norm, sigue_para_meta=sigue, monto=monto)
+        return True
+    accion = _que_hizo(norm)
     if accion is None or pf is None or not plazo_fijo_service.plazo_fijo_vencido(pf, hoy):
         db.commit()
         return False
     conv.accion_ejecutada = f"plazo_fijo_{accion}"
     _ejecutar(ctx, pf, accion, norm)
     return True
+
+
+def _sigue_para_meta(norm: str) -> bool | None:
+    """'1', sí → True; '2', no → False; otra cosa → None."""
+    if norm == "1" or _es_confirmacion(norm):
+        return True
+    if norm == "2" or norm in ("no", "nop", "no es", "ya no") or norm.startswith("no "):
+        return False
+    return None
 
 
 def agregar_aviso_plazo_fijo(db: Session, usuario: Usuario) -> bool:

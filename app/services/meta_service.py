@@ -576,31 +576,7 @@ def registrar_movimiento(
     recalcular_acumulado(db, meta)
 
     if meta.estado == EstadoMeta.COMPLETADA and estado_anterior != EstadoMeta.COMPLETADA:
-        try:
-            from app.services.notificacion_service import obtener_configuracion, resolver_canales_notificacion, crear_notificacion
-            from app.models.notificacion import TipoNotificacion, NivelNotificacion
-            config = obtener_configuracion(db, usuario_id, commit=False)
-            canales = resolver_canales_notificacion(config, TipoNotificacion.META_ALCANZADA)
-            if canales is not None:
-                canal_web, canal_whatsapp = canales
-                crear_notificacion(
-                    db=db,
-                    usuario_id=usuario_id,
-                    tipo=TipoNotificacion.META_ALCANZADA,
-                    nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                    mensaje=texto_meta_cumplida(
-                        meta.nombre, meta.monto_objetivo, meta.moneda
-                    ),
-                    entidad_tipo="meta",
-                    entidad_id=meta.id,
-                    deep_link="/app/metas",
-                    canal_web=canal_web,
-                    canal_whatsapp=canal_whatsapp,
-                    commit=False,
-                    datos_template={"nombre": meta.nombre, "monto_fmt": formatear_monto(meta.monto_objetivo, meta.moneda)},
-                )
-        except Exception:
-            logger.warning("No se pudo crear la notificación de meta alcanzada", exc_info=True)
+        notificar_meta_cumplida(db, usuario_id, meta)
 
     if commit:
         db.commit()
@@ -730,3 +706,39 @@ def obtener_o_crear_categoria_ahorro(db: Session, usuario_id: UUID, tipo: str) -
         invalidar_cache_categorias_globales()
         
     return categoria.id
+
+
+def notificar_meta_cumplida(
+    db: Session, usuario_id: UUID, meta: Meta, grupo: str | None = None
+) -> None:
+    """
+    Aviso "¡Completaste tu meta X!" (N4) con los canales del perfil. Sin commit. V6: también
+    lo usa metas_cuentas_service cuando la meta se completa por el saldo de sus cuentas, con
+    grupo META_ALCANZADA_<id> (una sola vez por meta). Si falla, se registra y no corta nada.
+    """
+    try:
+        from app.services.notificacion_service import obtener_configuracion, resolver_canales_notificacion, crear_notificacion
+        from app.models.notificacion import TipoNotificacion, NivelNotificacion
+        config = obtener_configuracion(db, usuario_id, commit=False)
+        canales = resolver_canales_notificacion(config, TipoNotificacion.META_ALCANZADA)
+        if canales is not None:
+            canal_web, canal_whatsapp = canales
+            crear_notificacion(
+                db=db,
+                usuario_id=usuario_id,
+                tipo=TipoNotificacion.META_ALCANZADA,
+                nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
+                mensaje=texto_meta_cumplida(
+                    meta.nombre, meta.monto_objetivo, meta.moneda
+                ),
+                entidad_tipo="meta",
+                entidad_id=meta.id,
+                deep_link="/app/metas",
+                canal_web=canal_web,
+                canal_whatsapp=canal_whatsapp,
+                grupo_agrupacion_override=grupo,
+                commit=False,
+                datos_template={"nombre": meta.nombre, "monto_fmt": formatear_monto(meta.monto_objetivo, meta.moneda)},
+            )
+    except Exception:
+        logger.warning("No se pudo crear la notificación de meta alcanzada", exc_info=True)
