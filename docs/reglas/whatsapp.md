@@ -1,0 +1,42 @@
+# Reglas del backend: WhatsApp y textos (detalle)
+
+Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema (paso fase_ahorro_c_back). Se lee solo cuando el paso toca este tema. Si algo de acá choca con CLAUDE.md, manda CLAUDE.md. Un plan con fecha nombrado acá es viejo: el plan vigente es claude/PLAN_VIGENTE.md del Project.
+
+### WhatsApp
+- app/routers/whatsapp_ia.py es solo el orquestador. Las etapas están en app/routers/whatsapp/: etapa_entrada, etapa_handlers, etapa_ia, etapa_resolucion, etapa_despacho.
+- Manejadores: handlers_confirmaciones, handlers_transferencias, handlers_deshacer, handlers_suscripciones, handlers_menus, handlers_permitirse. Otros módulos: contexto, registro, propuestas, transferencias, metas, deshacer_corregir, confirmaciones, verificacion_texto_ia, marcas, parsers, detectors, db_lookups, enriquecedores, gastos, constantes.
+- Todo movimiento se graba con transaccion_service.crear_transaccion(commit=False). Los mensajes salen solo por whatsapp_service.enviar_whatsapp.
+- El texto que escribe la IA entra marcado como TextoIA y se verifica antes de mandarlo (verificar_texto_ia): si trae un número que no está en el mensaje del usuario, se reemplaza por un texto fijo.
+- Lectura de comprobantes en PDF (fase4c2b1): descarga con control de tamaño de metadatos (máximo 10 MB, sin segunda llamada si excede), extracción de texto con pypdf (máximo 6 páginas, mínimo 100 caracteres sin espacios, límite 20.000 caracteres, descifrado con clave vacía). Extracción de movimientos y cuotas con Structured Outputs de OpenAI y verificación determinística contra montos y fechas del texto antes de integrarse al flujo habitual de propuesta.
+- "¿Me lo puedo permitir?" usa tools_service.calcular_puede_permitirse, la misma función que la web.
+- Gasto en dólares desde una billetera en pesos (fase_f2a_wpp_dolares_espejos, app/routers/whatsapp/dolares_desde_pesos.py): un gasto solo (no lote, no crédito) en dólares que sale de una billetera en pesos (la nombrada, o la principal o la única en pesos si no hay billeteras en dólares) se propone en pesos con dolar_service.sugerir_pesos_para_usd, la misma cuenta que la web (oficial del día del gasto + percepción). Antes de confirmar, el usuario puede mandar otro monto en pesos. Se guarda en pesos con monto_original y moneda_original en dólares. En un lote sigue el aviso de que no se pudo.
+
+### Suscripciones
+- Catálogo en app/core/catalogo_suscripciones.py y su .json (idéntico al del frontend). Un cobro automático se reconoce por suscripcion_id.
+
+### Memoria por comercio y duplicados
+- En WhatsApp, la categoría se busca primero en la memoria por comercio del usuario (app/services/memoria_comercio_service.py, tabla memoria_comercios), después en marcas y al final en la IA. La memoria solo se guarda cuando el usuario responde que sí a "¿Siempre así?", y los movimientos anteriores solo cambian si el usuario lo confirma. Por WhatsApp, la pregunta llega después de confirmar una corrección de categoría.
+- Los duplicados se buscan con app/services/duplicados_service.py: mismo monto y medio de pago, fechas a 10 días o menos y, si pasan más de 3 días, misma descripción.
+
+### Facturas pendientes y marcado automático
+- Las facturas ingresadas por foto o PDF viven en la tabla `facturas` (app/services/factura_service.py). Al registrar un egreso (que no sea cuota hija), se busca una factura pendiente con mismo monto, moneda, en ventana de fechas (llegada a vencimiento + 10 días) y coincidencia de subcategoría, categoría (distinta de "Otros") o clave de comercio. Si hay exactamente una candidata, se marca pagada automáticamente vinculando transaccion_id. Al eliminar la transacción, la factura vuelve a pendiente.
+- Flujo WhatsApp para facturas con vencimiento (fase4c2b2b): Al recibir foto o PDF de factura con vencimiento, la propuesta pregunta '¿Ya la pagaste?'. Con 'sí' se anota el gasto del primer vencimiento y las cuotas restantes se guardan como facturas pendientes en la web. Con 'no' se anotan como facturas pendientes sin crear movimientos. Vencimientos en PDFs no provistos por la IA se extraen determinísticamente del texto si están en ventana válida.
+
+### WhatsApp: costo por mensaje (desde el 01/10/2026)
+- Meta cobra cada mensaje que manda el bot dentro de la ventana de 24 horas (1.000 entregados gratis por número por mes, sin acumular). Cada mensaje que llega produce como máximo un mensaje saliente (fase_c_wpp, 22/10/2026): el orquestador abre whatsapp_service.buzon_de_respuesta y todo lo que se manda con enviar_whatsapp a ese número sale junto en un solo mensaje (partes unidas con una línea en blanco). Un aviso extra se agrega con buzon_actual().agregar_aviso (una línea de 90 caracteres o menos, al final; el recordatorio del resumen impago va así, desde recordatorio_impago_wpp.agregar_recordatorio_impago). Nunca mandar avisos como mensaje aparte ni llamar a Meta fuera de whatsapp_service._post_meta.
+- Reintentos: solo ante errores de conexión (ConnectError, ConnectTimeout, PoolTimeout); nunca ante timeout de lectura ni 5xx. Cada saliente queda en la tabla mensajes_salientes_wpp (sin texto ni teléfono en claro) con lo que Meta dice que cobró (eventos de estado, pricing.type); tope de 150 salientes por teléfono por día, salvo alertas de seguridad. El Monitor WPP|AI del admin lo muestra en la tarjeta "Mensajes del bot". El aviso de ráfaga y los textos de tope de la IA salen una sola vez por ventana (rate_limit_service.avisar_una_vez).
+- En la suite, run_isolated parchea whatsapp_service._enviar_registrado (no enviar_whatsapp) y controla "Envíos por mensaje entrante: máximo 1". comparar_salidas.py --unir-mensajes compara las respuestas unidas.
+
+### Textos del bot de WhatsApp
+- Todo mensaje sigue REGLAS_TEXTOS_WHATSAPP.md; todo texto nuevo se escribe primero ahí.
+- Controles: reglas_texto_wpp.py, plugin_reglas_texto.py, test_reglas_texto_estatico.py y suite.
+
+Textos de la web (cartelitos y campanita): siguen REGLAS_TEXTOS_WEB.md. Un texto nuevo se
+escribe primero en ese archivo. Lo controlan app/core/reglas_texto_web.py y
+tests/test_reglas_texto_web*.py en backend, y reglasTextoWeb.ts y textosCartelitos.test.ts.
+
+### Cola de WhatsApp (fase_j3a_cola_sse)
+- La fila de `mensajes_whatsapp_procesados` es la cola durable del webhook (estados `pendiente`, `procesando`, `listo`, `fallo`, `interrumpido`, `vencido`); `payload` guarda el mensaje solo hasta terminar y luego queda en `NULL`.
+- El webhook procesa en el grupo propio de 8 hilos (`cola_wpp_service.POOL_WPP`); lo que ya empezó (`procesando`) nunca se repite.
+- La tarea `rescatar_mensajes_wpp` (cada 2 minutos) procesa los `pendiente` con más de 60 segundos y menos de 1 hora de atraso.
+- El SSE (`/notificaciones/sse`) consulta novedades en un hilo aparte con `_leer_novedades_sse` usando cursores de `created_at`; `eventos_actualizacion` se purga a partir de 1 día en `_job_limpiar_tokens`.
