@@ -33,3 +33,12 @@ Sin explicaciones y sin vueltas. Solo: indicaciones, prompts, pushear o no, coma
 - Crudos, copias, fotos y archivos temporales van en D:\Argentum\auditorias, nunca dentro de la carpeta de los repos (C:\Users\sebas\OneDrive\Documentos\GitHub: OneDrive está desinstalado y quedó solo el nombre de la carpeta).
 - testingadmin es solo para pruebas del motor; para mostrar la app se usa la cuenta demo (demo.argentum@argentum.com).
 - Deploy: backend en Railway; frontend en Cloudflare.
+
+## Si trabajás directo en main (colaborador, desde el 16/12/2026)
+Vale para Manuel y para cualquier herramienta de IA que use.
+- Una vez por PC, desde la carpeta del repo: git config core.hooksPath .githooks. Activa el candado antes de cada push (scripts/ci/candado_push.py: pyflakes de app en 0, ningún .py de más de 1.300 líneas, ningún archivo de claves). La CI corre el mismo candado. En Mac o Linux, además: chmod +x .githooks/pre-push. Prohibidos git push --no-verify y git push --force.
+- Antes de pushear: python -m pytest con los tests del tema que tocaste. La CI corre todo en cada push a main; si queda en rojo, se arregla antes de seguir con otra cosa.
+- Todo cambio de comportamiento lleva su test. Los tests que cuidan reglas (lista de arriba) no se tocan.
+- Migraciones: avisale a Sebastián antes de pushear una. Railway la aplica sola a producción al deployar.
+- No tocar la rama varias-cuentas (la cierra Sebastián), el .env, producción ni datos reales a mano.
+- Antes de cambiar algo, leé el archivo de docs/reglas/ del tema.
