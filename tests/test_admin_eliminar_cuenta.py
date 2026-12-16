@@ -7,6 +7,9 @@ Verifica con PRAGMA foreign_keys=ON que eliminar una cuenta vía DELETE /v1/admi
    con referencias circulares/autoreferencias).
 2. Desvincula (SET NULL) métricas/auditoría anonimizadas (UsoIA, MensajeSalienteWpp, EventoUso, AccionAdmin).
 3. Permite eliminar cuentas sin email confirmando por teléfono.
+4. (3.3b, 16/12/2026) Borra las billeteras con varias cuentas (contenedores), los vínculos
+   de metas con cuentas (metas_cuentas) y los movimientos de metas, sin tocar los de otra persona;
+   con solo teléfono, un teléfono que no coincide no borra nada.
 """
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -30,14 +33,18 @@ from app.core.database import Base, get_db
 from app.core.limiter import limiter
 from app.core.security import get_password_hash
 from app.models.accion_admin import AccionAdmin
-from app.models.billetera import Billetera
+from app.models.billetera import Billetera, PropositoApartado, TipoCuenta
 from app.models.clave_idempotencia import ClaveIdempotencia
 from app.models.codigo_verificacion import CodigoVerificacion
+from app.models.contenedor import Contenedor, OrigenContenedor
 from app.models.evento_actualizacion import EventoActualizacion
 from app.models.evento_uso import EventoUso
 from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 from app.models.informe_personalizado import InformePersonalizado
 from app.models.mensaje_saliente_wpp import MensajeSalienteWpp
+from app.models.meta import Meta
+from app.models.meta_cuenta import MetaCuenta
+from app.models.movimiento_meta import MovimientoMeta, TipoMovimientoMeta
 from app.models.saldo_arrastrado import EstadoSaldoArrastrado, PagoSaldoArrastrado, SaldoArrastradoTarjeta
 from app.models.tarjeta_credito import RedTarjeta, TarjetaCredito
 from app.models.transaccion import MetodoPago, OrigenTransaccion, TipoTransaccion, Transaccion
@@ -390,3 +397,184 @@ def test_admin_elimina_cuenta_solo_telefono_sin_email(db_session, client, monkey
     )
     assert res.status_code == 200, res.text
     assert db_session.scalar(select(Usuario).where(Usuario.id == solo_tel_id)) is None
+
+
+# ---------------------------------------------------------------------------
+# 3.3b: varias cuentas dentro de una billetera (contenedores y metas_cuentas)
+# ---------------------------------------------------------------------------
+
+def _admin(email: str) -> Usuario:
+    return Usuario(
+        id=uuid4(),
+        email=email,
+        nombre="Admin",
+        apellido="Cuentas",
+        password_hash=get_password_hash("AdminPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.ADMIN,
+        is_admin=True,
+    )
+
+
+def _billetera_con_cuentas_y_meta(db_session, usuario_id, nombre: str) -> dict:
+    """Billetera (contenedor) con día a día en pesos, apartado en pesos y día a día en dólares,
+    más una meta respaldada por el apartado con un aporte."""
+    cont = Contenedor(
+        id=uuid4(), usuario_id=usuario_id, nombre=nombre, origen=OrigenContenedor.ALTA
+    )
+    db_session.add(cont)
+    db_session.flush()
+    dia = Billetera(
+        id=uuid4(), usuario_id=usuario_id, contenedor_id=cont.id, nombre=nombre,
+        moneda=Moneda.ARS, saldo_inicial=Decimal("50000.00"), saldo_actual=Decimal("50000.00"),
+        tipo_cuenta=TipoCuenta.DIA_A_DIA, principal_de_moneda=True, orden_en_contenedor=0,
+    )
+    apartado = Billetera(
+        id=uuid4(), usuario_id=usuario_id, contenedor_id=cont.id, nombre="Mudanza",
+        moneda=Moneda.ARS, saldo_inicial=Decimal("20000.00"), saldo_actual=Decimal("20000.00"),
+        tipo_cuenta=TipoCuenta.APARTADO, proposito_apartado=PropositoApartado.AHORRO,
+        orden_en_contenedor=1,
+    )
+    dolares = Billetera(
+        id=uuid4(), usuario_id=usuario_id, contenedor_id=cont.id, nombre=f"{nombre} Dólares",
+        moneda=Moneda.USD, saldo_inicial=Decimal("100.00"), saldo_actual=Decimal("100.00"),
+        tipo_cuenta=TipoCuenta.DIA_A_DIA, principal_de_moneda=True, orden_en_contenedor=2,
+    )
+    db_session.add_all([dia, apartado, dolares])
+    db_session.flush()
+    meta = Meta(
+        id=uuid4(), usuario_id=usuario_id, nombre="Mudanza",
+        monto_objetivo=Decimal("300000.00"), moneda=Moneda.ARS,
+    )
+    db_session.add(meta)
+    db_session.flush()
+    vinculo = MetaCuenta(id=uuid4(), meta_id=meta.id, billetera_id=apartado.id)
+    aporte = MovimientoMeta(
+        id=uuid4(), meta_id=meta.id, tipo=TipoMovimientoMeta.APORTE,
+        monto=Decimal("20000.00"), moneda_movimiento=Moneda.ARS,
+        billetera_id=apartado.id, fecha=date(2026, 12, 1),
+    )
+    db_session.add_all([vinculo, aporte])
+    db_session.flush()
+    return {
+        "contenedor": cont.id,
+        "cuentas": [dia.id, apartado.id, dolares.id],
+        "meta": meta.id,
+        "vinculo": vinculo.id,
+        "aporte": aporte.id,
+    }
+
+
+def _quedan(db_session, ids: dict) -> dict:
+    db_session.expire_all()
+    return {
+        "contenedor": db_session.scalar(select(Contenedor).where(Contenedor.id == ids["contenedor"])) is not None,
+        "cuentas": len(db_session.scalars(select(Billetera).where(Billetera.id.in_(ids["cuentas"]))).all()),
+        "meta": db_session.scalar(select(Meta).where(Meta.id == ids["meta"])) is not None,
+        "vinculo": db_session.scalar(select(MetaCuenta).where(MetaCuenta.id == ids["vinculo"])) is not None,
+        "aporte": db_session.scalar(select(MovimientoMeta).where(MovimientoMeta.id == ids["aporte"])) is not None,
+    }
+
+
+TODO_BORRADO = {"contenedor": False, "cuentas": 0, "meta": False, "vinculo": False, "aporte": False}
+TODO_INTACTO = {"contenedor": True, "cuentas": 3, "meta": True, "vinculo": True, "aporte": True}
+
+
+def test_admin_elimina_cuenta_con_varias_cuentas_y_metas_sin_tocar_las_de_otro(db_session, client, monkeypatch):
+    admin = _admin("admin_vc@argentum.app")
+    target = Usuario(
+        id=uuid4(),
+        email="varias_cuentas@argentum.app",
+        nombre="Lucía",
+        apellido="Cuentas",
+        password_hash=get_password_hash("UserPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, target])
+    db_session.flush()
+    del_target = _billetera_con_cuentas_y_meta(db_session, target.id, "Mercado Pago")
+    del_admin = _billetera_con_cuentas_y_meta(db_session, admin.id, "Galicia")
+    db_session.commit()
+    target_id = target.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{target_id}",
+        json={"email_confirmacion": "varias_cuentas@argentum.app", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 200, res.text
+
+    assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
+    assert _quedan(db_session, del_target) == TODO_BORRADO
+    assert db_session.scalar(select(Contenedor).where(Contenedor.usuario_id == target_id)) is None
+    # Lo de la otra persona queda entero
+    assert _quedan(db_session, del_admin) == TODO_INTACTO
+
+
+def test_admin_elimina_cuenta_solo_telefono_con_varias_cuentas(db_session, client, monkeypatch):
+    admin = _admin("admin_vc_tel@argentum.app")
+    solo_tel = Usuario(
+        id=uuid4(),
+        email=None,
+        telefono="+5491177776666",
+        telefono_normalizado="5491177776666",
+        nombre="Usuario",
+        apellido="Cuentas",
+        auth_provider=AuthProvider.TELEFONO,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, solo_tel])
+    db_session.flush()
+    ids = _billetera_con_cuentas_y_meta(db_session, solo_tel.id, "Brubank")
+    db_session.commit()
+    solo_tel_id = solo_tel.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{solo_tel_id}",
+        json={"email_confirmacion": " +5491177776666 ", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 200, res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == solo_tel_id)) is None
+    assert _quedan(db_session, ids) == TODO_BORRADO
+
+
+def test_admin_no_elimina_solo_telefono_si_el_telefono_no_coincide(db_session, client, monkeypatch):
+    admin = _admin("admin_vc_mal@argentum.app")
+    solo_tel = Usuario(
+        id=uuid4(),
+        email=None,
+        telefono="+5491155554444",
+        telefono_normalizado="5491155554444",
+        nombre="Usuario",
+        apellido="Teléfono",
+        auth_provider=AuthProvider.TELEFONO,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, solo_tel])
+    db_session.flush()
+    ids = _billetera_con_cuentas_y_meta(db_session, solo_tel.id, "Ualá")
+    db_session.commit()
+    solo_tel_id = solo_tel.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{solo_tel_id}",
+        json={"email_confirmacion": "+5491155550000", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 400, res.text
+    assert "El teléfono ingresado no coincide con el de la cuenta a eliminar." in res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == solo_tel_id)) is not None
+    assert _quedan(db_session, ids) == TODO_INTACTO

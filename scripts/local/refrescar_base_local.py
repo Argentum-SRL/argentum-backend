@@ -3,13 +3,16 @@ Refresco completo de la base de datos local replicando la base de producción.
 - Inicia PostgreSQL local si está apagado.
 - Ejecuta pg_dump de producción en formato custom (-Fc, --no-owner --no-acl) a dumps_dir().
 - Aborta si el destino no es localhost o 127.0.0.1.
-- Borra y recrea la base argentum_local y restaura con pg_restore.
+- Borra y recrea la base argentum_local y restaura: pg_restore pasa el volcado a SQL, se
+  quitan las opciones de columna pg_attver que pone producción (el PostgreSQL local no las
+  conoce y sin esto no se crean las tablas que las tienen) y psql lo carga.
 - Imprime duración y conteo de filas por tabla en producción y en local.
 - Ejecuta alembic upgrade head en la base local y compara versiones de alembic.
 """
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -63,6 +66,46 @@ def clasificar_tabla(tabla: str, cnt_prod: int, cnt_local: int) -> str:
 
 
 
+
+
+# 3.3b (16/12/2026): producción marca con la opción pg_attver las columnas creadas por las
+# migraciones nuevas (billeteras, contenedores, metas, metas_cuentas). El PostgreSQL local la
+# rechaza ("parámetro pg_attver no reconocido") y la tabla entera no se crea.
+_ALTER_PG_ATTVER = re.compile(
+    r"^ALTER TABLE (?:ONLY )?\S+ ALTER COLUMN \S+ SET \(pg_attver=\d+\);$"
+)
+
+
+def quitar_opciones_pg_attver(sql: str) -> tuple[str, int]:
+    """
+    Quita del SQL del volcado las líneas ALTER TABLE ... ALTER COLUMN ... SET (pg_attver=N);
+    No toca nada dentro de los bloques de datos (COPY ... FROM stdin; hasta \\.).
+    Devuelve (sql_limpio, cantidad_quitada). Función pura.
+    """
+    salida: list[str] = []
+    quitadas = 0
+    en_copy = False
+    for linea in sql.splitlines(keepends=True):
+        sin_fin = linea.rstrip("\r\n")
+        if en_copy:
+            if sin_fin == "\\.":
+                en_copy = False
+            salida.append(linea)
+            continue
+        if sin_fin.startswith("COPY ") and sin_fin.endswith("FROM stdin;"):
+            en_copy = True
+            salida.append(linea)
+            continue
+        if _ALTER_PG_ATTVER.match(sin_fin):
+            quitadas += 1
+            continue
+        salida.append(linea)
+    return "".join(salida), quitadas
+
+
+def errores_de_psql(stderr: str) -> list[str]:
+    """Líneas de error de psql (ERROR o FATAL). Función pura."""
+    return [ln for ln in stderr.splitlines() if "ERROR:" in ln or "FATAL:" in ln]
 
 
 def obtener_credenciales_locales():
@@ -153,29 +196,51 @@ def main():
         sys.exit(1)
     print("Base argentum_local recreada con exito.")
 
-    # 5. pg_restore
+    # 5. pg_restore a SQL, sin las opciones pg_attver, y carga con psql
     print(f"Restaurando volcado con pg_restore en argentum_local...")
     t_rest_0 = time.time()
-    restore_cmd = [
+    sql_file = dumps_dir / "argentum_prod_restore.sql"
+    a_sql_cmd = [
         str(pg_restore),
-        "-h", "localhost",
-        "-p", "5433",
-        "-U", "postgres",
-        "-d", "argentum_local",
         "--no-owner",
         "--no-acl",
+        "-f", str(sql_file),
         str(dump_file),
     ]
-    restore_res = subprocess.run(
-        restore_cmd,
+    a_sql_res = subprocess.run(
+        a_sql_cmd,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=local_env,
     )
-    # pg_restore puede retornar 1 si hay advertencias no críticas
-    if restore_res.returncode > 1:
-        print(f"ERROR critico en pg_restore (codigo {restore_res.returncode}): {restore_res.stderr}")
+    if a_sql_res.returncode != 0:
+        print(f"ERROR critico en pg_restore (codigo {a_sql_res.returncode}): {a_sql_res.stderr}")
+        sys.exit(1)
+    sql_limpio, quitadas = quitar_opciones_pg_attver(sql_file.read_text(encoding="utf-8"))
+    sql_file.write_text(sql_limpio, encoding="utf-8", newline="\n")
+    print(f"Opciones pg_attver quitadas del volcado: {quitadas}")
+    carga_cmd = [
+        str(psql), "-h", "localhost", "-p", "5433", "-U", "postgres", "-d", "argentum_local",
+        "-X", "-q", "-f", str(sql_file),
+    ]
+    carga_env = dict(local_env, PGCLIENTENCODING="UTF8")
+    carga_res = subprocess.run(
+        carga_cmd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=carga_env,
+    )
+    errores = errores_de_psql(carga_res.stderr)
+    if carga_res.returncode != 0 or errores:
+        print(f"ERROR critico al cargar el volcado con psql (codigo {carga_res.returncode}):")
+        for ln in errores[:20] or carga_res.stderr.splitlines()[:20]:
+            print(f"  {ln}")
         sys.exit(1)
     rest_dur = time.time() - t_rest_0
     print(f"pg_restore completado en {rest_dur:.2f} s.")

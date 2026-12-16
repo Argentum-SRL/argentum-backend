@@ -31,6 +31,7 @@ Sin explicaciones y sin vueltas. Solo: indicaciones, prompts, pushear o no, coma
 - Tests que cuidan reglas (nunca se tocan ni se les agregan excepciones): test_atomicidad_operaciones, test_cobros_suscripciones_aislados, test_formato_montos, test_whatsapp_motor_unico, test_verificacion_texto_ia, test_permitirse_whatsapp, test_herramienta_paso, test_ajustes_saldo, test_whatsapp_webhook_http.
 - En la PC todo lo que lee o escribe la base va con scripts/local/con_base_local.py (copia local en D:\Argentum\base_local, puerto 5433). Producción solo con scripts/local/con_produccion.py, y lo corre Sebastián. Cada paso empieza y termina con scripts/local/paso.py inicio|cierre <paso>.
 - Crudos, copias, fotos y archivos temporales van en D:\Argentum\auditorias, nunca dentro de la carpeta de los repos (C:\Users\sebas\OneDrive\Documentos\GitHub: OneDrive está desinstalado y quedó solo el nombre de la carpeta).
+- Borrar una cuenta (usuario_service.eliminar_usuario, desde el panel de admin o desde el perfil) borra todo lo de esa persona, incluidas sus billeteras con varias cuentas (contenedores) y los vínculos de metas con cuentas (metas_cuentas). Toda tabla nueva con usuario_id, o colgada de billeteras, metas o tarjetas, se suma ahí y a tests/test_admin_eliminar_cuenta.py en el mismo paso.
 - testingadmin es solo para pruebas del motor; para mostrar la app se usa la cuenta demo (demo.argentum@argentum.com).
 - Deploy: backend en Railway; frontend en Cloudflare.
 
@@ -40,5 +41,6 @@ Vale para Manuel y para cualquier herramienta de IA que use.
 - Antes de pushear: python -m pytest con los tests del tema que tocaste. La CI corre todo en cada push a main; si queda en rojo, se arregla antes de seguir con otra cosa.
 - Todo cambio de comportamiento lleva su test. Los tests que cuidan reglas (lista de arriba) no se tocan.
 - Migraciones: avisale a Sebastián antes de pushear una. Railway la aplica sola a producción al deployar.
-- No tocar la rama varias-cuentas (la cierra Sebastián), el .env, producción ni datos reales a mano.
+- Ramas: solo main. varias-cuentas se cerró y se borró el 16/12/2026; las ramas viejas quedan como tags archivo/*. No crear ramas sin pedido de Sebastián.
+- No tocar el .env, producción ni datos reales a mano.
 - Antes de cambiar algo, leé el archivo de docs/reglas/ del tema.

@@ -77,6 +77,7 @@ def test_r7_aplicar_en_base_cambia_solo_nombres_y_deja_respaldo(sdb, tmp_path):
     a = _cuenta_en(sdb, u, cont, "Galicia", saldo="1000")
     b = _cuenta_en(sdb, u, cont, "Galicia", saldo="250")
     b.moneda = Moneda.USD
+    b.fecha_creacion = datetime(2026, 10, 1, tzinfo=timezone.utc)  # sin empate con a (desempate por id = azar)
     c = _cuenta_en(sdb, u, cont, "galicia", saldo="70")
     c.fecha_creacion = datetime(2027, 1, 1, tzinfo=timezone.utc)
     sdb.commit()
