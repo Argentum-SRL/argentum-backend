@@ -23,6 +23,7 @@ MINIMOS = {
     "cryptography": (50, 0, 0),
     "certifi": (2026, 10, 18),
     "urllib3": (2, 8, 0),
+    "dnspython": (2, 9, 2),
 }
 
 
