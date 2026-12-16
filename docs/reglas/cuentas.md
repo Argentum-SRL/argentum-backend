@@ -51,3 +51,7 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
 - historial_service, modo billetera: la cuota de una compra sin tarjeta (hija sin tarjeta_id) se ve en la lista de su cuenta; las de tarjeta no.
 - Foto: medir_bloque_o suma por meta cuentas_cantidad, aportado_fuera y avance (metas_cuentas_service.avance_con_cotizacion).
 - Pruebas: tests/test_v7_demo_cuentas.py (demo) y tests/test_v7_personas_cuentas.py (8 personas sintéticas con todos los casos de varias cuentas: paridad de la plata para gastar entre inicio, disponible libre, contexto de la IA, fin de mes y ¿me lo puedo permitir?, y relaciones fijas contra la base).
+
+### Cierre del bloque (paso V8, 16/12/2026)
+- Nombres repetidos de antes de VD (decisión 2A): scripts/datos/renombrar_cuentas_repetidas.py. Sin argumentos simula (solo cantidades); --aplicar guarda un respaldo JSON en D:\Argentum\auditorias\backups\renombrar_cuentas_repetidas\ y renombra en una transacción; --revertir <json> vuelve atrás. Conserva el nombre la activa, la principal y la más vieja; a la otra se le suma la moneda si es de otra moneda ("Galicia dólares") y si no un número ("Galicia 2"). Nunca toca saldos. Pruebas: tests/test_v8_renombrar_repetidas.py.
+- Los escenarios de la suite para lo de WhatsApp de V4 no se suman en este bloque: usarían la IA (grabaciones nuevas) y lo de V4 ya lo cubren sus tests de pytest; pasan al bloque 20A (inventario web y WhatsApp con tests).
