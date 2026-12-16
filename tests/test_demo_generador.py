@@ -162,12 +162,12 @@ def test_01_usuario_creacion_y_atributos(db: Session, monkeypatch):
     assert usuario.moneda_principal == Moneda.ARS
     assert verify_password(pw_test, usuario.password_hash) is True
 
-    # Verificación de fecha_creacion forzada para todas las transacciones
+    # Verificación de fecha_creacion forzada para todas las transacciones (V7: las futuras, hoy)
     txs = db.execute(select(Transaccion).where(Transaccion.usuario_id == usuario.id)).scalars().all()
     assert len(txs) > 0
     for tx in txs:
         fc = tx.fecha_creacion if tx.fecha_creacion.tzinfo else tx.fecha_creacion.replace(tzinfo=timezone.utc)
-        assert fc == fecha_a_utc_12_argentina(tx.fecha)
+        assert fc == fecha_a_utc_12_argentina(min(tx.fecha, HOY_TEST))
 
 
 def test_02_al_menos_un_movimiento_de_cada_tipo(db: Session):
@@ -226,14 +226,15 @@ def test_02_al_menos_un_movimiento_de_cada_tipo(db: Session):
     ).first()
     assert compra_cred_1pago is not None
 
-    # Compras en cuotas (las 3 con fecha <= HOY_TEST_FEB; L-2 no crea futuras)
+    # Compras en cuotas (las 3 con tarjeta con fecha <= HOY_TEST_FEB; L-2 no crea futuras)
+    # y, desde V7, el aire acondicionado en cuotas sin tarjeta (Mercado Crédito)
     grupos = db.execute(
         select(GrupoCuotas).where(
             GrupoCuotas.usuario_id == usuario.id,
             GrupoCuotas.cantidad_cuotas > 1,
         )
     ).scalars().all()
-    assert len(grupos) == 3
+    assert len(grupos) == 4
 
     # Cuota futura
     cuota_futura = db.execute(
@@ -454,10 +455,10 @@ def test_04_movimientos_futuros_no_afectan_saldo(db: Session):
     for tx in txs_futuras_no_cred:
         assert tx.saldo_aplicado is False
 
-    # Verificación de fecha_creacion forzada para todas las filas
+    # Verificación de fecha_creacion forzada para todas las filas (V7: las futuras se cargaron hoy)
     for tx in db.execute(select(Transaccion).where(Transaccion.usuario_id == usuario.id)).scalars():
         fc = tx.fecha_creacion if tx.fecha_creacion.tzinfo else tx.fecha_creacion.replace(tzinfo=timezone.utc)
-        assert fc == fecha_a_utc_12_argentina(tx.fecha)
+        assert fc == fecha_a_utc_12_argentina(min(tx.fecha, HOY_TEST))
 
 
 def test_05_aislamiento_de_otro_usuario(db: Session):

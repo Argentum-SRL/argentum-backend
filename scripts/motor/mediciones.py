@@ -43,6 +43,7 @@ from app.services import (
     contexto_financiero_service,
     dashboard_service,
     gastos_consulta_service,
+    metas_cuentas_service,
     perfil_financiero_service,
     presupuesto_service,
     suscripcion_service,
@@ -848,6 +849,13 @@ def medir_bloque_o(db: Session, usuario: Usuario) -> dict[str, str]:
             else 0.0
         )
         res[f"{prefix}.porcentaje_completado"] = _fmt_monto(pct)
+        # V7: avance con las cuentas unidas (saldos de sus cuentas + lo aportado fuera)
+        av = metas_cuentas_service.avance_con_cotizacion(db, m)
+        res[f"{prefix}.cuentas_cantidad"] = str(len(metas_cuentas_service.cuentas_de_meta(db, m.id)))
+        res[f"{prefix}.aportado_fuera"] = _fmt_monto(
+            metas_cuentas_service.aportado_fuera(m.monto_actual, m.aportes_en_cuentas)
+        )
+        res[f"{prefix}.avance"] = _fmt_monto(av) if av is not None else "null"
     return res
 
 

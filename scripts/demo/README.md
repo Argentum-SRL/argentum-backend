@@ -11,6 +11,18 @@ Este módulo provee la generación completa, determinística y realista del usua
   - `Efectivo` (ARS, saldo inicial $40.000, cafés y controles mensuales).
   - `Dólares` (USD, compras mensuales de ahorro y gastos del viaje a Brasil).
   - `Balanz` (ARS, inversión con TNA 32% y devengamiento mensual de rendimientos).
+- **Varias cuentas (paso V7, `scripts/demo/cuentas_demo.py`, desde el 25/10/2026)**:
+  - `Galicia · Plazo fijo`: $1.000.000 a 30 días al 29% desde el 27/10/2026. Cada corrida
+    renueva los vencidos hasta hoy por 30 días ("Lo renové": la tasa de hoy del banco si hay
+    dato; si no, la de antes).
+  - `Mercado Pago · Mudanza` (apartado de ahorro): recibe $100.000 de Galicia el día 27.
+  - `Mercado Pago · Verdulería` (apartado del que salen gastos): recibe $70.000 de Galicia el
+    día 26 y de ahí salen las compras de verdulería de cada sábado; la app deduce que es plata
+    para gastar.
+  - Meta `Mudanza` ($3.000.000) respaldada por el apartado y el plazo fijo.
+  - Mercado Crédito (cuotas sin tarjeta) desde Mercado Pago: aire acondicionado (28/10/2026,
+    6 cuotas de $90.000) y colchón (15/04/2027, 6 cuotas de $60.000), con un pase de Galicia
+    el día antes de cada cuota.
 - **Tarjetas de crédito**:
   - `•••• 4521 (apodo Visa Galicia)` (cierre día 20, vencimiento día 3 del mes siguiente,
     percepción 30%).
@@ -45,6 +57,7 @@ python -m scripts.demo.cargar_demo --crear --hoy 2026-11-02
 
 ### 2. Ponerse al Día (`--ponerse-al-dia`)
 Actualiza los movimientos que no podían fecharse a futuro en la creación inicial (pagos de resumen de tarjeta, rendimientos devengados, aportes a metas y controles de saldo) que hayan vencido entre la última carga y la fecha actual. Es una operación idempotente.
+Sobre una demo creada antes de V7 agrega las cuentas, la meta, los pases y las cuotas sin tarjeta que faltan y queda igual a una demo nueva. También anota el reintegro de una compra cuyo reintegro llegó después de la corrida anterior (si el resumen de esa fecha todavía no se pagó). Los movimientos con fecha futura quedan con fecha de carga de hoy.
 
 ```bash
 python -m scripts.demo.cargar_demo --ponerse-al-dia

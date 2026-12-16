@@ -236,7 +236,10 @@ def listar_movimientos(
             )
         )
         tx_conds.append(Transaccion.es_padre_cuotas.is_(False))
-        tx_conds.append(Transaccion.es_cuota_hija.is_(False))
+        # V7: la cuota de una compra sin tarjeta sale de la cuenta, así que se ve en su lista
+        tx_conds.append(
+            or_(Transaccion.es_cuota_hija.is_(False), Transaccion.tarjeta_id.is_(None))
+        )
     else:
         # Modo general
         if billetera_id is not None:
