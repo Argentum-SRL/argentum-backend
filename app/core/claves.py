@@ -19,11 +19,8 @@ def clave_hmac() -> bytes:
 
 
 def claves_hmac_verificacion() -> list[bytes]:
-    claves = [clave_hmac()]
-    if settings.HMAC_SECRET_KEY and settings.HMAC_SECRET_KEY != settings.SECRET_KEY:
-        # TRANSICIÓN (fase_j2_auth, 09/11/2026): acepta lo guardado con SECRET_KEY antes de cargar HMAC_SECRET_KEY (refresh tokens de hasta 30 días, códigos de 15 minutos). Se saca después del 10/12/2026.
-        claves.append(settings.SECRET_KEY.encode("utf-8"))
-    return claves
+    # Transición de fase_j2_auth sacada en fase_4_seguridad (16/12/2026): solo vale la clave HMAC vigente.
+    return [clave_hmac()]
 
 
 def avisar_si_falta_clave_hmac() -> bool:

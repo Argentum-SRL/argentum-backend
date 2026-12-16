@@ -530,7 +530,7 @@ def verificar_canario_bd(emails: list[str] | None = None) -> tuple[bool, str]:
     if faltantes:
         return False, f"Canario: Faltan los siguientes emails obligatorios: {faltantes}"
 
-    return True, f"Canario OK: {len(emails)} usuarios y todos los 7 emails obligatorios presentes ({len(emails)} usuarios)."
+    return True, f"Canario OK: {len(emails)} usuarios y todos los {len(REQUIRED_CANARIO_EMAILS)} emails obligatorios presentes ({len(emails)} usuarios)."
 
 
 MAX_TAMANIO_COPIA = 1_048_576  # 1 MB

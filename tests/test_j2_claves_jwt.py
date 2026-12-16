@@ -124,8 +124,8 @@ def test_clave_hmac_y_verificacion(monkeypatch):
     monkeypatch.setattr(settings, "SECRET_KEY", "s1")
     assert clave_hmac() == b"h1"
 
-    # claves_hmac_verificacion: ("h1", "s1") -> [b"h1", b"s1"]
-    assert claves_hmac_verificacion() == [b"h1", b"s1"]
+    # claves_hmac_verificacion: ("h1", "s1") -> [b"h1"] (sin transición desde fase_4_seguridad)
+    assert claves_hmac_verificacion() == [b"h1"]
 
     # ("", "s1") -> [b"s1"]
     monkeypatch.setattr(settings, "HMAC_SECRET_KEY", "")
@@ -178,8 +178,8 @@ def test_refresh_token_matches(monkeypatch):
     monkeypatch.setattr(settings, "HMAC_SECRET_KEY", "clave_hmac_prueba")
     monkeypatch.setattr(settings, "SECRET_KEY", "clave_prueba")
 
-    # contra hash viejo -> True
-    assert _refresh_token_matches("abc", "3d0b63a4f681ec46cbdc7ab7ea22210b959ac8bfa2bc2232eb97cc73d1c184fa") is True
+    # contra hash viejo (SECRET_KEY) -> False desde fase_4_seguridad
+    assert _refresh_token_matches("abc", "3d0b63a4f681ec46cbdc7ab7ea22210b959ac8bfa2bc2232eb97cc73d1c184fa") is False
     # contra hash nuevo -> True
     assert _refresh_token_matches("abc", "3fb5cd59b157bc9818a4dfa8b6d8843350ede86e1a34cf17ef675cff14baae73") is True
 
@@ -226,16 +226,12 @@ def test_refresh_en_base_sqlite(monkeypatch, db_session, usuario_test):
     db_session.add(legado)
     db_session.commit()
 
-    res_legado = renovar_tokens("legado1.verificadorlegado", db_session)
-    nuevo_access_legado = res_legado["access_token"]
-    nuevo_refresh_legado = res_legado["refresh_token"]
-    assert nuevo_access_legado is not None
-    assert nuevo_refresh_legado is not None
-
-    new_id, new_ver = _parse_refresh_token(nuevo_refresh_legado)
-    db_new = db_session.execute(select(RefreshToken).where(RefreshToken.token_id == new_id)).scalar_one()
-    expected_new_hash = hmac.new(b"clave_hmac_prueba", new_ver.encode("utf-8"), hashlib.sha256).hexdigest()
-    assert db_new.token_hash == expected_new_hash
+    # Desde fase_4_seguridad el token guardado con la clave vieja ya no renueva la sesión.
+    with pytest.raises(HTTPException) as exc:
+        renovar_tokens("legado1.verificadorlegado", db_session)
+    assert exc.value.status_code == 401
+    db_session.refresh(legado)
+    assert legado.revocado is False
 
 
 # ---------------------------------------------------------------------------
@@ -254,15 +250,19 @@ def test_hash_codigo_y_verificacion(monkeypatch, db_session):
     # Código guardado con HMAC "" y SECRET "clave_prueba"
     guardar_codigo_verificacion_email("ana@prueba.com", "123456")
 
-    # Se verifica bien después de poner HMAC "clave_hmac_prueba"
+    # Desde fase_4_seguridad no se verifica después de poner HMAC "clave_hmac_prueba"
     monkeypatch.setattr(settings, "HMAC_SECRET_KEY", "clave_hmac_prueba")
-    assert verificar_codigo_email("ana@prueba.com", "123456") == (True, None)
+    assert verificar_codigo_email("ana@prueba.com", "123456")[0] is False
 
     # Lo mismo para recuperación
     monkeypatch.setattr(settings, "HMAC_SECRET_KEY", "")
     guardar_codigo_recuperacion("ana@prueba.com", "123456")
 
     monkeypatch.setattr(settings, "HMAC_SECRET_KEY", "clave_hmac_prueba")
+    assert verificar_codigo_recuperacion("ana@prueba.com", "123456") is False
+
+    # Guardado y verificado con la misma clave vigente -> True
+    guardar_codigo_recuperacion("ana@prueba.com", "123456")
     assert verificar_codigo_recuperacion("ana@prueba.com", "123456") is True
 
     # Código guardado con la clave nueva y código erróneo
@@ -423,11 +423,11 @@ def test_estaticos_ast_y_texto():
                 if node.module:
                     assert not node.module.startswith("jose"), f"ImportFrom de jose en {py_file}: {node.module}"
 
-    # requirements.txt no contiene "python-jose" y tiene la línea exacta "PyJWT[crypto]==2.13.0"
+    # requirements.txt no contiene "python-jose" y tiene la línea exacta "PyJWT[crypto]==2.15.1" (fase_4_seguridad)
     req_path = backend_root / "requirements.txt"
     req_content = req_path.read_text(encoding="utf-8")
     assert "python-jose" not in req_content
-    assert "PyJWT[crypto]==2.13.0" in req_content.splitlines()
+    assert "PyJWT[crypto]==2.15.1" in req_content.splitlines()
 
     # "jwt.decode(" aparece en app\ solo en app/core/auth.py y app/services/auth_service.py, y en app/core/auth.py una sola vez
     jwt_decode_files = []
