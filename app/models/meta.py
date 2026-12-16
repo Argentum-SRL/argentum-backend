@@ -29,6 +29,9 @@ class Meta(Base):
     __table_args__ = (
         CheckConstraint("monto_objetivo > 0", name="chk_meta_monto_objetivo_gt_zero"),
         CheckConstraint("monto_actual >= 0", name="chk_meta_monto_actual_gte_zero"),
+        CheckConstraint(
+            "aportes_en_cuentas >= 0", name="ck_metas_aportes_en_cuentas"
+        ),
         Index("ix_metas_usuario_id", "usuario_id"),
         Index("ix_metas_estado", "estado"),
     )
@@ -41,6 +44,10 @@ class Meta(Base):
     monto_objetivo: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
     moneda: Mapped[Moneda] = mapped_column(SAEnum(Moneda, values_callable=lambda obj: [e.value for e in obj], name="moneda_enum"), nullable=False)
     monto_actual: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
+    # Parte de monto_actual que ya está dentro de las cuentas de la meta.
+    aportes_en_cuentas: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2), nullable=False, default=Decimal("0"), server_default="0"
+    )
     fecha_limite: Mapped[date | None] = mapped_column(Date, nullable=True)
     color: Mapped[str | None] = mapped_column(String(7), nullable=True)
     nota: Mapped[str | None] = mapped_column(Text, nullable=True)

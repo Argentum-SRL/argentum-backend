@@ -15,8 +15,30 @@ from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
+from app.routers.whatsapp import cuotas_sin_tarjeta_wpp
+from app.routers.whatsapp.cuentas_wpp import nombre_wpp
+from app.routers.whatsapp.alta_cuenta_wpp import (
+    manejar_alta_cuenta,
+    manejar_respuesta_alta_cuenta,
+)
+from app.routers.whatsapp.apartado_wpp import (
+    manejar_alta_apartado,
+    manejar_respuesta_apartado,
+)
 from app.routers.whatsapp.ayuda_wpp import manejar_ayuda
 from app.routers.whatsapp.contexto import ContextoMensaje
+from app.routers.whatsapp.crearla_wpp import manejar_respuesta_crearla
+from app.routers.whatsapp.renombrar_cuenta_wpp import (
+    manejar_renombrar,
+    manejar_respuesta_renombrar,
+)
+from app.routers.whatsapp.metas_cuentas_wpp import manejar_respuesta_unir, manejar_unir_meta
+from app.routers.whatsapp.plazo_fijo_wpp import (
+    manejar_alta_plazo_fijo,
+    manejar_plazo_fijo_vencido,
+    manejar_respuesta_plazo_fijo,
+    manejar_respuesta_vencido,
+)
 from app.routers.whatsapp.db_lookups import (
     PLAZO_DESHACER_CORREGIR_MINUTOS,
     _buscar_propuesta_pendiente,
@@ -118,6 +140,25 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
 
     # 0.55 Respuesta a pregunta pendiente de 'Cuotas vs contado' (bloque T2)
     if manejar_respuesta_pendiente_conveniencia(ctx):
+        ctx.terminado = True
+        return
+
+    # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c)
+    if (
+        manejar_respuesta_alta_cuenta(ctx)
+        or manejar_respuesta_crearla(ctx)
+        or manejar_respuesta_renombrar(ctx)
+    ):
+        ctx.terminado = True
+        return
+
+    # 0.57 Respuesta pendiente de apartado, plazo fijo o unir una meta (fase_vc4d)
+    if (
+        manejar_respuesta_apartado(ctx)
+        or manejar_respuesta_plazo_fijo(ctx)
+        or manejar_respuesta_vencido(ctx)
+        or manejar_respuesta_unir(ctx)
+    ):
         ctx.terminado = True
         return
 
@@ -236,17 +277,17 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
                 clave_otra = "billetera_origen" if tipo_prop == "ingreso" else "billetera_destino"
 
                 entidades_nuevas = dict(prop_para_editar.entidades)
-                entidades_nuevas[clave_bill] = b_nueva.nombre
-                entidades_nuevas["billetera"] = b_nueva.nombre
+                entidades_nuevas[clave_bill] = nombre_wpp(b_nueva)
+                entidades_nuevas["billetera"] = nombre_wpp(b_nueva)
                 entidades_nuevas.pop(clave_otra, None)
 
                 if entidades_nuevas.get("tipo_flujo") == "propuesta_usd_pesos":
                     from app.routers.whatsapp.dolares_desde_pesos import texto_propuesta_usd_pesos
-                    nuevo_msg = texto_propuesta_usd_pesos(entidades_nuevas, b_nueva.nombre)
+                    nuevo_msg = texto_propuesta_usd_pesos(entidades_nuevas, nombre_wpp(b_nueva))
                 else:
                     nuevo_msg = _construir_propuesta_transaccion(
                         entidades_nuevas,
-                        b_nueva.nombre,
+                        nombre_wpp(b_nueva),
                         se_asumio_principal=False,
                         billetera_moneda=b_nueva.moneda,
                         db=db,
@@ -467,6 +508,13 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         else None
     )
 
+    # 4.9 VG: preguntas de una compra en cuotas sin tarjeta (total o cuota; de qué cuenta salen)
+    if cuotas_sin_tarjeta_wpp.manejar_respuesta(
+        mensaje_texto, usuario, db, from_number, wamid=wamid, conv_activa=conv_activa
+    ):
+        ctx.terminado = True
+        return
+
     # 5. Si hay pregunta de billetera pendiente activa, resolver selección numérica o por nombre
     if manejar_menu_billetera(
         mensaje_texto, usuario, db, from_number, wamid=wamid, conv_activa=conv_activa, estado_previo=estado_previo
@@ -492,6 +540,26 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
     if manejar_numero_aislado(
         mensaje_texto, usuario, db, from_number, wamid=wamid, conv_activa=conv_activa, estado_previo=estado_previo
     ):
+        ctx.terminado = True
+        return
+
+    # 7.29 Plazo fijo, apartado nuevo y unir una meta por WhatsApp (fase_vc4d)
+    if (
+        manejar_plazo_fijo_vencido(ctx)
+        or manejar_alta_plazo_fijo(ctx)
+        or manejar_alta_apartado(ctx)
+        or manejar_unir_meta(ctx)
+    ):
+        ctx.terminado = True
+        return
+
+    # 7.25 Cambiar el nombre de una cuenta o billetera (09/12/2026)
+    if manejar_renombrar(ctx):
+        ctx.terminado = True
+        return
+
+    # 7.3 Alta de cuenta con saldo: "abrí una cuenta en Brubank con 50000" (fase_vc4c, 10A)
+    if manejar_alta_cuenta(ctx):
         ctx.terminado = True
         return
 

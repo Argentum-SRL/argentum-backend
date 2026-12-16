@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
-from app.models.meta import Meta
+from app.models.meta import EstadoMeta, Meta
 from app.models.movimiento_meta import MovimientoMeta, TipoMovimientoMeta
+from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda, Usuario
 from app.routers.whatsapp.db_lookups import (
     PLAZO_EXPIRACION_ESTADO_MINUTOS,
@@ -23,6 +24,7 @@ from app.routers.whatsapp.db_lookups import (
     _obtener_billeteras_activas,
 )
 from app.routers.whatsapp.detectors import _es_cancelacion, _es_confirmacion
+from app.routers.whatsapp.metas_cuentas_wpp import accion_aporte, aportar_con_pase
 from app.routers.whatsapp.parsers import _parsear_monto_argentino
 from app.routers.whatsapp.resolvers_cascada import (
     _generar_menu_billeteras,
@@ -31,7 +33,7 @@ from app.routers.whatsapp.resolvers_cascada import (
     resolver_billetera_cascada,
 )
 from app.schemas.movimiento_meta import MovimientoMetaCreate
-from app.services import meta_service, whatsapp_service
+from app.services import meta_service, metas_cuentas_service, whatsapp_service
 from app.services.evento_service import emitir_evento_actualizacion
 from app.core.jerga import sufijo_multiplicador_rx
 from app.core.reglas_texto_wpp import ejemplo_wpp
@@ -114,8 +116,13 @@ def _confirmar_propuesta_aporte_meta(
     )
 
     try:
-        nuevo_mov = meta_service.registrar_movimiento(db, usuario.id, meta_id, data_mov)
-        conv_previa.accion_ejecutada = f"aporte_meta:{nuevo_mov.id}"
+        # Meta con cuentas: el aporte es un pase a una cuenta de la meta (fase_vc4d, 14A)
+        if metas_cuentas_service.tiene_cuentas(db, meta.id):
+            nuevo_mov = aportar_con_pase(db, usuario.id, meta, billetera, monto)
+            accion_aporte(conv_previa, nuevo_mov)
+        else:
+            nuevo_mov = meta_service.registrar_movimiento(db, usuario.id, meta_id, data_mov)
+            conv_previa.accion_ejecutada = f"aporte_meta:{nuevo_mov.id}"
         emitir_evento_actualizacion(db, usuario.id, "metas")
         emitir_evento_actualizacion(db, usuario.id, "transacciones")
         emitir_evento_actualizacion(db, usuario.id, "billeteras")
@@ -129,7 +136,8 @@ def _confirmar_propuesta_aporte_meta(
         return None, "Hubo un problema y no anoté nada. Probá de nuevo en un rato.", False
 
     monto_fmt = formatear_monto(float(monto), moneda_mov, con_decimales=False)
-    if meta.monto_actual >= meta.monto_objetivo:
+    completa = meta.estado == EstadoMeta.COMPLETADA
+    if completa or meta.monto_actual >= meta.monto_objetivo:
         msg_resp = f"Listo, aporté {monto_fmt} a {meta.nombre}. ¡Completaste tu meta!"
     else:
         msg_resp = f"Listo, aporté {monto_fmt} a tu meta {meta.nombre}."
@@ -166,6 +174,8 @@ def manejar_confirmacion_aporte_meta(
         slot_filling_activo=False,
         slot_filling_estado=None,
     )
+    if isinstance(mov_creado, TransferenciaInterna):
+        accion_aporte(nueva_conv, mov_creado)
     db.add(nueva_conv)
     db.commit()
     whatsapp_service.enviar_whatsapp(from_number, msg_confirm)

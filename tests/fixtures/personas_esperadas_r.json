@@ -21,7 +21,7 @@
     "estado": "atencion",
     "texto": "Te bancás 2 meses. Recortando lo que no es imprescindible, 3 meses.",
     "notas": [
-     "Sin contar $900.000 que tenés invertidos."
+     "Sin contar $900.000 que tenés invertidos: su valor puede cambiar."
     ],
     "accion": {
      "tipo": "crear_meta",
@@ -79,7 +79,7 @@
     "estado": "atencion",
     "texto": "Te bancás 1 mes. Recortando lo que no es imprescindible, 2 meses.",
     "notas": [
-     "Sin contar $900.000 que tenés invertidos.",
+     "Sin contar $900.000 que tenés invertidos: su valor puede cambiar.",
      "Como puede faltar algo por cargar, calculé tus gastos un poco más altos."
     ],
     "accion": {
@@ -137,7 +137,7 @@
     "texto": "Te bancás 2 meses. Recortando lo que no es imprescindible, 3 meses.",
     "notas": [
      "Contando $600.000 que apartaste para imprevistos.",
-     "Sin contar $900.000 que tenés invertidos."
+     "Sin contar $900.000 que tenés invertidos: su valor puede cambiar."
     ],
     "accion": null
    },
@@ -346,5 +346,5 @@
    "accion": null
   }
  },
- "PA_texto_ia": "PERFIL FINANCIERO DEL USUARIO:\nVenís bien en 2 de 4.\n- ¿Te sobra plata? Te sobró en 5 de 6 meses: unos $133.000 por mes (11% de lo que entra).\n- Si un mes no entrara plata: Te bancás 2 meses. Recortando lo que no es imprescindible, 3 meses. Sin contar $900.000 que tenés invertidos.\n- Lo que ya está atado a cuotas: $152.500 por mes: el 13% de lo que entra. Los bancos ponen el límite en el 25%. En abril de 2027 terminás de pagar «Heladera» y baja a $72.500.\n- Contra la inflación: Lo que te entra hoy compra un 4% menos que hace un año. Con datos del INDEC hasta octubre."
+ "PA_texto_ia": "PERFIL FINANCIERO DEL USUARIO:\nVenís bien en 2 de 4.\n- ¿Te sobra plata? Te sobró en 5 de 6 meses: unos $133.000 por mes (11% de lo que entra).\n- Si un mes no entrara plata: Te bancás 2 meses. Recortando lo que no es imprescindible, 3 meses. Sin contar $900.000 que tenés invertidos: su valor puede cambiar.\n- Lo que ya está atado a cuotas: $152.500 por mes: el 13% de lo que entra. Los bancos ponen el límite en el 25%. En abril de 2027 terminás de pagar «Heladera» y baja a $72.500.\n- Contra la inflación: Lo que te entra hoy compra un 4% menos que hace un año. Con datos del INDEC hasta octubre."
 }

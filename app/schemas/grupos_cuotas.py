@@ -19,6 +19,10 @@ class GrupoCuotasResumen(BaseModel):
     total_pendiente: DecimalJSON
     moneda: str
     tarjeta_nombre: str | None = None
+    # VG: compra en cuotas sin tarjeta (Mercado Crédito y parecidos) y la cuenta de la que salen
+    sin_tarjeta: bool = False
+    billetera_nombre: str | None = None
+    billetera_id: UUID | None = None
     fecha_compra: date
     transaccion_padre_id: UUID
     tiene_interes: bool
@@ -45,6 +49,8 @@ class GrupoCuotasUpdate(BaseModel):
     tarjeta_id: UUID | None = None
     billetera_id: UUID | None = None
     fecha_referencia: date | None = None
+    # VD: compra sin tarjeta; día en que sale la próxima cuota (las siguientes, una por mes)
+    proxima_cuota: date | None = None
 
     @field_validator("descripcion")
     @classmethod

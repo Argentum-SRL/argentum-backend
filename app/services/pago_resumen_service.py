@@ -40,7 +40,10 @@ from app.services.tarjeta_service import (
     get_info_transaccion,
 )
 from app.services import calendario_tarjeta_service
-from app.services.definiciones_service import cond_billetera_operativa
+from app.services.definiciones_service import (
+    cond_cuenta_automatica,
+    es_billetera_de_inversion,
+)
 from app.services.pesificacion_service import cotizacion_pesificacion
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
@@ -305,7 +308,7 @@ def pagar_resumen_tarjeta(
         billetera_pago = db.get(Billetera, billetera_pago_id)
         if not billetera_pago:
             raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
-        if getattr(billetera_pago, "es_inversion", False):
+        if es_billetera_de_inversion(billetera_pago):
             raise HTTPException(
                 status_code=400,
                 detail="Esta billetera no admite pagos de tarjeta ni cuotas."
@@ -325,9 +328,25 @@ def pagar_resumen_tarjeta(
                     Billetera.usuario_id == usuario_id,
                     Billetera.moneda == Moneda.USD,
                     Billetera.estado == "activa",
-                    cond_billetera_operativa(),
+                    cond_cuenta_automatica(),
                 ).all()
                 if not billeteras_usd:
+                    # Si hay otra cuenta en dólares que puede pagar (un apartado),
+                    # se pide elegirla en vez de decir que no hay ninguna.
+                    otras_usd = [
+                        b
+                        for b in db.query(Billetera).filter(
+                            Billetera.usuario_id == usuario_id,
+                            Billetera.moneda == Moneda.USD,
+                            Billetera.estado == "activa",
+                        ).all()
+                        if not es_billetera_de_inversion(b)
+                    ]
+                    if otras_usd:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Elegí de qué cuenta en dólares pagás.",
+                        )
                     raise HTTPException(
                         status_code=400,
                         detail=(
@@ -343,7 +362,7 @@ def pagar_resumen_tarjeta(
                 ).first()
                 if not billetera_pago:
                     raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
-                if getattr(billetera_pago, "es_inversion", False):
+                if es_billetera_de_inversion(billetera_pago):
                     raise HTTPException(
                         status_code=400,
                         detail="Esta billetera no admite pagos de tarjeta ni cuotas."
@@ -366,7 +385,7 @@ def pagar_resumen_tarjeta(
             billetera_pago = db.get(Billetera, billetera_pago_id)
             if not billetera_pago:
                 raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
-            if getattr(billetera_pago, "es_inversion", False):
+            if es_billetera_de_inversion(billetera_pago):
                 raise HTTPException(
                     status_code=400,
                     detail="Esta billetera no admite pagos de tarjeta ni cuotas."

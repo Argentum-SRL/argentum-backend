@@ -92,7 +92,7 @@ def _armar_linea_filtros(
 
     if billetera_id:
         b = db.query(Billetera).filter(Billetera.id == billetera_id, Billetera.usuario_id == usuario_id).first()
-        b_nombre = b.nombre if b else "Billetera seleccionada"
+        b_nombre = b.nombre_visible if b else "Billetera seleccionada"
         medio_part = f"Billetera {b_nombre}."
     elif tarjeta_id:
         tc = db.query(TarjetaCredito).filter(TarjetaCredito.id == tarjeta_id, TarjetaCredito.usuario_id == usuario_id).first()

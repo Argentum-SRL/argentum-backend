@@ -1,7 +1,7 @@
 import contextvars
 import time
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 import structlog
 from app.core.config import settings
 
@@ -85,6 +85,22 @@ def handle_error(exception_context):
 
 class Base(DeclarativeBase):
     pass
+
+
+@event.listens_for(Session, "after_flush")
+def _anotar_apartados(session, flush_context):
+    """D-AP: anota las cuentas cuyos movimientos o metas cambiaron."""
+    from app.services.apartado_proposito_service import anotar_cambios
+
+    anotar_cambios(session)
+
+
+@event.listens_for(Session, "after_flush_postexec")
+def _recalcular_apartados(session, flush_context):
+    """D-AP: vuelve a deducir para qué es cada apartado anotado."""
+    from app.services.apartado_proposito_service import recalcular_anotados
+
+    recalcular_anotados(session)
 
 
 def get_db():

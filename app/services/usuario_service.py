@@ -483,6 +483,16 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             MovimientoMeta.meta_id.in_(select(Meta.id).where(Meta.usuario_id == usuario_id))
         ))
 
+        # Vínculos de metas con cuentas (antes de borrar Meta y Billetera)
+        from app.models.meta_cuenta import MetaCuenta
+        user_meta_ids = select(Meta.id).where(Meta.usuario_id == usuario_id)
+        db.execute(
+            delete(MetaCuenta).where(
+                (MetaCuenta.meta_id.in_(user_meta_ids))
+                | (MetaCuenta.billetera_id.in_(user_billetera_ids))
+            )
+        )
+
         # Periodos de Presupuesto (vía Presupuesto)
         db.execute(delete(PeriodoPresupuesto).where(
             PeriodoPresupuesto.presupuesto_id.in_(select(Presupuesto.id).where(Presupuesto.usuario_id == usuario_id))
@@ -576,6 +586,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
         from app.models.informe_personalizado import InformePersonalizado
         from app.models.clave_idempotencia import ClaveIdempotencia
         from app.models.evento_actualizacion import EventoActualizacion
+        from app.models.contenedor import Contenedor
 
         modelos_usuario = [
             ConversacionWpp,
@@ -600,6 +611,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             ImportacionResumen,
             TarjetaCredito,
             Billetera,
+            Contenedor,
         ]
 
         for modelo in modelos_usuario:

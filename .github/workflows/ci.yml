@@ -69,6 +69,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      # Candado de subida: pyflakes de app en 0, tope de 1.300 lineas y ningun archivo de claves
+      - name: Candado de subida
+        run: python scripts/ci/candado_push.py --ci
+
       # Cargar esquema de produccion en la revision a3d4e5f6a7b8 sin datos
       - name: Cargar esquema de produccion
         run: python scripts/ci/cargar_esquema.py

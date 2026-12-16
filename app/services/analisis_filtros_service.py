@@ -48,7 +48,7 @@ def obtener_filtros_disponibles(db: Session, usuario_id: UUID) -> Dict[str, Any]
         "billeteras": [
             {
                 "id": str(b.id),
-                "nombre": b.nombre,
+                "nombre": b.nombre_visible,
                 "moneda": (
                     b.moneda.value
                     if hasattr(b.moneda, "value")

@@ -45,9 +45,13 @@ from app.models.evento_uso import EventoUso
 from app.models.consejo import ConsejoEmitido, ConsejoSilenciado
 from app.models.informe_personalizado import InformePersonalizado
 from app.models.accion_admin import AccionAdmin
+from app.models.contenedor import Contenedor
+from app.models.meta_cuenta import MetaCuenta
 
 __all__ = [
     "AccionAdmin",
+    "Contenedor",
+    "MetaCuenta",
     "ConsejoEmitido",
     "ConsejoSilenciado",
     "InformePersonalizado",
@@ -98,6 +102,10 @@ __all__ = [
     "EventoUso",
     "ExpectativaInflacion",
 ]
+
+# Puerta única de las cuentas: se registra sobre Session al importar app.models
+from app.models import eventos_cuentas
+_ = eventos_cuentas
 
 
 

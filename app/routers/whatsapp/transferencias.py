@@ -19,13 +19,14 @@ from app.routers.whatsapp.constantes import (
     FACTOR_MIN_COTIZACION_DOLAR,
     logger,
 )
+from app.routers.whatsapp.cuentas_wpp import nombre_busqueda, nombre_wpp
 from app.routers.whatsapp.db_lookups import (
     PLAZO_EXPIRACION_ESTADO_MINUTOS,
     _obtener_billeteras_activas,
     _obtener_cotizacion_referencia_usuario,
 )
 from app.routers.whatsapp.detectors import _es_senial_suscripcion
-from app.core.reglas_texto_wpp import fecha_corta_wpp
+from app.core.reglas_texto_wpp import fecha_corta_wpp, partir_lineas_wpp
 from app.routers.whatsapp.parsers import (
     _extraer_frecuencia_mencionada,
     _extraer_nombre_servicio,
@@ -127,8 +128,8 @@ def _confirmar_propuesta_transferencia(
 
     b_origen = db.get(Billetera, b_orig_id)
     b_destino = db.get(Billetera, b_dest_id)
-    nom_orig = b_origen.nombre if b_origen else "origen"
-    nom_dest = b_destino.nombre if b_destino else "destino"
+    nom_orig = nombre_wpp(b_origen) if b_origen else "origen"
+    nom_dest = nombre_wpp(b_destino) if b_destino else "destino"
 
     tipo_op = entidades.get("tipo_operacion", "transferencia")
     if tipo_op == "compra_usd":
@@ -161,7 +162,7 @@ def _confirmar_propuesta_transferencia(
         if b_origen:
             db.refresh(b_origen)
             if b_origen.saldo_actual < Decimal("0"):
-                lineas_extra.append(f"{b_origen.nombre} quedó en negativo.")
+                lineas_extra.append(f"{nombre_wpp(b_origen)} quedó en negativo.")
 
         from app.routers.whatsapp import aviso_saldo_wpp
         from app.services.saldo_billetera_service import movimiento_anterior_al_saldo
@@ -171,7 +172,7 @@ def _confirmar_propuesta_transferencia(
                 if txt_av not in lineas_extra:
                     lineas_extra.append(txt_av)
 
-        msg_resp = "\n".join([msg_principal] + lineas_extra)
+        msg_resp = "\n".join([partir_lineas_wpp(msg_principal)] + lineas_extra)
 
     return tr, msg_resp, False
 
@@ -337,8 +338,8 @@ def _interpretar_transferencia(
 
                 if tipo_op == "compra_usd":
                     prop = (
-                        f"Salen {pesos_fmt} de {b_ars.nombre} y entran {dolares_fmt} "
-                        f"a {b_usd.nombre} (a {cotiz_fmt}).\n¿Anoto la compra?"
+                        f"Salen {pesos_fmt} de {nombre_wpp(b_ars)} y entran {dolares_fmt} "
+                        f"a {nombre_wpp(b_usd)} (a {cotiz_fmt}).\n¿Anoto la compra?"
                     )
                     entidades = {
                         "tipo_operacion": "compra_usd",
@@ -353,8 +354,8 @@ def _interpretar_transferencia(
                     }
                 else:
                     prop = (
-                        f"Salen {dolares_fmt} de {b_usd.nombre} y entran {pesos_fmt} "
-                        f"a {b_ars.nombre} (a {cotiz_fmt}).\n¿Anoto la venta?"
+                        f"Salen {dolares_fmt} de {nombre_wpp(b_usd)} y entran {pesos_fmt} "
+                        f"a {nombre_wpp(b_ars)} (a {cotiz_fmt}).\n¿Anoto la venta?"
                     )
                     entidades = {
                         "tipo_operacion": "venta_usd",
@@ -384,7 +385,7 @@ def _interpretar_transferencia(
             return True, "error", {}, "No tenés una cuenta en pesos."
         b_ars = None
         for w in ars_wallets:
-            if normalizar_texto(w.nombre) in m_norm:
+            if nombre_busqueda(w) in m_norm:
                 b_ars = w
                 break
         if not b_ars:
@@ -427,8 +428,8 @@ def _interpretar_transferencia(
 
             if es_compra:
                 prop = (
-                    f"Salen {pesos_fmt} de {b_ars.nombre} y entran {dolares_fmt} "
-                    f"a {b_usd.nombre} (a {cotiz_fmt}).\n¿Anoto la compra?"
+                    f"Salen {pesos_fmt} de {nombre_wpp(b_ars)} y entran {dolares_fmt} "
+                    f"a {nombre_wpp(b_usd)} (a {cotiz_fmt}).\n¿Anoto la compra?"
                 )
                 entidades = {
                     "tipo_operacion": "compra_usd",
@@ -443,8 +444,8 @@ def _interpretar_transferencia(
                 }
             else:
                 prop = (
-                    f"Salen {dolares_fmt} de {b_usd.nombre} y entran {pesos_fmt} "
-                    f"a {b_ars.nombre} (a {cotiz_fmt}).\n¿Anoto la venta?"
+                    f"Salen {dolares_fmt} de {nombre_wpp(b_usd)} y entran {pesos_fmt} "
+                    f"a {nombre_wpp(b_ars)} (a {cotiz_fmt}).\n¿Anoto la venta?"
                 )
                 entidades = {
                     "tipo_operacion": "venta_usd",

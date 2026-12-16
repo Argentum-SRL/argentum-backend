@@ -139,6 +139,9 @@ def test_sb4_preguntas_si_no_reales():
         "¿La doy de baja": "Tenés Netflix ($9.000 por mes). ¿La doy de baja?",
         "¿Doy de baja ": "¿Doy de baja Netflix ($9.000 por mes)?",
         "¿Querés sumar otra": "Ya tenés Netflix ($9.000 por mes). ¿Querés sumar otra?",
+        "¿Creo ": "¿Creo la cuenta Brubank con $50.000?",
+        "¿La creo": "Mercado Pago no tiene cuenta en dólares. ¿La creo?",
+        "¿La plata que ya ": "¿La plata que ya juntaste para Viaje está en Galicia · Ahorro?",
     }
     assert set(ejemplos_por_comienzo.keys()) == set(SI_NO)
 

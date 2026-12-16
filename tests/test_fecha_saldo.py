@@ -281,10 +281,11 @@ def test_caso_b_billetera_sin_fecha_saldo(db_session: Session, monkeypatch):
     assert calcular_saldo_teorico(db_session, b.id) == b.saldo_actual
 
 
-def test_caso_c_validaciones_api_fecha_saldo(db_session: Session):
+def test_caso_c_fecha_saldo_la_pone_el_sistema(db_session: Session):
     """
-    Caso C: fecha_saldo futura da 422 con el texto exacto;
-    fecha de hace 731 días da 422 con el texto exacto.
+    Caso C (D-FS, 09/12/2026): el usuario ya no elige la fecha del saldo. Con saldo,
+    el punto de partida es el día del alta aunque el pedido traiga otra fecha; sin
+    saldo, no hay punto de partida.
     """
     u, _ = _crear_usuario_y_categoria(db_session)
     hoy = hoy_argentina()
@@ -293,52 +294,34 @@ def test_caso_c_validaciones_api_fecha_saldo(db_session: Session):
     app.dependency_overrides[get_current_user] = lambda: u
     client = TestClient(app)
 
-    # 1. Fecha futura -> 422 "La fecha del saldo no puede ser futura."
-    res_futura = client.post(
-        "/billeteras",
-        json={
-            "nombre": "Cuenta Futura",
-            "moneda": "ARS",
-            "saldo_inicial": "1000",
-            "fecha_saldo": (hoy + timedelta(days=1)).isoformat(),
-        },
-    )
-    assert res_futura.status_code == 422
-    assert "La fecha del saldo no puede ser futura." in res_futura.text
-    data_futura = res_futura.json()
-    msg_futura = data_futura.get("detail") or data_futura.get("error", {}).get("message")
-    assert msg_futura == "La fecha del saldo no puede ser futura."
+    for nombre, fecha_pedida in (
+        ("Cuenta Futura", hoy + timedelta(days=1)),
+        ("Cuenta Muy Vieja", hoy - timedelta(days=731)),
+        ("Cuenta Vieja", hoy - timedelta(days=30)),
+        ("Cuenta Sin Fecha", None),
+    ):
+        cuerpo = {"nombre": nombre, "moneda": "ARS", "saldo_inicial": "1000"}
+        if fecha_pedida is not None:
+            cuerpo["fecha_saldo"] = fecha_pedida.isoformat()
+        res = client.post("/billeteras", json=cuerpo)
+        assert res.status_code == 201, (nombre, res.text)
+        data = res.json()
+        assert data["fecha_saldo"] == hoy.isoformat(), nombre
+        assert data["fecha_saldo_efectiva"] == hoy.isoformat(), nombre
+        assert data["tiene_punto_partida"] is True, nombre
 
-    # 2. Fecha de hace 731 días -> 422 "La fecha del saldo no puede ser de hace más de 2 años."
-    res_vieja = client.post(
+    res_cero = client.post(
         "/billeteras",
         json={
-            "nombre": "Cuenta Muy Vieja",
+            "nombre": "Cuenta Cero",
             "moneda": "ARS",
-            "saldo_inicial": "1000",
-            "fecha_saldo": (hoy - timedelta(days=731)).isoformat(),
+            "saldo_inicial": "0",
+            "fecha_saldo": (hoy - timedelta(days=30)).isoformat(),
         },
     )
-    assert res_vieja.status_code == 422
-    assert "La fecha del saldo no puede ser de hace más de 2 años." in res_vieja.text
-    data_vieja = res_vieja.json()
-    msg_vieja = data_vieja.get("detail") or data_vieja.get("error", {}).get("message")
-    assert msg_vieja == "La fecha del saldo no puede ser de hace más de 2 años."
-
-    # 3. Fecha válida de hace 730 días -> 201 Created y expone fecha_saldo_efectiva
-    res_ok = client.post(
-        "/billeteras",
-        json={
-            "nombre": "Cuenta Valida",
-            "moneda": "ARS",
-            "saldo_inicial": "1000",
-            "fecha_saldo": (hoy - timedelta(days=730)).isoformat(),
-        },
-    )
-    assert res_ok.status_code == 201
-    data = res_ok.json()
-    assert data["fecha_saldo"] == (hoy - timedelta(days=730)).isoformat()
-    assert data["fecha_saldo_efectiva"] == (hoy - timedelta(days=730)).isoformat()
+    assert res_cero.status_code == 201
+    assert res_cero.json()["fecha_saldo"] is None
+    assert res_cero.json()["tiene_punto_partida"] is False
 
     app.dependency_overrides.clear()
 

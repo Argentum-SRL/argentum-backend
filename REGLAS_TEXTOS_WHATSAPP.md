@@ -83,6 +83,21 @@ D5 Tarjeta de crédito:
   Sin tarjetas: No tenés tarjetas de crédito cargadas.
                 Agregala en miargentum.com o decime de qué cuenta salió y lo anoto como gasto.
   Pago del resumen: El pago del resumen se carga en miargentum.com, no por acá.
+D5b Cuotas sin tarjeta (VG, D-CST: Mercado Crédito y parecidos; cada cuota sale sola de la cuenta):
+  Propuesta en cuotas: {n} cuotas de {cuota} en {subcategoria} desde {cuenta} ({total}).
+                       Sin tarjeta: la primera sale sola el {dd/mm}. ¿Las anoto?
+  Propuesta en un pago: {total} en {subcategoria} desde {cuenta}, en un pago.
+                        Sin tarjeta: sale solo el {dd/mm}. ¿Lo anoto?
+  Anotado en cuotas: Listo, anoté {n} cuotas de {cuota} en {subcategoria} desde {cuenta}.
+                     Sin tarjeta: cada cuota sale sola de esa cuenta; la primera, el {dd/mm}.
+  Anotado en un pago: Listo, anoté {total} en {subcategoria} desde {cuenta}, en un pago.
+                      Sin tarjeta: sale solo de esa cuenta el {dd/mm}.
+  ¿De qué cuenta?: ¿De qué cuenta salen las cuotas?  + lista numerada de cuentas (sin inversión ni plazo fijo).
+  ¿Total o cuota?: como en D5.  Sin monto: Decime cuánto salió y en cuántas cuotas.
+  Sin cuentas: No tenés cuentas para pagar las cuotas. Creala en miargentum.com
+  Cuándo: el mensaje dice Mercado Crédito, cuotas sin tarjeta o sin tarjeta; o habla de cuotas, no nombra
+  una tarjeta y la persona no tiene tarjetas cargadas (antes contestaba Sin tarjetas). Mercado Crédito elige
+  sola la cuenta de día a día de Mercado Pago. Nunca se anota directo: siempre se confirma.
 D6 Propuestas (cuando hay que confirmar):
   Gasto: ¿Anoto {monto} en {subcategoria} desde {cuenta}{fecha}?
   Ingreso: ¿Anoto un ingreso de {monto} en {cuenta} ({subcategoria})?
@@ -99,6 +114,11 @@ D7 Preguntas de cuenta:
   No encontrada: No encontré esa cuenta. Elegí una:  + la lista.  (tarjeta: No encontré esa tarjeta. Elegí una: + la lista.)
   Otra moneda: {cuenta} es en {moneda de la cuenta} y el gasto es en {moneda del gasto}. Elegí otra:  + la lista.
   ¿Cuenta o tarjeta?: ¿Fue con la cuenta o con la tarjeta?  + "1. Cuenta {cuenta}" y "2. Tarjeta {tarjeta sin "la "}".
+  Billetera sin esa moneda (5A, fase_vc4c): {billetera} no tiene cuenta en {pesos | dólares}.
+                                            + "1. Crearla" y "2. Era otra de tus cuentas".
+  Entidad sin cargar: No tenés {entidad} cargada.  + las mismas dos opciones.
+  Sin ninguna cuenta en esa moneda: {billetera} no tiene cuenta en {pesos | dólares}. ¿La creo?
+  (El gasto en dólares desde una billetera con solo pesos sigue con la pregunta de los pesos.)
 D8 Duplicados:
   A las {hora} ya anotaste {monto} en {subcategoria}. ¿Lo anoto otra vez?
   Lista con dos iguales: Mandaste 2 veces {monto} en {subcategoria}. ¿Anoto los dos?
@@ -260,6 +280,40 @@ D20 Saludo, bienvenida y cuenta:
   No registrado: No encontré tu cuenta. Creala en miargentum.com
   Cambio de contraseña (texto de respaldo): Se cambió la contraseña de tu cuenta de Argentum.
                                             Si no fuiste vos, cambiala ya: https://miargentum.com/auth/recuperar-password
+D21 Cuentas nuevas por WhatsApp (fase_vc4c, decisiones 10A y 5A):
+  Alta con saldo: ¿Creo la cuenta {cuenta} con {monto}?
+                  ({cuenta} es el nombre visible: Brubank o Galicia · Dólares)
+  Hecho: Listo. Creé {cuenta} con {monto}.   /   No: Listo, no la creo.
+  Ya existe: Ya tenés {cuenta}.
+  Falta dónde o cuánto: Para crearla mandame dónde y cuánto,
+                        así: _abrí una cuenta en Brubank con 50000_.   (va en una sola línea)
+D22 Apartados y plazo fijo por WhatsApp (fase_vc4d, decisiones 3bA, 7A y 10A):
+  Apartado: Apartado {nombre} en {billetera} con {monto}. ¿Para qué es?
+            + "1. Para ahorrar" y "2. Para gastos del mes".   (sin nombre: Apartado en ...)
+  Hecho: Listo. Creé {cuenta} con {monto} para ahorrar.  (o: para gastos del mes.)
+  No: Listo, no lo creo.   Falta dónde o cuánto: Para crearlo mandame dónde y cuánto,
+                           así: _abrí un apartado en Galicia con 50000_.   (una sola línea)
+  Plazo fijo: ¿Creo el plazo fijo en {billetera} de {monto} a {días} días al {tasa}?
+              (UVA: ¿Creo el plazo fijo UVA en ...)
+  Hecho: Listo. Creé {cuenta} con {monto}.  + abajo: Vas a cobrar {total} el {d/mm}.
+         (UVA: Vas a cobrar unos {total} el {d/mm}.)
+  Falta un dato: Mandame dónde, cuánto, a cuántos días y la tasa, así:
+                 + abajo: _hice un plazo fijo de 500000 en Galicia a 30 días al 30%_.
+  Vencido (aviso al final, una vez cada 3 días):
+    Venció tu plazo fijo de {billetera}. ¿Lo renovaste o volvió a tu cuenta?
+  Vencido (si la persona lo nombra): Venció {cuenta}. ¿Lo renovaste o volvió a tu cuenta?
+                                     + "1. Lo renové" y "2. Volvió a mi cuenta".
+  Renovado (V6, 3A: sin tasa dicha, la de hoy del banco): Listo. Lo renové con {total} al {tasa} hasta el {d/mm}.
+  Días fuera de rango: El plazo fijo va de 30 días a 10 años. Elegí otro plazo.
+  Volvió: Listo. Pasé {total} a {cuenta}.   Sin vencidos: No tenés plazos fijos vencidos.
+  Plazo fijo de una meta que volvió (V6, 4A): ¿Sigue siendo para la meta {meta}? + "1. Sí" y "2. No".
+    Sí: Listo. Pasé {total} a {apartado}, para tu meta {meta}.   No: Listo. Pasé {total} a {cuenta}.
+D23 Metas con cuentas por WhatsApp (fase_vc4d, decisiones 4A y 14A):
+  Unir: Listo. Uní {cuenta} a tu meta {meta}.
+  Plata de antes: ¿La plata que ya juntaste para {meta} está en {cuenta}?
+  Cuenta no encontrada: No encontré esa cuenta. Decime su nombre, así: _Galicia Ahorro_.
+  Aporte a una meta con cuentas: los mismos textos de aportes (¿Aporto ...?); es un pase.
+  Mis metas: {actual} es el avance (saldos de las cuentas de la meta más lo aportado fuera).
 D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones. Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json). Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 

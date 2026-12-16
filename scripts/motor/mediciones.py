@@ -43,6 +43,7 @@ from app.services import (
     contexto_financiero_service,
     dashboard_service,
     gastos_consulta_service,
+    metas_cuentas_service,
     perfil_financiero_service,
     presupuesto_service,
     suscripcion_service,
@@ -50,7 +51,11 @@ from app.services import (
 )
 from app.services.datos_motor_service import cargar_datos_motor, ciclos_anteriores
 from app.utils.finanzas import clasificar_gastos
-from app.services.definiciones_service import cargar_contexto, es_gasto
+from app.services.definiciones_service import (
+    cargar_contexto,
+    es_billetera_de_inversion,
+    es_gasto,
+)
 from app.services.ingreso_habitual_service import (
     calcular_ingreso_esperado_ciclo,
     obtener_ingreso_habitual,
@@ -110,18 +115,18 @@ def medir_bloque_b(db: Session, usuario: Usuario) -> dict[str, str]:
         res[f"{prefix}.id"] = str(b.id)
         res[f"{prefix}.nombre"] = b.nombre
         res[f"{prefix}.moneda"] = b.moneda.value
-        res[f"{prefix}.es_inversion"] = _fmt_val(b.es_inversion)
+        res[f"{prefix}.es_inversion"] = _fmt_val(es_billetera_de_inversion(b))
         res[f"{prefix}.es_efectivo"] = _fmt_val(b.es_efectivo)
         res[f"{prefix}.saldo"] = _fmt_monto(b.saldo_actual)
 
         saldo = b.saldo_actual or Decimal("0")
         if b.moneda == Moneda.ARS:
             tot_ars_con_inv += saldo
-            if not b.es_inversion:
+            if not es_billetera_de_inversion(b):
                 tot_ars_sin_inv += saldo
         elif b.moneda == Moneda.USD:
             tot_usd_con_inv += saldo
-            if not b.es_inversion:
+            if not es_billetera_de_inversion(b):
                 tot_usd_sin_inv += saldo
 
     res["billeteras.total_ars_con_inversion"] = _fmt_monto(tot_ars_con_inv)
@@ -844,6 +849,13 @@ def medir_bloque_o(db: Session, usuario: Usuario) -> dict[str, str]:
             else 0.0
         )
         res[f"{prefix}.porcentaje_completado"] = _fmt_monto(pct)
+        # V7: avance con las cuentas unidas (saldos de sus cuentas + lo aportado fuera)
+        av = metas_cuentas_service.avance_con_cotizacion(db, m)
+        res[f"{prefix}.cuentas_cantidad"] = str(len(metas_cuentas_service.cuentas_de_meta(db, m.id)))
+        res[f"{prefix}.aportado_fuera"] = _fmt_monto(
+            metas_cuentas_service.aportado_fuera(m.monto_actual, m.aportes_en_cuentas)
+        )
+        res[f"{prefix}.avance"] = _fmt_monto(av) if av is not None else "null"
     return res
 
 

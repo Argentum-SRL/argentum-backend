@@ -1,0 +1,16 @@
+#!/bin/sh
+# Candado del backend de Argentum antes de cada push (versionado en .githooks/).
+# Se activa una vez por PC, desde la carpeta del repo: git config core.hooksPath .githooks
+# Controla pyflakes de app en 0, el tope de 1.300 líneas y que no se suban claves (scripts/ci/candado_push.py).
+# Prohibido saltearlo con git push --no-verify.
+if [ -x venv/Scripts/python.exe ]; then
+  PY=venv/Scripts/python.exe
+elif [ -x venv/bin/python ]; then
+  PY=venv/bin/python
+else
+  PY=python
+fi
+"$PY" scripts/ci/candado_push.py || {
+  echo "Push cancelado: arreglá lo que dice arriba y volvé a intentar."
+  exit 1
+}

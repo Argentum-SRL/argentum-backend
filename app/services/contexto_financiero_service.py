@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.models.usuario import Usuario, Moneda
 from app.models.billetera import Billetera, EstadoBilletera
 from app.services.dashboard_service import get_ciclo_fechas
+from app.services.definiciones_service import es_plata_para_gastar
 from app.services.pagos_proximos_service import calcular_disponible_libre
 from app.utils.fecha import hoy_argentina
 
@@ -24,12 +25,12 @@ def _calcular_saldo_disponible_sync(
     hoy = hoy_argentina()
     _fecha_inicio_curr, fecha_fin_curr = get_ciclo_fechas(usuario, hoy)
 
-    # Si se pasa wallets_override, convertirlo a total_billeteras_override sumando solo activas no de inversión
+    # Si se pasa wallets_override, sumar solo cuentas activas con plata para gastar
     if wallets_override is not None:
         wallets = [
             w for w in wallets_override
             if getattr(w, "estado", EstadoBilletera.ACTIVA) == EstadoBilletera.ACTIVA
-            and not getattr(w, "es_inversion", False)
+            and es_plata_para_gastar(w)
         ]
         if billetera_ids:
             wallets = [w for w in wallets if w.id in billetera_ids]
@@ -83,10 +84,16 @@ def _resumen_metas_activas_sync(db: Session, usuario_id: UUID) -> list[dict]:
     metas = db.execute(
         select(Meta).where(Meta.usuario_id == usuario_id, Meta.estado == EstadoMeta.ACTIVA).order_by(Meta.nombre)
     ).scalars().all()
-    return [
+    resumen = [
         {"nombre": m.nombre, "objetivo": float(m.monto_objetivo), "acumulado": float(m.monto_actual), "moneda": m.moneda.value}
         for m in metas
     ]
+    # Meta con cuentas: lo juntado es el avance (saldos de sus cuentas), sin internet (V4d)
+    from app.services.metas_cuentas_service import ahorrado_sin_red
+
+    for fila, m in zip(resumen, metas):
+        fila["acumulado"] = float(ahorrado_sin_red(db, m))
+    return resumen
 
 
 def _resumen_presupuestos_activos_sync(db: Session, usuario_id: UUID) -> list[dict]:

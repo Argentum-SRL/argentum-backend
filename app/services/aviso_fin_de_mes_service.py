@@ -17,7 +17,7 @@ from app.core.politica_notificaciones import aviso_activo
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.notificacion import NivelNotificacion, TipoNotificacion
 from app.services import notificacion_service
-from app.services.definiciones_service import cond_billetera_operativa
+from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.fin_de_mes_service import calcular_fin_de_mes
 from app.services.notificacion_service import crear_notificacion, resolver_canales_notificacion
 from app.utils.formato import formatear_monto
@@ -75,8 +75,8 @@ def monedas_aviso(usuario: Any) -> tuple[str, ...]:
 def monedas_con_saldo(db: Session, usuario_id: Any) -> frozenset[str]:
     """
     Monedas ("ARS"/"USD", en mayúscula) en las que el usuario tiene al menos una
-    billetera ACTIVA, que NO es de inversión, con tiene_punto_partida True o
-    con fecha_ultimo_control no nula (hizo 'Actualizar saldo').
+    cuenta ACTIVA con plata para gastar (día a día o apartado de gastos del mes),
+    con tiene_punto_partida True o fecha_ultimo_control no nula.
     Solo lectura (sin commit ni flush).
     """
     stmt = (
@@ -84,7 +84,7 @@ def monedas_con_saldo(db: Session, usuario_id: Any) -> frozenset[str]:
         .where(
             Billetera.usuario_id == usuario_id,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            cond_billetera_operativa(),
+            cond_plata_para_gastar(),
             or_(
                 Billetera.tiene_punto_partida == True,
                 Billetera.fecha_ultimo_control != None,

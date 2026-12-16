@@ -137,7 +137,7 @@ def test_contrato_numero_resumen_completo_y_whatsapp(
       resumen.saldo_disponible.ars.saldo_disponible = 270000 y contrato_disponible.ars.valor = 270000,
       base_hasta = resumen.periodo.fecha_fin, base_desde = resumen.periodo.fecha_inicio,
       fecha_corte = hoy_argentina() en ISO,
-      supuestos = ["Suma solo billeteras activas que no son de inversión.", "Descuenta lo que vence hasta el <dd/mm de periodo.fecha_fin>."],
+      supuestos = ["Suma solo la plata para gastar: cuentas del día a día y apartados de los que salen gastos.", "Descuenta lo que vence hasta el <dd/mm de periodo.fecha_fin>."],
       cobertura null y contrato_disponible.ars.frescura = frescura = calcular_frescura(db, usuario.id).a_dict().
     enriquecer_respuesta_por_intent("consultar_saldo", ...) contiene _fmt(valor del contrato).
     """
@@ -191,7 +191,7 @@ def test_contrato_numero_resumen_completo_y_whatsapp(
     fecha_fin_date = date.fromisoformat(periodo_fin)
     dd_mm = fecha_fin_date.strftime("%d/%m")
     esperado_supuestos = [
-        "Suma solo billeteras activas que no son de inversión.",
+        "Suma solo la plata para gastar: cuentas del día a día y apartados de los que salen gastos.",
         f"Descuenta lo que vence hasta el {dd_mm}.",
     ]
     assert data["contrato_disponible"]["ars"]["supuestos"] == esperado_supuestos

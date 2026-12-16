@@ -166,6 +166,13 @@ class BilleteraDashboardItem(BaseModel):
     fecha_creacion: Optional[str] = None
     bank_id: Optional[str] = None
     tiene_transacciones: bool = False
+    nombre_visible: Optional[str] = None
+    entidad_efectiva: Optional[str] = None
+    contenedor_id: Optional[str] = None
+    tipo_cuenta: str = "dia_a_dia"
+    proposito_apartado: Optional[str] = None
+    pf_monto: Optional[float] = None
+    pf_fecha_vencimiento: Optional[str] = None
 
 
 class FrescuraRead(BaseModel):

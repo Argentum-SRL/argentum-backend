@@ -40,3 +40,10 @@ class EstimacionRendimientoResponse(BaseModel):
     por_dia: Optional[DecimalJSON] = None
     por_mes: Optional[DecimalJSON] = None
 
+
+class TasaPlazoFijoResponse(BaseModel):
+    """Tasa de plazo fijo en pesos que se propone para una entidad (VE). Sin dato, tna None."""
+    entidad_id: Optional[str] = None
+    tna: Optional[DecimalJSON] = Field(default=None, description="TNA en porcentaje")
+    fecha_dato: Optional[date] = None
+    fuente: Optional[str] = Field(default=None, description="'argentinadatos_pf' o 'bcra_pf'")

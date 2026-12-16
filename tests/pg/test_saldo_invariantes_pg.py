@@ -35,13 +35,11 @@ from app.services import (
     cobro_suscripcion_service,
     conciliacion_service,
     cuotas_service,
-    fecha_saldo_service,
     meta_service,
     pago_resumen_service,
     que_es_plata_service,
     reintegro_service,
     rendimiento_billetera_service,
-    saldo_billetera_service,
     saldo_programado_service,
     suscripcion_service,
     transaccion_service,
@@ -77,13 +75,6 @@ class OraculoBilletera:
             if self.foto is None or fecha >= self.foto:
                 self.saldo_esperado -= impacto
 
-    def mover_fecha_saldo(self, d_nueva: date, d_actual: date):
-        # Suma los movimientos en [d_nueva, d_actual)
-        for f, imp, _ in self.movimientos_aplicados.values():
-            if d_nueva <= f < d_actual:
-                self.saldo_esperado += imp
-        self.foto = d_nueva
-
 
 OP_TIPOS = [
     "alta_tx",
@@ -97,7 +88,6 @@ OP_TIPOS = [
     "cobro_suscripcion",
     "control_saldo",
     "rendimiento",
-    "cambiar_fecha",
     "avanzar_reloj",
     "meta_aporte",
     "meta_retiro",
@@ -543,13 +533,6 @@ def test_td7_invariantes_oraculo(db: Session, monkeypatch):
                         rendimiento_billetera_service.confirmar_rendimiento(db, u.id, b_rend.id, m_r, fecha=f_r_dt)
                         r_key = uuid.uuid4()
                         oraculo[b_rend.id].aplicar_movimiento(r_key, f_r, m_r, es_tx_o_tr=False)
-
-                    elif op_tipo == "cambiar_fecha":
-                        b_ch = b_a
-                        d_actual = saldo_billetera_service.fecha_creacion_billetera(b_ch)
-                        d_nueva = d_actual - timedelta(days=rng.randint(1, 10))
-                        fecha_saldo_service.cambiar_fecha_saldo(db, u.id, b_ch.id, d_nueva)
-                        oraculo[b_ch.id].mover_fecha_saldo(d_nueva, d_actual)
 
                     elif op_tipo == "avanzar_reloj":
                         reloj_hoy += timedelta(days=1)

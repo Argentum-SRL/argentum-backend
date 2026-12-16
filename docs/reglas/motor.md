@@ -1,0 +1,111 @@
+# Reglas del backend: motor y números (detalle)
+
+Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema (paso fase_ahorro_c_back). Se lee solo cuando el paso toca este tema. Si algo de acá choca con CLAUDE.md, manda CLAUDE.md. Un plan con fecha nombrado acá es viejo: el plan vigente es claude/PLAN_VIGENTE.md del Project.
+
+### Reglas del motor
+- Qué es gasto y qué es ingreso lo decide solo app/services/definiciones_service.py. Ningún otro archivo filtra gastos o ingresos por su cuenta.
+- El saldo oficial de una billetera es conciliacion_service.calcular_saldo_teorico (incluye rendimientos y ajustes de saldo). Un movimiento mueve el saldo solo si está confirmado, no es de crédito y su fecha es hoy o anterior (transaccion_service._afecta_saldo).
+- Los ajustes de "Actualizar saldo" (solo web) viven en la tabla ajustes_saldo (app/services/ajuste_saldo_service.py): mueven el saldo y nunca son gasto ni ingreso. Cada control queda guardado, aunque no haya diferencia, y su historia mide la cobertura.
+- Las billeteras de inversión (es_inversion) quedan fuera de todo número: lo cargado en ellas no es gasto ni ingreso.
+- Las cuentas las hace siempre el sistema; la IA solo entiende y redacta.
+- Puerta única del saldo (Bloque D, 22/10/2026): solo app/services/saldo_billetera_service.py escribe saldo_actual, saldo_inicial, fecha_saldo y fecha_ultimo_control (lo controla tests/test_saldo_puerta_estatica.py). Para mover saldo: aplicar_impacto_saldo(billetera, impacto, fecha) (bloquea la fila solo) o las funciones con nombre registrar_control_en_saldo, revertir_control_en_saldo y aplicar_rendimiento_en_saldo. Si una operación toca dos billeteras, primero bloquear_billeteras(db, [ids], usuario_id) con las dos juntas (orden fijo por id; hace flush antes de leer porque la sesión tiene autoflush=False).
+- Foto del saldo (D-H3): fecha de la foto = la mayor entre la fecha del saldo (si tiene punto de partida) y el último "Actualizar saldo" (billeteras.fecha_ultimo_control). Lo anterior a la foto va a saldo_inicial; lo demás, a saldo_actual. Con un control cargado la fecha del saldo ya no se mueve (422). Un rendimiento con fecha futura da 400. Una cuota hija sin crédito que movió el saldo cuenta en el teórico y su cuota cuenta como pagada.
+- Vigilancia: el job vigilar_deriva_saldos (05:30, app/services/deriva_saldo_service.py) avisa por mail al admin cuántas billeteras tienen saldo guardado distinto del teórico, sin datos de usuarios.
+- Deuda que sigue (Bloque E): PeriodoPresupuesto.monto_usado y Meta.monto_actual son acumulados aparte del cálculo y no coinciden siempre con él (las compras con crédito no tocan monto_usado). Código nuevo: leer lo usado de un presupuesto con calcular_gasto_en_periodo.
+- "Hoy" se calcula con app/utils/fecha.py (hoy_argentina). Todo monto que ve el usuario pasa por app/utils/formato.py (formatear_monto).
+
+### Punto de partida del saldo y tipos de números (fase_saldo_punto_partida)
+- **Punto de partida**: El saldo inicial es una foto fechada (`fecha_saldo`), no un movimiento ni un ingreso. Una billetera con saldo inicial 0 se crea sin punto de partida (`tiene_punto_partida=False`): todo movimiento suma o resta sin importar su fecha. Con saldo > 0 (`tiene_punto_partida=True`), rige la fecha de saldo (`fecha_saldo_efectiva`): movimientos con fecha igual o posterior impactan en `saldo_actual`; movimientos anteriores no mueven `saldo_actual` y solo descuentan de `saldo_inicial`. Desde el paso VA (D-FS, 09/12/2026) el usuario no elige ni mueve la fecha del saldo: el punto de partida es el día del alta (un plazo fijo conserva su fecha de constitución) y para alinear con el banco está "Actualizar saldo". Ya no existen fecha_saldo_service, mover_fecha_saldo ni las rutas /billeteras/{id}/fecha-saldo; las billeteras viejas conservan su fecha.
+- **Tres tipos de números**:
+  1. *Historia*: Lo que realmente ocurrió (movimientos registrados). El saldo inicial nunca es ingreso, sueldo ni ahorro ni entra en ingreso habitual, gasto típico, tasa de ahorro, patrones, presupuestos ni balance del ciclo.
+  2. *Plata de hoy*: Dinero disponible ahora (`saldo_actual`), calculado como foto inicial más movimientos desde la fecha de saldo (o todos si no tiene punto de partida), más rendimientos y ajustes.
+  3. *Proyecciones*: Flujo futuro a partir del saldo actual considerando compromisos futuros y pagos programados.
+- **Avisos de saldo en WhatsApp**:
+  - Máximo una sola línea por mensaje del bot (< 90 caracteres).
+  - Dato primero: avisa únicamente si hay movimientos confirmados con fecha anterior a la fecha de saldo de billeteras con punto de partida (nunca con crédito ni billeteras sin punto de partida).
+  - Textos concisos y directos: "Ojo: es anterior a tu saldo de «...» (dd/mm) y no lo modifica."
+
+### Servicios del motor (app/services/)
+- definiciones_service, ingreso_habitual_service, compromisos_service, conciliacion_service, datos_motor_service, perfil_financiero_service, resumen_tarjeta_service, pago_resumen_service, tarjeta_service.
+
+### Escrituras
+- transaccion_service (crear_transaccion, actualizar, eliminar, confirmar_transaccion_ia), transferencia_service, meta_service, pago_resumen_service, cuotas_service, rendimiento_billetera_service, ajuste_saldo_service.
+- Toda operación que escribe recibe commit: bool = True. Con commit=False hace flush y nunca commit. Una operación que llama a otra le pasa commit=False. Los recálculos derivados (perfil) van después del commit y no pueden deshacer la operación.
+- Idempotencia (Bloque D, 24/10/2026): las 7 rutas que mueven plata (POST /transacciones, /transferencias, /tarjetas/{id}/pagar, /goals/{id}/movimientos, /grupos-cuotas/{id}/prepagar, /billeteras/{id}/rendimiento y /billeteras/{id}/ajustes) llaman a idempotencia_service.ejecutar con su servicio en commit=False. Si el pedido trae Idempotency-Key, la misma clave con la misma ruta y el mismo cuerpo devuelve la respuesta guardada sin volver a operar; con otra ruta u otro cuerpo da 422. La fila de claves_idempotencia va en la misma transacción que la operación (si falla, no queda nada) y se borra a las 24 horas (job limpiar_tokens). Sin encabezado todo funciona como antes. Una ruta nueva que mueva plata sigue el mismo patrón.
+
+### Dashboard y Disponible libre (fase_dash_ciclo)
+- Las cards del dashboard web muestran lo que pasa en el ciclo actual del usuario (del inicio al fin del ciclo). "Disponible libre" resta exactamente los compromisos impagos de "Próximos pagos" sin recortar (app/services/pagos_proximos_service.py). El disponible es uno solo: pagos_proximos_service.calcular_disponible_libre. contexto_financiero_service._calcular_saldo_disponible_sync lo envuelve para WhatsApp, el contexto de la IA, tools y "¿Me lo puedo permitir?". dashboard_service.calcular_saldo_disponible_ciclo_actual no tiene llamadas (código muerto, se borra en el Bloque E).
+
+### Presupuestos y metas (fase_ea_presupuestos)
+- **Fuente única del usado**: `presupuesto_service.uso_periodo` y `presupuesto_service.uso_actual` son los únicos lectores del gasto de un presupuesto (usando `calcular_gasto_en_periodo(..., hoy=...)`). `UsoPeriodo` expone `calculado`, `mostrado` (recortado a 0 si el período tiene más reintegros que gastos, D-P8), `supera_limite` y `porcentaje`.
+- **Columnas sin uso**: `periodos_presupuesto.monto_usado` y `superado` quedan sin lecturas ni escrituras (se eliminarán al reconciliar modelos). Nadie lee `monto_usado_actual`.
+- **Un solo camino de aviso**: `verificar_alertas_presupuesto(db, presupuesto, periodo, usado, commit=True, enviar_whatsapp_ya=True)` centraliza las notificaciones de umbral 1 (`PRESUPUESTO_LIMITE`) y 100% (`PRESUPUESTO_AGOTADO`) con grupo `presupuestos/{id}/{periodo.id}/{tipo}`, tanto al registrar egresos (incluidas compras con crédito en 1 pago) como en `_job_notificaciones_presupuestos` (`enviar_whatsapp_ya=False`).
+- **Período único**: restricción única `uq_periodos_presupuesto_presupuesto_inicio` sobre `(presupuesto_id, fecha_inicio)` (migración `a6b7c8d9e0f2`). Toda creación de período pasa por `asegurar_periodo` con `on_conflict_do_nothing`.
+- **Metas**: `meta_service.recalcular_acumulado(db, meta)` es el único punto que escribe `Meta.monto_actual` como suma redondeada movimiento por movimiento (`ROUND_HALF_UP`) y actualiza el estado (`ACTIVA`/`COMPLETADA`, respetando `PAUSADA`). Toda meta nueva arranca en 0.
+
+### Reglas únicas (fase_eb_reglas)
+- **Pesificación con el vendedor del día del pago**: `pesificacion_service.cotizacion_pesificacion(db, fecha_pago, vencimiento)` usa el dólar oficial vendedor de `fecha_pago` (o hoy) topeado en `vencimiento`; la usan `pagar_resumen_tarjeta`, `simular_pesificacion` y `calcular_resumen_actual`.
+- **Monto de cuota**: `app/utils/cuotas.py` (`monto_efectivo_cuota` y `monto_efectivo_cuota_sql`) es el único lector del monto de una cuota en `app/` (fuera de modelos, esquemas e importación).
+- **Redondeo de cuotas**: `total_financiado` y `monto_base` se redondean a centavos con `ROUND_HALF_UP`, ajustando la diferencia en la última cuota.
+- **Dashboard con una sola lista de pagos**: `get_dashboard_resumen` arma `proximos_pagos_completos` una sola vez y toma `disponible_real` del resultado de `calcular_disponible_libre`. Se eliminó `calcular_saldo_disponible_ciclo_actual`.
+- **Excepts sin tragar en silencio**: en los servicios de plata, todo `except` lanza, registra con `logger` o lleva comentario `# Se ignora:`.
+- **Gastos hormiga y calculadora**: `_gastos_hormiga` en `notificacion_scheduler_service` excluye espejos de reintegro (`reintegro_de_id` nulo) del conteo manteniendo el total neto; `calcular_conveniencia_cuotas` usa `tna_a_mensual` (`app/utils/tasas.py`) y aplica el umbral del 1% y el signo del saldo final invertido cuando hay billetera de inversión.
+
+### Cuotas y tasas (fase_ec1_cuotas_tna)
+- `grupos_cuotas.tasa_interes` es TNA en % (migración `e7f8a9b0c1d2`). La conversión a mensual se hace únicamente con `tna_a_mensual` (`app/utils/tasas.py`).
+- La cuenta de cuotas (valor de cuota, total financiado, última cuota y amortización francesa) se realiza exclusivamente en `calcular_plan_cuotas` (`app/utils/cuotas.py`).
+- Endpoint GET `/grupos-cuotas/simular` para la simulación unificada de cuotas requerida por el front.
+
+### Reintegros (fase5c, 21/10/2026)
+- Un reintegro recibido es una transacción espejo: EGRESO con monto NEGATIVO, misma categoría, subcategoría, billetera, medio de pago y tarjeta que la compra, fecha = día en que llegó la plata, reintegro_de_id = la compra (app/services/reintegro_service.py). Sin crédito mueve el saldo con aplicar_impacto_saldo; con crédito crea padre, grupo de 1 cuota y cuota hija negativa en el primer resumen sin pago confirmado desde esa fecha.
+- Pendiente = reintegro_esperado sin espejo: no suma en ningún número. Aviso web a los 30 días (notificar_reintegros_pendientes, dentro de _job_vencimientos_tarjetas).
+- El reintegro cuenta en el mes en que llega (como YNAB): si llega en otro período que la compra, ese período puede quedar con usado negativo en un presupuesto.
+- Los espejos no cuentan para patrones ni para el clasificador. Desde fase_f1_devoluciones cada espejo es su propia fila en el historial y en Últimos movimientos, y la compra muestra su monto completo. tipo_espejo separa "reintegro" (reintegro o devolución de la compra, por el mismo medio de pago; en cuotas, crédito en un pago y las cuotas siguen) de "parte" (¿Qué es esta plata? → Me devolvieron parte de un gasto: la plata que entró pasa a ser un espejo del gasto en la billetera donde entró). Borrar la compra borra sus espejos "reintegro" y devuelve los "parte" a ingreso. Por WhatsApp, deshacer una compra con espejos lo avisa en la propuesta y borra todo con eliminar_transaccion; un espejo no se corrige por WhatsApp; en las consultas de gastos los espejos restan pero no cuentan como movimientos. Por WhatsApp (fase_f2b_wpp_reintegros, app/routers/whatsapp/reintegro_wpp.py), «me devolvieron 25000 del súper» o «me llegó el reintegro del súper» busca la compra en pesos por descripción o subcategoría con los filtros de gastos_para_vincular: con una sola la registra directo con registrar_o_actualizar_reintegro; con varias pregunta cuál con una lista numerada; sin monto usa el reintegro esperado; una compra con reintegro ya recibido no se ofrece. «Borrá eso» la deja como estaba (pendiente si estaba pendiente).
+
+### ¿Qué es esta plata? y Pasó por mi cuenta (fase_f1_devoluciones)
+- `que_es_plata_service` centraliza la gestión de devoluciones vinculadas a gastos (`gastos_para_vincular`, `responder`, `revertir_parte`).
+- Dos rutas en `/transacciones`: `GET /gastos-para-vincular` y `POST /{transaccion_id}/que-es-esta-plata` (con idempotencia).
+- La subcategoría "Pasó por mi cuenta" (en categorías "Otros" de egreso y de ingreso) no es gasto ni ingreso y la excluye exclusivamente `definiciones_service`.
+- Por WhatsApp, cuando un mensaje registra un solo cobro en Cobros de personas, el aviso de una línea es «¿Qué era? 1) Me pagaron 2) Me devolvieron parte de un gasto 3) Solo pasó por mi cuenta» y la respuesta (app/routers/whatsapp/que_es_plata_wpp.py, paso 2.05 de etapa_handlers) llama a que_es_plata_service.responder; el 2 lista hasta 5 gastos de gastos_para_vincular.
+
+### ¿Cómo llegás a fin de mes? (fase_h2a_tarjeta_fin_de_mes)
+- Un solo número de plata libre en el inicio (el Disponible libre); el rango se calcula al fin del ciclo sumando los cobros regulares que caen dentro del ciclo; la tarjeta aparece solo con estado "completo"; la línea "Hasta tu cobro..." solo si el cobro cae dentro del ciclo; la línea del saldo del ciclo va en la tarjeta de saldo; WhatsApp usa la misma función y sin rango contesta con el libre de hoy.
+
+### Pesificación y transferencias (fase_ec2_front_sin_cuentas)
+- `calcular_montos_pesificacion` única en `pago_resumen_service.py`.
+- `calcular_monto_destino` única en `transferencia_service.py` y `GET /transferencias/simular`.
+- `GET /transacciones/sugerencia-pesos` devuelve `cotizacion_tarjeta`.
+- Todo redondeo financiero en centavos con ROUND_HALF_UP.
+
+### Datos viejos, contrato de número y pregunta de saldo (fase_g2_saldo_confianza)
+- Frescura de datos (`frescura_service`): mide si los datos están viejos usando los días con carga (transacciones manuales/WhatsApp, transferencias internas y ajustes de saldo) en una ventana de 180 días. Umbral adaptativo: mediana + 3 desvíos absolutos medianos (MAD, Leys et al. 2013), con piso de 7 días (menos de 5 intervalos devuelve 7). Condición de datos viejos: estricto (`dias_sin_cargar > umbral`). Los números nunca se ocultan ni se bloquean.
+- WhatsApp: aviso breve de una línea al pie de la respuesta a `consultar_saldo` (`linea_frescura_wpp`), exactamente 90 caracteres o menos, sin signos de pregunta, solo si hay datos viejos.
+- Contrato del Disponible libre (`contrato_numero_service`): declara valor, base (ciclo), fecha de corte, cobertura (mínima entre billeteras activas no de inversión) y supuestos desde una sola fuente (`contrato_disponible_libre`). Reutiliza el Disponible libre ya calculado por `get_dashboard_resumen` sin recalcularlo ni consultar próximos pagos.
+- Pregunta de saldo (`pregunta_saldo_service`): selecciona una billetera activa no de inversión y **no de efectivo (`es_efectivo=False`, decisión permanente 01/12/2026: nunca se pregunta por billeteras de efectivo en el dashboard, solo por las otras)** con 30 días o más sin control (`(hoy - ref).days >= 30`), priorizando mayor uso en los últimos 90 días (mínimo 1 movimiento). "Saltear" pospone la pregunta por 30 días (`pregunta_saldo_pospuesta_hasta = hoy + 30`).
+
+### Naturaleza, billeteras de inversión y reloj de prueba (fase_j4a_reglas_unicas)
+- **Naturaleza única (`app/services/definiciones_service.py`)**: `Naturaleza` y
+  `naturaleza(tx)` clasifican cualquier movimiento en orden estricto:
+  1. `TransferenciaInterna` -> `TRANSFERENCIA`
+  2. `es_padre_cuotas` -> `PADRE_CUOTAS`
+  3. `es_cuota_hija` -> `CUOTA_HIJA`
+  4. `reintegro_de_id` no vacío (`tipo_espejo == "parte"` -> `DEVOLUCION_PARTE`, si no
+     `REINTEGRO`)
+  5. `pago_origen_id` no vacío -> `CARGO_DE_PAGO`
+  6. `pago_resumen_vencimiento` no vacío -> `PAGO_RESUMEN`
+  7. `movimiento_meta_id` no vacío (`egreso` -> `APORTE_META`, `ingreso` -> `RETIRO_META`)
+  8. `suscripcion_id` no vacío -> `COBRO_SUSCRIPCION`
+  9. `tipo` `egreso` -> `EGRESO`; `ingreso` -> `INGRESO`.
+- **Rasgos aparte**: `es_espejo(tx)` (`reintegro_de_id` no vacío) y
+  `es_devolucion_parte(tx)` (`reintegro_de_id` no vacío y `tipo_espejo == "parte"`).
+- **Billeteras de inversión (`definiciones_service.py`)**: puerta única mediante
+  `es_billetera_de_inversion(b)`, `cond_billetera_inversion()`,
+  `cond_billetera_operativa()` e `ids_billeteras_inversion(db, usuario_id)`.
+- **Topes estáticos (`tests/test_j4a_estaticos.py`, solo pueden bajar)**:
+  - TS.1 (MÉTODO C fuera de modelos, schemas y dueños): `FILA <= 9` (`TOPE_FILA = 9`),
+    `SQL <= 63`.
+  - TS.2 (`es_inversion` fuera de archivos exentos): `0`.
+- **Reloj de prueba y guardián**: `tests/reloj.fijar_hoy(monkeypatch, fecha)` fija
+  `hoy_argentina` y `ahora_argentina` en `app.*`; `ARGENTUM_HOY_PRUEBA=AAAA-MM-DD`
+  permite detectar tests que dependen de la fecha real; el guardián en `tests/conftest.py`
+  bloquea `SessionLocal` real en todos los tests fuera de `tests/pg`.

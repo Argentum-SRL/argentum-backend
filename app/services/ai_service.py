@@ -340,6 +340,14 @@ _MESES_ES = [
 ]
 
 
+def _nombre_banco_tarjeta(t: TarjetaCredito) -> str | None:
+    """Nombre de la billetera de la tarjeta (la que agrupa su cuenta) para la IA."""
+    if not t.billetera:
+        return None
+    cont = t.billetera.contenedor
+    return cont.nombre if cont else t.billetera.nombre
+
+
 def _construir_contexto_financiero_uncached(usuario: Usuario, db: Session) -> dict:
 
     billeteras = db.execute(
@@ -405,7 +413,12 @@ def _construir_contexto_financiero_uncached(usuario: Usuario, db: Session) -> di
             "texto": texto_fecha,
         },
         "billeteras": [
-            {"id": str(b.id), "nombre": b.nombre, "moneda": b.moneda.value, "saldo": float(b.saldo_actual)}
+            {
+                "id": str(b.id),
+                "nombre": b.nombre_visible,
+                "moneda": b.moneda.value,
+                "saldo": float(b.saldo_actual),
+            }
             for b in billeteras
         ],
         "tarjetas": [
@@ -414,7 +427,7 @@ def _construir_contexto_financiero_uncached(usuario: Usuario, db: Session) -> di
                 "nombre": t.nombre,
                 "apodo": t.apodo,
                 "red": t.red.value if hasattr(t.red, "value") else str(t.red),
-                "banco": t.billetera.nombre if t.billetera else None,
+                "banco": _nombre_banco_tarjeta(t),
             }
             for t in db.execute(
                 select(TarjetaCredito)
@@ -447,6 +460,12 @@ def _construir_contexto_financiero_uncached(usuario: Usuario, db: Session) -> di
         ],
         **totales_disponibles,
     }
+
+    # Meta con cuentas: lo juntado es el avance (saldos de sus cuentas), sin internet (V4d)
+    from app.services.metas_cuentas_service import ahorrado_sin_red
+
+    for fila, m in zip(res["metas_activas"], metas):
+        fila["acumulado"] = float(ahorrado_sin_red(db, m))
 
     try:
         from app.services.perfil_financiero_service import tarjeta_perfil

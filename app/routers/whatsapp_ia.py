@@ -37,6 +37,7 @@ from app.routers.whatsapp.db_lookups import (
 from app.routers.whatsapp.recordatorio_impago_wpp import agregar_recordatorio_impago
 from app.routers.whatsapp.aviso_personas_wpp import agregar_aviso_personas
 from app.routers.whatsapp.aviso_fin_de_mes_wpp import agregar_aviso_fin_de_mes
+from app.routers.whatsapp.plazo_fijo_wpp import agregar_aviso_plazo_fijo
 from app.routers.whatsapp.resolvers_cascada import (
     resolver_billetera_cascada,
 )
@@ -308,6 +309,7 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
 
             if ctx.extraccion is not None:
                 from app.routers.whatsapp.extraccion_documento import a_entidades
+                from app.routers.whatsapp.cuentas_wpp import cuenta_para_documento, nombre_wpp
                 from app.routers.whatsapp.etapa_ia import aplicar_marcas_y_memoria
                 from app.routers.whatsapp.lote_documento import (
                     separar_duplicados,
@@ -327,13 +329,10 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
                     b_final = b_match
                     se_asumio_defecto = False
                 else:
-                    b_ppal = next((b for b in billeteras_pesos if b.es_principal), None)
-                    if not b_ppal and billeteras_pesos:
-                        b_ppal = billeteras_pesos[0]
-                    b_final = b_ppal
+                    b_final = cuenta_para_documento(billeteras_pesos)
                     se_asumio_defecto = True
 
-                billetera_nombre = b_final.nombre if b_final else "tu cuenta"
+                billetera_nombre = nombre_wpp(b_final) if b_final else "tu cuenta"
 
                 se_asumio_principal = asignar_billeteras(
                     resultado=ctx.extraccion,
@@ -446,6 +445,7 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
                 agregar_recordatorio_impago(db, usuario)
                 agregar_aviso_personas(db, usuario, dt_inicio_mensaje)
                 agregar_aviso_fin_de_mes(db, usuario)
+                agregar_aviso_plazo_fijo(db, usuario)
 
             t_total = time.perf_counter() - t_inicio
             logger.info(

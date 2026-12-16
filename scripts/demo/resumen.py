@@ -55,12 +55,15 @@ def forzar_fechas_creacion(db: Session, usuario_id: UUID) -> None:
 def construir_resumen(db: Session, usuario: Usuario, cat: CatalogoDemo, hoy: date) -> Dict[str, Any]:
     """Genera el resumen de cantidades por tipo, saldos teóricos vs actuales y disponible libre."""
     billeteras = [cat.b_galicia, cat.b_mp, cat.b_efectivo, cat.b_dolares, cat.b_balanz]
+    # Paso V7: las cuentas nuevas van con su nombre visible ("Mercado Pago · Mudanza")
+    cuentas_v7 = getattr(getattr(cat, "cuentas_v7", None), "cuentas", None) or []
     saldos_info = {}
-    for b in billeteras:
+    for b in billeteras + list(cuentas_v7):
         db.refresh(b)
         s_act = (b.saldo_actual or Decimal("0.00")).quantize(Decimal("0.01"))
         s_teo = Decimal(str(conciliacion_service.calcular_saldo_teorico(db, b.id, hasta=hoy))).quantize(Decimal("0.01"))
-        saldos_info[b.nombre] = {
+        clave = b.nombre_visible if b in cuentas_v7 else b.nombre
+        saldos_info[clave] = {
             "moneda": b.moneda.value if hasattr(b.moneda, "value") else str(b.moneda),
             "saldo_actual": s_act,
             "saldo_teorico": s_teo,

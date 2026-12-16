@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.models.usuario import Usuario, Moneda
 from app.models.transferencia_interna import TransferenciaInterna
 from app.utils.formato import formatear_monto
+from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.detectors import _es_pedido_deshacer
 from app.routers.whatsapp.parsers import _resolver_y_validar_fecha
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
@@ -20,6 +21,34 @@ from app.routers.whatsapp.db_lookups import (
 )
 
 logger = structlog.get_logger("whatsapp")
+
+
+def _responder_saldos_por_cuenta(
+    resultado_ia: dict,
+    mensaje_texto: str,
+    usuario: Usuario,
+    db: Session,
+) -> bool:
+    """
+    Saldos de una billetera, de una cuenta o de cada billetera (fase_vc4a). Devuelve
+    False si el mensaje no nombra ninguna ni pide el detalle (va el total de siempre).
+    """
+    try:
+        from app.routers.whatsapp.saldos_cuentas_wpp import texto_saldos_por_cuenta
+
+        texto = texto_saldos_por_cuenta(
+            db, usuario.id, resultado_ia.get("entidades"), mensaje_texto
+        )
+    except Exception:
+        logger.exception("Error al calcular saldos por cuenta para WhatsApp")
+        resultado_ia["respuesta_usuario"] = (
+            "No pude ver tu saldo ahora. Probá de nuevo en unos minutos."
+        )
+        return True
+    if texto is None:
+        return False
+    resultado_ia["respuesta_usuario"] = texto
+    return True
 
 
 def enriquecer_respuesta_por_intent(
@@ -54,6 +83,11 @@ def enriquecer_respuesta_por_intent(
                 "No pude ver cómo llegás a fin de mes ahora. "
                 "Probá de nuevo en unos minutos."
             )
+
+    elif intent_detectado == "consultar_saldo" and _responder_saldos_por_cuenta(
+        resultado_ia, mensaje_texto, usuario, db
+    ):
+        pass
 
     elif intent_detectado == "consultar_saldo":
         try:
@@ -318,10 +352,13 @@ def enriquecer_respuesta_por_intent(
                         cambios_ia["subcategoria_id"] = str(s_id) if s_id else None
                 b_raw = ent_ia.get("billetera_origen") or ent_ia.get("billetera_destino") or ent_ia.get("billetera")
                 if b_raw:
-                    b_m, _ = resolver_billetera_cascada(b_raw, _obtener_billeteras_activas(usuario.id, db))
+                    b_m, _ = resolver_billetera_cascada(
+                        b_raw,
+                        _obtener_billeteras_activas(usuario.id, db, moneda=tx_last_corr.moneda),
+                    )
                     if b_m and b_m.moneda == tx_last_corr.moneda:
                         cambios_ia["billetera_id"] = str(b_m.id)
-                        cambios_ia["billetera_nombre"] = b_m.nombre
+                        cambios_ia["billetera_nombre"] = nombre_wpp(b_m)
                 if ent_ia.get("fecha"):
                     f_obj, _ = _resolver_y_validar_fecha(ent_ia["fecha"])
                     cambios_ia["fecha"] = f_obj.isoformat()

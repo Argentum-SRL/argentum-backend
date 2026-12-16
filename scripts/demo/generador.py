@@ -54,6 +54,7 @@ from app.services import (
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.utils.fecha import hoy_argentina
 from scripts.demo.catalogo import CatalogoDemo
+from scripts.demo.cuentas_demo import cargar_cuentas_demo
 from scripts.demo.cuadre_saldos_demo import cuadrar_saldos_demo
 from scripts.demo.resumen import (
     construir_resumen as _construir_resumen,
@@ -230,6 +231,42 @@ def _registrar_movimiento_meta_demo(db: Session, usuario_id: UUID, meta_id: UUID
         tx.movimiento_meta_id = mov.id
         db.flush()
         return mov
+
+def _completar_reintegro(db: Session, usuario_id: UUID, tx_id: UUID, var: Any, hoy: date) -> None:
+    """
+    Anota el reintegro de una compra ya cargada si su fecha llegó y todavía no está
+    (una compra del último día de una corrida recibía su reintegro después de esa corrida).
+    No lo anota si ya se pagó un resumen que vence ese día o después: el reintegro caería en
+    un resumen cerrado y pagado.
+    """
+    if not (var.es_reintegro_25 and var.reintegro_monto and var.reintegro_fecha):
+        return
+    if var.reintegro_fecha > hoy:
+        return
+    tx = db.get(Transaccion, tx_id)
+    if tx is None or tx.tarjeta_id is None:
+        return
+    resumen_pagado = db.execute(
+        select(Transaccion.id).where(
+            Transaccion.usuario_id == usuario_id,
+            Transaccion.tarjeta_id == tx.tarjeta_id,
+            Transaccion.pago_resumen_vencimiento >= var.reintegro_fecha,
+        )
+    ).first()
+    if resumen_pagado is not None:
+        return
+    ya_esta = db.execute(
+        select(Transaccion.id).where(
+            Transaccion.reintegro_de_id == tx_id,
+            Transaccion.tipo_espejo == "reintegro",
+        )
+    ).first()
+    if ya_esta is None:
+        reintegro_service.registrar_o_actualizar_reintegro(
+            db, usuario_id, tx_id, var.reintegro_monto,
+            recibido=True, fecha_recibido=var.reintegro_fecha,
+        )
+
 
 def _limpiar_futuros_generador_viejo(
     db: Session,
@@ -469,6 +506,8 @@ def _cargar_datos(
                 )
             ).first()
             if existe:
+                # V7: el reintegro que llegó después de la última corrida también se anota
+                _completar_reintegro(db, usuario.id, existe[0], var, hoy)
                 continue
 
         bid = cat.b_galicia.id if var.billetera_clave == "galicia" else (
@@ -1087,12 +1126,15 @@ def _cargar_datos(
                 except Exception as e:
                     logger.debug("No se pudo pagar resumen a %s: %s", vto, e)
 
+    # 14b. Varias cuentas (paso V7): apartados, plazo fijo, meta Mudanza y Mercado Crédito
+    cat.cuentas_v7 = cargar_cuentas_demo(db, usuario, cat.b_galicia, cat.b_mp, hoy, _fijar_hoy)
+
     # 15. Aplicar movimientos restantes hasta hoy
     with _fijar_hoy(hoy):
         saldo_programado_service.aplicar_movimientos_con_fecha_llegada(db)
 
     # 16. Forzar fecha_creacion = fecha a las 12:00 de Argentina (15:00 UTC) para todas las filas
-    _forzar_fechas_creacion(db, usuario.id)
+    _forzar_fechas_creacion(db, usuario.id, hoy)
 
     cuadre_saldos = None
     if modo == "ponerse_al_dia":
@@ -1107,10 +1149,14 @@ def _cargar_datos(
         resumen["cuadre_saldos"] = cuadre_saldos
     return resumen
 
-def _forzar_fechas_creacion(db: Session, usuario_id: UUID) -> None:
-    """Corrige fecha_creacion para que sea su fecha a las 12:00 de Argentina."""
+def _forzar_fechas_creacion(db: Session, usuario_id: UUID, hoy: date) -> None:
+    """
+    Corrige fecha_creacion para que sea su fecha a las 12:00 de Argentina.
+    V7: un movimiento con fecha futura se cargó hoy (como lo carga una persona); con su fecha
+    futura la app creía que hacía días que no se cargaba nada.
+    """
     for tx in db.execute(select(Transaccion).where(Transaccion.usuario_id == usuario_id)).scalars():
-        tx.fecha_creacion = fecha_a_utc_12_argentina(tx.fecha)
+        tx.fecha_creacion = fecha_a_utc_12_argentina(min(tx.fecha, hoy))
     for tr in db.execute(select(TransferenciaInterna).where(TransferenciaInterna.usuario_id == usuario_id)).scalars():
         tr.fecha_creacion = fecha_a_utc_12_argentina(tr.fecha)
     for aj in db.execute(select(AjusteSaldo).join(Billetera, AjusteSaldo.billetera_id == Billetera.id).where(Billetera.usuario_id == usuario_id)).scalars():

@@ -8,6 +8,7 @@ from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificac
 from app.models.grupo_cuotas import GrupoCuotas
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
 from app.services import presupuesto_service
+from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
 from app.utils.cuotas import monto_efectivo_cuota
@@ -87,6 +88,24 @@ def calcular_tasas_cuotas(tasa_tna: Decimal | float | None) -> dict[str, Decimal
     }
 
 
+def fecha_de_cuota(primer_vencimiento: date, desplazamiento: int, dia_nominal: int) -> date:
+    """
+    Fecha de la cuota que está `desplazamiento` meses después de primer_vencimiento: el día
+    nominal de ese mes (o el último, si no existe) pasado al hábil siguiente. Con
+    desplazamiento 0 es primer_vencimiento tal cual. El mes se deriva siempre del calendario,
+    nunca de una fecha ya ajustada.
+    """
+    from calendar import monthrange
+    from app.services.dias_habiles_service import ajustar_fecha_habil_sync
+
+    if desplazamiento == 0:
+        return primer_vencimiento
+    mes_anchor = date(primer_vencimiento.year, primer_vencimiento.month, 1) + relativedelta(months=desplazamiento)
+    ultimo_dia = monthrange(mes_anchor.year, mes_anchor.month)[1]
+    f_nom = date(mes_anchor.year, mes_anchor.month, min(dia_nominal, ultimo_dia))
+    return ajustar_fecha_habil_sync(f_nom, direccion="posterior")
+
+
 def crear_cuotas(
     db: Session,
     transaccion_padre: Transaccion,
@@ -112,8 +131,6 @@ def crear_cuotas(
     else:
         diferencia = Decimal('0.00')
 
-    from calendar import monthrange
-    from app.services.dias_habiles_service import ajustar_fecha_habil_sync
     from app.models.tarjeta_credito import TarjetaCredito
     from app.services import calendario_tarjeta_service
 
@@ -122,6 +139,17 @@ def crear_cuotas(
     if t_id:
         tarjeta = db.get(TarjetaCredito, t_id)
     dia_nominal = tarjeta.dia_vencimiento if tarjeta else primer_vencimiento.day
+
+    # VG (D-CST): sin tarjeta, cada cuota sale sola de la cuenta del padre el día que vence
+    from app.services import cuotas_sin_tarjeta_service as cst
+    sin_tarjeta = tarjeta is None and cst.es_sin_tarjeta(None, transaccion_padre.metodo_pago)
+    billetera_cst = None
+    if sin_tarjeta and transaccion_padre.billetera_id is not None:
+        from app.models.billetera import Billetera
+        billetera_cst = db.get(Billetera, transaccion_padre.billetera_id)
+    estado_hija = (
+        EstadoVerificacionTransaccion.CONFIRMADA if sin_tarjeta else EstadoVerificacionTransaccion.PENDIENTE
+    )
 
     res_stmts: list[tuple[date, date]] = []
     idx_cuota_n = 0
@@ -146,11 +174,7 @@ def crear_cuotas(
             if tarjeta is not None and 0 <= k < len(res_stmts):
                 fecha_cuota = res_stmts[k][1]
             else:
-                # Derivar mes ancla estrictamente desde el calendario, nunca de una fecha ya ajustada
-                mes_anchor = date(primer_vencimiento.year, primer_vencimiento.month, 1) + relativedelta(months=i - cuota_inicial)
-                ultimo_dia = monthrange(mes_anchor.year, mes_anchor.month)[1]
-                f_nom = date(mes_anchor.year, mes_anchor.month, min(dia_nominal, ultimo_dia))
-                fecha_cuota = ajustar_fecha_habil_sync(f_nom, direccion="posterior")
+                fecha_cuota = fecha_de_cuota(primer_vencimiento, i - cuota_inicial, dia_nominal)
         
         # Determinar el monto de esta cuota
         if i == cantidad_cuotas:
@@ -175,7 +199,7 @@ def crear_cuotas(
             suscripcion_id=transaccion_padre.suscripcion_id,
             grupo_cuotas_id=grupo.id,
             origen=transaccion_padre.origen,
-            estado_verificacion=EstadoVerificacionTransaccion.PENDIENTE
+            estado_verificacion=estado_hija
         )
         db.add(hija)
         db.flush()
@@ -191,6 +215,8 @@ def crear_cuotas(
             fecha_vencimiento=fecha_cuota,
             pagada=es_anterior
         )
+        if billetera_cst is not None:
+            cst.preparar_cuota(hija, cuota_reg, billetera_cst)
         db.add(cuota_reg)
         cuotas.append(cuota_reg)
 
@@ -335,7 +361,7 @@ def prepagar_grupo(
     if not billetera:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
 
-    if getattr(billetera, "es_inversion", False):
+    if es_billetera_de_inversion(billetera):
         raise HTTPException(
             status_code=400,
             detail="Esta billetera no admite pagos de tarjeta ni cuotas."
@@ -380,13 +406,13 @@ def prepagar_grupo(
                     usuario_id=usuario_id,
                     tipo=TipoNotificacion.SALDO_CERO,
                     nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                    mensaje=texto_billetera_sin_saldo(billetera.nombre),
+                    mensaje=texto_billetera_sin_saldo(billetera.nombre_visible),
                     entidad_tipo="billetera",
                     entidad_id=billetera.id,
                     deep_link="/app/billeteras",
                     canal_web=canal_web,
                     canal_whatsapp=canal_whatsapp,
-                    datos_template={"billetera_nombre": billetera.nombre},
+                    datos_template={"billetera_nombre": billetera.nombre_visible},
                     commit=False,
                 )
         except Exception:
@@ -543,6 +569,14 @@ def actualizar_grupo(
 
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
+
+    # VG2: sin tarjeta, cambiar la cuenta no toca fechas ni montos de las cuotas que faltan.
+    # VD: sin tarjeta también se cambia la fecha de la próxima cuota; con tarjeta, no.
+    from app.services import cuotas_sin_tarjeta_service as cst
+    if not cst.es_grupo_sin_tarjeta(grupo):
+        cst.frenar_fecha_con_tarjeta(data)
+    elif cst.editar_cuenta(db, grupo, data):
+        data = data.model_copy(update={"billetera_id": None})
 
     cambia_tarjeta_o_fecha = (
         data.tarjeta_id is not None or

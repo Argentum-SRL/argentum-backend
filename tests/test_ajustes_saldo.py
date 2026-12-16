@@ -493,13 +493,14 @@ def test_15_previsualizar_control_resto_con_rendimiento(db_session):
     db_session.add_all([u, b])
     db_session.commit()
 
-    # Caso 1: Declarado 101.500 -> rendimiento_propuesto 1000.00 y resto_con_rendimiento 500.00
+    # Caso 1: Declarado 101.500 -> rendimiento_propuesto 1004.51 y resto_con_rendimiento 495.49
+    # (VF: capitalización diaria; con interés simple daba 1000.00 y 500.00)
     prev_pos = ajuste_saldo_service.previsualizar_control(
         db_session, u.id, b.id, saldo_declarado=Decimal("101500.00"), hoy=hoy
     )
     assert prev_pos["diferencia"] == Decimal("1500.00")
-    assert prev_pos["rendimiento_propuesto"] == Decimal("1000.00")
-    assert prev_pos["resto_con_rendimiento"] == Decimal("500.00")
+    assert prev_pos["rendimiento_propuesto"] == Decimal("1004.51")
+    assert prev_pos["resto_con_rendimiento"] == Decimal("495.49")
 
     # Caso 2: Declarado 99.000 -> rendimiento_propuesto None y resto_con_rendimiento None
     prev_neg = ajuste_saldo_service.previsualizar_control(

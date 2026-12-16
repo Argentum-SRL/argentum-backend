@@ -45,7 +45,9 @@ MANEJADORES_MAIN = {
     "validation_exception_handler",
     "http_exception_handler",
 }
-DINAMICOS_ESPERADOS = 12
+# 10 desde el paso VA (09/12/2026): se borró fecha_saldo_service, que tenía 2
+# (msg en detail y en message).
+DINAMICOS_ESPERADOS = 10
 
 # Lista fija de textos que pueden llegar a str(e) / variables dinámicas (Tarea A).
 TEXTOS_EXCEPCIONES_TAREA_A: list[tuple[str, str]] = [
@@ -94,10 +96,6 @@ TEXTOS_EXCEPCIONES_TAREA_A: list[tuple[str, str]] = [
     (
         "app/services/transferencia_service.py::calcular_monto_destino",
         "La cotización solo aplica entre pesos y dólares.",
-    ),
-    (
-        "app/services/fecha_saldo_service.py::_validar_y_obtener_billetera",
-        "Este saldo ya lo actualizaste el X: los movimientos anteriores no lo cambian.",
     ),
     (
         "app/services/usuario_service.py::actualizar_password",

@@ -32,6 +32,7 @@ from app.routers.whatsapp.registro import _confirmar_propuesta_transaccion
 from app.routers.whatsapp.transferencias import _confirmar_propuesta_transferencia
 from app.schemas.suscripcion import ActualizarPrecioRequest, SuscripcionCreate
 from app.services import suscripcion_service
+from app.services.definiciones_service import cond_sin_cuota_hija
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
@@ -261,6 +262,8 @@ def _ejecutar_intent(resultado_ia: dict, usuario: Usuario, db: Session) -> str |
                     Transaccion.usuario_id == usuario.id,
                     Transaccion.origen == OrigenTransaccion.IA_WPP,
                     Transaccion.estado_verificacion == EstadoVerificacionTransaccion.PENDIENTE,
+                    # VG: las cuotas de una compra ya anotada nunca se borran al cancelar
+                    cond_sin_cuota_hija(),
                 )
             ).scalars().all()
 

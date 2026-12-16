@@ -29,13 +29,18 @@ from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
 from app.models.transaccion import TipoTransaccion, Transaccion, EstadoVerificacionTransaccion
 from app.models.usuario import Usuario
 from app.services import factura_service
-from app.services.definiciones_service import cond_billetera_operativa
+from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
 from app.utils.cuotas import monto_efectivo_cuota_sql
 from app.utils.fecha import hoy_argentina
 
 logger = logging.getLogger(__name__)
+
+
+def _nombre_billetera_tarjeta(tarjeta) -> str | None:
+    """Nombre visible de la cuenta de la tarjeta, o None si no tiene."""
+    return tarjeta.billetera.nombre_visible if tarjeta.billetera else None
 
 
 def listar_pagos_proximos(
@@ -149,6 +154,7 @@ def listar_pagos_proximos(
             monto_efectivo_cuota_sql().label("monto"),
             cast(GrupoCuotas.moneda, String).label("moneda"),
             Cuota.fecha_vencimiento.label("fecha"),
+            Transaccion.billetera_id.label("billetera_id"),
         )
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
         .join(Transaccion, GrupoCuotas.transaccion_padre_id == Transaccion.id)
@@ -158,8 +164,13 @@ def listar_pagos_proximos(
     )
 
     cuotas_rows = db.execute(c_stmt).all()
+    # VG: la cuenta de la que sale cada cuota sin tarjeta
+    cuentas_cuotas = {
+        bid: db.get(Billetera, bid) for bid in {r.billetera_id for r in cuotas_rows if r.billetera_id}
+    }
     for r in cuotas_rows:
         dias_rest = (r.fecha - hoy).days
+        cuenta_cuota = cuentas_cuotas.get(r.billetera_id)
         proximos_pagos.append({
             "id": r.id,
             "nombre": r.nombre,
@@ -170,8 +181,8 @@ def listar_pagos_proximos(
             "tipo": "cuota",
             "color": None,
             "red": None,
-            "billetera_nombre": None,
-            "billetera_id": None,
+            "billetera_nombre": cuenta_cuota.nombre_visible if cuenta_cuota else None,
+            "billetera_id": str(cuenta_cuota.id) if cuenta_cuota else None,
             "es_vencido": dias_rest < 0,
             "factura_id": None,
             "estado_factura": None,
@@ -276,7 +287,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": dias_rest < 0,
                     "factura_id": None,
@@ -319,7 +330,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": dias_rest < 0,
                     "factura_id": None,
@@ -353,7 +364,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": True,
                     "factura_id": None,
@@ -384,7 +395,7 @@ def listar_pagos_proximos(
                     "tipo": "resumen_tarjeta",
                     "color": tarjeta.color,
                     "red": tarjeta.red.value if hasattr(tarjeta.red, "value") else str(tarjeta.red),
-                    "billetera_nombre": tarjeta.billetera.nombre if tarjeta.billetera else None,
+                    "billetera_nombre": _nombre_billetera_tarjeta(tarjeta),
                     "billetera_id": str(tarjeta.billetera_id),
                     "es_vencido": True,
                     "factura_id": None,
@@ -429,7 +440,7 @@ def calcular_disponible_libre(
             billetera_ids=billetera_ids,
         )
 
-    # 1. Saldo total en billeteras activas no de inversión
+    # 1. Saldo total en cuentas con plata para gastar
     saldo_total = {"ars": Decimal("0.00"), "usd": Decimal("0.00")}
     if total_billeteras_override:
         saldo_total["ars"] = Decimal(str(total_billeteras_override.get("ars", Decimal("0.00"))))
@@ -438,7 +449,7 @@ def calcular_disponible_libre(
         b_stmt = select(Billetera.moneda, func.sum(Billetera.saldo_actual)).where(
             Billetera.usuario_id == usuario.id,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            cond_billetera_operativa(),
+            cond_plata_para_gastar(),
         )
         if billetera_ids:
             b_stmt = b_stmt.where(Billetera.id.in_(billetera_ids))

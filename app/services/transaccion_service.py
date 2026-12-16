@@ -278,6 +278,8 @@ def crear_transaccion(
 
     if not billetera:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+    from app.services.plazo_fijo_service import controlar_plazo_fijo
+    controlar_plazo_fijo(billetera)
 
     # Coherencia semántica: un ingreso nunca puede ser débito ni crédito
     if data.tipo == TipoTransaccion.INGRESO and data.metodo_pago in (MetodoPago.DEBITO, MetodoPago.CREDITO):
@@ -352,14 +354,22 @@ def crear_transaccion(
     if data.es_padre_cuotas:
         if not data.info_cuotas:
             raise HTTPException(status_code=400, detail="Para registrar una compra en cuotas, completá los datos de las cuotas.")
-        
+        from app.services import cuotas_sin_tarjeta_service as cst
+        sin_tarjeta = cst.es_sin_tarjeta(data.tarjeta_id, data.metodo_pago)
+        if sin_tarjeta:
+            cst.validar_cuenta(billetera, data.tipo)
+            # VD: la cuota elegida no sale antes de la compra ni más de un año después de hoy
+            if data.primer_vencimiento_manual is not None:
+                cst.validar_primera_cuota(data.primer_vencimiento_manual, data.fecha)
+
         # Crear transaccion padre (no impacta saldo)
         nueva_transaccion = Transaccion(
             **data.model_dump(exclude={"usuario_id", "info_cuotas", "monto", "factura_id"}),
             usuario_id=usuario_id,
             monto=data.info_cuotas.monto_total # Guardamos el total en el padre para registro
         )
-        nueva_transaccion.saldo_aplicado = not _queda_pendiente_por_fecha(nueva_transaccion)
+        # VG: el padre sin tarjeta nunca mueve el saldo (lo mueven sus cuotas)
+        nueva_transaccion.saldo_aplicado = sin_tarjeta or not _queda_pendiente_por_fecha(nueva_transaccion)
         db.add(nueva_transaccion)
         db.flush()
 
@@ -493,14 +503,14 @@ def crear_transaccion(
                         usuario_id=usuario_id,
                         tipo=TipoNotificacion.SALDO_CERO,
                         nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                        mensaje=texto_billetera_sin_saldo(billetera.nombre),
+                        mensaje=texto_billetera_sin_saldo(billetera.nombre_visible),
                         entidad_tipo="billetera",
                         entidad_id=billetera.id,
                         deep_link="/app/billeteras",
                         canal_web=canal_web,
                         canal_whatsapp=canal_whatsapp,
                         commit=False,
-                        datos_template={"billetera_nombre": billetera.nombre},
+                        datos_template={"billetera_nombre": billetera.nombre_visible},
                     )
             except Exception:
                 logger.warning("No se pudo crear la notificación de saldo en cero al crear la transacción", exc_info=True)
@@ -572,6 +582,8 @@ def actualizar_transaccion(
     billetera = db.get(Billetera, billetera_id)
     if not billetera or billetera.usuario_id != usuario_id:
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+    from app.services.plazo_fijo_service import controlar_plazo_fijo
+    controlar_plazo_fijo(billetera)
     
     _validar_moneda_coincide(data.moneda if data.moneda is not None else transaccion.moneda, billetera)
 
@@ -672,14 +684,14 @@ def actualizar_transaccion(
                             usuario_id=usuario_id,
                             tipo=TipoNotificacion.SALDO_CERO,
                             nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                            mensaje=texto_billetera_sin_saldo(billetera_nueva.nombre),
+                            mensaje=texto_billetera_sin_saldo(billetera_nueva.nombre_visible),
                             entidad_tipo="billetera",
                             entidad_id=billetera_nueva.id,
                             deep_link="/app/billeteras",
                             canal_web=canal_web,
                             canal_whatsapp=canal_whatsapp,
                             commit=False,
-                            datos_template={"billetera_nombre": billetera_nueva.nombre},
+                            datos_template={"billetera_nombre": billetera_nueva.nombre_visible},
                         )
                 except Exception:
                     logger.warning("No se pudo crear la notificación de saldo en cero al actualizar la transacción", exc_info=True)
@@ -950,6 +962,8 @@ def confirmar_transaccion_ia(
         billetera = db.get(Billetera, transaccion.billetera_id)
         if not billetera:
             raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+        from app.services.plazo_fijo_service import controlar_plazo_fijo
+        controlar_plazo_fijo(billetera)
             
         _validar_moneda_coincide(transaccion.moneda, billetera)
 
@@ -968,14 +982,14 @@ def confirmar_transaccion_ia(
                         usuario_id=usuario_id,
                         tipo=TipoNotificacion.SALDO_CERO,
                         nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                        mensaje=texto_billetera_sin_saldo(billetera.nombre),
+                        mensaje=texto_billetera_sin_saldo(billetera.nombre_visible),
                         entidad_tipo="billetera",
                         entidad_id=billetera.id,
                         deep_link="/app/billeteras",
                         canal_web=canal_web,
                         canal_whatsapp=canal_whatsapp,
                         commit=False,
-                        datos_template={"billetera_nombre": billetera.nombre},
+                        datos_template={"billetera_nombre": billetera.nombre_visible},
                     )
             except Exception:
                 logger.warning("No se pudo crear la notificación de saldo en cero al confirmar la transacción", exc_info=True)

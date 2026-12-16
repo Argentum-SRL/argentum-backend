@@ -15,11 +15,12 @@ from sqlalchemy.orm import Session
 from app.core.entidades import ENTIDADES
 from app.core.jerga import monedas_dolares_rx, monedas_pesos_rx
 from app.models.billetera import Billetera
-from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
+from app.models.conversacion_wpp import ConversacionWpp
 from app.models.usuario import Moneda, Usuario
-from app.routers.whatsapp import aviso_personas_wpp, aviso_saldo_wpp, registro
+from app.routers.whatsapp import aviso_saldo_wpp, pase_o_persona
+from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.montos_palabras import buscar_monto
-from app.core.reglas_texto_wpp import ejemplo_wpp, fecha_corta_wpp
+from app.core.reglas_texto_wpp import ejemplo_wpp, fecha_corta_wpp, partir_lineas_wpp
 from app.routers.whatsapp.parsers import _resolver_y_validar_fecha
 from app.routers.whatsapp.resolvers_cascada import (
     _generar_menu_billeteras,
@@ -30,6 +31,7 @@ from app.routers.whatsapp.transferencias_cuentas import (
     billeteras_para_transferir,
     candidatas_menu,
     resolver_cuenta,
+    unica_de_moneda,
 )
 from app.routers.whatsapp.transferencias_flujo_b import (
     _armar_slot_filling_estado,
@@ -49,6 +51,11 @@ from app.services import transferencia_service, whatsapp_service
 from app.services.billetera_alta_service import crear_billetera_sin_saldo
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.evento_service import emitir_evento_actualizacion
+from app.services.plazo_fijo_service import (
+    TEXTO_PLAZO_FIJO_SIN_MOVER,
+    es_plazo_fijo,
+    plazo_fijo_vencido,
+)
 from app.services.saldo_billetera_service import movimiento_anterior_al_saldo
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
@@ -123,13 +130,13 @@ def _registrar_transferencia_directa(
     if cuenta_creada_nombre:
         msg_principal = (
             f"Listo. Creé {cuenta_creada_nombre} y pasaste "
-            f"{monto_fmt} de {b_orig.nombre} a {b_dest.nombre}"
+            f"{monto_fmt} de {nombre_wpp(b_orig)} a {nombre_wpp(b_dest)}"
             f"{fecha_sufijo}{comision_sufijo}."
         )
     else:
         msg_principal = (
-            f"Listo. Pasaste {monto_fmt} de {b_orig.nombre} a "
-            f"{b_dest.nombre}{fecha_sufijo}{comision_sufijo}."
+            f"Listo. Pasaste {monto_fmt} de {nombre_wpp(b_orig)} a "
+            f"{nombre_wpp(b_dest)}{fecha_sufijo}{comision_sufijo}."
         )
 
     lineas_extra = []
@@ -138,7 +145,7 @@ def _registrar_transferencia_directa(
 
     db.refresh(b_orig)
     if b_orig.saldo_actual < Decimal("0"):
-        lineas_extra.append(f"{b_orig.nombre} quedó en negativo.")
+        lineas_extra.append(f"{nombre_wpp(b_orig)} quedó en negativo.")
 
     for b_chk in (b_orig, b_dest):
         if movimiento_anterior_al_saldo(b_chk, fecha_obj):
@@ -146,7 +153,8 @@ def _registrar_transferencia_directa(
             if txt_aviso not in lineas_extra:
                 lineas_extra.append(txt_aviso)
 
-    msg_final = "\n".join([msg_principal] + lineas_extra)
+    # Con nombres visibles largos la línea puede pasar de 90 caracteres (fase_vc4b)
+    msg_final = "\n".join([partir_lineas_wpp(msg_principal)] + lineas_extra)
 
     _guardar_conversacion_directa(
         usuario, db, mensaje_texto, msg_final, f"transferencia:{tr.id}", wamid, from_number
@@ -181,21 +189,21 @@ def _proponer_transferencia_ia(
 
     if cuenta_creada_nombre:
         msg_prop = (
-            f"Creé {cuenta_creada_nombre}. ¿Paso {monto_fmt} de {b_orig.nombre} "
-            f"a {b_dest.nombre}{fecha_sufijo}{comision_sufijo}?"
+            f"Creé {cuenta_creada_nombre}. ¿Paso {monto_fmt} de {nombre_wpp(b_orig)} "
+            f"a {nombre_wpp(b_dest)}{fecha_sufijo}{comision_sufijo}?"
         )
     else:
         msg_prop = (
-            f"¿Paso {monto_fmt} de {b_orig.nombre} a "
-            f"{b_dest.nombre}{fecha_sufijo}{comision_sufijo}?"
+            f"¿Paso {monto_fmt} de {nombre_wpp(b_orig)} a "
+            f"{nombre_wpp(b_dest)}{fecha_sufijo}{comision_sufijo}?"
         )
 
     entidades_prop = {
         "tipo_operacion": item.get("tipo", "transferencia"),
         "billetera_origen_id": str(b_orig.id),
         "billetera_destino_id": str(b_dest.id),
-        "billetera_origen": b_orig.nombre,
-        "billetera_destino": b_dest.nombre,
+        "billetera_origen": nombre_wpp(b_orig),
+        "billetera_destino": nombre_wpp(b_dest),
         "monto": float(monto),
         "monto_origen": float(monto),
         "monto_destino": float(monto),
@@ -206,7 +214,7 @@ def _proponer_transferencia_ia(
         "aviso_fecha": item.get("aviso_fecha"),
     }
     _guardar_conversacion_propuesta(
-        usuario, db, mensaje_texto, msg_prop, entidades_prop, wamid, from_number
+        usuario, db, mensaje_texto, partir_lineas_wpp(msg_prop), entidades_prop, wamid, from_number
     )
     return True
 
@@ -262,7 +270,8 @@ def _ejecutar_tabla_flujo(
         st_orig, cands_orig, ent_orig = "ok", [], None
     elif item.get("origen"):
         st_orig, b_orig, cands_orig, ent_orig = resolver_cuenta(
-            item["origen"], billeteras, moneda_hint=item.get("moneda")
+            item["origen"], billeteras, moneda_hint=item.get("moneda"),
+            ambito=item.get("ambito"),
         )
         item["billetera_origen_obj"] = b_orig
     else:
@@ -274,11 +283,62 @@ def _ejecutar_tabla_flujo(
     elif item.get("destino"):
         mon_hint_dest = item.get("moneda") or (b_orig.moneda.value if b_orig else None)
         st_dest, b_dest, cands_dest, ent_dest = resolver_cuenta(
-            item["destino"], billeteras, moneda_hint=mon_hint_dest
+            item["destino"], billeteras, moneda_hint=mon_hint_dest,
+            ambito=item.get("ambito"),
         )
         item["billetera_destino_obj"] = b_dest
     else:
         st_dest, cands_dest, ent_dest = "falta", [], None
+
+    # 3b. Varias cuentas (fase_vc4b, 5A): si un lado quedó entre varias cuentas, se usa
+    # la moneda escrita, la del otro lado o pesos, y la principal de día a día de esa moneda
+    mon_ref = (
+        item.get("moneda")
+        or (b_dest.moneda.value if b_dest else None)
+        or (b_orig.moneda.value if b_orig else None)
+        or "ARS"
+    )
+    if st_orig == "ambigua" and cands_orig:
+        una = unica_de_moneda(cands_orig, mon_ref)
+        if una is not None:
+            b_orig, st_orig = una, "ok"
+            item["billetera_origen_obj"] = una
+    if st_dest == "ambigua" and cands_dest:
+        una = unica_de_moneda(cands_dest, mon_ref)
+        if una is not None:
+            b_dest, st_dest = una, "ok"
+            item["billetera_destino_obj"] = una
+
+    # 3c. Plazo fijo: nunca recibe plata y solo la manda cuando ya venció (regla de V3c)
+    pf_dest = b_dest is not None and es_plazo_fijo(b_dest)
+    pf_orig = b_orig is not None and es_plazo_fijo(b_orig)
+    if pf_dest or (pf_orig and not plazo_fijo_vencido(b_orig, hoy_argentina())):
+        _guardar_conversacion_sin_efecto(
+            usuario, db, mensaje_texto, TEXTO_PLAZO_FIJO_SIN_MOVER, wamid, from_number
+        )
+        return True
+
+    # 3d. Destino que no es una cuenta tuya: pago a otra persona o pregunta (09/12/2026)
+    nombre_dest = item.get("raw_destino") or item.get("destino")
+    if (
+        st_dest == "desconocida"
+        and st_orig in ("ok", "falta")
+        and item.get("tipo") == "transferencia"
+        and item.get("monto") is not None
+        and pase_o_persona.destino_simple(nombre_dest)
+    ):
+        if pase_o_persona.es_persona(nombre_dest):
+            return pase_o_persona.registrar_pago_a_persona(
+                item, b_orig, mensaje_texto, usuario, db, from_number, wamid
+            )
+        msg = pase_o_persona.texto_pregunta(pase_o_persona.nombre_para_pregunta(nombre_dest))
+        estado_sf = _armar_slot_filling_estado(
+            item, paso=pase_o_persona.PASO_DESTINO_DESCONOCIDO, origen_ia=origen_ia
+        )
+        _guardar_conversacion_slot_filling(
+            usuario, db, mensaje_texto, msg, estado_sf, wamid, from_number
+        )
+        return True
 
     if st_orig == "desconocida" or st_dest == "desconocida":
         if not origen_ia:
@@ -363,7 +423,7 @@ def _ejecutar_tabla_flujo(
             if item.get("tipo") == "extraccion":
                 encabezado = f"¿De qué cuenta sacaste los {monto_fmt}?"
             else:
-                dest_nom = b_dest.nombre if b_dest else "la otra cuenta"
+                dest_nom = nombre_wpp(b_dest) if b_dest else "la otra cuenta"
                 encabezado = f"¿Desde qué cuenta pasaste los {monto_fmt} a {dest_nom}?"
             menu = _generar_menu_billeteras(cands, encabezado=encabezado)
             estado_sf = _armar_slot_filling_estado(
@@ -415,7 +475,7 @@ def _ejecutar_tabla_flujo(
                 if item.get("monto")
                 else "la plata"
             )
-            orig_nom = b_orig.nombre if b_orig else "tu cuenta"
+            orig_nom = nombre_wpp(b_orig) if b_orig else "tu cuenta"
             encabezado = f"¿A qué cuenta pasaste los {monto_fmt} de {orig_nom}?"
             menu = _generar_menu_billeteras(cands, encabezado=encabezado)
             estado_sf = _armar_slot_filling_estado(
@@ -459,7 +519,7 @@ def _ejecutar_tabla_flujo(
 
     # 10. Falta el monto
     if item.get("monto") is None:
-        msg = f"¿Cuánto pasaste de {b_orig.nombre} a {b_dest.nombre}?"
+        msg = f"¿Cuánto pasaste de {nombre_wpp(b_orig)} a {nombre_wpp(b_dest)}?"
         estado_sf = _armar_slot_filling_estado(
             item, paso="monto", origen_ia=origen_ia
         )
@@ -616,6 +676,8 @@ def _es_opcion_1_4a(t: str) -> bool:
 
 
 def _es_opcion_2_4a(t: str) -> bool:
+    if "persona" in t:
+        return False
     return t in ("2", "2.") or any(
         w in t for w in ["otra cuenta", "era otra", "otra"]
     )
@@ -780,37 +842,36 @@ def continuar_transferencia(
             if conv_activa:
                 conv_activa.slot_filling_activo = False
                 db.flush()
-            entidades_gasto = {
-                "monto": float(item["monto"]),
-                "tipo": "egreso",
-                "moneda": item.get("moneda") or (b_orig.moneda.value if b_orig else "ARS"),
-                "billetera_origen": b_orig.nombre if b_orig else "Galicia",
-                "categoria": "Pagos a personas",
-                "descripcion": "Pago a otra persona",
-                "fecha": (item["fecha"] or hoy_argentina()).isoformat(),
-            }
-            tr_obj, msg_gasto = registro._registrar_movimiento_directo(
-                usuario, entidades_gasto, db, registrar_adicionales=False
+            return pase_o_persona.registrar_pago_a_persona(
+                item, b_orig, mensaje_texto, usuario, db, from_number, wamid
             )
-            msg_final = f"{msg_gasto}\n{aviso_personas_wpp.TEXTO_AVISO_PAGOS}"
-            nueva_conv = ConversacionWpp(
-                usuario_id=usuario.id,
-                wamid=wamid,
-                mensaje_usuario=mensaje_texto,
-                tipo_mensaje=TipoMensajeWpp.TEXTO,
-                transcripcion=None,
-                mensaje_bot=msg_final,
-                intent_detectado="transferir_fondos",
-                entidades=entidades_gasto,
-                accion_ejecutada=str(tr_obj.id) if tr_obj else None,
-                confianza=Decimal("1.000"),
-                slot_filling_activo=False,
-                slot_filling_estado=None,
+        return False
+
+    # ¿Otra persona o una cuenta tuya? (09/12/2026)
+    if paso == pase_o_persona.PASO_DESTINO_DESCONOCIDO:
+        if pase_o_persona.es_respuesta_persona(t_norm):
+            if conv_activa:
+                conv_activa.slot_filling_activo = False
+                db.flush()
+            return pase_o_persona.registrar_pago_a_persona(
+                item, b_orig, mensaje_texto, usuario, db, from_number, wamid
             )
-            db.add(nueva_conv)
-            db.commit()
-            whatsapp_service.enviar_whatsapp(from_number, msg_final)
-            return True
+        if pase_o_persona.es_respuesta_cuenta(t_norm):
+            if conv_activa:
+                conv_activa.slot_filling_activo = False
+                db.flush()
+            item["billetera_destino_obj"] = None
+            item["destino"] = None
+            return _ejecutar_tabla_flujo(
+                item,
+                mensaje_texto,
+                usuario,
+                db,
+                from_number,
+                wamid,
+                billeteras,
+                origen_ia=origen_ia,
+            )
         return False
 
     # Elegir origen o destino desde menú

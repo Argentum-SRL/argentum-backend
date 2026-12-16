@@ -287,27 +287,3 @@ def aplicar_rendimiento_en_saldo(
         )
 
     aplicar_impacto_saldo(billetera, Decimal(str(monto)), f_arg)
-
-
-def mover_fecha_saldo(
-    billetera: Billetera,
-    fecha_nueva: date,
-    delta: Decimal | float | int | str,
-) -> None:
-    """
-    Aplica el cambio de fecha de saldo hacia atrás sobre la billetera:
-    bloquea; saldo_actual += delta; saldo_inicial += delta; fecha_saldo = fecha_nueva.
-    """
-    sess = object_session(billetera)
-    if sess is not None:
-        bloquear_billeteras(sess, [billetera.id])
-
-    delta_dec = Decimal(str(delta))
-    if billetera.saldo_actual is None:
-        billetera.saldo_actual = Decimal("0.00")
-    if billetera.saldo_inicial is None:
-        billetera.saldo_inicial = Decimal("0.00")
-
-    billetera.saldo_actual += delta_dec
-    billetera.saldo_inicial += delta_dec
-    billetera.fecha_saldo = fecha_nueva

@@ -89,12 +89,44 @@ def recalcular_acumulado(db: Session, meta: Meta) -> Decimal:
         )
 
     meta.monto_actual = acumulado
-    estado_actual = meta.estado.value if hasattr(meta.estado, "value") else str(meta.estado)
-    if estado_actual != EstadoMeta.PAUSADA.value:
-        if acumulado >= Decimal(str(meta.monto_objetivo)):
-            meta.estado = EstadoMeta.COMPLETADA
-        elif estado_actual == EstadoMeta.COMPLETADA.value and acumulado < Decimal(str(meta.monto_objetivo)):
-            meta.estado = EstadoMeta.ACTIVA
+    # Lo acomodado dentro de cuentas nunca puede superar lo aportado a la meta.
+    aportes_en_ctas = Decimal(str(meta.aportes_en_cuentas or 0))
+    if aportes_en_ctas > acumulado:
+        meta.aportes_en_cuentas = acumulado
+        aportes_en_ctas = acumulado
+
+    from app.models.meta_cuenta import MetaCuenta
+    from app.services import metas_cuentas_service
+
+    tiene_cuentas = (
+        db.execute(
+            select(MetaCuenta.id).where(MetaCuenta.meta_id == meta.id).limit(1)
+        ).scalar_one_or_none()
+        is not None
+    )
+    if not tiene_cuentas and aportes_en_ctas == Decimal("0"):
+        estado_actual = (
+            meta.estado.value
+            if hasattr(meta.estado, "value")
+            else str(meta.estado)
+        )
+        if estado_actual != EstadoMeta.PAUSADA.value:
+            objetivo = Decimal(str(meta.monto_objetivo))
+            if acumulado >= objetivo:
+                meta.estado = EstadoMeta.COMPLETADA
+            elif (
+                estado_actual == EstadoMeta.COMPLETADA.value
+                and acumulado < objetivo
+            ):
+                meta.estado = EstadoMeta.ACTIVA
+    else:
+        cuentas = metas_cuentas_service.cuentas_de_meta(db, meta.id)
+        cot = metas_cuentas_service._cotizacion(db, meta, cuentas, None)
+        av = metas_cuentas_service.avance_meta(db, meta, cotizacion=cot)
+        if av is not None:
+            meta.estado = metas_cuentas_service.estado_por_avance(
+                meta.estado, av, meta.monto_objetivo
+            )
 
     db.flush()
     return acumulado
@@ -155,15 +187,35 @@ def actualizar_meta(db: Session, usuario_id: UUID, meta_id: UUID, data: MetaUpda
                 status_code=400, 
                 detail="No se puede cambiar la moneda de una meta que ya tiene movimientos registrados."
             )
+        from app.models.meta_cuenta import MetaCuenta
+
+        tiene_vinculo = (
+            db.execute(
+                select(MetaCuenta.id)
+                .where(MetaCuenta.meta_id == meta.id)
+                .limit(1)
+            ).scalar_one_or_none()
+            is not None
+        )
+        if tiene_vinculo:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Separá las cuentas de la meta "
+                    "antes de cambiarle la moneda."
+                ),
+            )
             
     if "fecha_limite" in update_data and update_data["fecha_limite"] and update_data["fecha_limite"] < hoy_argentina():
         raise HTTPException(status_code=400, detail="La fecha límite no puede ser en el pasado.")
 
     objetivo_final = update_data.get("monto_objetivo", meta.monto_objetivo)
 
+    from app.services import metas_cuentas_service
+
     # No permitir pasar a COMPLETADA manualmente si no tiene los fondos
     if "estado" in update_data and update_data["estado"] == EstadoMeta.COMPLETADA:
-        if meta.monto_actual < objetivo_final:
+        if metas_cuentas_service.ahorrado_meta(db, meta) < objetivo_final:
             raise HTTPException(
                 status_code=400, 
                 detail="No se puede marcar como completada una meta que no ha alcanzado su objetivo."
@@ -175,10 +227,11 @@ def actualizar_meta(db: Session, usuario_id: UUID, meta_id: UUID, data: MetaUpda
     for key, value in update_data.items():
         setattr(meta, key, value)
 
+    ahorrado_actual = metas_cuentas_service.ahorrado_meta(db, meta)
     # Ajuste automático si el nuevo objetivo se cumplió
-    if meta.monto_actual >= meta.monto_objetivo and meta.estado == EstadoMeta.ACTIVA:
+    if ahorrado_actual >= meta.monto_objetivo and meta.estado == EstadoMeta.ACTIVA:
         meta.estado = EstadoMeta.COMPLETADA
-    elif meta.monto_actual < meta.monto_objetivo and meta.estado == EstadoMeta.COMPLETADA:
+    elif ahorrado_actual < meta.monto_objetivo and meta.estado == EstadoMeta.COMPLETADA:
         meta.estado = EstadoMeta.ACTIVA
         
     db.commit()
@@ -188,14 +241,25 @@ def actualizar_meta(db: Session, usuario_id: UUID, meta_id: UUID, data: MetaUpda
 def eliminar_meta(db: Session, usuario_id: UUID, meta_id: UUID) -> None:
     meta = obtener_meta(db, usuario_id, meta_id)
     
-    # Si tiene plata ahorrada, obligamos a retirar antes de borrar
-    if meta.monto_actual > Decimal("0"):
+    from app.services import metas_cuentas_service
+
+    # Si tiene plata ahorrada fuera de sus cuentas, obligamos a retirar antes de borrar
+    if (
+        metas_cuentas_service.aportado_fuera(
+            meta.monto_actual, meta.aportes_en_cuentas
+        )
+        > Decimal("0")
+    ):
         raise HTTPException(
             status_code=400,
             detail="La meta todavía tiene plata. Retirala antes de eliminarla.",
         )
 
-    # Borrado real: Eliminamos movimientos y luego la meta
+    # Borrado real: eliminamos vínculos de cuentas, movimientos y luego la meta
+    from sqlalchemy import delete as sa_delete
+    from app.models.meta_cuenta import MetaCuenta
+    db.execute(sa_delete(MetaCuenta).where(MetaCuenta.meta_id == meta.id))
+
     if meta.movimientos:
         for mov in meta.movimientos:
             db.delete(mov)
@@ -305,10 +369,13 @@ def simular_movimiento(
         else:
             monto_en_meta = Decimal("0.00")
 
+    from app.services import metas_cuentas_service
+
+    base_actual = metas_cuentas_service.ahorrado_meta(db, meta)
     delta = monto_en_meta if tipo == TipoMovimientoMeta.APORTE else -monto_en_meta
     actual_despues = max(
         Decimal("0.00"),
-        (Decimal(str(meta.monto_actual)) + delta).quantize(
+        (base_actual + delta).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         ),
     )
@@ -333,6 +400,8 @@ def simular_movimiento(
 
 def obtener_totales_metas(db: Session, usuario_id: UUID) -> dict:
     """Devuelve objetivo y ahorrado de metas activas por moneda (solo con activas)."""
+    from app.services import metas_cuentas_service
+
     stmt = select(Meta).where(
         Meta.usuario_id == usuario_id,
         Meta.estado == EstadoMeta.ACTIVA,
@@ -345,7 +414,7 @@ def obtener_totales_metas(db: Session, usuario_id: UUID) -> dict:
             m_str, {"objetivo": Decimal("0.00"), "ahorrado": Decimal("0.00")}
         )
         bucket["objetivo"] += Decimal(str(m.monto_objetivo))
-        bucket["ahorrado"] += Decimal(str(m.monto_actual))
+        bucket["ahorrado"] += metas_cuentas_service.ahorrado_meta(db, m)
 
     orden = [m for m in ("ARS", "USD") if m in por_moneda] + sorted(
         m for m in por_moneda if m not in ("ARS", "USD")
@@ -383,6 +452,8 @@ def registrar_movimiento(
     from app.models.billetera import EstadoBilletera
     if billetera.estado != EstadoBilletera.ACTIVA:
         raise HTTPException(status_code=400, detail="La billetera seleccionada no está activa.")
+    from app.services.plazo_fijo_service import controlar_plazo_fijo
+    controlar_plazo_fijo(billetera)
 
     from app.services.transaccion_service import _validar_moneda_coincide
     _validar_moneda_coincide(data.moneda_movimiento, billetera)
@@ -446,7 +517,7 @@ def registrar_movimiento(
         if billetera.saldo_actual < data.monto:
             raise HTTPException(
                 status_code=400,
-                detail=f"No te alcanza el saldo de {billetera.nombre}.",
+                detail=f"No te alcanza el saldo de {billetera.nombre_visible}.",
             )
             
         # Crear la transacción vinculada (EGRESO)
@@ -505,31 +576,7 @@ def registrar_movimiento(
     recalcular_acumulado(db, meta)
 
     if meta.estado == EstadoMeta.COMPLETADA and estado_anterior != EstadoMeta.COMPLETADA:
-        try:
-            from app.services.notificacion_service import obtener_configuracion, resolver_canales_notificacion, crear_notificacion
-            from app.models.notificacion import TipoNotificacion, NivelNotificacion
-            config = obtener_configuracion(db, usuario_id, commit=False)
-            canales = resolver_canales_notificacion(config, TipoNotificacion.META_ALCANZADA)
-            if canales is not None:
-                canal_web, canal_whatsapp = canales
-                crear_notificacion(
-                    db=db,
-                    usuario_id=usuario_id,
-                    tipo=TipoNotificacion.META_ALCANZADA,
-                    nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
-                    mensaje=texto_meta_cumplida(
-                        meta.nombre, meta.monto_objetivo, meta.moneda
-                    ),
-                    entidad_tipo="meta",
-                    entidad_id=meta.id,
-                    deep_link="/app/metas",
-                    canal_web=canal_web,
-                    canal_whatsapp=canal_whatsapp,
-                    commit=False,
-                    datos_template={"nombre": meta.nombre, "monto_fmt": formatear_monto(meta.monto_objetivo, meta.moneda)},
-                )
-        except Exception:
-            logger.warning("No se pudo crear la notificación de meta alcanzada", exc_info=True)
+        notificar_meta_cumplida(db, usuario_id, meta)
 
     if commit:
         db.commit()
@@ -659,3 +706,39 @@ def obtener_o_crear_categoria_ahorro(db: Session, usuario_id: UUID, tipo: str) -
         invalidar_cache_categorias_globales()
         
     return categoria.id
+
+
+def notificar_meta_cumplida(
+    db: Session, usuario_id: UUID, meta: Meta, grupo: str | None = None
+) -> None:
+    """
+    Aviso "¡Completaste tu meta X!" (N4) con los canales del perfil. Sin commit. V6: también
+    lo usa metas_cuentas_service cuando la meta se completa por el saldo de sus cuentas, con
+    grupo META_ALCANZADA_<id> (una sola vez por meta). Si falla, se registra y no corta nada.
+    """
+    try:
+        from app.services.notificacion_service import obtener_configuracion, resolver_canales_notificacion, crear_notificacion
+        from app.models.notificacion import TipoNotificacion, NivelNotificacion
+        config = obtener_configuracion(db, usuario_id, commit=False)
+        canales = resolver_canales_notificacion(config, TipoNotificacion.META_ALCANZADA)
+        if canales is not None:
+            canal_web, canal_whatsapp = canales
+            crear_notificacion(
+                db=db,
+                usuario_id=usuario_id,
+                tipo=TipoNotificacion.META_ALCANZADA,
+                nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
+                mensaje=texto_meta_cumplida(
+                    meta.nombre, meta.monto_objetivo, meta.moneda
+                ),
+                entidad_tipo="meta",
+                entidad_id=meta.id,
+                deep_link="/app/metas",
+                canal_web=canal_web,
+                canal_whatsapp=canal_whatsapp,
+                grupo_agrupacion_override=grupo,
+                commit=False,
+                datos_template={"nombre": meta.nombre, "monto_fmt": formatear_monto(meta.monto_objetivo, meta.moneda)},
+            )
+    except Exception:
+        logger.warning("No se pudo crear la notificación de meta alcanzada", exc_info=True)

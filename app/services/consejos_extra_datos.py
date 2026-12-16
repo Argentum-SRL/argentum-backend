@@ -21,7 +21,7 @@ from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
-from app.services import gasto_filas
+from app.services import gasto_filas, metas_cuentas_service
 from app.services.consejos_extra import (
     DatosExtra,
     IngresoDato,
@@ -31,7 +31,7 @@ from app.services.consejos_extra import (
 )
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
-    cond_billetera_operativa,
+    cond_plata_para_gastar,
     condicion_ingreso,
 )
 from app.services.dolar_service import obtener_cotizacion_por_fecha
@@ -97,14 +97,14 @@ def recolectar_extra(
         )
     resumenes_usd = tuple(resumenes_usd_lista)
 
-    # 3. Dólares propios en billeteras activas USD que no son de inversión y cotización venta oficial
+    # 3. Dólares propios en cuentas activas USD con plata para gastar y cotización oficial venta
     billeteras_usd = (
         db.query(Billetera)
         .filter(
             Billetera.usuario_id == usuario.id,
             Billetera.moneda == Moneda.USD,
             Billetera.estado == EstadoBilletera.ACTIVA,
-            cond_billetera_operativa(),
+            cond_plata_para_gastar(),
         )
         .all()
     )
@@ -236,7 +236,7 @@ def recolectar_extra(
                 nombre=m.nombre,
                 moneda=m_moneda,
                 objetivo=Decimal(str(m.monto_objetivo)),
-                actual=Decimal(str(m.monto_actual)),
+                actual=metas_cuentas_service.ahorrado_sin_red(db, m),
                 fecha_limite=m.fecha_limite,
                 dias_desde_creacion=dias_desde_creacion,
                 aportes_ciclos=tuple(aportes_ciclos_list),

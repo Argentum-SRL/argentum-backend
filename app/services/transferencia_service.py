@@ -11,6 +11,7 @@ from app.models.transferencia_interna import TransferenciaInterna
 from app.schemas.transferencia_interna import TransferenciaInternaCreate
 from app.models.usuario import Moneda
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
+from app.utils.fecha import hoy_argentina
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def crear_transferencia(
         raise HTTPException(
             status_code=400,
             detail=(
-                f"La billetera {b_origen.nombre} está archivada. "
+                f"La billetera {b_origen.nombre_visible} está archivada. "
                 "Reactivala o elegí otra."
             ),
         )
@@ -172,10 +173,15 @@ def crear_transferencia(
         raise HTTPException(
             status_code=400,
             detail=(
-                f"La billetera {b_destino.nombre} está archivada. "
+                f"La billetera {b_destino.nombre_visible} está archivada. "
                 "Reactivala o elegí otra."
             ),
         )
+
+    # Plazo fijo: nunca recibe plata y solo la manda cuando ya venció
+    from app.services.plazo_fijo_service import controlar_plazo_fijo
+    controlar_plazo_fijo(b_origen, puede_salir_vencido=True, hoy=hoy_argentina())
+    controlar_plazo_fijo(b_destino)
 
     # 2. Validar montos y monedas
     from app.services.transaccion_service import _validar_moneda_coincide

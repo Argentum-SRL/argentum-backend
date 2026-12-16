@@ -138,7 +138,7 @@ def recolectar(
     billetera_inversion = None
     if bils_inv_ars_pos:
         bils_inv_ars_pos.sort(key=lambda b: Decimal(str(b.saldo_actual)), reverse=True)
-        billetera_inversion = bils_inv_ars_pos[0].nombre
+        billetera_inversion = bils_inv_ars_pos[0].nombre_visible
 
     # 7. Cotización oficial compra de hoy
     cot = obtener_cotizacion_por_fecha(db, "oficial", hoy)

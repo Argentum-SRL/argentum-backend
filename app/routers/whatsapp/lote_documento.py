@@ -21,6 +21,11 @@ from app.routers.whatsapp.extraccion_documento import (
     parsear_fecha_documento,
 )
 from app.core.reglas_texto_wpp import fecha_corta_wpp
+from app.routers.whatsapp.cuentas_wpp import (
+    automaticas,
+    cuenta_para_documento,
+    nombre_wpp,
+)
 from app.routers.whatsapp.parsers import _resolver_y_validar_fecha
 from app.routers.whatsapp.propuestas import _construir_propuesta_transaccion
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
@@ -48,18 +53,15 @@ def asignar_billeteras(
     Retorna True si algún movimiento común queda en la principal asumida.
     """
     mp_billeteras = [
-        b for b in billeteras_pesos
-        if not getattr(b, "es_inversion", False)
-        and getattr(b, "estado", EstadoBilletera.ACTIVA) == EstadoBilletera.ACTIVA
+        b for b in automaticas(billeteras_pesos)
+        if getattr(b, "estado", EstadoBilletera.ACTIVA) == EstadoBilletera.ACTIVA
         and getattr(b, "entidad_efectiva", None) == "mercadopago"
     ]
     tiene_exactamente_un_mp = len(mp_billeteras) == 1
-    billetera_mp_nombre = mp_billeteras[0].nombre if tiene_exactamente_un_mp else None
+    billetera_mp_nombre = nombre_wpp(mp_billeteras[0]) if tiene_exactamente_un_mp else None
 
-    b_ppal = next((b for b in billeteras_pesos if getattr(b, "es_principal", False)), None)
-    if not b_ppal and billeteras_pesos:
-        b_ppal = billeteras_pesos[0]
-    b_ppal_nombre = b_ppal.nombre if b_ppal else None
+    b_ppal = cuenta_para_documento(billeteras_pesos)
+    b_ppal_nombre = nombre_wpp(b_ppal) if b_ppal else None
 
     defecto_es_principal_asumida = se_asumio_defecto and (billetera_defecto_nombre == b_ppal_nombre)
     alguno_en_principal_asumida = False
@@ -319,7 +321,8 @@ def preparar_rendimientos(
                 else:
                     hasta_str = f"hasta el {f_ancla}"
                 avisos.append(
-                    f"Ya tenías cargados los rendimientos de {billetera_elegida.nombre} {hasta_str}."
+                    "Ya tenías cargados los rendimientos de "
+                    f"{nombre_wpp(billetera_elegida)} {hasta_str}."
                 )
             continue
 
@@ -339,7 +342,7 @@ def preparar_rendimientos(
             else:
                 de_fecha = f"del {f_c}"
             avisos.append(
-                f"Ya tenías el rendimiento {de_fecha} en {billetera_elegida.nombre}."
+                f"Ya tenías el rendimiento {de_fecha} en {nombre_wpp(billetera_elegida)}."
             )
             continue
 
@@ -348,11 +351,11 @@ def preparar_rendimientos(
         f_par = f" ({f_p})" if f_p else ""
         avisos.append(
             f"Además anoto el rendimiento de {monto_fmt} "
-            f"en {billetera_elegida.nombre}{f_par}: no es un ingreso."
+            f"en {nombre_wpp(billetera_elegida)}{f_par}: no es un ingreso."
         )
         rendimientos_a_anotar.append({
             "billetera_id": str(billetera_elegida.id),
-            "billetera_nombre": billetera_elegida.nombre,
+            "billetera_nombre": nombre_wpp(billetera_elegida),
             "fecha": fecha_obj.isoformat(),
             "monto": float(monto_dec),
         })

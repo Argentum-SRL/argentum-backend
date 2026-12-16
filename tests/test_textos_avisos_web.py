@@ -504,8 +504,9 @@ def test_servicio_n7_cuota_sin_tarjeta(db_sqlite, monkeypatch):
             Notificacion.tipo == TipoNotificacion.CUOTA_VENCE,
         )
     ).scalar_one()
-    assert notif.mensaje == "La cuota 3 de 6 de Heladera vence el 20/11: $45.000,50."
-    assert notif.deep_link == "/app/tarjetas"
+    # V6: compra sin tarjeta: el aviso dice de qué cuenta sale y lleva a Compras en cuotas
+    assert notif.mensaje == "La cuota 3 de 6 de Heladera sale de Mercado Pago el 20/11: $45.000,50."
+    assert notif.deep_link == "/app/transacciones?tab=cuotas"
     assert problemas_texto_web(notif.mensaje) == []
 
 

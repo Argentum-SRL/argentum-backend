@@ -149,6 +149,8 @@ def crear_suscripcion(db: Session, usuario_id: UUID, data: SuscripcionCreate) ->
         bill = db.query(Billetera).filter(Billetera.id == data.billetera_id, Billetera.usuario_id == usuario_id).first()
         if not bill:
             raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+        from app.services.plazo_fijo_service import controlar_plazo_fijo
+        controlar_plazo_fijo(bill)
     
     if data.tarjeta_id:
         tarjeta = db.query(TarjetaCredito).filter(TarjetaCredito.id == data.tarjeta_id, TarjetaCredito.usuario_id == usuario_id).first()
@@ -293,6 +295,8 @@ def actualizar_suscripcion(db: Session, usuario_id: UUID, suscripcion_id: UUID, 
         billetera_obj = db.query(Billetera).filter(Billetera.id == nueva_billetera_id, Billetera.usuario_id == usuario_id).first()
         if not billetera_obj:
             raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
+        from app.services.plazo_fijo_service import controlar_plazo_fijo
+        controlar_plazo_fijo(billetera_obj)
 
     tarjeta_obj = None
     if nueva_tarjeta_id:

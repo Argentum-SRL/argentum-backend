@@ -15,16 +15,25 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.rendimiento_billetera import RendimientoBilletera
 from app.schemas.billetera import RendimientoEstimadoResponse
 from app.services.conciliacion_service import movimientos_por_dia
+from app.services.plazo_fijo_service import (
+    es_plazo_fijo,
+    plazo_fijo_vencido,
+    rendimiento_hasta_hoy,
+)
 from app.services.tasas_service import (
     rendimiento_por_saldos,
     saldos_diarios,
     tasa_efectiva,
+    tasas_por_dia,
     ultimas_tasas,
 )
 from app.services.saldo_billetera_service import aplicar_rendimiento_en_saldo
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
 logger = logging.getLogger(__name__)
+
+# A los 30 días de cargada o confirmada una tasa manual se pregunta si sigue igual (VE).
+DIAS_REVISAR_TASA = 30
 
 
 def calcular_rendimiento_estimado(
@@ -41,6 +50,27 @@ def calcular_rendimiento_estimado(
         raise HTTPException(status_code=404, detail="No se encontró esa billetera.")
 
     hoy = hoy_argentina()
+
+    # Plazo fijo: el rendimiento devengado sale de plazo_fijo_service
+    if es_plazo_fijo(billetera):
+        dias, rend = rendimiento_hasta_hoy(db, billetera, hoy)
+        return RendimientoEstimadoResponse(
+            billetera_id=billetera.id,
+            tiene_tna=billetera.tna is not None,
+            tna=billetera.tna,
+            saldo_actual=billetera.saldo_actual,
+            dias_transcurridos=dias,
+            fecha_ultimo_rendimiento=billetera.fecha_ultimo_rendimiento,
+            rendimiento_estimado=rend,
+            origen_tasa="plazo_fijo",
+            fecha_dato_tasa=None,
+            tasa_vieja=False,
+            tope=None,
+            entidad_id=entidad_de_billetera(billetera),
+            clave_tasa=None,
+            etiqueta_tasa=None,
+            tna_automatica=None,
+        )
 
     # 1. Determinación de fecha ancla
     if billetera.fecha_ultimo_rendimiento is not None:
@@ -99,6 +129,16 @@ def calcular_rendimiento_estimado(
 
     tiene_tna = (tasa_ef.tna is not None and not tasa_ef.vieja)
 
+    # 4b. Tasa manual: cuándo se cargó y si ya hay que preguntar si sigue igual
+    fecha_tasa_manual: date | None = None
+    revisar_tasa = False
+    if tasa_ef.origen == "manual":
+        fecha_tasa_manual = billetera.fecha_tna
+        revisar_tasa = (
+            fecha_tasa_manual is None
+            or (hoy - fecha_tasa_manual).days >= DIAS_REVISAR_TASA
+        )
+
     # 5. Rendimiento estimado por saldos diarios
     if not tiene_tna:
         rendimiento_estimado = None
@@ -119,7 +159,8 @@ def calcular_rendimiento_estimado(
             netos_por_dia[f_aj] = netos_por_dia.get(f_aj, Decimal("0.00")) + m_aj
 
         saldos = saldos_diarios(billetera.saldo_actual, netos_por_dia, ancla, hoy)
-        rendimiento_estimado = rendimiento_por_saldos(saldos, tasa_ef.tna, tasa_ef.tope)
+        tna_dias, tope_dias = _tasa_de_cada_dia(db, tasa_ef, ancla, hoy)
+        rendimiento_estimado = rendimiento_por_saldos(saldos, tna_dias, tope_dias)
 
     return RendimientoEstimadoResponse(
         billetera_id=billetera.id,
@@ -137,7 +178,28 @@ def calcular_rendimiento_estimado(
         clave_tasa=tasa_ef.clave,
         etiqueta_tasa=etiqueta_tasa,
         tna_automatica=tna_automatica,
+        fecha_tasa_manual=fecha_tasa_manual,
+        revisar_tasa=revisar_tasa,
     )
+
+
+def _tasa_de_cada_dia(db: Session, tasa_ef, desde: date, hoy: date):
+    """
+    Tasa y tope de cada día para el rendimiento estimado (VF, D-REN). Tasa automática: la que
+    publicó la fuente cada día (historial de tasas_entidades; tope de la fila si la cuenta y el
+    catálogo no ponen uno). Tasa manual: la misma todos los días. Sin historial: la de hoy.
+    """
+    if tasa_ef.origen != "automatica" or not tasa_ef.clave:
+        return tasa_ef.tna, tasa_ef.tope
+    filas = tasas_por_dia(db, tasa_ef.clave, desde, hoy)
+    if not filas:
+        return tasa_ef.tna, tasa_ef.tope
+    tna_dias = {d: f.tna for d, f in filas.items()}
+    if tasa_ef.tope_de_fila:
+        tope_dias = {d: f.tope for d, f in filas.items()}
+    else:
+        tope_dias = {d: tasa_ef.tope for d in filas}
+    return tna_dias, tope_dias
 
 
 def confirmar_rendimiento(
@@ -163,6 +225,13 @@ def confirmar_rendimiento(
         raise HTTPException(
             status_code=400,
             detail="No se pueden registrar rendimientos en una billetera archivada."
+        )
+
+    # Plazo fijo: el interés se cobra recién cuando vence
+    if es_plazo_fijo(billetera) and not plazo_fijo_vencido(billetera, hoy_argentina()):
+        raise HTTPException(
+            status_code=400,
+            detail="El interés de un plazo fijo se cobra cuando vence.",
         )
 
     if monto <= Decimal("0"):
