@@ -42,7 +42,8 @@ def manejar_saludo(
 ) -> bool:
     """
     Maneja el intent determinístico de saludo rioplatense ('hola', 'buenas', etc.).
-    Si el usuario tenía una operación a medias (slot filling), la describe y la cancela/desactiva.
+    Si el usuario tenía una operación a medias (slot filling), la describe y la deja abierta:
+    la respuesta a la pregunta de arriba la sigue completando (vence igual que siempre).
     Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la respuesta y retorna True.
     """
     if not _es_saludo(mensaje_texto):
@@ -70,9 +71,6 @@ def manejar_saludo(
             ex_g = ejemplo_wpp("gasté 5000 en el kiosco")
             ex_c = ejemplo_wpp("cuánta plata tengo")
             msg_saludo = f"¡Hola! Mandame un gasto, como {ex_g}, o preguntá {ex_c}."
-        conv_activa_saludo.slot_filling_activo = False
-        conv_activa_saludo.accion_ejecutada = "interrumpida_por_saludo"
-        db.flush()
     else:
         ex_g = ejemplo_wpp("gasté 5000 en el kiosco")
         ex_c = ejemplo_wpp("cuánta plata tengo")

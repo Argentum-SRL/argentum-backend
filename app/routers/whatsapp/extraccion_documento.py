@@ -1,7 +1,7 @@
 """
 app/routers/whatsapp/extraccion_documento.py
 Extracción estructurada de transacciones y movimientos a partir de imágenes (tickets, comprobantes, capturas).
-Utiliza Structured Outputs de OpenAI (gpt-4o) con esquema estricto (strict: true).
+Utiliza Structured Outputs de OpenAI (modelo OPENAI_MODEL_DOCUMENTOS) con esquema estricto (strict: true).
 """
 from __future__ import annotations
 
@@ -658,7 +658,7 @@ def extraer_movimientos_de_texto_pdf(
     usuario_id: Any | None = None,
 ) -> tuple[ResultadoExtraccion | None, str | None]:
     """
-    Analiza el texto extraído de un PDF con OpenAI (gpt-4o) y Structured Outputs.
+    Analiza el texto extraído de un PDF con OpenAI (OPENAI_MODEL_DOCUMENTOS) y Structured Outputs.
     Registra uso_ia con funcion='extraccion_pdf'.
     Retorna (resultado, None) o (None, motivo_error).
     """

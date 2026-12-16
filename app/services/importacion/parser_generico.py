@@ -60,7 +60,7 @@ def parsear_generico(pdf_bytes: bytes) -> ResultadoParseo:
     Parsea un resumen de tarjeta de crédito de cualquier banco argentino no reconocido.
     
     Extrae el texto del PDF, aplica sanitización de PII, trunca el texto si excede
-    el límite razonable y llama a OpenAI con el modelo gpt-4o-mini para obtener 
+    el límite razonable y llama a OpenAI con el modelo de OPENAI_MODEL para obtener 
     las transacciones y metadatos de forma estructurada.
     
     Parámetros:
@@ -106,7 +106,7 @@ def parsear_generico(pdf_bytes: bytes) -> ResultadoParseo:
 
         user_content = f"Texto del resumen a procesar:\n\n{texto_sanitizado}"
 
-        # 6. Llamar al modelo gpt-4o-mini
+        # 6. Llamar al modelo configurado en OPENAI_MODEL
         modelo_chat = settings.OPENAI_MODEL
         response = client.chat.completions.create(
             model=modelo_chat,
