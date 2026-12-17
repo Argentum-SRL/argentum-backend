@@ -9,7 +9,7 @@ Reglas (base de conocimiento, sección F):
   negativo si devolvieron más de lo anotado (P1): se muestra, no se corrige.
 - Préstamo y adelanto: plan de cuotas (calculo.py). Una cuota está paga si hay un pago con su
   número; las que vencieron antes de hoy sin pago están atrasadas. Si ya no queda nada por
-  devolver, no queda ninguna cuota pendiente.
+  devolver, no queda ninguna cuota pendiente y la deuda ya terminó: no aparece (T1).
 - Persona: sin interés. Si quedaron en una fecha y falta plata, esa fecha es el próximo pago
   (o el atraso, si ya pasó). Las personas no van a la Central de Deudores.
 - Totales por moneda, sin convertir (P8). Lo que te deben no es plata disponible (P4): este
@@ -38,8 +38,7 @@ from app.models.deuda import (
 )
 from app.services.deudas.calculo import (
     CuotaPlan,
-    plan_adelanto,
-    plan_prestamo,
+    plan_de_deuda,
     situacion_central_deudores,
 )
 from app.utils.fecha import hoy_argentina
@@ -133,17 +132,7 @@ def _cuotas_pagas(movimientos: list[MovimientoDeuda], hoy: date) -> set[int]:
 
 def _plan(deuda: Deuda) -> list[CuotaPlan]:
     """Plan de cuotas de un préstamo o adelanto; vacío si le faltan datos."""
-    if deuda.capital is None or deuda.fecha_primer_vencimiento is None:
-        return []
-    if deuda.tipo == TipoDeuda.PRESTAMO and deuda.cantidad_cuotas:
-        return plan_prestamo(
-            deuda.capital, deuda.cantidad_cuotas, deuda.tna, deuda.fecha_primer_vencimiento
-        )
-    if deuda.tipo == TipoDeuda.ADELANTO_SUELDO:
-        return plan_adelanto(
-            deuda.capital, deuda.tna, deuda.fecha_inicio, deuda.fecha_primer_vencimiento
-        )
-    return []
+    return plan_de_deuda(deuda)
 
 
 def _pendiente(
@@ -208,6 +197,23 @@ def _resumir(deuda: Deuda, hoy: date) -> DeudaResumen:
     )
 
 
+def resumir_deuda(deuda: Deuda, hoy: date) -> DeudaResumen:
+    """Resumen de una sola deuda (para el detalle; uso interno del paquete)."""
+    return _resumir(deuda, hoy)
+
+
+def terminada(res: DeudaResumen) -> bool:
+    """
+    Un préstamo o adelanto con todas las cuotas pagas y nada por devolver ya terminó (T1): no
+    aparece en Debés aunque su estado siga activo. Una persona nunca termina sola (P1).
+    """
+    return (
+        res.cantidad_cuotas is not None
+        and not res.pendientes
+        and res.saldo <= CERO
+    )
+
+
 def resumen_deudas(
     db: Session,
     usuario_id: UUID,
@@ -236,6 +242,8 @@ def resumen_deudas(
 
     for deuda in deudas:
         res = _resumir(deuda, ref_hoy)
+        if terminada(res):
+            continue
         if deuda.sentido == SentidoDeuda.DEBES:
             debes.append(res)
             total_debes[res.moneda] += max(res.saldo, CERO)

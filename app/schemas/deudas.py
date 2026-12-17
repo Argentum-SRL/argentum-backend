@@ -1,4 +1,4 @@
-"""Esquemas de la API de deudas (7.1 T0). Solo lectura por ahora."""
+"""Esquemas de la API de deudas (7.1 T0 lectura; T1 altas, pagos y cambios de lo que se debe)."""
 from __future__ import annotations
 
 from datetime import date
@@ -6,7 +6,12 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.models.usuario import Moneda
+
+# Tope de un monto (Numeric(15, 2)); los demás controles y sus textos están en el servicio.
+MONTO_MAXIMO = Decimal("9999999999999")
 
 
 class PagoPendienteRead(BaseModel):
@@ -60,3 +65,123 @@ class CuotaEstimadaRead(BaseModel):
     costo_total: Optional[Decimal] = None
     tna: Optional[Decimal] = None
     es_estimado: bool = True
+
+
+# ---------------------------------------------------------------------------
+# T1: altas, pagos y cambios de lo que se debe
+# ---------------------------------------------------------------------------
+
+
+class PrestamoCreate(BaseModel):
+    """Préstamo de banco, billetera o financiera: lo recibido y la cantidad de cuotas."""
+
+    nombre: str = Field(max_length=200)
+    monto: Decimal = Field(le=MONTO_MAXIMO)
+    cuotas: int
+    moneda: Moneda = Moneda.ARS
+    billetera_id: Optional[UUID] = None
+    fecha: Optional[date] = None
+    fecha_primer_vencimiento: Optional[date] = None
+    cuota: Optional[Decimal] = Field(default=None, le=MONTO_MAXIMO)
+    entidad_id: Optional[str] = Field(default=None, max_length=40)
+    nota: Optional[str] = Field(default=None, max_length=1000)
+
+
+class DeudaPersonaCreate(BaseModel):
+    """Te prestó una persona: sin interés."""
+
+    nombre: str = Field(max_length=200)
+    monto: Decimal = Field(le=MONTO_MAXIMO)
+    moneda: Moneda = Moneda.ARS
+    billetera_id: Optional[UUID] = None
+    fecha: Optional[date] = None
+    fecha_acordada: Optional[date] = None
+    nota: Optional[str] = Field(default=None, max_length=1000)
+
+
+class AdelantoCreate(BaseModel):
+    """Adelanto de sueldo: se descuenta el próximo día de cobro."""
+
+    nombre: str = Field(max_length=200)
+    monto: Decimal = Field(le=MONTO_MAXIMO)
+    billetera_id: Optional[UUID] = None
+    moneda: Moneda = Moneda.ARS
+    fecha: Optional[date] = None
+    fecha_cobro: Optional[date] = None
+    nota: Optional[str] = Field(default=None, max_length=1000)
+
+
+class DeudaUpdate(BaseModel):
+    """Cambios de una deuda: solo se aplican los campos que vienen."""
+
+    nombre: Optional[str] = Field(default=None, max_length=200)
+    nota: Optional[str] = Field(default=None, max_length=1000)
+    fecha_acordada: Optional[date] = None
+    fecha_cobro: Optional[date] = None
+    billetera_id: Optional[UUID] = None
+
+
+class CuotaRealIn(BaseModel):
+    """La cuota real de un préstamo (primer débito o la que dice la persona)."""
+
+    cuota: Decimal = Field(le=MONTO_MAXIMO)
+
+
+class PagoDeudaIn(BaseModel):
+    """Un pago: devolución a una persona o cuota de un préstamo (sin monto, la del plan)."""
+
+    monto: Optional[Decimal] = Field(default=None, le=MONTO_MAXIMO)
+    fecha: Optional[date] = None
+    billetera_id: Optional[UUID] = None
+    numero_cuota: Optional[int] = None
+    nota: Optional[str] = Field(default=None, max_length=1000)
+
+
+class CancelarDeudaIn(BaseModel):
+    """Terminar una deuda antes: sin monto, lo que falta devolver."""
+
+    monto: Optional[Decimal] = Field(default=None, le=MONTO_MAXIMO)
+    fecha: Optional[date] = None
+    billetera_id: Optional[UUID] = None
+
+
+class CuotaDetalleRead(BaseModel):
+    numero: int
+    fecha: Optional[date] = None
+    total: Decimal
+    capital: Decimal
+    costo: Decimal
+    estado: str
+    pagado: Optional[Decimal] = None
+    dias_atraso: int
+
+
+class MovimientoDeudaRead(BaseModel):
+    id: UUID
+    tipo: str
+    fecha: date
+    monto_capital: Decimal
+    monto_costo: Decimal
+    numero_cuota: Optional[int] = None
+    nota: Optional[str] = None
+    automatico: bool
+    futuro: bool
+
+
+class DetalleDeudaRead(BaseModel):
+    """Una deuda: cómo está hoy, su plan de cuotas y todo lo anotado."""
+
+    resumen: DeudaResumenRead
+    estado: str
+    billetera_id: Optional[UUID] = None
+    entidad_id: Optional[str] = None
+    capital: Optional[Decimal] = None
+    cuota_informada: Optional[Decimal] = None
+    origen_tasa: Optional[str] = None
+    fecha_inicio: date
+    fecha_primer_vencimiento: Optional[date] = None
+    fecha_acordada: Optional[date] = None
+    fecha_cierre: Optional[date] = None
+    nota: Optional[str] = None
+    cuotas: list[CuotaDetalleRead]
+    movimientos: list[MovimientoDeudaRead]

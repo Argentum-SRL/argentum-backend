@@ -32,6 +32,7 @@ from app.models.deuda import (
 from app.models.tasa_entidad import TasaEntidad
 from app.models.usuario import Moneda
 from app.services.deudas import resumen_deudas
+from app.services.deudas.resumen import resumir_deuda
 from app.services.deudas.tasas import tasa_estimada
 from app.services.tasas_service import (
     CLAVE_ADELANTOS_CUENTA_CORRIENTE,
@@ -127,7 +128,7 @@ def test_r2_pagos_proximos_en_orden(sdb):
 
 
 def test_r3_sin_deudas_y_deuda_ya_devuelta(sdb):
-    """R3: sin deudas todo vacío; un préstamo devuelto entero no deja cuotas pendientes."""
+    """R3: sin deudas todo vacío; un préstamo devuelto entero ya terminó y no aparece (T1)."""
     usuario = crear_usuario(sdb)
     res = resumen_deudas(sdb, usuario.id, HOY)
     assert (res.debes, res.te_deben, res.pagos_proximos, res.con_atraso) == ([], [], [], 0)
@@ -140,11 +141,10 @@ def test_r3_sin_deudas_y_deuda_ya_devuelta(sdb):
     crear_movimiento(sdb, deuda, PAGO, "120000", date(2026, 10, 1))
     sdb.commit()
     res = resumen_deudas(sdb, usuario.id, HOY)
-    assert res.debes[0].saldo == D("0")
-    assert (res.debes[0].falta_pagar, res.debes[0].proximo, res.debes[0].es_estimado) == (
-        D("0"), None, False
-    )
-    assert res.pagos_proximos == []
+    assert (res.debes, res.pagos_proximos, res.total_debes) == ([], [], {})
+    una = resumir_deuda(deuda, HOY)
+    assert una.saldo == D("0")
+    assert (una.falta_pagar, una.proximo, una.es_estimado) == (D("0"), None, False)
 
 
 def _tasas(db):

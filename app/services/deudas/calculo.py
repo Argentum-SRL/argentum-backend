@@ -200,6 +200,26 @@ def plan_adelanto(
     ]
 
 
+def plan_de_deuda(deuda) -> list[CuotaPlan]:
+    """
+    Plan de cuotas de una deuda (préstamo o adelanto de sueldo); vacío si le faltan datos o si
+    es con una persona o un descubierto. Es el único lugar que arma el plan de una deuda: lo usan
+    el resumen y las cuotas que salen solas de la cuenta (T1).
+    """
+    tipo = getattr(deuda.tipo, "value", deuda.tipo)
+    if deuda.capital is None or deuda.fecha_primer_vencimiento is None:
+        return []
+    if tipo == "prestamo" and deuda.cantidad_cuotas:
+        return plan_prestamo(
+            deuda.capital, deuda.cantidad_cuotas, deuda.tna, deuda.fecha_primer_vencimiento
+        )
+    if tipo == "adelanto_sueldo":
+        return plan_adelanto(
+            deuda.capital, deuda.tna, deuda.fecha_inicio, deuda.fecha_primer_vencimiento
+        )
+    return []
+
+
 def separar_pago(monto_pagado: Decimal | int | float | str, cuota: CuotaPlan) -> tuple[Decimal, Decimal]:
     """
     Separa un pago real de una cuota en (devolución, costo). La devolución es la del plan (o

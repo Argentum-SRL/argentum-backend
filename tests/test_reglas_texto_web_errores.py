@@ -47,7 +47,9 @@ MANEJADORES_MAIN = {
 }
 # 10 desde el paso VA (09/12/2026): se borró fecha_saldo_service, que tenía 2
 # (msg en detail y en message).
-DINAMICOS_ESPERADOS = 10
+# 11 desde 7.1 T1 (17/12/2026): app/routers/deudas.py pasa ErrorDeuda a la respuesta
+# (detail=e.mensaje); sus textos los revisa tests/deudas/test_deudas_debes_api.py (API5).
+DINAMICOS_ESPERADOS = 11
 
 # Lista fija de textos que pueden llegar a str(e) / variables dinámicas (Tarea A).
 TEXTOS_EXCEPCIONES_TAREA_A: list[tuple[str, str]] = [
