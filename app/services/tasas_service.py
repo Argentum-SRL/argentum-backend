@@ -33,6 +33,19 @@ URL_PF_BCRA = "https://api.bcra.gob.ar/transparencia/v1.0/PlazosFijos"
 
 FUENTE_PF_ARGENTINADATOS = "argentinadatos_pf"
 FUENTE_PF_BCRA = "bcra_pf"
+
+# Deudas (7.1 T0): tasas promedio del sistema que publica el BCRA (Estadísticas monetarias
+# v4.0), en TNA %. Préstamos personales: promedio ponderado por monto de lo otorgado cada día.
+URL_BCRA_ESTADISTICAS = "https://api.bcra.gob.ar/estadisticas/v4.0/monetarias"
+FUENTE_CREDITO_BCRA = "bcra_credito"
+CLAVE_PRESTAMOS_PERSONALES = "prestamos_personales"
+CLAVE_ADELANTOS_CUENTA_CORRIENTE = "adelantos_cuenta_corriente"
+VARIABLES_CREDITO_BCRA = {
+    CLAVE_PRESTAMOS_PERSONALES: 14,
+    CLAVE_ADELANTOS_CUENTA_CORRIENTE: 13,
+}
+# Últimos datos diarios que se guardan en cada corrida (alcanza para la mediana de 20).
+LIMITE_DATOS_CREDITO = 30
 # Una tasa de plazo fijo se propone si el dato tiene hasta 30 días (el BCRA actualiza su
 # régimen de transparencia cuando cada banco cambia la tasa, no todos los días).
 DIAS_VIGENCIA_PF = 30
@@ -93,6 +106,8 @@ def actualizar_tasas(
     Descarga y persiste las tasas públicas diarias de ArgentinaDatos:
     1. Cuentas remuneradas (fci/otros/ultimo).
     2. Fondos money market del catálogo (mercadoDinero/ultimo y /penultimo).
+    3. Plazos fijos por entidad (ArgentinaDatos y BCRA Transparencia).
+    4. Préstamos personales y adelantos en cuenta corriente del BCRA (deudas, 7.1 T0).
     Aplica upsert select + update/insert por (fuente, clave, fecha_dato).
     """
     cliente_creado = False
@@ -253,6 +268,7 @@ def actualizar_tasas(
                     res_fci["nuevas"] += 1
 
         res_pf = _actualizar_plazos_fijos(db, cliente, ahora_utc)
+        res_credito = _actualizar_tasas_credito(db, cliente, ahora_utc)
 
         if commit:
             db.commit()
@@ -263,6 +279,7 @@ def actualizar_tasas(
             "argentinadatos_cuentas": res_cuentas,
             "argentinadatos_fci": res_fci,
             "plazo_fijo": res_pf,
+            "credito": res_credito,
         }
     finally:
         if cliente_creado:
@@ -394,6 +411,60 @@ def _actualizar_plazos_fijos(
         for ent_id, (tea, fecha) in mejores.items():
             _guardar_tasa_pf(db, FUENTE_PF_BCRA, ent_id, tna_desde_tea(tea), fecha,
                              None, ahora_utc, res)
+    return res
+
+
+def _actualizar_tasas_credito(
+    db: Session, cliente: httpx.Client, ahora_utc: datetime
+) -> dict:
+    """
+    Guarda las tasas de préstamos personales (variable 14) y de adelantos en cuenta corriente
+    (variable 13) del BCRA, una fila por día con dato (clave, fecha_dato), para estimar el
+    costo de las deudas (7.1). Si el BCRA no responde, no guarda nada. Nunca levanta excepción.
+    """
+    res = {"nuevas": 0, "actualizadas": 0}
+    for clave, variable in VARIABLES_CREDITO_BCRA.items():
+        data = _fetch_json(
+            f"{URL_BCRA_ESTADISTICAS}/{variable}?limit={LIMITE_DATOS_CREDITO}", cliente
+        )
+        resultados = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(resultados, list):
+            continue
+        for resultado in resultados:
+            detalle = resultado.get("detalle") if isinstance(resultado, dict) else None
+            if not isinstance(detalle, list):
+                continue
+            for item in detalle:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    fecha_dato = date.fromisoformat(str(item.get("fecha"))[:10])
+                    tna = Decimal(str(item.get("valor"))).quantize(
+                        Decimal("0.0001"), rounding=ROUND_HALF_UP
+                    )
+                except Exception:
+                    continue
+                if tna <= Decimal("0") or tna >= Decimal("10000"):
+                    continue
+                existente = db.execute(
+                    select(TasaEntidad).where(
+                        TasaEntidad.fuente == FUENTE_CREDITO_BCRA,
+                        TasaEntidad.clave == clave,
+                        TasaEntidad.fecha_dato == fecha_dato,
+                    )
+                ).scalar_one_or_none()
+                if existente:
+                    existente.tna = tna
+                    existente.fecha_consulta = ahora_utc
+                    res["actualizadas"] += 1
+                    continue
+                db.add(TasaEntidad(
+                    fuente=FUENTE_CREDITO_BCRA, clave=clave, tna=tna, tope=None,
+                    condiciones=None, fecha_dato=fecha_dato, vcp=None, vcp_anterior=None,
+                    fecha_dato_anterior=None, fecha_consulta=ahora_utc,
+                ))
+                db.flush()
+                res["nuevas"] += 1
     return res
 
 

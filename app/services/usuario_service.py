@@ -437,6 +437,8 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
                 pago_origen_id=None,
                 reintegro_de_id=None,
                 tipo_espejo=None,
+                movimiento_deuda_id=None,
+                rol_deuda=None,
             )
         )
         db.flush()
@@ -587,6 +589,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
         from app.models.clave_idempotencia import ClaveIdempotencia
         from app.models.evento_actualizacion import EventoActualizacion
         from app.models.contenedor import Contenedor
+        from app.models.deuda import Deuda, MovimientoDeuda
 
         modelos_usuario = [
             ConversacionWpp,
@@ -603,6 +606,8 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             Suscripcion,
             Presupuesto,
             Meta,
+            MovimientoDeuda,
+            Deuda,
             GrupoCuotas,
             TransferenciaInterna,
             CategoriaExcluida,

@@ -47,9 +47,12 @@ from app.models.informe_personalizado import InformePersonalizado
 from app.models.accion_admin import AccionAdmin
 from app.models.contenedor import Contenedor
 from app.models.meta_cuenta import MetaCuenta
+from app.models.deuda import Deuda, MovimientoDeuda
 
 __all__ = [
     "AccionAdmin",
+    "Deuda",
+    "MovimientoDeuda",
     "Contenedor",
     "MetaCuenta",
     "ConsejoEmitido",

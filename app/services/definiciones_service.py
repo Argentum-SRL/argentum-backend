@@ -32,6 +32,14 @@ from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList
 
 from app.models.billetera import Billetera, PropositoApartado, TipoCuenta
 from app.models.categoria import Categoria
+from app.models.deuda import (
+    ROL_COBRADO,
+    ROL_DEVUELTO,
+    ROL_PEDIDO,
+    ROL_PRESTADO,
+    ROLES_CAPITAL,
+    ROLES_RESULTADO,
+)
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import (
@@ -63,6 +71,34 @@ class Naturaleza(str, Enum):
     RETIRO_META = "retiro_meta"
     COBRO_SUSCRIPCION = "cobro_suscripcion"
     TRANSFERENCIA = "transferencia"
+    # Deudas (7.1 T0): mueven plata pero no son gasto ni ingreso.
+    PEDIDO_PRESTADO = "pedido_prestado"  # te prestaron
+    DEVOLUCION_DEUDA = "devolucion_deuda"  # devolviste lo que debías
+    PRESTADO = "prestado"  # prestaste
+    COBRO_DEUDA = "cobro_deuda"  # te devolvieron lo que te debían
+
+
+# Rol de la transacción en su deuda -> naturaleza (solo la parte de la deuda; el costo y el
+# perdón siguen siendo egreso o ingreso y cuentan como gasto o ingreso).
+_NATURALEZA_POR_ROL = {
+    ROL_PEDIDO: Naturaleza.PEDIDO_PRESTADO,
+    ROL_DEVUELTO: Naturaleza.DEVOLUCION_DEUDA,
+    ROL_PRESTADO: Naturaleza.PRESTADO,
+    ROL_COBRADO: Naturaleza.COBRO_DEUDA,
+}
+
+
+def es_parte_de_deuda(tx: Any) -> bool:
+    """Indica si la fila es la parte de una deuda (pedido, devuelto, prestado o cobrado)."""
+    return getattr(tx, "rol_deuda", None) in ROLES_CAPITAL
+
+
+def cond_no_es_parte_de_deuda() -> BooleanClauseList:
+    """Condición SQLAlchemy: la fila no es la parte de una deuda (puede ser costo o perdón)."""
+    return or_(
+        Transaccion.rol_deuda.is_(None),
+        Transaccion.rol_deuda.in_(ROLES_RESULTADO),
+    )
 
 
 def _tipo_movimiento_valor(tx: Any) -> str:
@@ -84,6 +120,8 @@ def naturaleza(tx: Any) -> Naturaleza:
     6. pago_resumen_vencimiento no vacío -> PAGO_RESUMEN
     7. movimiento_meta_id no vacío -> APORTE_META (egreso) o RETIRO_META (ingreso)
     8. suscripcion_id no vacío -> COBRO_SUSCRIPCION
+    8b. rol_deuda de la parte de una deuda -> PEDIDO_PRESTADO, DEVOLUCION_DEUDA, PRESTADO
+        o COBRO_DEUDA (7.1 T0; costo y perdón siguen al punto 9)
     9. tipo egreso -> EGRESO; ingreso -> INGRESO
     """
     if isinstance(tx, TransferenciaInterna):
@@ -106,6 +144,9 @@ def naturaleza(tx: Any) -> Naturaleza:
         return Naturaleza.APORTE_META
     if hasattr(tx, "suscripcion_id") and tx.suscripcion_id is not None:
         return Naturaleza.COBRO_SUSCRIPCION
+    rol = getattr(tx, "rol_deuda", None)
+    if rol in _NATURALEZA_POR_ROL:
+        return _NATURALEZA_POR_ROL[rol]
     if _tipo_movimiento_valor(tx) == "ingreso":
         return Naturaleza.INGRESO
     return Naturaleza.EGRESO
@@ -281,6 +322,8 @@ def condicion_gasto(
        - Cuenta en la fecha registrada en la fila (vencimiento de la cuota o compra del padre).
     9. Fecha devengada:
        - Solo cuenta si fecha <= hoy en Argentina (no transacciones futuras).
+    10. Deudas (7.1 T0): no es la parte de una deuda (devolver o prestar). El costo de una
+        cuota y lo perdonado sí son gasto.
     """
     ref_hoy = hoy or hoy_argentina()
 
@@ -314,6 +357,7 @@ def condicion_gasto(
         Transaccion.billetera_id.in_(billeteras_validas_sq),
         Transaccion.movimiento_meta_id.is_(None),
         Transaccion.pago_resumen_vencimiento.is_(None),
+        cond_no_es_parte_de_deuda(),
         or_(
             Transaccion.categoria_id.is_(None),
             Transaccion.categoria_id.not_in(cat_ahorro_sq),
@@ -370,6 +414,8 @@ def condicion_ingreso(
     6. Subcategoría no es 'Reintegros' ni 'Pasó por mi cuenta'.
     7. Estado: estado nulo o 'confirmada'.
     9. Solo cuenta si fecha <= hoy en Argentina.
+    10. Deudas (7.1 T0): no es la parte de una deuda (te prestaron o te devolvieron). Lo que
+        te perdonan sí es ingreso.
     """
     ref_hoy = hoy or hoy_argentina()
     billeteras_validas_sq = (
@@ -391,6 +437,7 @@ def condicion_ingreso(
         Transaccion.fecha <= ref_hoy,
         Transaccion.billetera_id.in_(billeteras_validas_sq),
         Transaccion.movimiento_meta_id.is_(None),
+        cond_no_es_parte_de_deuda(),
         or_(
             Transaccion.categoria_id.is_(None),
             Transaccion.categoria_id.not_in(cat_ahorro_sq),
@@ -532,6 +579,10 @@ def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if getattr(tx, "pago_resumen_vencimiento", None) is not None:
         return False
 
+    # 10. No es la parte de una deuda (7.1 T0)
+    if es_parte_de_deuda(tx):
+        return False
+
     # 5. Categoría y Subcategoría
     cid = getattr(tx, "categoria_id", None)
     if cid in ctx.categoria_ahorro_ids:
@@ -596,6 +647,10 @@ def es_ingreso(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if getattr(tx, "movimiento_meta_id", None) is not None:
         return False
 
+    # 10. No es la parte de una deuda (7.1 T0)
+    if es_parte_de_deuda(tx):
+        return False
+
     # 5. Categoría no es "Ahorro"
     cid = getattr(tx, "categoria_id", None)
     if cid in ctx.categoria_ahorro_ids:
@@ -650,6 +705,15 @@ def visible_en_historial(tx: Any, ctx: ContextoDefiniciones) -> bool:
     return True
 
 
+# Etiqueta y aclaración de la parte de una deuda en el historial (7.1 T0).
+_ETIQUETAS_DEUDA = {
+    ROL_PEDIDO: ("Te prestaron", "No es ingreso: es plata prestada"),
+    ROL_DEVUELTO: ("Devolviste", "No es gasto: devolviste lo que debías"),
+    ROL_PRESTADO: ("Prestaste", "No es gasto: te la tienen que devolver"),
+    ROL_COBRADO: ("Te devolvieron", "No es ingreso: era plata tuya"),
+}
+
+
 def etiqueta_movimiento(
     tx: Any,
     ctx: Optional[ContextoDefiniciones] = None,
@@ -694,6 +758,12 @@ def etiqueta_movimiento(
         es_inv = True
     if es_inv:
         return ("Inversión", "nada", "No cuenta: billetera de inversión")
+
+    # 3b. Parte de una deuda (7.1 T0): mueve plata, no es gasto ni ingreso
+    rol = getattr(tx, "rol_deuda", None)
+    if rol in _ETIQUETAS_DEUDA:
+        etiqueta, aclaracion = _ETIQUETAS_DEUDA[rol]
+        return (etiqueta, "nada", aclaracion)
 
     # 4. movimiento_meta_id con egreso: "Aporte a meta", nada, "No es gasto: va a tu meta"
     meta_id = getattr(tx, "movimiento_meta_id", None)

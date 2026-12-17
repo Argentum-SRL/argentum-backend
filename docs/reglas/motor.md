@@ -95,6 +95,9 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
   6. `pago_resumen_vencimiento` no vacío -> `PAGO_RESUMEN`
   7. `movimiento_meta_id` no vacío (`egreso` -> `APORTE_META`, `ingreso` -> `RETIRO_META`)
   8. `suscripcion_id` no vacío -> `COBRO_SUSCRIPCION`
+  8b. `rol_deuda` de la parte de una deuda (7.1 T0) -> `PEDIDO_PRESTADO` (pedido),
+     `DEVOLUCION_DEUDA` (devuelto), `PRESTADO` (prestado) o `COBRO_DEUDA` (cobrado); no son
+     gasto ni ingreso. El costo y el perdón siguen al punto 9 y cuentan. Detalle en deudas.md.
   9. `tipo` `egreso` -> `EGRESO`; `ingreso` -> `INGRESO`.
 - **Rasgos aparte**: `es_espejo(tx)` (`reintegro_de_id` no vacío) y
   `es_devolucion_parte(tx)` (`reintegro_de_id` no vacío y `tipo_espejo == "parte"`).

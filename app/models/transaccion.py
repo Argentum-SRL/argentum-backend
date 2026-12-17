@@ -90,6 +90,17 @@ class Transaccion(Base):
             "(reintegro_de_id IS NULL AND tipo_espejo IS NULL) OR (reintegro_de_id IS NOT NULL AND tipo_espejo IN ('reintegro', 'parte'))",
             name="ck_transacciones_tipo_espejo",
         ),
+        # Deudas (7.1 T0): vínculo y rol van juntos; el rol de la parte de la deuda va con
+        # su tipo (lo que entra es ingreso, lo que sale es egreso).
+        Index("ix_transacciones_movimiento_deuda_id", "movimiento_deuda_id", postgresql_where=text("movimiento_deuda_id IS NOT NULL")),
+        CheckConstraint(
+            "(movimiento_deuda_id IS NULL AND rol_deuda IS NULL) OR (movimiento_deuda_id IS NOT NULL AND rol_deuda IS NOT NULL AND rol_deuda IN ('pedido', 'devuelto', 'prestado', 'cobrado', 'costo', 'perdon'))",
+            name="ck_transacciones_rol_deuda",
+        ),
+        CheckConstraint(
+            "rol_deuda IS NULL OR rol_deuda = 'perdon' OR (rol_deuda IN ('pedido', 'cobrado') AND tipo = 'ingreso') OR (rol_deuda IN ('devuelto', 'prestado', 'costo') AND tipo = 'egreso')",
+            name="ck_transacciones_rol_deuda_tipo",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -164,6 +175,13 @@ class Transaccion(Base):
     movimiento_meta_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("movimientos_meta.id", ondelete="SET NULL"), nullable=True
     )
+
+    # Vínculo al movimiento de deuda (7.1 T0) y su rol: pedido, devuelto, prestado y cobrado
+    # no son gasto ni ingreso; costo y perdon sí (lo decide definiciones_service).
+    movimiento_deuda_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("movimientos_deuda.id"), nullable=True
+    )
+    rol_deuda: Mapped[str | None] = mapped_column(String(12), nullable=True)
 
     # Campos de reintegro de compras (Fase 5C y Fase F1)
     reintegro_esperado: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)

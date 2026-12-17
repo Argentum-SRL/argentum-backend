@@ -15,6 +15,7 @@ Sin explicaciones y sin vueltas. Solo: indicaciones, prompts, pushear o no, coma
 - cuentas.md: varias cuentas dentro de una billetera, apartados, plazo fijo, tasas automáticas y rendimientos, cuotas sin tarjeta, validaciones y avisos de cuentas.
 - analisis_consejos.md: Análisis, textos sin tecnicismos, consejos, presupuestos inteligentes, avisos, "Lo que se repite", categorías, Excel de presupuestos, medición de uso.
 - plataforma.md: base de datos y migraciones, PC, copia local y producción, pruebas, jobs y costos, cuentas y claves, panel de admin, backups, cuenta demo, lo que ya no existe.
+- deudas.md: deudas (7.1): préstamos, deudas con personas, adelanto, descubierto, naturaleza de pedir, prestar, devolver y cobrar, cuentas de cuotas y costo, tasas del BCRA, resumen único y reglas de carpetas e imports del módulo.
 - Textos: REGLAS_TEXTOS_WHATSAPP.md (bot) y REGLAS_TEXTOS_WEB.md (cartelitos y campanita). La copia de REGLAS_TEXTOS_WEB.md del frontend es idéntica: se cambia primero la del backend y se copia.
 
 ## Reglas que valen siempre
@@ -41,6 +42,6 @@ Vale para Manuel y para cualquier herramienta de IA que use.
 - Antes de pushear: python -m pytest con los tests del tema que tocaste. La CI corre todo en cada push a main; si queda en rojo, se arregla antes de seguir con otra cosa.
 - Todo cambio de comportamiento lleva su test. Los tests que cuidan reglas (lista de arriba) no se tocan.
 - Migraciones: avisale a Sebastián antes de pushear una. Railway la aplica sola a producción al deployar.
-- Ramas: solo main. varias-cuentas se cerró y se borró el 16/12/2026; las ramas viejas quedan como tags archivo/*. No crear ramas sin pedido de Sebastián.
+- Ramas: main y, desde el 16/12/2026, deudas (bloque 7.1, pedido de Sebastián; va a main solo al cierre, con su aprobación). varias-cuentas se cerró y se borró el 16/12/2026; las ramas viejas quedan como tags archivo/*. No crear ramas sin pedido de Sebastián.
 - No tocar el .env, producción ni datos reales a mano.
 - Antes de cambiar algo, leé el archivo de docs/reglas/ del tema.
