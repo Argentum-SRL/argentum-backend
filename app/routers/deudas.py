@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Deudas (7.1). T0: lectura. T1: Debés (altas, pagos, atrasos, cambios y borrar).
+Deudas (7.1). T0: lectura. T1: Debés (altas, pagos, atrasos, cambios y borrar). T2: Te deben
+(prestar, gastos compartidos, cobros desde "¿Qué es esta plata?" y perdonar).
 
 GET /deudas/resumen: lo que la persona debe y le deben, con los pagos que vienen (resumen
 único de app.services.deudas).
@@ -12,6 +13,10 @@ T1: POST /deudas/prestamos, /deudas/personas y /deudas/adelantos (altas); GET y 
 DELETE /deudas/{id}/movimientos/{mov} y DELETE /deudas/{id}. Las altas, pagos y la
 cancelación aceptan Idempotency-Key. Los servicios frenan con ErrorDeuda (textos en
 app/services/deudas/errores.py) y acá se pasa a la respuesta.
+T2: POST /deudas/te-deben (prestar), /deudas/gastos-compartidos (repartir un gasto ya anotado o
+uno nuevo: solo tu parte es gasto), /deudas/cobros (una plata que entró es lo que te devolvió
+una persona), /deudas/cobros/{transaccion_id}/deshacer (vuelve a ser ingreso) y
+/deudas/{id}/perdonar (lo que falta pasa a gasto o ingreso, sin mover plata).
 """
 from __future__ import annotations
 
@@ -31,18 +36,25 @@ from app.schemas.deudas import (
     AdelantoCreate,
     CancelarDeudaIn,
     CuotaEstimadaRead,
+    CobroIn,
     CuotaRealIn,
     DetalleDeudaRead,
     DeudaPersonaCreate,
+    DeudaResumenRead,
     DeudaUpdate,
+    GastoCompartidoIn,
+    GastoCompartidoRead,
     PagoDeudaIn,
+    PerdonIn,
+    PrestadoCreate,
     PrestamoCreate,
     ResumenDeudasRead,
 )
-from app.services import idempotencia_service
-from app.services.deudas import resumen_deudas
+from app.services import idempotencia_service, transaccion_service
+from app.services.deudas import errores, resumen_deudas
 from app.services.deudas.altas import crear_adelanto, crear_deuda_persona, crear_prestamo
 from app.services.deudas.calculo import CANTIDAD_CUOTAS_MAXIMA, plan_prestamo
+from app.services.deudas.cobros import cobrar_con_transaccion, deshacer_cobro
 from app.services.deudas.detalle import detalle_deuda
 from app.services.deudas.edicion import borrar_deuda, editar_deuda, informar_cuota_real
 from app.services.deudas.errores import ErrorDeuda
@@ -53,7 +65,10 @@ from app.services.deudas.pagos import (
     obtener_deuda,
     registrar_pago,
 )
+from app.services.deudas.perdon import perdonar
+from app.services.deudas.resumen import resumir_deuda
 from app.services.deudas.tasas import tasa_estimada
+from app.services.deudas.te_deben import ParteGasto, Reparto, prestar, repartir_gasto
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.fecha import hoy_argentina
 
@@ -79,7 +94,7 @@ def _avisar(db: Session, usuario: Usuario) -> None:
     emitir_evento_actualizacion(db, usuario.id, "transacciones")
 
 
-def _correr(db: Session, usuario: Usuario, operar: Callable[[], UUID], commit: bool) -> UUID:
+def _correr(db: Session, usuario: Usuario, operar: Callable[[], Any], commit: bool) -> Any:
     """Corre la operación y avisa a la web; commit=False deja el único commit a quien llama."""
     deuda_id = _hacer(operar)
     _avisar(db, usuario)
@@ -89,8 +104,8 @@ def _correr(db: Session, usuario: Usuario, operar: Callable[[], UUID], commit: b
 
 
 def _financiera(
-    db: Session, request: Request, usuario: Usuario, cuerpo: dict, operar: Callable[[], UUID],
-    codigo: int,
+    db: Session, request: Request, usuario: Usuario, cuerpo: dict, operar: Callable[[], Any],
+    codigo: int, serializar: Callable[[Any], dict] | None = None,
 ):
     """Alta, pago o cancelación: idempotente, un solo commit, responde el detalle."""
     return idempotencia_service.ejecutar(
@@ -99,7 +114,7 @@ def _financiera(
         usuario_id=usuario.id,
         cuerpo=cuerpo,
         operar=lambda: _correr(db, usuario, operar, commit=False),
-        serializar=lambda deuda_id: _detalle(db, usuario, deuda_id),
+        serializar=serializar or (lambda deuda_id: _detalle(db, usuario, deuda_id)),
         codigo=codigo,
     )
 
@@ -178,6 +193,108 @@ def alta_adelanto(
         db, request, usuario, data.model_dump(mode="json"),
         lambda: crear_adelanto(db, usuario, **data.model_dump()).id,
         status.HTTP_201_CREATED,
+    )
+
+
+@router.post("/te-deben", response_model=DetalleDeudaRead, status_code=status.HTTP_201_CREATED)
+def alta_prestado(
+    request: Request,
+    data: PrestadoCreate,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Le prestaste a una persona (si ya te debía en esa moneda, crece la misma deuda)."""
+    return _financiera(
+        db, request, usuario, data.model_dump(mode="json"),
+        lambda: prestar(db, usuario, **data.model_dump()).id,
+        status.HTTP_201_CREATED,
+    )
+
+
+def _reparto(db: Session, usuario: Usuario, reparto: Reparto) -> dict:
+    hoy = hoy_argentina()
+    deudas = []
+    for deuda_id in reparto.deudas:
+        res = resumir_deuda(obtener_deuda(db, usuario.id, deuda_id), hoy)
+        deudas.append(DeudaResumenRead.model_validate(asdict(res)))
+    return GastoCompartidoRead(
+        transaccion_id=reparto.transaccion_id, mi_parte=reparto.mi_parte, deudas=deudas
+    ).model_dump(mode="json")
+
+
+@router.post(
+    "/gastos-compartidos", response_model=GastoCompartidoRead, status_code=status.HTTP_201_CREATED
+)
+def gasto_compartido(
+    request: Request,
+    data: GastoCompartidoIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Repartir un gasto: solo tu parte es gasto y la de cada persona queda en Te deben."""
+    partes = [ParteGasto(nombre=p.nombre, monto=p.monto) for p in data.personas]
+
+    def _operar() -> Reparto:
+        if (data.transaccion_id is None) == (data.gasto is None):
+            raise ErrorDeuda(errores.FALTA_GASTO)
+        transaccion_id = data.transaccion_id
+        if data.gasto is not None:
+            nuevo = transaccion_service.crear_transaccion(db, usuario.id, data.gasto, commit=False)
+            transaccion_id = nuevo.id
+        return repartir_gasto(db, usuario, transaccion_id, partes)
+
+    return _financiera(
+        db, request, usuario, data.model_dump(mode="json"), _operar,
+        status.HTTP_201_CREATED, serializar=lambda reparto: _reparto(db, usuario, reparto),
+    )
+
+
+@router.post("/cobros", response_model=DetalleDeudaRead, status_code=status.HTTP_201_CREATED)
+def cobro(
+    request: Request,
+    data: CobroIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """"Me devolvió plata que me debía": la plata que entró baja lo que te debe esa persona."""
+    return _financiera(
+        db, request, usuario, data.model_dump(mode="json"),
+        lambda: cobrar_con_transaccion(
+            db, usuario, data.transaccion_id, deuda_id=data.deuda_id, nombre=data.nombre
+        ).id,
+        status.HTTP_201_CREATED,
+    )
+
+
+@router.post("/cobros/{transaccion_id}/deshacer", response_model=ResumenDeudasRead)
+def deshacer(
+    transaccion_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """La plata que figuraba como devolución vuelve a ser un ingreso."""
+    _hacer(lambda: deshacer_cobro(db, usuario, transaccion_id))
+    _avisar(db, usuario)
+    db.commit()
+    return resumen_deudas(db, usuario.id, hoy_argentina())
+
+
+@router.post("/{deuda_id}/perdonar", response_model=DetalleDeudaRead)
+def perdonar_deuda(
+    deuda_id: UUID,
+    request: Request,
+    data: PerdonIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Perdonar lo que falta: pasa a gasto (o a ingreso si te la perdonan) sin mover plata."""
+
+    def _operar() -> UUID:
+        perdonar(db, obtener_deuda(db, usuario.id, deuda_id), **data.model_dump())
+        return deuda_id
+
+    return _financiera(
+        db, request, usuario, data.model_dump(mode="json"), _operar, status.HTTP_200_OK
     )
 
 

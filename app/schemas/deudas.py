@@ -1,4 +1,7 @@
-"""Esquemas de la API de deudas (7.1 T0 lectura; T1 altas, pagos y cambios de lo que se debe)."""
+"""
+Esquemas de la API de deudas (7.1 T0 lectura; T1 altas, pagos y cambios de lo que se debe; T2
+te deben, gastos compartidos, cobros y perdón).
+"""
 from __future__ import annotations
 
 from datetime import date
@@ -9,6 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.models.usuario import Moneda
+from app.schemas.transaccion import TransaccionCreate
 
 # Tope de un monto (Numeric(15, 2)); los demás controles y sus textos están en el servicio.
 MONTO_MAXIMO = Decimal("9999999999999")
@@ -185,3 +189,58 @@ class DetalleDeudaRead(BaseModel):
     nota: Optional[str] = None
     cuotas: list[CuotaDetalleRead]
     movimientos: list[MovimientoDeudaRead]
+
+
+# ---------------------------------------------------------------------------
+# T2: te deben, gastos compartidos, cobros y perdón
+# ---------------------------------------------------------------------------
+
+
+class PrestadoCreate(BaseModel):
+    """Le prestaste plata a una persona: sale de la cuenta (no es gasto) y queda Te deben."""
+
+    nombre: str = Field(max_length=200)
+    monto: Decimal = Field(le=MONTO_MAXIMO)
+    moneda: Moneda = Moneda.ARS
+    billetera_id: Optional[UUID] = None
+    fecha: Optional[date] = None
+    fecha_acordada: Optional[date] = None
+    nota: Optional[str] = Field(default=None, max_length=1000)
+
+
+class ParteGastoIn(BaseModel):
+    """Una persona de un gasto compartido; sin monto, se reparte en partes iguales."""
+
+    nombre: str = Field(max_length=200)
+    monto: Optional[Decimal] = Field(default=None, le=MONTO_MAXIMO)
+
+
+class GastoCompartidoIn(BaseModel):
+    """Repartir un gasto ya anotado (transaccion_id) o uno nuevo (gasto)."""
+
+    transaccion_id: Optional[UUID] = None
+    gasto: Optional[TransaccionCreate] = None
+    personas: list[ParteGastoIn] = Field(default_factory=list, max_length=50)
+
+
+class GastoCompartidoRead(BaseModel):
+    """Cómo quedó el gasto: tu parte (lo único que es gasto) y lo que te debe cada persona."""
+
+    transaccion_id: UUID
+    mi_parte: Decimal
+    deudas: list[DeudaResumenRead]
+
+
+class CobroIn(BaseModel):
+    """"Me devolvió plata que me debía": de quién es la plata que entró."""
+
+    transaccion_id: UUID
+    deuda_id: Optional[UUID] = None
+    nombre: Optional[str] = Field(default=None, max_length=200)
+
+
+class PerdonIn(BaseModel):
+    """Perdonar lo que falta; familiar=True lo anota en Ayuda familiar en vez de Regalos."""
+
+    fecha: Optional[date] = None
+    familiar: bool = False

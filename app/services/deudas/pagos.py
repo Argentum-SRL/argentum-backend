@@ -92,14 +92,17 @@ def _activa(deuda: Deuda) -> None:
 def actualizar_estado(db: Session, deuda: Deuda, hoy: date) -> None:
     """
     Persona: saldada cuando no falta nada (o devolvió de más); vuelve a activa si otra vez
-    falta algo y no hay otra activa con esa persona. Préstamo y adelanto: solo los cierra
-    Cancelar; si se borra la cancelación, vuelven a estar activos.
+    falta algo y no hay otra activa con esa persona (también una perdonada a la que se le
+    borró el perdón, T2). Préstamo y adelanto: solo los cierra Cancelar; si se borra la
+    cancelación, vuelven a estar activos.
     """
     if deuda.tipo == TipoDeuda.PERSONA:
         if saldo_a(deuda, hoy) <= CERO:
             if deuda.estado == EstadoDeuda.ACTIVA:
                 deuda.estado, deuda.fecha_cierre = EstadoDeuda.SALDADA, hoy
-        elif deuda.estado == EstadoDeuda.SALDADA and not _hay_otra_activa(db, deuda):
+        elif deuda.estado in (EstadoDeuda.SALDADA, EstadoDeuda.PERDONADA) and not _hay_otra_activa(
+            db, deuda
+        ):
             deuda.estado, deuda.fecha_cierre = EstadoDeuda.ACTIVA, None
     db.flush()
 

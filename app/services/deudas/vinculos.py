@@ -79,6 +79,23 @@ def categoria_intereses(db: Session) -> tuple[Optional[UUID], Optional[UUID]]:
     return banco.id, (intereses.id if intereses is not None else None)
 
 
+def categoria_otros(
+    db: Session, subcategoria: str, tipo: TipoCategoria
+) -> tuple[Optional[UUID], Optional[UUID]]:
+    """Otros > `subcategoria` del lado pedido (gasto o ingreso), donde va lo perdonado."""
+    otros = db.execute(
+        select(Categoria).where(Categoria.nombre.ilike("Otros"), Categoria.tipo == tipo)
+    ).scalars().first()
+    if otros is None:
+        return None, None
+    sub = db.execute(
+        select(Subcategoria).where(
+            Subcategoria.categoria_id == otros.id, Subcategoria.nombre.ilike(subcategoria)
+        )
+    ).scalars().first()
+    return otros.id, (sub.id if sub is not None else None)
+
+
 def agregar_transaccion(
     db: Session,
     deuda: Deuda,
@@ -90,19 +107,23 @@ def agregar_transaccion(
     descripcion: str,
     hoy: date,
     origen: OrigenTransaccion = OrigenTransaccion.MANUAL,
+    entra: Optional[bool] = None,
+    categoria: tuple[Optional[UUID], Optional[UUID]] = (None, None),
 ) -> Optional[Transaccion]:
     """
     Agrega la transacción de un movimiento de deuda y mueve el saldo si la fecha ya llegó.
-    Un monto en cero no genera transacción.
+    Un monto en cero no genera transacción. `entra` solo hace falta en el perdón (puede ser
+    ingreso o egreso); `categoria` es la del perdón (Otros > Regalos o Ayuda familiar).
     """
     if monto <= CERO:
         return None
-    entra = rol in _ROLES_QUE_ENTRAN
+    if entra is None:
+        entra = rol in _ROLES_QUE_ENTRAN
     if billetera.es_efectivo:
         metodo = MetodoPago.EFECTIVO
     else:
         metodo = MetodoPago.TRANSFERENCIA if entra else MetodoPago.DEBITO
-    categoria_id = subcategoria_id = None
+    categoria_id, subcategoria_id = categoria
     if rol == ROL_COSTO:
         categoria_id, subcategoria_id = categoria_intereses(db)
     tx = Transaccion(

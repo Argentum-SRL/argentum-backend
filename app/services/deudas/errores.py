@@ -57,6 +57,26 @@ UNICA_ALTA = "Es lo único anotado de esta deuda. Para sacarla, eliminá la deud
 YA_CERRADA = "Esta deuda ya está cerrada."
 OTRA_CON_ESE_NOMBRE = "Ya hay otra deuda activa con esa persona en esa moneda."
 
+# Te deben, gastos compartidos, cobros y perdón (T2)
+FECHA_PRESTADO_FUTURA = "Elegí la fecha en que prestaste la plata: hoy o antes."
+FECHA_FUTURA_GENERAL = "Elegí una fecha de hoy o anterior."
+NO_EXISTE_MOVIMIENTO_CUENTA = "No se encontró ese movimiento."
+FALTA_GASTO = "Elegí el gasto que querés repartir o cargá uno nuevo."
+NO_SE_REPARTE = "Este movimiento no se puede repartir. Elegí un gasto pagado desde una billetera."
+GASTO_CON_TARJETA = "Por ahora se reparte solo un gasto pagado desde una billetera, no con tarjeta."
+FALTAN_PERSONAS = "Agregá al menos una persona para repartir el gasto."
+DEMASIADAS_PERSONAS = "Elegí 20 personas como mucho."
+PERSONA_REPETIDA = "Esa persona está dos veces. Dejala una sola vez."
+MONTOS_INCOMPLETOS = "Poné el monto de cada persona o de ninguna para repartir en partes iguales."
+PARTE_PROPIA = "Tu parte tiene que ser mayor a 0. Si pagaste todo, anotalo como préstamo."
+SOLO_INGRESO = "Esto solo se puede hacer con plata que entró a una billetera."
+YA_ES_DE_DEUDA = "Esta plata ya es de una deuda. Se cambia desde Deudas."
+NO_ES_COBRO = "Esta plata no figura como una devolución."
+SOLO_TE_DEBEN = "Elegí una persona que te deba plata."
+FALTA_A_QUIEN = "Elegí quién te devolvió la plata."
+SOLO_PERSONA_PERDON = "Solo se perdona una deuda con una persona."
+NADA_QUE_PERDONAR = "No falta nada por devolver."
+
 TODOS = (
     NO_EXISTE_DEUDA,
     NO_EXISTE_CUENTA,
@@ -90,4 +110,22 @@ TODOS = (
     UNICA_ALTA,
     YA_CERRADA,
     OTRA_CON_ESE_NOMBRE,
+    FECHA_PRESTADO_FUTURA,
+    FECHA_FUTURA_GENERAL,
+    NO_EXISTE_MOVIMIENTO_CUENTA,
+    FALTA_GASTO,
+    NO_SE_REPARTE,
+    GASTO_CON_TARJETA,
+    FALTAN_PERSONAS,
+    DEMASIADAS_PERSONAS,
+    PERSONA_REPETIDA,
+    MONTOS_INCOMPLETOS,
+    PARTE_PROPIA,
+    SOLO_INGRESO,
+    YA_ES_DE_DEUDA,
+    NO_ES_COBRO,
+    SOLO_TE_DEBEN,
+    FALTA_A_QUIEN,
+    SOLO_PERSONA_PERDON,
+    NADA_QUE_PERDONAR,
 )
