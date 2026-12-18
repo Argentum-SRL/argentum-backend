@@ -566,6 +566,9 @@ def test_exportar_datos_zip_completo(
             "cuotas.csv",
             "metas.csv",
             "movimientos_metas.csv",
+            # 7.1 T4b: las deudas van después de los movimientos de metas
+            "deudas.csv",
+            "movimientos_deudas.csv",
             "presupuestos.csv",
             "suscripciones.csv",
             "mensajes_whatsapp.csv",

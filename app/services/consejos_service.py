@@ -775,7 +775,7 @@ def medir_pendientes(
             )
             despues = Decimal(aportes_cant + metas_creadas)
 
-        elif tipo in ("carga", "subio", "dolares"):
+        elif tipo in ("carga", "subio", "dolares", "deuda_cara", "peso_cuotas"):
             consejo.medicion = {
                 "resultado": "sin_dato",
                 "antes": "0.00",

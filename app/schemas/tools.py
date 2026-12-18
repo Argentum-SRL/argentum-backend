@@ -246,6 +246,7 @@ class CanAffordResponseData(BaseModel):
     linea_cuentas: str | None = None
     linea_reintegro: str | None = None
     linea_juntar: str | None = None
+    linea_peso_cuotas: str | None = None
     libre: float
     precio_total: float
     moneda: str = 'ARS'

@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria, TipoCategoria
-from app.models.deuda import ROL_COBRADO, ROL_COSTO, ROL_PEDIDO, Deuda, MovimientoDeuda
+from app.models.deuda import ROL_COBRADO, ROL_COSTO, ROL_PEDIDO, ROL_PERDON, Deuda, MovimientoDeuda
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import (
     EstadoVerificacionTransaccion,
@@ -34,6 +34,7 @@ from app.models.transaccion import (
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.deudas import errores
 from app.services.plazo_fijo_service import es_plazo_fijo
+from app.services.presupuesto_service import registrar_impacto_presupuesto
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 
 CERO = Decimal("0.00")
@@ -148,6 +149,10 @@ def agregar_transaccion(
         aplicar_impacto_saldo(billetera, monto if entra else -monto, fecha)
         tx.saldo_aplicado = True
     db.flush()
+    if not entra and fecha <= hoy and rol in (ROL_COSTO, ROL_PERDON):
+        # 7.1 T4b: el costo de una cuota y lo perdonado son gasto: avisan del presupuesto como
+        # cualquier gasto (la parte de la deuda no es gasto y no cuenta en ninguno).
+        registrar_impacto_presupuesto(db, tx, commit=False)
     return tx
 
 

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models.billetera import Billetera
 from app.models.conversacion_wpp import ConversacionWpp
+from app.models.deuda import Deuda, MovimientoDeuda, OrigenTasaDeuda
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.meta import Meta
 from app.models.movimiento_meta import MovimientoMeta
@@ -30,6 +31,7 @@ from app.services import (
     metas_cuentas_service,
     suscripcion_service,
 )
+from app.services.deudas import resumen_deudas
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
@@ -86,8 +88,9 @@ def _crear_csv(encabezados: list[str], filas: list[list[str]]) -> bytes:
 
 def exportar_zip(db: Session, usuario_id: UUID, hoy: Optional[date] = None) -> bytes:
     """
-    Genera en memoria un archivo ZIP con nueve planillas CSV conteniendo todos los datos del usuario.
-    Los archivos se guardan en el orden estricto especificado por la decisión 3.a.
+    Genera en memoria un archivo ZIP con once planillas CSV conteniendo todos los datos del usuario.
+    Los archivos se guardan en el orden estricto especificado por la decisión 3.a (las deudas,
+    7.1 T4b, van después de los movimientos de metas).
     """
     ref_hoy = hoy if hoy is not None else hoy_argentina()
 
@@ -282,6 +285,9 @@ def exportar_zip(db: Session, usuario_id: UUID, hoy: Optional[date] = None) -> b
         ])
     archivos.append(("movimientos_metas.csv", _crear_csv(mm_headers, mm_filas)))
 
+    # 6b. deudas.csv y movimientos_deudas.csv (7.1 T4b)
+    archivos.extend(_csv_deudas(db, usuario_id, ref_hoy))
+
     # 7. presupuestos.csv
     # Nombre;Monto;Moneda;Período;Estado;Categorías
     pres_headers = ["Nombre", "Monto", "Moneda", "Período", "Estado", "Categorías"]
@@ -384,3 +390,96 @@ def exportar_zip(db: Session, usuario_id: UUID, hoy: Optional[date] = None) -> b
 
     return bio.getvalue()
 
+
+
+_LADO_DEUDA = {"debes": "Debés", "te_deben": "Te deben"}
+_TIPO_DEUDA = {
+    "prestamo": "Préstamo",
+    "persona": "Persona",
+    "adelanto_sueldo": "Adelanto de sueldo",
+    "descubierto": "Descubierto",
+}
+_ESTADO_DEUDA = {"activa": "Activa", "saldada": "Saldada", "perdonada": "Perdonada"}
+_MOVIMIENTO_DEUDA = {
+    ("alta", "debes"): "Te prestaron",
+    ("alta", "te_deben"): "Prestaste",
+    ("pago", "debes"): "Devolviste",
+    ("pago", "te_deben"): "Te devolvieron",
+    ("perdon", "debes"): "Te perdonaron",
+    ("perdon", "te_deben"): "Perdonaste",
+}
+
+
+def _fecha_csv(f: Optional[date]) -> str:
+    return f.strftime("%d/%m/%Y") if f else ""
+
+
+def _csv_deudas(db: Session, usuario_id: UUID, ref_hoy: date) -> list[tuple[str, bytes]]:
+    """
+    Deudas (7.1 T4b): cada deuda con lo que falta hoy (del resumen único de deudas, P5) y cada
+    movimiento ya ocurrido (los débitos automáticos que todavía no vencieron no van).
+    """
+    resumen = resumen_deudas(db, usuario_id, hoy=ref_hoy)
+    falta = {r.id: r.saldo for r in resumen.debes + resumen.te_deben}
+    deudas = (
+        db.query(Deuda)
+        .options(joinedload(Deuda.billetera))
+        .filter(Deuda.usuario_id == usuario_id)
+        .order_by(Deuda.fecha_inicio.asc(), Deuda.fecha_creacion.asc())
+        .all()
+    )
+    d_headers = [
+        "Nombre", "Lado", "Tipo", "Moneda", "Monto", "Cuotas", "Tasa por año", "Tasa estimada",
+        "Lo que falta hoy", "Estado", "Billetera", "Desde", "Cerrada",
+    ]
+    d_filas: list[list[str]] = []
+    nombres: dict[UUID, str] = {}
+    sentidos: dict[UUID, str] = {}
+    for d in deudas:
+        nombres[d.id] = d.nombre
+        sentidos[d.id] = _enum_o_str(d.sentido)
+        monto = d.capital
+        if monto is None:
+            monto = sum(
+                (Decimal(str(mv.monto_capital)) for mv in d.movimientos if _enum_o_str(mv.tipo) == "alta"),
+                Decimal("0"),
+            )
+        d_filas.append([
+            d.nombre,
+            _LADO_DEUDA.get(_enum_o_str(d.sentido), _enum_o_str(d.sentido)),
+            _TIPO_DEUDA.get(_enum_o_str(d.tipo), _enum_o_str(d.tipo)),
+            _enum_o_str(d.moneda),
+            formatear_monto_csv(monto),
+            str(d.cantidad_cuotas) if d.cantidad_cuotas else "",
+            formatear_monto_csv(d.tna) if d.tna is not None else "",
+            _bool_a_csv(d.origen_tasa == OrigenTasaDeuda.ESTIMADA) if d.tna is not None else "",
+            formatear_monto_csv(max(falta.get(d.id, Decimal("0")), Decimal("0"))),
+            _ESTADO_DEUDA.get(_enum_o_str(d.estado), _enum_o_str(d.estado)),
+            d.billetera.nombre_visible if d.billetera else "",
+            _fecha_csv(d.fecha_inicio),
+            _fecha_csv(d.fecha_cierre),
+        ])
+
+    movs = (
+        db.query(MovimientoDeuda)
+        .filter(MovimientoDeuda.usuario_id == usuario_id, MovimientoDeuda.fecha <= ref_hoy)
+        .order_by(MovimientoDeuda.fecha.asc(), MovimientoDeuda.fecha_creacion.asc())
+        .all()
+    )
+    m_headers = ["Fecha", "Deuda", "Movimiento", "Monto", "Costo", "Cuota", "Nota"]
+    m_filas: list[list[str]] = []
+    for mv in movs:
+        clave = (_enum_o_str(mv.tipo), sentidos.get(mv.deuda_id, ""))
+        m_filas.append([
+            _fecha_csv(mv.fecha),
+            nombres.get(mv.deuda_id, ""),
+            _MOVIMIENTO_DEUDA.get(clave, _enum_o_str(mv.tipo)),
+            formatear_monto_csv(mv.monto_capital),
+            formatear_monto_csv(mv.monto_costo),
+            str(mv.numero_cuota) if mv.numero_cuota else "",
+            mv.nota or "",
+        ])
+    return [
+        ("deudas.csv", _crear_csv(d_headers, d_filas)),
+        ("movimientos_deudas.csv", _crear_csv(m_headers, m_filas)),
+    ]

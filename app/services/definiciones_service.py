@@ -20,7 +20,7 @@ RESPALDO METODOLÓGICO (Filosofía YNAB / Contabilidad de Devengamiento):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import Enum
 from typing import Any, Optional, Set, Dict
@@ -39,6 +39,8 @@ from app.models.deuda import (
     ROL_PRESTADO,
     ROLES_CAPITAL,
     ROLES_RESULTADO,
+    MovimientoDeuda,
+    TipoMovimientoDeuda,
 )
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
@@ -485,6 +487,9 @@ class ContextoDefiniciones:
     hoy: date
     subcategoria_reintegros_ids: Set[UUID] = frozenset()
     subcategoria_paso_ids: Set[UUID] = frozenset()
+    # 7.1 T4b: movimientos de perdón de deudas (su cierre no se muestra en el historial).
+    # Lo carga con_perdones solo si hace falta (así nadie sin deudas suma una consulta).
+    movimientos_perdon_ids: Set[UUID] = frozenset()
 
 
 def cargar_contexto(
@@ -549,6 +554,27 @@ def cargar_contexto(
         subcategoria_reintegros_ids=subcat_reintegros_set,
         subcategoria_paso_ids=subcat_paso_set,
     )
+
+
+def con_perdones(db: Session, ctx: ContextoDefiniciones, txs: Any) -> ContextoDefiniciones:
+    """
+    7.1 T4b: el contexto con los movimientos de perdón de las transacciones de deudas que se van a
+    mostrar (una consulta solo si hay alguna que puede ser el cierre de un perdón).
+    """
+    ids = {
+        getattr(tx, "movimiento_deuda_id", None)
+        for tx in txs
+        if getattr(tx, "rol_deuda", None) in (ROL_COBRADO, ROL_DEVUELTO)
+    } - {None}
+    if not ids:
+        return ctx
+    perdones = db.execute(
+        select(MovimientoDeuda.id).where(
+            MovimientoDeuda.id.in_(ids),
+            MovimientoDeuda.tipo == TipoMovimientoDeuda.PERDON,
+        )
+    ).scalars().all()
+    return replace(ctx, movimientos_perdon_ids=frozenset(perdones))
 
 
 def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
@@ -689,7 +715,15 @@ def visible_en_historial(tx: Any, ctx: ContextoDefiniciones) -> bool:
     - No se ven las hijas de grupos con cantidad_cuotas 1 o sin grupo.
     - Se ve todo lo demás (transacciones normales, compras en 1 cuota el día de la compra,
       hijas con más de una cuota en su respectivo vencimiento).
+    - Deudas (7.1 T4b): el perdón anota dos transacciones del mismo monto que no mueven plata
+      (lo perdonado y el cierre de la deuda); se ve solo lo perdonado, para no verlo doble.
     """
+    if (
+        getattr(tx, "rol_deuda", None) in (ROL_COBRADO, ROL_DEVUELTO)
+        and getattr(tx, "movimiento_deuda_id", None) in ctx.movimientos_perdon_ids
+    ):
+        return False
+
     es_padre = getattr(tx, "es_padre_cuotas", False)
     es_hija = getattr(tx, "es_cuota_hija", False)
     gid = getattr(tx, "grupo_cuotas_id", None)

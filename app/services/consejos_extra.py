@@ -11,6 +11,12 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from app.services.consejos_deudas import (
+    DatosDeudas,
+    esta_ahorrando,
+    evaluar_deuda_cara,
+    evaluar_peso_cuotas,
+)
 from app.services.consejos_reglas import (
     Consejo,
     DatosConsejos,
@@ -108,6 +114,8 @@ class DatosExtra:
     ingreso_habitual: dict[str, Decimal] = field(default_factory=dict)
     ingresos_7: tuple[IngresoDato, ...] = ()
     metas: tuple[MetaDato, ...] = ()
+    # 7.1 T4b: deudas con tasa, plazo fijo de referencia y cuotas de préstamos (C16 y C17).
+    deudas: DatosDeudas | None = None
 
 
 # ==============================================================================
@@ -525,7 +533,7 @@ def evaluar_dolares(
 
 
 def evaluar_candidatos(datos: DatosConsejos) -> list[Consejo]:
-    """Evalúa todos los candidatos de consejos (C1 a C15), incorporando DatosExtra si existen."""
+    """Evalúa todos los candidatos de consejos (C1 a C17), incorporando DatosExtra si existen."""
     if not puede_aconsejar(datos):
         return []
 
@@ -575,6 +583,34 @@ def evaluar_candidatos(datos: DatosConsejos) -> list[Consejo]:
 
         # C11: Subió
         lista.extend(evaluar_subio(datos.filas, datos.ipc, datos.hoy))
+
+        # C16 y C17: deudas (7.1 T4b)
+        if extra.deudas is not None:
+            aportes_ars = sum(
+                (
+                    meta.aportes_ciclos[0]
+                    for meta in extra.metas
+                    if meta.moneda == "ARS" and meta.aportes_ciclos
+                ),
+                Decimal("0"),
+            )
+            ahorrando = esta_ahorrando(datos.inversiones_ars, extra.deudas.apartados_ahorro, aportes_ars)
+            c16 = evaluar_deuda_cara(extra.deudas.deudas, extra.deudas.tasa_plazo_fijo, ahorrando)
+            if c16:
+                lista.append(c16)
+
+            inicio_prox = (
+                extra.cuotas_proximas[0][0]
+                if extra.cuotas_proximas
+                else (datos.ciclo_actual[1] + timedelta(days=1))
+            )
+            compras = extra.cuotas_proximas[0][1] if extra.cuotas_proximas else {}
+            cuotas_mes = {
+                mon: compras.get(mon, Decimal("0"))
+                + extra.deudas.cuotas_prestamos_proximas.get(mon, Decimal("0"))
+                for mon in ("ARS", "USD")
+            }
+            lista.extend(evaluar_peso_cuotas(cuotas_mes, extra.ingreso_habitual, inicio_prox))
 
     return lista
 

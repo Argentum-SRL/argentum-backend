@@ -50,6 +50,7 @@ from app.services.permitirse_dolares import (
 from app.services.permitirse_evaluacion import (
     evaluar_cuotas_cuentas,
     evaluar_mensual_cuentas,
+    linea_peso_cuotas,
     piso_por_contado,
     plata_de_cuentas,
     sobrante_prudente,
@@ -1037,6 +1038,16 @@ def resolver_consulta(
 
     textos = textos_permitirse(datos_dict_texto)
 
+    # 7.1 T4b: peso de todas las cuotas del mes que viene (compras y préstamos) sobre el ingreso
+    linea_peso: str | None = None
+    if modo_norm == "cuotas" and plan is not None and datos.ciclos_futuros:
+        ini_1, fin_1 = datos.ciclos_futuros[0]
+        existentes = sum(
+            (monto for f_venc, monto in datos.cuotas_futuras if ini_1 <= f_venc <= fin_1),
+            Decimal("0.00"),
+        )
+        linea_peso = linea_peso_cuotas(existentes, plan.monto_cuota, datos.ingreso)
+
     # Estructura del bloque ahorros para la API
     bloque_ahorros: dict[str, float] | None = None
     if resultado in ("ahorros", "no_alcanza"):
@@ -1069,6 +1080,7 @@ def resolver_consulta(
         "linea_cuentas": textos["linea_cuentas"],
         "linea_reintegro": textos["linea_reintegro"],
         "linea_juntar": textos["linea_juntar"],
+        "linea_peso_cuotas": linea_peso,
         "libre": float(datos.libre),
         "precio_total": float(precio_ingresado),
         "moneda": moneda_precio,

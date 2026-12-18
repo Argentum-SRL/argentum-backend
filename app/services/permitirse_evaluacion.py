@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
+from app.services.consejos_deudas import TOPE_PESO_CUOTAS, peso_cuotas_pct
 from app.services.fin_de_mes_service import redondear_mil
 
 CERO = Decimal("0.00")
@@ -197,3 +198,23 @@ def meses_para_juntar(falta_bruta: Decimal, sobrante: Decimal | None) -> int | N
     if 1 <= meses <= 36:
         return meses
     return None
+
+
+def linea_peso_cuotas(
+    cuotas_existentes: Decimal,
+    cuota_nueva: Decimal,
+    ingreso: Decimal | None,
+) -> str | None:
+    """
+    7.1 T4b: con la compra, qué parte de lo que entra se va en cuotas el mes que viene (compras
+    y préstamos). Solo se dice desde el 35% (Nación y Provincia 35%; asesores, 30-35% con todas
+    las deudas juntas). Sin ingreso, nada.
+    """
+    total = _dec(cuotas_existentes) + _dec(cuota_nueva)
+    pct = peso_cuotas_pct(total, ingreso)
+    if pct is None or total <= CERO or Decimal(pct) < TOPE_PESO_CUOTAS:
+        return None
+    return (
+        f"Con esta compra, las cuotas del mes que viene serían el {pct}% de lo que te entra. "
+        f"Lo recomendable es no pasar del 35%."
+    )
