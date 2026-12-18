@@ -70,6 +70,9 @@ class PagoPendiente:
     es_estimado: bool
     atrasado: bool
     dias_atraso: int
+    # T4: la cuenta de la que sale o a la que entra (None si la deuda no tiene cuenta).
+    billetera_id: Optional[UUID] = None
+    billetera_nombre: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +151,7 @@ def _pendiente(
 ) -> PagoPendiente:
     """Arma un pago pendiente con su atraso (vencido = fecha anterior a hoy)."""
     atraso = max((hoy - fecha).days, 0)
+    cuenta = deuda.billetera
     return PagoPendiente(
         deuda_id=deuda.id,
         nombre=deuda.nombre,
@@ -160,6 +164,8 @@ def _pendiente(
         es_estimado=estimado,
         atrasado=atraso > 0,
         dias_atraso=atraso,
+        billetera_id=cuenta.id if cuenta is not None else None,
+        billetera_nombre=cuenta.nombre_visible if cuenta is not None else None,
     )
 
 

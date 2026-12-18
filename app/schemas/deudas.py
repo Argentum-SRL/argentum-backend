@@ -30,6 +30,8 @@ class PagoPendienteRead(BaseModel):
     es_estimado: bool
     atrasado: bool
     dias_atraso: int
+    billetera_id: Optional[UUID] = None
+    billetera_nombre: Optional[str] = None
 
 
 class DeudaResumenRead(BaseModel):

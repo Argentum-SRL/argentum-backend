@@ -308,12 +308,14 @@ def test_te10_dashboard_una_sola_lista_y_respuesta_identica(db: Session, monkeyp
                 "saldo_billeteras": 500000.0,
                 "cuotas_proximo_ciclo": 25000.0,
                 "suscripciones_mensuales": 12000.0,
+                "deudas_proximo_ciclo": 0.0,
                 "disponible": 463000.0,
             },
             "usd": {
                 "saldo_billeteras": 200.0,
                 "cuotas_proximo_ciclo": 0.0,
                 "suscripciones_mensuales": 0.0,
+                "deudas_proximo_ciclo": 0.0,
                 "disponible": 200.0,
             },
         },
@@ -323,6 +325,7 @@ def test_te10_dashboard_una_sola_lista_y_respuesta_identica(db: Session, monkeyp
                 "cuotas_pendientes": "25000.00",
                 "suscripciones_pendientes": "12000.00",
                 "facturas_pendientes": "0.00",
+                "deudas_pendientes": "0.00",
                 "saldo_disponible": "463000.00",
                 "compromisos": [
                     {
@@ -353,6 +356,7 @@ def test_te10_dashboard_una_sola_lista_y_respuesta_identica(db: Session, monkeyp
                 "cuotas_pendientes": "0.00",
                 "suscripciones_pendientes": "0.00",
                 "facturas_pendientes": "0.00",
+                "deudas_pendientes": "0.00",
                 "saldo_disponible": "200.00",
                 "compromisos": [],
                 "total_compromisos": "0.00",
@@ -384,6 +388,10 @@ def test_te10_dashboard_una_sola_lista_y_respuesta_identica(db: Session, monkeyp
                 "es_vencido": False,
                 "factura_id": None,
                 "estado_factura": None,
+                # 7.1 T4: solo los pagos de deudas los traen
+                "deuda_id": None,
+                "numero_cuota": None,
+                "es_estimado": None,
             },
             {
                 "id": sub.id.hex,
@@ -400,6 +408,10 @@ def test_te10_dashboard_una_sola_lista_y_respuesta_identica(db: Session, monkeyp
                 "es_vencido": False,
                 "factura_id": None,
                 "estado_factura": None,
+                # 7.1 T4: solo los pagos de deudas los traen
+                "deuda_id": None,
+                "numero_cuota": None,
+                "es_estimado": None,
             },
         ],
     }

@@ -60,6 +60,16 @@ Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, man
 - El descubierto no se paga, cancela, borra ni cambia de cuenta desde Deudas (DESCUBIERTO_SOLO_CUENTA); nombre y nota sí.
 - API: GET /deudas/saldos-negativos, GET y PUT /deudas/descubierto/{billetera_id} (body respuesta: si, no o no_se). La pantalla llega en T7 (BilleteraDetalle e Inicio) y WhatsApp en T6.
 
+### Deudas en los números de la app (T4a)
+- Lo que vence (pagos_proximos_service.pagos_de_deudas): lo que debés con fecha hasta el fin del ciclo, con lo atrasado, entra como tipo "deuda" en los pagos próximos de Inicio, en el disponible libre (deudas_pendientes) y por eso en fin de mes, ¿me lo puedo permitir? y el contexto de la IA. Nombres: "Cuota {n} de {préstamo}", "Adelanto de sueldo de {nombre}" y "Devolverle a {persona}". Cada ítem trae deuda_id, numero_cuota, es_estimado y la cuenta. Con filtro de cuentas, solo las deudas atadas a esas cuentas. Lo que te deben no se descuenta ni se suma (P4). El descubierto no se descuenta: ya está en el saldo de su cuenta. En dólares se descuenta de los dólares (P8).
+- Fin de mes: el gasto del día a día de los ciclos anteriores y del actual no cuenta las transacciones de deudas (el costo de las cuotas ya está en lo que vence; el perdón no mueve plata).
+- Compromisos (compromisos_service): parte d, la próxima cuota que falta de cada préstamo que debés (cuotas_de_prestamos; prestamos y detalle_prestamos en el resultado). Suma a deudas_y_suscripciones y al total. El adelanto y la persona son de una sola vez: van en lo que vence. El gasto variable no cuenta transacciones de deudas.
+- ¿Me lo puedo permitir?: lo que debés con fecha después del fin del ciclo entra en las cuotas futuras de cada ciclo (liberaciones y márgenes), igual que las cuotas de compras.
+- "Lo que se repite" y el clasificador de gastos (movimientos_elegibles y clasificar_gastos) no ven transacciones de deudas: el costo de una cuota no es un hábito ni un fijo.
+- Reintegros: ninguna transacción de una deuda acepta reintegro ("Solo un gasto puede tener reintegro.").
+- Metas (decisión A de Sebastián, 17/12): aportar a una meta nunca se frena por saldo, en la web (meta_service y metas_cuentas_service) ni por WhatsApp (metas.py, etapa_despacho.py y metas_cuentas_wpp.py); la cuenta puede quedar en negativo y aparece la pregunta o el aviso de T3. Sacar de una cuenta de la meta más de lo que tiene sigue frenando.
+- Queda para T4b: Análisis (línea propia con signo y proyección), presupuestos, consejos y avisos (deuda cara antes que ahorro, peso de las cuotas sobre el ingreso), historial (perdón sin doble) y exportaciones.
+
 ### Carpetas e imports
 - Modelos en app/models/deuda.py; servicios en el paquete app/services/deudas/ (un módulo chico por responsabilidad, 400 líneas como mucho); router app/routers/deudas.py; esquemas app/schemas/deudas.py; WhatsApp en app/routers/whatsapp/deudas_wpp.py; tests en tests/deudas/ (nombres test_deudas_*).
 - Dirección única routers → services → models. Imports absolutos desde app. Fuera del paquete, de sus routers y de su archivo de WhatsApp, solo se importa la puerta pública (from app.services.deudas import resumen_deudas y sus tipos). Lo controla tests/deudas/test_deudas_arquitectura_estatico.py.

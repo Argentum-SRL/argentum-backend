@@ -32,6 +32,7 @@ from app.services.cotizacion_reciente import (
     cotizacion_oficial_reciente,
 )
 from app.services.dashboard_service import get_ciclo_fechas
+from app.services.deudas import resumen_deudas
 from app.services.definiciones_service import (
     cond_apartado_de_ahorro,
     cond_billetera_inversion,
@@ -571,6 +572,14 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
             Cuota.fecha_vencimiento > fin_ciclo,
         )
     ).all()
+
+    # 7.1 T4: lo que debés con fecha después del fin del ciclo (cuotas de préstamos, adelanto,
+    # lo que quedaste en devolverle a una persona) también ocupa los ciclos que vienen.
+    # Lo que vence hasta el fin del ciclo ya está descontado en el libre (pagos de deudas).
+    for deuda_res in resumen_deudas(db, usuario.id, hoy=ref_hoy).debes:
+        for pend in deuda_res.pendientes:
+            if pend.fecha > fin_ciclo and pend.monto > Decimal("0"):
+                tx_cuotas.append((pend.fecha, pend.monto, pend.moneda))
 
     tiene_cuotas_usd = any(
         (mon.value if hasattr(mon, "value") else str(mon)).upper() == "USD"

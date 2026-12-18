@@ -161,8 +161,9 @@ def clave_patron(tx: Any) -> str:
 
 def movimientos_elegibles(transacciones: Iterable[Any], ctx: Any) -> list[Any]:
     """
-    Filtra los movimientos que cumplen condición de gasto, no son cuotas hijas
-    y no pertenecen a suscripciones activas declaradas.
+    Filtra los movimientos que cumplen condición de gasto, no son cuotas hijas,
+    no pertenecen a suscripciones activas declaradas ni a una deuda (7.1 T4: el costo de
+    una cuota y el perdón no se repiten como un gasto; la cuota está en Deudas).
     """
     elegibles = []
     for tx in transacciones:
@@ -173,6 +174,8 @@ def movimientos_elegibles(transacciones: Iterable[Any], ctx: Any) -> list[Any]:
         if getattr(tx, "suscripcion_id", None) is not None:
             continue
         if es_espejo(tx):
+            continue
+        if getattr(tx, "rol_deuda", None) is not None:
             continue
         elegibles.append(tx)
     return elegibles

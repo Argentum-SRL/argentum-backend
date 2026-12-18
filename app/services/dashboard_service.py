@@ -395,12 +395,14 @@ def get_dashboard_resumen(
                 "saldo_billeteras": float(saldo_disp_actual["ars"]["saldo_total"]),
                 "cuotas_proximo_ciclo": float(saldo_disp_actual["ars"]["cuotas_pendientes"]),
                 "suscripciones_mensuales": float(saldo_disp_actual["ars"]["suscripciones_pendientes"]),
+                "deudas_proximo_ciclo": float(saldo_disp_actual["ars"].get("deudas_pendientes", 0)),
                 "disponible": float(saldo_disp_actual["ars"]["saldo_disponible"])
             },
             "usd": {
                 "saldo_billeteras": float(saldo_disp_actual["usd"]["saldo_total"]),
                 "cuotas_proximo_ciclo": float(saldo_disp_actual["usd"]["cuotas_pendientes"]),
                 "suscripciones_mensuales": float(saldo_disp_actual["usd"]["suscripciones_pendientes"]),
+                "deudas_proximo_ciclo": float(saldo_disp_actual["usd"].get("deudas_pendientes", 0)),
                 "disponible": float(saldo_disp_actual["usd"]["saldo_disponible"])
             }
         },
