@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 class ConfiguracionNotificacionBase(BaseModel):
     usuario_id: UUID | None = None
     cuota_vence_activo: bool = True
-    cuota_vence_anticipacion_dias: int = 3
+    cuota_vence_anticipacion_dias: int = 2
     cuota_vence_web: bool = True
     cuota_vence_whatsapp: bool = True
 

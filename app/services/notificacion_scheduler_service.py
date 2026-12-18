@@ -9,12 +9,19 @@ from app.models.usuario import Usuario, Moneda
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.services import cuotas_sin_tarjeta_service
 from app.services.notificacion_service import crear_notificacion
+from app.services.recordatorios_service import (
+    ENLACES,
+    fechas_de_recordatorio,
+    recordatorios_de_deudas,
+)
 from app.services.textos_avisos_web import (
     texto_cuota_sin_tarjeta_vence,
     texto_inactividad,
     texto_resumen_ciclo,
     texto_resumen_semanal,
     texto_resumen_tarjeta_vence,
+    texto_recordatorio_deuda,
+    texto_resumen_tarjeta_vence_hoy,
     texto_suscripcion_hoy,
     texto_suscripcion_proxima,
 )
@@ -47,6 +54,9 @@ def _job_notificaciones_cuotas(db_session_factory):
     Detecta cuotas próximas a vencer y notifica según corresponda:
     - Para cuotas con tarjeta: notifica por el resumen consolidado de la tarjeta.
     - Para cuotas sin tarjeta: notifica por la cuota individual.
+    - 7.1 T5 (recordatorios): avisa los días antes que elige la persona y también el día
+      (recordatorios_service.fechas_de_recordatorio), y suma las deudas: cuotas de préstamos,
+      adelanto de sueldo, lo que quedaste en devolver y los cobros pactados de Te deben.
     """
     db: Session = db_session_factory()
     lock_adquirido = False
@@ -77,7 +87,7 @@ def _job_notificaciones_cuotas(db_session_factory):
             if not aviso_activo(db, usuario_id, TipoNotificacion.CUOTA_VENCE):
                 continue
             dias = config.cuota_vence_anticipacion_dias
-            fecha_objetivo = hoy + timedelta(days=dias)
+            fechas = fechas_de_recordatorio(hoy, dias)
 
             # ─────────────────────────────────────────────────────────────────
             # PARTE 1: Cuotas CON tarjeta → notificar por resumen de tarjeta
@@ -94,8 +104,8 @@ def _job_notificaciones_cuotas(db_session_factory):
                 if not fecha_vencimiento_resumen:
                     continue
 
-                # Verificar si el vencimiento del resumen cae en la fecha objetivo (hoy + N días)
-                if fecha_vencimiento_resumen != fecha_objetivo:
+                # El vencimiento del resumen cae dentro de N días o es hoy (7.1 T5)
+                if fecha_vencimiento_resumen not in fechas:
                     continue
 
                 total_resumen = resumen.total_comprometido_resumen_actual
@@ -103,11 +113,16 @@ def _job_notificaciones_cuotas(db_session_factory):
                 if not total_resumen or float(total_resumen) <= 0:
                     continue
 
-                mensaje = texto_resumen_tarjeta_vence(
-                    nombre_tarjeta_wpp(tarjeta),
-                    resumen.fecha_cierre_proximo,
-                    fecha_vencimiento_resumen,
-                )
+                if fecha_vencimiento_resumen == hoy:
+                    mensaje = texto_resumen_tarjeta_vence_hoy(
+                        nombre_tarjeta_wpp(tarjeta), total_resumen, tarjeta.moneda
+                    )
+                else:
+                    mensaje = texto_resumen_tarjeta_vence(
+                        nombre_tarjeta_wpp(tarjeta),
+                        resumen.fecha_cierre_proximo,
+                        fecha_vencimiento_resumen,
+                    )
 
                 grupo_override = f"RESUMEN_TARJETA_{tarjeta.id}_{hoy.strftime('%Y%m%d')}"
 
@@ -123,7 +138,18 @@ def _job_notificaciones_cuotas(db_session_factory):
                     canal_web=config.cuota_vence_web,
                     canal_whatsapp=config.cuota_vence_whatsapp,
                     grupo_agrupacion_override=grupo_override,
-                    datos_template={"tarjeta_nombre": tarjeta.nombre, "fecha_cierre": resumen.fecha_cierre_proximo.strftime('%d/%m/%Y'), "fecha_vencimiento": fecha_vencimiento_resumen.strftime('%d/%m/%Y')},
+                    datos_template={
+                        "tarjeta_nombre": tarjeta.nombre,
+                        "fecha_cierre": resumen.fecha_cierre_proximo.strftime('%d/%m/%Y'),
+                        "fecha_vencimiento": fecha_vencimiento_resumen.strftime('%d/%m/%Y'),
+                        "recordatorio": {
+                            "tipo": "resumen_tarjeta",
+                            "nombre": nombre_tarjeta_wpp(tarjeta),
+                            "monto": str(total_resumen),
+                            "moneda": getattr(tarjeta.moneda, "value", str(tarjeta.moneda)),
+                            "fecha": fecha_vencimiento_resumen.isoformat(),
+                        },
+                    },
                 )
 
             # ─────────────────────────────────────────────────────────────────
@@ -136,13 +162,14 @@ def _job_notificaciones_cuotas(db_session_factory):
                 .filter(
                     GrupoCuotas.usuario_id == usuario_id,
                     GrupoCuotas.tarjeta_id == None,
-                    Cuota.fecha_vencimiento == fecha_objetivo,
+                    Cuota.fecha_vencimiento.in_(fechas),
                     Cuota.pagada == False,
                 )
                 .all()
             )
 
             for cuota in cuotas_sin_tarjeta:
+                fecha_objetivo = cuota.fecha_vencimiento
                 grupo = cuota.grupo
                 descripcion = getattr(grupo, 'descripcion', 'Compra en cuotas') if grupo else 'Compra en cuotas'
                 cantidad = getattr(grupo, 'cantidad_cuotas', '?') if grupo else '?'
@@ -166,6 +193,7 @@ def _job_notificaciones_cuotas(db_session_factory):
                     monto,
                     moneda_cuota,
                     cuenta=cuenta_cuota,
+                    hoy=hoy,
                 )
 
                 crear_notificacion(
@@ -179,7 +207,45 @@ def _job_notificaciones_cuotas(db_session_factory):
                     deep_link="/app/transacciones?tab=cuotas" if cuenta_cuota else "/app/tarjetas",
                     canal_web=config.cuota_vence_web,
                     canal_whatsapp=config.cuota_vence_whatsapp,
-                    datos_template={"cuota_progreso": f"{numero}/{cantidad}", "descripcion": descripcion, "fecha": fecha_objetivo.strftime('%d/%m/%Y'), "monto_fmt": monto_fmt},
+                    datos_template={
+                        "cuota_progreso": f"{numero}/{cantidad}",
+                        "descripcion": descripcion,
+                        "fecha": fecha_objetivo.strftime('%d/%m/%Y'),
+                        "monto_fmt": monto_fmt,
+                        "recordatorio": {
+                            "tipo": "cuota",
+                            "cuota_id": str(cuota.id),
+                            "nombre": descripcion,
+                            "numero_cuota": numero,
+                            "monto": str(monto),
+                            "moneda": getattr(moneda_cuota, "value", str(moneda_cuota)),
+                            "fecha": fecha_objetivo.isoformat(),
+                        },
+                    },
+                )
+
+            # ─────────────────────────────────────────────────────────────────
+            # PARTE 3 (7.1 T5): deudas y cobros pactados → un aviso por cuota o deuda
+            # ─────────────────────────────────────────────────────────────────
+            for rec in recordatorios_de_deudas(db, usuario_id, hoy, dias):
+                mensaje = texto_recordatorio_deuda(
+                    rec.tipo, rec.sentido, rec.nombre, rec.monto, rec.moneda, rec.fecha, hoy,
+                    numero_cuota=rec.numero_cuota, cantidad_cuotas=rec.cantidad_cuotas,
+                    es_estimado=rec.es_estimado, cuenta=rec.cuenta,
+                )
+                crear_notificacion(
+                    db=db,
+                    usuario_id=usuario_id,
+                    tipo=TipoNotificacion.CUOTA_VENCE,
+                    nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
+                    mensaje=mensaje,
+                    entidad_tipo="deuda",
+                    entidad_id=rec.deuda_id,
+                    deep_link=ENLACES["cobro" if rec.sentido == "te_deben" else "deuda"],
+                    canal_web=config.cuota_vence_web,
+                    canal_whatsapp=config.cuota_vence_whatsapp,
+                    grupo_agrupacion_override=f"{rec.grupo}_{hoy.strftime('%Y%m%d')}",
+                    datos_template=rec.datos(),
                 )
 
         logger.info("Job notificaciones_cuotas completado")

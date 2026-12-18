@@ -51,8 +51,11 @@ N4 Meta cumplida:
   Juntaste {monto objetivo}.
 N5 Factura: a 3 días: La factura de {descripcion} de {monto exacto} vence el {fecha}.   El día: La factura de {descripcion} de {monto exacto} vence hoy.
 N6 Resumen de tarjeta por vencer: El resumen de tu {tarjeta} cierra el {fecha cierre} y vence el {fecha vencimiento}.
+   El día (7.1 T5): El resumen de tu {tarjeta} vence hoy: {monto}.
 N7 Cuota sin tarjeta por vencer: La cuota {n} de {total} de {descripcion} vence el {fecha}: {monto exacto}.
    Desde V6, si la compra es sin tarjeta (Mercado Crédito y parecidos): La cuota {n} de {total} de {descripcion} sale de {cuenta} el {fecha}: {monto exacto}. (deep_link /app/transacciones?tab=cuotas)
+   El día (7.1 T5): "hoy" en vez de "el {fecha}".
+   N6 y N7 salen los días antes que elige la persona en Perfil (2 si no eligió) y el día.
 N8 Suscripción, el día del cobro: Hoy se cobra {nombre}: {monto}.
 N9 Suscripción, aviso antes: {nombre} se cobra el {fecha}: {monto}.   Con 1 día de anticipación: Mañana se cobra {nombre}: {monto}.
 N10 Inactividad (deep_link /app/transacciones):
@@ -91,6 +94,15 @@ N19 Aviso del mes de una cuenta (AVISO_CUENTA, V6, decisiones 16A, 1A y 2A; como
               Te cobra unos {monto} por mes de comisiones ({monto anual} al año).
               La caja de ahorro en pesos es gratis por norma del Banco Central: pedila en tu banco.
   Los textos del detalle de la cuenta son los mismos sin el renglón con la cuenta: texto_cuenta_no_rinde, texto_cuenta_tope, texto_cuenta_inflacion y texto_cuenta_mantenimiento (textos_avisos_web.py, como texto_aviso_cuenta).
+
+N20 Recordatorio de una deuda o un cobro (CUOTA_VENCE, 7.1 T5; los días antes que elige la persona y el día; deep_link /app/deudas; {cuándo} es "hoy", "mañana" o "el {fecha}"; si el título pasa de 90 caracteres se recorta el nombre con "…"):
+  Cuota de un préstamo: La cuota {n} de {total} de tu préstamo de {nombre} vence {cuándo}: {monto exacto}.
+  Adelanto de sueldo: Tu adelanto de sueldo de {nombre} se descuenta {cuándo}: {monto}.
+  Con tasa estimada, después del monto: " (estimado)".
+  Lo que quedaste en devolverle a una persona: Quedaste en devolverle a {nombre} {cuándo}: {monto}.
+  Si sale de una cuenta, segundo renglón: Sale de {cuenta}.
+  Lo que una persona quedó en devolverte: {nombre} quedó en devolverte {cuándo}: {monto}.
+  A la otra persona nunca se le escribe.
 
 Los datos de las plantillas de Meta (datos_template) no cambian: las plantillas viven en Meta.
 

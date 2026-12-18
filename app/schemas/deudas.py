@@ -276,3 +276,30 @@ class CuentaDescubiertoRead(BaseModel):
     costo_mensual: Optional[Decimal] = None
     es_estimado: bool
     texto: str
+
+
+class RecordatorioRead(BaseModel):
+    """Algo que vence (7.1 T5): para pagar (tarjeta, cuota, factura, deuda) o para cobrar."""
+
+    id: str
+    tipo: str
+    sentido: str
+    nombre: str
+    monto: float
+    moneda: str
+    fecha: date
+    dias_restantes: int
+    atrasado: bool
+    es_estimado: bool
+    cuenta: Optional[str] = None
+    deuda_id: Optional[str] = None
+    numero_cuota: Optional[int] = None
+    deep_link: str
+
+
+class RecordatoriosRead(BaseModel):
+    """Todo lo que vence en los próximos días, con lo atrasado primero."""
+
+    hoy: date
+    dias: int
+    items: list[RecordatorioRead]

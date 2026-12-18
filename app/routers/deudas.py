@@ -21,6 +21,8 @@ T3: GET /deudas/saldos-negativos (las billeteras en negativo y qué corresponde 
 GET /deudas/descubierto/{billetera_id} y PUT /deudas/descubierto/{billetera_id} (la respuesta a
 "¿Tu banco te deja quedar en negativo?": Sí anota el descubierto en Debés; No o No sé lo saca).
 Ninguna billetera se frena por quedar en negativo (P1).
+T5: GET /deudas/recordatorios (todo lo que vence en los próximos días, para pagar o cobrar, con lo
+atrasado primero; sale de recordatorios_service).
 """
 from __future__ import annotations
 
@@ -54,9 +56,10 @@ from app.schemas.deudas import (
     PerdonIn,
     PrestadoCreate,
     PrestamoCreate,
+    RecordatoriosRead,
     ResumenDeudasRead,
 )
-from app.services import idempotencia_service, transaccion_service
+from app.services import idempotencia_service, recordatorios_service, transaccion_service
 from app.services.deudas import errores, resumen_deudas
 from app.services.deudas.altas import crear_adelanto, crear_deuda_persona, crear_prestamo
 from app.services.deudas.calculo import CANTIDAD_CUOTAS_MAXIMA, plan_prestamo
@@ -170,6 +173,18 @@ def ver_saldos_negativos(
 ):
     """Las billeteras en negativo: pregunta, descubierto o falta anotar (nada se frena, P1)."""
     return [asdict(c) for c in saldos_negativos(db, usuario.id)]
+
+
+@router.get("/recordatorios", response_model=RecordatoriosRead)
+def ver_recordatorios(
+    dias: int = Query(recordatorios_service.DIAS_LISTA, ge=1, le=60),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Lo que vence en los próximos `dias` días (y lo atrasado): pagos y cobros pactados."""
+    hoy = hoy_argentina()
+    items = recordatorios_service.vencimientos(db, usuario, hoy=hoy, dias=dias)
+    return {"hoy": hoy, "dias": dias, "items": items}
 
 
 @router.get("/descubierto/{billetera_id}", response_model=CuentaDescubiertoRead)

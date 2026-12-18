@@ -214,6 +214,14 @@ D15 Avisos de una línea:
   Saldo, varias cuentas en cualquier otro caso: Ojo: {n} son de antes de que cargaras tus saldos: cuentan en el mes, pero no los cambian.
   Resumen sin pagar: Ojo: el resumen de {tarjeta corta} de {monto} venció el {dd/mm} y sigue sin pagar.  (varios: Ojo: tenés {n} resúmenes sin pagar; el más viejo venció el {dd/mm}.)
   Frescura y fin de mes: quedan como están.
+  Lo que vence (7.1 T5; una sola vez por recordatorio, después del de resumen sin pagar y del de personas; {cuándo} es "hoy", "mañana" o "el {dd/mm}"; si pasa de 90 caracteres se recorta el nombre con "…"):
+    Cuota de un préstamo: Ojo: {cuándo} vence la cuota {n} de tu préstamo de {nombre}: {monto exacto}.
+    Adelanto de sueldo: Ojo: {cuándo} se descuenta tu adelanto de sueldo de {nombre}: {monto}.
+    Devolverle a una persona: Ojo: quedaste en devolverle {monto} a {nombre} {cuándo}.
+    Cobro pactado: Ojo: {nombre} quedó en devolverte {monto} {cuándo}.
+    Cuota sin tarjeta: Ojo: {cuándo} vence la cuota {n} de {descripcion}: {monto exacto}.
+    Resumen de tarjeta: Ojo: {cuándo} vence el resumen de {tarjeta corta}: {monto}.
+    Dos o más: Ojo: tenés {n} vencimientos hasta {cuándo}: miralos en miargentum.com.   (todos hoy: Ojo: tenés {n} vencimientos hoy: miralos en miargentum.com.)
   Personas: Si te acordás para qué era, decime _era el súper_ y lo cambio.  /  Si te acordás qué era, decime _era un regalo_ y lo cambio.
   "Si fue con otra, decime cuál." y "Si fue con otra tarjeta, decime cuál." SE SACAN de todos los mensajes (se enseña una vez en la bienvenida).
 D16 Facturas y fotos:
