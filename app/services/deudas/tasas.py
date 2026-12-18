@@ -2,9 +2,15 @@
 Tasa estimada de una deuda (7.1 T0). Solo lee la base: nunca llama afuera.
 
 La persona nunca carga una tasa (P2). Para estimar el costo de un préstamo o de un adelanto
-se usa la tasa de préstamos personales que publica el BCRA (promedio ponderado por monto de
-lo otorgado cada día); para el descubierto, la de adelantos en cuenta corriente. Las guarda
-el job diario de tasas (tasas_service._actualizar_tasas_credito).
+y del descubierto se usa la tasa de préstamos personales que publica el BCRA (promedio
+ponderado por monto de lo otorgado cada día). Las guarda el job diario de tasas
+(tasas_service._actualizar_tasas_credito).
+
+Descubierto (decisión A de Sebastián, 17/12/2026): la serie de adelantos en cuenta corriente
+del BCRA es la de empresas (acuerdo de 1 a 7 días, 10 millones o más; 29,57% el 14/12) y
+mostraría la mitad de lo que se cobra a una persona (Banco Provincia, vigencia 06/2026: 50%
+con acuerdo y 60% sin acuerdo). La de préstamos personales queda más cerca de lo real. El job
+sigue guardando la de adelantos para 7.1 T8.
 
 Como el dato diario salta de un día a otro, se toma la mediana de los últimos 20 días con
 dato dentro de los últimos 45 días (un mes hábil, robusta a un día raro). Sin dato, None:
@@ -22,11 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.models.deuda import TipoDeuda
 from app.models.tasa_entidad import TasaEntidad
-from app.services.tasas_service import (
-    CLAVE_ADELANTOS_CUENTA_CORRIENTE,
-    CLAVE_PRESTAMOS_PERSONALES,
-    FUENTE_CREDITO_BCRA,
-)
+from app.services.tasas_service import CLAVE_PRESTAMOS_PERSONALES, FUENTE_CREDITO_BCRA
 
 DIAS_VENTANA = 45
 CANTIDAD_DATOS = 20
@@ -35,7 +37,7 @@ CANTIDAD_DATOS = 20
 _CLAVE_POR_TIPO = {
     TipoDeuda.PRESTAMO: CLAVE_PRESTAMOS_PERSONALES,
     TipoDeuda.ADELANTO_SUELDO: CLAVE_PRESTAMOS_PERSONALES,
-    TipoDeuda.DESCUBIERTO: CLAVE_ADELANTOS_CUENTA_CORRIENTE,
+    TipoDeuda.DESCUBIERTO: CLAVE_PRESTAMOS_PERSONALES,
 }
 
 

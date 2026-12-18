@@ -14,6 +14,10 @@ Reglas (base de conocimiento, sección F):
   (o el atraso, si ya pasó). Las personas no van a la Central de Deudores.
 - Totales por moneda, sin convertir (P8). Lo que te deben no es plata disponible (P4): este
   resumen lo informa aparte y no lo suma a nada.
+- Descubierto (T3): no tiene movimientos. Lo que se debe es lo usado, el saldo negativo de su
+  billetera hoy (descubierto.usado_de), con el costo estimado de un mes. Sin nada usado, no
+  aparece. Ese negativo ya está en el saldo de la billetera: quien sume plata disponible no lo
+  tiene que restar otra vez.
 """
 from __future__ import annotations
 
@@ -38,9 +42,11 @@ from app.models.deuda import (
 )
 from app.services.deudas.calculo import (
     CuotaPlan,
+    costo_descubierto_mensual,
     plan_de_deuda,
     situacion_central_deudores,
 )
+from app.services.deudas.descubierto import usado_de
 from app.utils.fecha import hoy_argentina
 
 CERO = Decimal("0.00")
@@ -86,6 +92,8 @@ class DeudaResumen:
     es_estimado: bool
     tna: Optional[Decimal]
     pendientes: tuple[PagoPendiente, ...] = field(default_factory=tuple)
+    # Descubierto (T3): costo estimado de un mes con lo usado hoy (None en las demás o sin tasa).
+    costo_mensual: Optional[Decimal] = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +165,8 @@ def _pendiente(
 
 def _resumir(deuda: Deuda, hoy: date) -> DeudaResumen:
     """Resumen de una deuda activa."""
+    if deuda.tipo == TipoDeuda.DESCUBIERTO:
+        return _resumir_descubierto(deuda)
     movimientos = list(deuda.movimientos)
     saldo = _saldo(movimientos, hoy)
     plan = _plan(deuda)
@@ -197,6 +207,29 @@ def _resumir(deuda: Deuda, hoy: date) -> DeudaResumen:
     )
 
 
+def _resumir_descubierto(deuda: Deuda) -> DeudaResumen:
+    """Descubierto: lo usado es el negativo de su billetera hoy; sin cuotas ni atraso."""
+    usado = usado_de(deuda.billetera)
+    return DeudaResumen(
+        id=deuda.id,
+        sentido=_valor(deuda.sentido),
+        tipo=_valor(deuda.tipo),
+        nombre=deuda.nombre,
+        moneda=_valor(deuda.moneda),
+        saldo=usado,
+        falta_pagar=None,
+        cantidad_cuotas=None,
+        cuotas_pagas=0,
+        proximo=None,
+        cuotas_atrasadas=0,
+        dias_atraso=0,
+        situacion_bcra=situacion_central_deudores(0),
+        es_estimado=True,
+        tna=deuda.tna,
+        costo_mensual=costo_descubierto_mensual(usado, deuda.tna),
+    )
+
+
 def resumir_deuda(deuda: Deuda, hoy: date) -> DeudaResumen:
     """Resumen de una sola deuda (para el detalle; uso interno del paquete)."""
     return _resumir(deuda, hoy)
@@ -205,8 +238,11 @@ def resumir_deuda(deuda: Deuda, hoy: date) -> DeudaResumen:
 def terminada(res: DeudaResumen) -> bool:
     """
     Un préstamo o adelanto con todas las cuotas pagas y nada por devolver ya terminó (T1): no
-    aparece en Debés aunque su estado siga activo. Una persona nunca termina sola (P1).
+    aparece en Debés aunque su estado siga activo. Una persona nunca termina sola (P1). Un
+    descubierto sin nada usado tampoco aparece (T3).
     """
+    if res.tipo == TipoDeuda.DESCUBIERTO.value:
+        return res.saldo <= CERO
     return (
         res.cantidad_cuotas is not None
         and not res.pendientes
@@ -229,7 +265,7 @@ def resumen_deudas(
     deudas = db.execute(
         select(Deuda)
         .where(Deuda.usuario_id == usuario_id, Deuda.estado == EstadoDeuda.ACTIVA)
-        .options(selectinload(Deuda.movimientos))
+        .options(selectinload(Deuda.movimientos), selectinload(Deuda.billetera))
         .order_by(Deuda.fecha_inicio, Deuda.fecha_creacion)
     ).scalars().all()
 

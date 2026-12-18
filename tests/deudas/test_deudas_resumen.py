@@ -163,12 +163,15 @@ def _tasas(db):
 
 
 def test_r4_tasa_estimada_mediana_de_los_ultimos_20(sdb):
-    """R4: mediana de los últimos 20 días con dato (45 días); persona 0; sin dato None."""
+    """
+    R4: mediana de los últimos 20 días con dato (45 días); persona 0; sin dato None. El
+    descubierto usa préstamos personales, no adelantos a empresas (T3, decisión A del 17/12).
+    """
     assert tasa_estimada(sdb, TipoDeuda.PRESTAMO, HOY) is None
     _tasas(sdb)
     assert tasa_estimada(sdb, TipoDeuda.PRESTAMO, HOY) == D("71.5000")
     assert tasa_estimada(sdb, TipoDeuda.ADELANTO_SUELDO, HOY) == D("71.5000")
-    assert tasa_estimada(sdb, TipoDeuda.DESCUBIERTO, HOY) == D("30.0000")
+    assert tasa_estimada(sdb, TipoDeuda.DESCUBIERTO, HOY) == D("71.5000")
     assert tasa_estimada(sdb, TipoDeuda.PERSONA, HOY) == D("0")
 
 

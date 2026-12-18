@@ -17,6 +17,10 @@ T2: POST /deudas/te-deben (prestar), /deudas/gastos-compartidos (repartir un gas
 uno nuevo: solo tu parte es gasto), /deudas/cobros (una plata que entró es lo que te devolvió
 una persona), /deudas/cobros/{transaccion_id}/deshacer (vuelve a ser ingreso) y
 /deudas/{id}/perdonar (lo que falta pasa a gasto o ingreso, sin mover plata).
+T3: GET /deudas/saldos-negativos (las billeteras en negativo y qué corresponde a cada una),
+GET /deudas/descubierto/{billetera_id} y PUT /deudas/descubierto/{billetera_id} (la respuesta a
+"¿Tu banco te deja quedar en negativo?": Sí anota el descubierto en Debés; No o No sé lo saca).
+Ninguna billetera se frena por quedar en negativo (P1).
 """
 from __future__ import annotations
 
@@ -35,6 +39,7 @@ from app.models.usuario import Usuario
 from app.schemas.deudas import (
     AdelantoCreate,
     CancelarDeudaIn,
+    CuentaDescubiertoRead,
     CuotaEstimadaRead,
     CobroIn,
     CuotaRealIn,
@@ -42,6 +47,7 @@ from app.schemas.deudas import (
     DeudaPersonaCreate,
     DeudaResumenRead,
     DeudaUpdate,
+    DescubiertoIn,
     GastoCompartidoIn,
     GastoCompartidoRead,
     PagoDeudaIn,
@@ -55,6 +61,12 @@ from app.services.deudas import errores, resumen_deudas
 from app.services.deudas.altas import crear_adelanto, crear_deuda_persona, crear_prestamo
 from app.services.deudas.calculo import CANTIDAD_CUOTAS_MAXIMA, plan_prestamo
 from app.services.deudas.cobros import cobrar_con_transaccion, deshacer_cobro
+from app.services.deudas.descubierto import (
+    estado_de_cuenta,
+    obtener_billetera,
+    responder,
+    saldos_negativos,
+)
 from app.services.deudas.detalle import detalle_deuda
 from app.services.deudas.edicion import borrar_deuda, editar_deuda, informar_cuota_real
 from app.services.deudas.errores import ErrorDeuda
@@ -149,6 +161,41 @@ def ver_cuota_estimada(
         tna=tna,
         es_estimado=True,
     )
+
+
+@router.get("/saldos-negativos", response_model=list[CuentaDescubiertoRead])
+def ver_saldos_negativos(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Las billeteras en negativo: pregunta, descubierto o falta anotar (nada se frena, P1)."""
+    return [asdict(c) for c in saldos_negativos(db, usuario.id)]
+
+
+@router.get("/descubierto/{billetera_id}", response_model=CuentaDescubiertoRead)
+def ver_descubierto(
+    billetera_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Cómo está una billetera con respecto al negativo y al descubierto."""
+    return _hacer(
+        lambda: asdict(estado_de_cuenta(db, obtener_billetera(db, usuario.id, billetera_id)))
+    )
+
+
+@router.put("/descubierto/{billetera_id}", response_model=CuentaDescubiertoRead)
+def contestar_descubierto(
+    billetera_id: UUID,
+    data: DescubiertoIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """"¿Tu banco te deja quedar en negativo?": Sí anota el descubierto; No o No sé lo saca."""
+    cuenta = _hacer(lambda: asdict(responder(db, usuario.id, billetera_id, data.respuesta)))
+    _avisar(db, usuario)
+    db.commit()
+    return cuenta
 
 
 @router.post("/prestamos", response_model=DetalleDeudaRead, status_code=status.HTTP_201_CREATED)

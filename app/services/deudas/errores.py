@@ -77,6 +77,13 @@ FALTA_A_QUIEN = "Elegí quién te devolvió la plata."
 SOLO_PERSONA_PERDON = "Solo se perdona una deuda con una persona."
 NADA_QUE_PERDONAR = "No falta nada por devolver."
 
+# Descubierto (T3)
+FALTA_RESPUESTA = "Elegí una respuesta: Sí, No o No sé."
+SOLO_BANCO_DESCUBIERTO = "Solo una cuenta de banco en pesos puede tener descubierto."
+DESCUBIERTO_SOLO_CUENTA = (
+    "El descubierto sigue al saldo de la billetera. Se cambia desde la billetera."
+)
+
 TODOS = (
     NO_EXISTE_DEUDA,
     NO_EXISTE_CUENTA,
@@ -128,4 +135,7 @@ TODOS = (
     FALTA_A_QUIEN,
     SOLO_PERSONA_PERDON,
     NADA_QUE_PERDONAR,
+    FALTA_RESPUESTA,
+    SOLO_BANCO_DESCUBIERTO,
+    DESCUBIERTO_SOLO_CUENTA,
 )

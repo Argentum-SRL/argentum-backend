@@ -200,6 +200,29 @@ def plan_adelanto(
     ]
 
 
+# Descubierto (T3): el banco cobra interés por los días en negativo; se estima un mes.
+DIAS_MES_DESCUBIERTO = 30
+
+
+def costo_descubierto_mensual(
+    usado: Decimal | int | float | str, tna: Decimal | int | float | str | None
+) -> Optional[Decimal]:
+    """
+    Costo estimado de 30 días de descubierto: interés simple (usado × TNA × 30 / 365) más 21%
+    de IVA, como cobran los bancos sobre el saldo deudor diario. Sin tasa, None (no se inventa).
+    Ej.: $ 100.000 al 60% → interés $ 4.931,51 + IVA $ 1.035,62 = $ 5.967,13.
+    """
+    if tna is None:
+        return None
+    usado_d = _centavos(_dec(usado))
+    if usado_d <= Decimal("0"):
+        return Decimal("0.00")
+    interes = _centavos(
+        usado_d * _dec(tna) / Decimal("100") * Decimal(DIAS_MES_DESCUBIERTO) / Decimal("365")
+    )
+    return interes + _centavos(interes * IVA_INTERES)
+
+
 def plan_de_deuda(deuda) -> list[CuotaPlan]:
     """
     Plan de cuotas de una deuda (préstamo o adelanto de sueldo); vacío si le faltan datos o si

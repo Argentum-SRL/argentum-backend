@@ -129,6 +129,14 @@ class Deuda(Base):
             postgresql_where=text("tipo = 'persona' AND estado = 'activa'"),
             sqlite_where=text("tipo = 'persona' AND estado = 'activa'"),
         ),
+        # Un solo descubierto activo por billetera (T3).
+        Index(
+            "uq_deudas_descubierto_activo",
+            "billetera_id",
+            unique=True,
+            postgresql_where=text("tipo = 'descubierto' AND estado = 'activa'"),
+            sqlite_where=text("tipo = 'descubierto' AND estado = 'activa'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)

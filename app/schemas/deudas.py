@@ -1,6 +1,6 @@
 """
 Esquemas de la API de deudas (7.1 T0 lectura; T1 altas, pagos y cambios de lo que se debe; T2
-te deben, gastos compartidos, cobros y perdón).
+te deben, gastos compartidos, cobros y perdón; T3 descubierto y saldos negativos).
 """
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ class DeudaResumenRead(BaseModel):
     situacion_bcra: Optional[int] = None
     es_estimado: bool
     tna: Optional[Decimal] = None
+    costo_mensual: Optional[Decimal] = None
 
 
 class ResumenDeudasRead(BaseModel):
@@ -244,3 +245,32 @@ class PerdonIn(BaseModel):
 
     fecha: Optional[date] = None
     familiar: bool = False
+
+
+# ---------------------------------------------------------------------------
+# T3: descubierto y saldos negativos
+# ---------------------------------------------------------------------------
+
+
+class DescubiertoIn(BaseModel):
+    """Respuesta a "¿Tu banco te deja quedar en negativo?": si, no o no_se."""
+
+    respuesta: str = Field(max_length=10)
+
+
+class CuentaDescubiertoRead(BaseModel):
+    """Cómo está una billetera: pregunta, descubierto, falta_anotar o al_dia."""
+
+    billetera_id: UUID
+    nombre: str
+    moneda: str
+    saldo: Decimal
+    estado: str
+    respuesta: Optional[str] = None
+    puede_tener_descubierto: bool
+    deuda_id: Optional[UUID] = None
+    usado: Decimal
+    tna: Optional[Decimal] = None
+    costo_mensual: Optional[Decimal] = None
+    es_estimado: bool
+    texto: str

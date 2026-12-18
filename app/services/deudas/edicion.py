@@ -9,6 +9,7 @@ Editar y borrar una deuda (7.1 T1).
 - Cuota real (préstamo): con la cuota que dice la persona (o la del primer débito) se deduce la
   tasa y se rearma el plan: el préstamo deja de ser estimado (P2, la tasa nunca se pide).
 - Borrar: se borran sus movimientos y transacciones, devolviendo el saldo que movieron.
+- Descubierto (T3): solo nombre y nota; lo demás se cambia desde la billetera.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from app.models.deuda import Deuda, EstadoDeuda, OrigenTasaDeuda, TipoDeuda
 from app.services.deudas import errores
 from app.services.deudas.altas import nota_limpia, validar_fecha_cobro
 from app.services.deudas.calculo import tna_desde_cuota
+from app.services.deudas.descubierto import frenar_si_es_descubierto
 from app.services.deudas.nombres import clave_de_persona
 from app.services.deudas.pagos import NOTA_CANCELACION
 from app.services.deudas.programa import reprogramar
@@ -105,6 +107,8 @@ def editar_deuda(
 ) -> Deuda:
     """Aplica los cambios que vinieron (solo las claves presentes)."""
     hoy = hoy or hoy_argentina()
+    if set(cambios) - {"nombre", "nota"}:
+        frenar_si_es_descubierto(deuda)
     if deuda.estado != EstadoDeuda.ACTIVA and set(cambios) - {"nombre", "nota"}:
         raise errores.ErrorDeuda(errores.YA_CERRADA)
     if "nombre" in cambios:
@@ -152,6 +156,7 @@ def informar_cuota_real(db: Session, deuda: Deuda, cuota, hoy: Optional[date] = 
 
 def borrar_deuda(db: Session, deuda: Deuda) -> None:
     """Borra la deuda con todo lo anotado, devolviendo el saldo que movió en las cuentas."""
+    frenar_si_es_descubierto(deuda)
     for mov in list(deuda.movimientos):
         borrar_movimiento(db, mov)
     db.delete(deuda)
