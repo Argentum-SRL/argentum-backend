@@ -170,7 +170,10 @@ def test_tw5_le_preste_con_cuenta_propone_y_suma(db, bot):
     assert env[-1] == "Listo, anoté que le prestaste $50.000 a Juan."
     _enviar(TEL, "le presté 10 mil a juan desde santander")
     _enviar(TEL, "dale")
-    assert env[-1] == "Listo, anoté que le prestaste $10.000 a Juan.\nTe debe $60.000 en total."
+    assert env[-1] == (
+        "Listo, anoté que le prestaste $10.000 a Juan.\nTe debe $60.000 en total.\n"
+        "Santander quedó en negativo."
+    )
     assert len(_deudas(db, SentidoDeuda.TE_DEBEN)) == 1
     assert _saldo(db, bot["santander"]) == antes - Decimal("60000")
     _textos_ok(env)

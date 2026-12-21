@@ -422,6 +422,10 @@ def armar_respuesta_permitirse(resultado: dict, consulta: dict) -> str:
     if resultado.get("linea_cuentas"):
         partes.append(resultado["linea_cuentas"])
 
+    # 7.1 T6b: qué parte de lo que entra se va en cuotas (desde el 35%), igual que en la web
+    if resultado.get("linea_peso_cuotas"):
+        partes.extend(partir_linea_wpp(resultado["linea_peso_cuotas"]))
+
     if linea_ahorros:
         partes.append(linea_ahorros)
 

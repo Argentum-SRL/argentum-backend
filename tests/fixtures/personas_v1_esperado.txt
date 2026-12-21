@@ -38,6 +38,8 @@ Persona: P1 | Consulta: 3c TNA 80% 300% ($2400000) | Resultado: bien
 Te entra bien.
 Son 3 cuotas de $908.960 ($2.726.879 en total).
 Cada mes te quedarían al menos $791.040 después de tus gastos de siempre.
+Con esta compra, las cuotas del mes que viene serían el 36% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P1 | Consulta: 6c sin interés 100% ($800000) | Resultado: bien
 Te entra bien.
@@ -174,16 +176,22 @@ Persona: P2 | Consulta: 3c TNA 80% 100% ($940000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $356.009 ($1.068.028 en total).
 Te faltarían $888.028 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 36% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P2 | Consulta: 3c sin interés 300% ($2820000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $940.000.
 Te faltarían $2.640.000 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 94% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P2 | Consulta: 3c TNA 80% 300% ($2820000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $1.068.028 ($3.204.083 en total).
 Te faltarían $3.024.083 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 107% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P2 | Consulta: 6c sin interés 100% ($940000) | Resultado: no_alcanza
 No te alcanza.
@@ -199,11 +207,15 @@ Persona: P2 | Consulta: 6c sin interés 300% ($2820000) | Resultado: no_alcanza
 No te alcanza.
 Son 6 cuotas de $470.000.
 Te faltarían $2.460.000 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 47% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P2 | Consulta: 6c TNA 80% 300% ($2820000) | Resultado: no_alcanza
 No te alcanza.
 Son 6 cuotas de $585.550 ($3.513.298 en total).
 Te faltarían $3.153.298 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 59% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P2 | Consulta: 12c sin interés 100% ($940000) | Resultado: no_alcanza
 No te alcanza.
@@ -224,6 +236,8 @@ Persona: P2 | Consulta: 12c TNA 80% 300% ($2820000) | Resultado: no_alcanza
 No te alcanza.
 Son 12 cuotas de $348.763 ($4.185.153 en total).
 Te faltarían $3.465.153 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 35% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P2 | Consulta: 18c sin interés 100% ($940000) | Resultado: bien
 Te entra bien.
@@ -327,11 +341,15 @@ Persona: P3 | Consulta: 3c sin interés 300% ($2400000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $800.000.
 Te faltarían $1.366.667 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 83% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P3 | Consulta: 3c TNA 80% 300% ($2400000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $908.960 ($2.726.879 en total).
 Te faltarían $1.693.546 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 95% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P3 | Consulta: 6c sin interés 100% ($800000) | Resultado: bien
 Te entra bien.
@@ -349,11 +367,15 @@ Persona: P3 | Consulta: 6c sin interés 300% ($2400000) | Resultado: no_alcanza
 No te alcanza.
 Son 6 cuotas de $400.000.
 Te faltarían $886.667 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 42% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P3 | Consulta: 6c TNA 80% 300% ($2400000) | Resultado: no_alcanza
 No te alcanza.
 Son 6 cuotas de $498.340 ($2.990.041 en total).
 Te faltarían $1.476.708 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 52% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P3 | Consulta: 12c sin interés 100% ($800000) | Resultado: bien
 Te entra bien.
@@ -475,11 +497,15 @@ Persona: P4 | Consulta: 3c sin interés 300% ($3600000) | Resultado: bien
 Te entra bien.
 Son 3 cuotas de $1.200.000.
 Cada mes te quedarían al menos $680.000 después de tus gastos de siempre.
+Con esta compra, las cuotas del mes que viene serían el 39% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P4 | Consulta: 3c TNA 80% 300% ($3600000) | Resultado: bien
 Te entra bien.
 Son 3 cuotas de $1.363.440 ($4.090.319 en total).
 Cada mes te quedarían al menos $516.560 después de tus gastos de siempre.
+Con esta compra, las cuotas del mes que viene serían el 44% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P4 | Consulta: 6c sin interés 100% ($1200000) | Resultado: bien
 Te entra bien.
@@ -619,6 +645,8 @@ Te entra justo.
 Son 3 cuotas de $1.000.000.
 De cada cuota, unos $412.000 salen de la plata que ya tenés en tus cuentas.
 Te alcanza para las 3 cuotas.
+Con esta compra, las cuotas del mes que viene serían el 63% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
 Persona: P5 | Consulta: 3c TNA 80% 300% ($3000000) | Resultado: justo
@@ -626,6 +654,8 @@ Te entra justo.
 Son 3 cuotas de $1.136.200 ($3.408.599 en total).
 De cada cuota, unos $548.000 salen de la plata que ya tenés en tus cuentas.
 Te alcanza para las 3 cuotas.
+Con esta compra, las cuotas del mes que viene serían el 71% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
 Persona: P5 | Consulta: 6c sin interés 100% ($1000000) | Resultado: bien
@@ -648,6 +678,8 @@ Te entra justo.
 Son 6 cuotas de $622.925 ($3.737.551 en total).
 De cada cuota, unos $35.000 salen de la plata que ya tenés en tus cuentas.
 Te alcanza para las 6 cuotas.
+Con esta compra, las cuotas del mes que viene serían el 39% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
 Persona: P5 | Consulta: 12c sin interés 100% ($1000000) | Resultado: bien
@@ -782,6 +814,8 @@ Solo tocando tus ahorros.
 Son 3 cuotas de $900.000.
 Usando la plata de tus cuentas te faltarían $900.000:
 tendrías que sacarlos de tus ahorros.
+Con esta compra, las cuotas del mes que viene serían el 60% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Tus ahorros suman $8.400.000.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
@@ -790,6 +824,8 @@ Solo tocando tus ahorros.
 Son 3 cuotas de $1.022.580 ($3.067.739 en total).
 Usando la plata de tus cuentas te faltarían $1.267.739:
 tendrías que sacarlos de tus ahorros.
+Con esta compra, las cuotas del mes que viene serían el 68% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Tus ahorros suman $8.400.000.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
@@ -812,6 +848,8 @@ Persona: P6 | Consulta: 6c TNA 80% 300% ($2700000) | Resultado: bien
 Te entra bien.
 Son 6 cuotas de $560.633 ($3.363.796 en total).
 Cada mes te quedarían al menos $39.367 después de tus gastos de siempre.
+Con esta compra, las cuotas del mes que viene serían el 37% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P6 | Consulta: 12c sin interés 100% ($900000) | Resultado: bien
 Te entra bien.
@@ -1089,12 +1127,16 @@ Persona: P8 | Consulta: 3c sin interés 300% ($2100000) | Resultado: justo
 Te entra justo.
 Son 3 cuotas de $700.000.
 Cada mes te quedarían $100.000, pero todavía estoy aprendiendo tus cobros.
+Con esta compra, las cuotas del mes que viene serían el 47% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
 Persona: P8 | Consulta: 3c TNA 80% 300% ($2100000) | Resultado: justo
 Te entra justo.
 Son 3 cuotas de $795.340 ($2.386.019 en total).
 Cada mes te quedarían $4.660, pero todavía estoy aprendiendo tus cobros.
+Con esta compra, las cuotas del mes que viene serían el 53% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
 Persona: P8 | Consulta: 6c sin interés 100% ($700000) | Resultado: justo
@@ -1454,16 +1496,22 @@ Persona: P10 | Consulta: 3c TNA 80% 100% ($850000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $321.923 ($965.770 en total).
 Te faltarían $815.770 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 36% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P10 | Consulta: 3c sin interés 300% ($2550000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $850.000.
 Te faltarían $2.400.000 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 94% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P10 | Consulta: 3c TNA 80% 300% ($2550000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $965.770 ($2.897.309 en total).
 Te faltarían $2.747.309 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 107% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P10 | Consulta: 6c sin interés 100% ($850000) | Resultado: no_alcanza
 No te alcanza.
@@ -1479,11 +1527,15 @@ Persona: P10 | Consulta: 6c sin interés 300% ($2550000) | Resultado: no_alcanza
 No te alcanza.
 Son 6 cuotas de $425.000.
 Te faltarían $2.250.000 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 47% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P10 | Consulta: 6c TNA 80% 300% ($2550000) | Resultado: no_alcanza
 No te alcanza.
 Son 6 cuotas de $529.486 ($3.176.918 en total).
 Te faltarían $2.876.918 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 59% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P10 | Consulta: 12c sin interés 100% ($850000) | Resultado: no_alcanza
 No te alcanza.
@@ -1504,6 +1556,8 @@ Persona: P10 | Consulta: 12c TNA 80% 300% ($2550000) | Resultado: no_alcanza
 No te alcanza.
 Son 12 cuotas de $315.371 ($3.784.447 en total).
 Te faltarían $3.184.447 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 35% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P10 | Consulta: 18c sin interés 100% ($850000) | Resultado: bien
 Te entra bien.
@@ -1610,11 +1664,15 @@ Persona: P11 | Consulta: 3c sin interés 300% ($2100000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $700.000.
 Te faltarían $993.333 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 53% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P11 | Consulta: 3c TNA 80% 300% ($2100000) | Resultado: no_alcanza
 No te alcanza.
 Son 3 cuotas de $795.340 ($2.386.019 en total).
 Te faltarían $1.279.353 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 59% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P11 | Consulta: 6c sin interés 100% ($700000) | Resultado: bien
 Te entra bien.
@@ -1635,6 +1693,8 @@ Persona: P11 | Consulta: 6c TNA 80% 300% ($2100000) | Resultado: no_alcanza
 No te alcanza.
 Son 6 cuotas de $436.048 ($2.616.286 en total).
 Te faltarían $579.619 aun usando la plata de tus cuentas.
+Con esta compra, las cuotas del mes que viene serían el 39% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 
 Persona: P11 | Consulta: 12c sin interés 100% ($700000) | Resultado: bien
 Te entra bien.
@@ -1775,6 +1835,8 @@ Solo tocando tus ahorros.
 Son 3 cuotas de $900.000.
 Usando la plata de tus cuentas te faltarían $1.800.000:
 tendrías que sacarlos de tus ahorros.
+Con esta compra, las cuotas del mes que viene serían el 75% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Tus ahorros suman $4.500.000.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
@@ -1783,6 +1845,8 @@ Solo tocando tus ahorros.
 Son 3 cuotas de $1.022.580 ($3.067.739 en total).
 Usando la plata de tus cuentas te faltarían $2.167.739:
 tendrías que sacarlos de tus ahorros.
+Con esta compra, las cuotas del mes que viene serían el 85% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Tus ahorros suman $4.500.000.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
@@ -1801,6 +1865,8 @@ Solo tocando tus ahorros.
 Son 6 cuotas de $450.000.
 Usando la plata de tus cuentas te faltarían $900.000:
 tendrías que sacarlos de tus ahorros.
+Con esta compra, las cuotas del mes que viene serían el 38% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Tus ahorros suman $4.500.000.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 
@@ -1809,6 +1875,8 @@ Solo tocando tus ahorros.
 Son 6 cuotas de $560.633 ($3.363.796 en total).
 Usando la plata de tus cuentas te faltarían $1.563.796:
 tendrías que sacarlos de tus ahorros.
+Con esta compra, las cuotas del mes que viene serían el 47% de lo que te entra.
+Lo recomendable es no pasar del 35%.
 Tus ahorros suman $4.500.000.
 Si no es urgente, esperá 24 horas y volvé a fijarte.
 

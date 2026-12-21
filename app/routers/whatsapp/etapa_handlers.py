@@ -15,7 +15,12 @@ from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
-from app.routers.whatsapp import cuotas_sin_tarjeta_wpp, deudas_wpp
+from app.routers.whatsapp import (
+    cuotas_sin_tarjeta_wpp,
+    deudas_acciones_wpp,
+    deudas_cobro_wpp,
+    deudas_wpp,
+)
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.alta_cuenta_wpp import (
     manejar_alta_cuenta,
@@ -107,6 +112,7 @@ from app.routers.whatsapp.resolvers_cascada import (
     resolver_billetera_cascada,
 )
 from app.services import calendario_tarjeta_service, whatsapp_service
+from app.utils.fecha import hoy_argentina
 
 logger = structlog.get_logger(__name__)
 
@@ -144,9 +150,10 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         return
 
     # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c);
-    # respuesta a la pregunta de deudas: cuenta o Sí/No (7.1 T6)
+    # respuesta a la pregunta de deudas: cuenta o Sí/No (7.1 T6) y las de T6b
     if (
         deudas_wpp.manejar_respuesta(ctx)
+        or deudas_acciones_wpp.manejar_respuesta(ctx)
         or manejar_respuesta_alta_cuenta(ctx)
         or manejar_respuesta_crearla(ctx)
         or manejar_respuesta_renombrar(ctx)
@@ -429,7 +436,7 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
 
     # 2.05 Respuestas numeradas para «¿Qué es esta plata?» y elección de compra/gasto (fase_f2b)
     from app.routers.whatsapp.que_es_plata_wpp import manejar_respuesta_numerada
-    if manejar_respuesta_numerada(mensaje_texto, usuario, db, from_number, wamid=wamid):
+    if deudas_cobro_wpp.manejar_opcion_me_debian(ctx, hoy_argentina()) or manejar_respuesta_numerada(mensaje_texto, usuario, db, from_number, wamid=wamid):
         ctx.terminado = True
         return
 
@@ -575,10 +582,13 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         ctx.terminado = True
         return
 
-    # 7.44 Deudas: te prestó, le prestaste, devoluciones, préstamo, adelanto y consultas (7.1 T6)
-    if deudas_wpp.manejar_deuda(ctx):
+    # 7.44 Deudas: te prestó, le prestaste, devoluciones, préstamo, adelanto y consultas (7.1 T6);
+    # recordatorios, perdonar, cuota real, cancelar y dividir un gasto (7.1 T6b)
+    if deudas_wpp.manejar_deuda(ctx) or deudas_acciones_wpp.manejar_accion(ctx):
         ctx.terminado = True
         return
+    # "gasté 60 mil en la cena, dividilo con Juan": sigue solo con el gasto
+    mensaje_texto = ctx.mensaje_texto
 
     # 7.45 Detección determinística de reintegros y devoluciones de compras (fase_f2b)
     from app.routers.whatsapp.reintegro_wpp import manejar_reintegro_wpp

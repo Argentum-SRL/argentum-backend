@@ -35,6 +35,8 @@ class ContextoMensaje:
     es_lote: bool = False
     caption_imagen: str = ""
     extraccion: Any | None = None
+    # 7.1 T6b: personas con las que se divide el gasto que viene en este mensaje
+    dividir_con: list[dict[str, Any]] | None = None
 
     # Estados previos y conversaciones activas
     conv_activa: ConversacionWpp | None = None

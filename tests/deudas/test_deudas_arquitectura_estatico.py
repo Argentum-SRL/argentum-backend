@@ -6,7 +6,7 @@
   fastapi ni starlette; app/models/deuda.py solo importa de app.core y app.models;
   app/schemas/deudas.py no importa services ni routers.
 - A3: el resto de la app lee deudas solo por la puerta pública (P5): fuera de
-  app/services/deudas, app/routers/deudas.py y app/routers/whatsapp/deudas_wpp.py nadie importa
+  app/services/deudas, app/routers/deudas.py y app/routers/whatsapp/deudas_*.py nadie importa
   un módulo interno (app.services.deudas.<algo>) ni un nombre que no esté en __all__.
 - A4: cada módulo de app/services/deudas tiene como mucho 400 líneas (módulos chicos, uno
   por responsabilidad; el tope general de 1.300 sigue para todo).
@@ -24,6 +24,10 @@ ESQUEMAS = APP / "schemas" / "deudas.py"
 ROUTERS_PROPIOS = {
     "app/routers/deudas.py",
     "app/routers/whatsapp/deudas_wpp.py",
+    "app/routers/whatsapp/deudas_acciones_wpp.py",
+    "app/routers/whatsapp/deudas_reparto_wpp.py",
+    "app/routers/whatsapp/deudas_cobro_wpp.py",
+    "app/routers/whatsapp/deudas_preguntas_wpp.py",
 }
 TOPE_LINEAS_MODULO = 400
 

@@ -45,7 +45,7 @@ C. FORMATO
 7. Sin raya larga (—, –), sin plurales con paréntesis ("movimiento(s)"), sin emojis, sin texto sin rellenar (None, nan, null, llaves).
 8. Avisos: empiezan con "Ojo:", una línea de 90 caracteres o menos, al final del mensaje, uno solo por mensaje.
 9. Link: cuando el mensaje manda a la web dice "miargentum.com" (sin vista previa).
-10. Botones y listas (desde K5, 02/12/2026). El texto de cada mensaje no cambia: el envío lo convierte solo (app/services/wpp_interactivos.py) y lo que se guarda y compara la suite es el texto de siempre. Pregunta de sí o no: botones Sí y No. Pregunta con lista numerada: hasta 3 opciones de 20 caracteres o menos van como botones; si no, un botón Elegir cuenta, Elegir tarjeta o Elegir abre la lista (hasta 10 renglones de 24 caracteres; el nombre largo se corta con … y va completo abajo); con más de 10 cuentas o tarjetas, 9 y Otra. ¿Qué era?: botones Me pagaron, Reintegro y Pasó por mi cuenta. ¿Los {monto} son el total o cada cuota?: botones El total y Cada cuota. Ayuda, saludo y No te entendí: botón Ver funciones con la lista de funciones. Tocar un botón es igual que escribir su respuesta, y escribir sigue andando. Botón de un mensaje anterior: Ese botón es de un mensaje anterior. Usá el del último mensaje.
+10. Botones y listas (desde K5, 02/12/2026). El texto de cada mensaje no cambia: el envío lo convierte solo (app/services/wpp_interactivos.py) y lo que se guarda y compara la suite es el texto de siempre. Pregunta de sí o no: botones Sí y No. Pregunta con lista numerada: hasta 3 opciones de 20 caracteres o menos van como botones; si no, un botón Elegir cuenta, Elegir tarjeta o Elegir abre la lista (hasta 10 renglones de 24 caracteres; el nombre largo se corta con … y va completo abajo); con más de 10 cuentas o tarjetas, 9 y Otra. ¿Qué era?: botones Me pagaron, Reintegro y Pasó por mi cuenta (con la opción 4 de D24, la lista Elegir con esos tres y Me debían esa plata). ¿Tu banco te deja quedar en negativo?: botones Sí, No y No sé. ¿Los {monto} son el total o cada cuota?: botones El total y Cada cuota. Ayuda, saludo y No te entendí: botón Ver funciones con la lista de funciones. Tocar un botón es igual que escribir su respuesta, y escribir sigue andando. Botón de un mensaje anterior: Ese botón es de un mensaje anterior. Usá el del último mensaje.
 
 
 D. TEXTOS EXACTOS POR FAMILIA
@@ -55,6 +55,7 @@ D. TEXTOS EXACTOS POR FAMILIA
 D1 Registro de un gasto (directo o al confirmar):
   Listo, anoté {monto} en {subcategoria} desde {cuenta}{fecha}.
   Si la cuenta queda en negativo, segunda línea: {cuenta} quedó en negativo.
+  Si es de un banco, en pesos y nunca contestó, al final (7.1 T6b, D24): ¿Tu banco te deja quedar en negativo?
 D2 Registro de un ingreso:
   Listo, anoté un ingreso de {monto} en {cuenta} ({subcategoria}).
   Con fecha: Listo, anoté un ingreso de {monto} en {cuenta} ({subcategoria}, {ayer o 9/10}).
@@ -202,6 +203,7 @@ D14 ¿Me lo puedo permitir? y fin de mes: quedan como los dejó T1, con estos ca
   "Cada mes vas a usar unos {x} de la plata que ya tenés en tus cuentas." → De cada cuota, unos {x} salen de la plata que ya tenés en tus cuentas.
   "Este ciclo ya te faltan..." → Este mes ya te faltan {x} para tus pagos; con esta compra, {y}.
   "Son 1 cuotas de {x}." → nunca: con 1 cuota se dice "en un pago".
+  Peso de las cuotas (7.1 T6b, solo en cuotas y desde el 35%, igual que en la web, en dos renglones): Con esta compra, las cuotas del mes que viene serían el {p}% de lo que te entra. + Lo recomendable es no pasar del 35%.
   Nota de interés: Lo calculé sin interés. Si tiene, decime cuánto por año (por ejemplo, 60%).
   Precio pendiente (solo WhatsApp): Decime cuánto sale. Por ejemplo: _¿me puedo permitir algo de 300.000 en 6 cuotas?_   (cuotas: Decime en cuántas cuotas. Por ejemplo: ... )
   Fin de mes: "Puede que no hayas cargado todo: el rango ya lo tiene en cuenta." → Como puede faltar algo por cargar, te doy un número más bajo y uno más alto.
@@ -339,6 +341,22 @@ D24 Deudas por WhatsApp (7.1 T6, sin IA; {quién} dice "tu viejo" si la persona 
   Por persona: Le debés {saldo} a {quién}. | No le debés nada a {quién}.  {Quién} te debe {saldo}. | {Quién} no te debe nada.
   ¿Qué vence?: En los próximos 7 días: + - {nombre}: {monto}{ hoy | (atrasado) | el {dd/mm}} o - {quién} te devuelve {monto} el {dd/mm}; sin nada: No te vence nada en los próximos 7 días.
   Más de 8 líneas: las primeras 7 y - y {n} más en miargentum.com
+  Si la plata salió y la cuenta quedó en negativo, última línea: {cuenta} quedó en negativo. (como D1)
+  T6b ({préstamo} es "tu préstamo de {nombre}"; los montos de cuotas, exactos):
+  Una deuda que ya venía ("Juan me debe 20 mil"), sin mover cuentas: ¿Anoto que {quién} te debe {monto}? | ¿Anoto que le debés {monto} a {quién}?  Listo: Listo, anoté que {quién} te debe {monto}. | Listo, anoté que le debés {monto} a {quién}.  (si ya había: En total son {total}.)
+  Saldar sin decir el monto ("ya me devolvió", "ya le devolví a Juan"): la pregunta de Te devolvió o Le devolviste con todo lo que falta. Con más de una: ¿Quién te devolvió? | ¿A quién le devolviste? | ¿Cuál pagaste? + lista numerada. Con nombre y sin nada anotado: No lo tenía anotado. Decime cuánto fue, así: _Juan me devolvió 20000_.
+  Lo que sale solo: No hace falta que la anotes: la cuota {n} de {préstamo | compra} sale sola el {dd/mm}. | No hace falta que lo anotes: tu adelanto de sueldo de {nombre} se descuenta solo el {dd/mm}. | No hace falta que la anotes: las cuotas de {préstamo} salen solas. + La próxima cuota es de {monto} el {dd/mm}.  Resumen de tarjeta: El pago del resumen se carga en miargentum.com, no por acá.
+  Perdonar: Pasa a ser un {gasto | ingreso} de hoy, sin tocar tus cuentas. (solo si la deuda tiene cuenta) + ¿Anoto que le perdonaste {monto} a {quién}? | ¿Anoto que {quién} te perdonó {monto}?  Si dijo menos de lo que falta, antes: Se perdona todo lo que falta.  Listo: Listo, anoté que le perdonaste {monto} a {quién}. + Ya no te debe nada. | Listo, anoté que {quién} te perdonó {monto}. + Ya no le debés nada.  Nada: No tenés nada anotado con {quién}.
+  Cuota atrasada: ¿Anoto que pagaste la cuota {n} de {préstamo}: {monto}{ desde {cuenta}}?  Listo: Listo, anoté la cuota {n} de {préstamo}: {monto}. (si quedan: Te quedan {n} cuotas con atraso.)
+  Cuota que no se pagó: ¿Anoto que no pagaste la cuota {n} de {préstamo}: {monto}?  Listo: Listo, la cuota {n} de {préstamo} queda sin pagar. + Cuando la pagues, decime _pagué la cuota del préstamo_.  /  La cuota {n} de {préstamo} ya figura sin pagar.  /  Todavía no venció ninguna cuota de {préstamo}.
+  Cuota real: Hoy la cuota está en unos {monto}. (si era estimada) + ¿Cambio la cuota de {préstamo} a {monto}?  Listo: Listo, la cuota de {préstamo} es de {monto}.
+  Cancelar: ¿Anoto que cancelaste {préstamo} con {monto}{ desde {cuenta}}?  Sin monto, antes: Según lo anotado, faltaba devolver {monto}. + Si pagaste otro monto, decime _cancelé el préstamo con 400000_.  Listo: Listo, anoté que cancelaste {préstamo} con {monto}. + No salen más cuotas.  Con más de un préstamo: ¿Qué préstamo? + lista numerada.
+  Dividir un gasto: {gasto}: {monto}{cuándo}. + ¿Lo divido con {quiénes}: {monto} cada uno? | ¿Lo divido: {quién} {monto} y {quién} {monto}?  (si pasa de 90 caracteres: ¿Lo divido con esas {n} personas: {monto} cada uno? | ¿Lo divido así con esas {n} personas?)  Listo: Listo, tu parte de {gasto} es {monto}. + {Quién} te debe su parte: {monto}. | Te deben su parte: {quién} {monto} y {quién} {monto}.
+    Con el gasto en el mismo mensaje: el registro de siempre y al final la misma pregunta.  Con el gasto sin confirmar: Primero contestá si anoto el gasto y después lo divido.
+    Sin nombres: Decime con quién, así: _dividilo con Juan y Ana_.  Sin gasto: Decime cuál, así: _dividí la cena con Juan y Ana_.  No está: No encontré ese gasto. Mandámelo así: _gasté 60000 en la cena, dividilo con Juan y Ana_.  Con tarjeta, al final del registro: Ojo: con tarjeta o en cuotas todavía no se puede dividir.
+  ¿Qué era? si alguien le debe en esa moneda: ¿Qué era? 1) Me pagaron 2) Parte de un gasto 3) Pasó por mi cuenta 4) Me debían  (4 o _era lo que me debía Juan_: Listo, es lo que te devolvió {quién}: no cuenta como ingreso. + Te debe {resto}. | Ya no te debe nada.; con varios: ¿Quién te devolvió? + lista numerada; sin nadie anotado: Decime quién, así: _era lo que me debía Juan_.)
+  Descubierto: ¿Tu banco te deja quedar en negativo?  (si el mensaje dejó más de una en negativo: ¿{cuenta} te deja quedar en negativo?)  Sí: Listo, lo tengo en cuenta. + Estás usando {monto} del descubierto de {cuenta}. + Te cuesta unos {monto} por mes (estimado). | Todavía no hay datos para estimar cuánto cuesta.  No o No sé: Entonces seguramente falta anotar algo en {cuenta}. + Podés poner cuánto tiene hoy en miargentum.com
+  Errores de los servicios de deudas: el mismo texto de la web con "cuenta" en lugar de "billetera".
   Borrar o cambiar después de anotar una deuda: Las deudas no se borran por acá. Hacelo en miargentum.com  /  Las deudas no se cambian por acá. Hacelo en miargentum.com
 D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones. Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json). Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 

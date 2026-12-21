@@ -8,6 +8,10 @@ Lee el pedido sin IA (deudas_texto_wpp), pregunta la cuenta si hace falta, propo
 sola pregunta y anota con los mismos servicios que la web (app.services.deudas). Nada se frena
 por saldo (P1): devolver o cobrar sin nada anotado anota lo que faltaba y queda saldado, como
 "¿Qué es esta plata?" en la web. Textos: REGLAS_TEXTOS_WHATSAPP.md D24.
+
+Lo demás (T6b) usa las piezas de acá: deudas_acciones_wpp ("ya me devolvió", perdonar, préstamo),
+deudas_reparto_wpp (dividir un gasto), deudas_cobro_wpp ("¿Qué era?") y deudas_preguntas_wpp
+(descubierto).
 """
 from __future__ import annotations
 
@@ -55,6 +59,7 @@ from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
 
 INTENT_DEUDA = "deuda"
+INTENT_ACCION = "deuda_accion"  # las preguntas de T6b (deudas_acciones_wpp)
 PASO_CUENTA = "cuenta_deuda"
 PASO_CONFIRMAR = "confirmar_deuda"
 DIAS_VENCE = 7
@@ -73,6 +78,7 @@ TEXTO_NO_ANOTADO = "No tenías nada anotado con {persona}: queda saldado."
 TEXTO_SIN_DEUDAS = "No tenés deudas anotadas."
 TEXTO_NADIE_TE_DEBE = "No tenés anotado que alguien te deba plata."
 TEXTO_NADA_VENCE = "No te vence nada en los próximos 7 días."
+TEXTO_NEGATIVO = "{cuenta} quedó en negativo."
 
 
 # ---------------------------------------------------------------- utilidades
@@ -132,6 +138,21 @@ def _nombre_de_lugar(lugar: Optional[str], cuenta: Optional[Billetera]) -> Optio
         ent = entidad_de_billetera(cuenta)
         return ENTIDADES[ent]["nombre"] if ent in ENTIDADES else cuenta.nombre
     return None
+
+
+def texto_error(error: ErrorDeuda) -> str:
+    """El texto del servicio con las palabras del bot ("cuenta" y no "billetera")."""
+    return error.mensaje.replace("billetera", "cuenta")
+
+
+def linea_negativo(db: Session, cuenta: Optional[Billetera]) -> str:
+    """Segunda línea de D1 cuando la plata salió y la cuenta quedó en negativo."""
+    if cuenta is None:
+        return ""
+    db.refresh(cuenta)
+    if Decimal(str(cuenta.saldo_actual or 0)) >= CERO:
+        return ""
+    return "\n" + TEXTO_NEGATIVO.format(cuenta=nombre_wpp(cuenta))
 
 
 def _guardar(
@@ -335,7 +356,11 @@ def manejar_deuda(ctx: ContextoMensaje) -> bool:
     if pedido.accion.startswith("consulta"):
         _responder_consulta(ctx, pedido, hoy)
         return True
+    return proponer_pedido(ctx, pedido, hoy)
 
+
+def proponer_pedido(ctx: ContextoMensaje, pedido: PedidoDeuda, hoy: date) -> bool:
+    """Pregunta la cuenta si hace falta y propone; False si no quedó claro con quién es."""
     db = ctx.db
     mon = _moneda(pedido.moneda)
     cuentas = _cuentas(db, ctx.usuario.id, mon)
@@ -351,9 +376,12 @@ def manejar_deuda(ctx: ContextoMensaje) -> bool:
             return True
         cuenta = _resolver(pedido.lugar, cuentas)
     else:
-        persona, escrita = separar_cuenta(
-            pedido.palabras_resto, lambda t: _resolver(t, cuentas) is not None
-        )
+        if pedido.palabras_resto:
+            persona, escrita = separar_cuenta(
+                pedido.palabras_resto, lambda t: _resolver(t, cuentas) is not None
+            )
+        else:  # viene de una deuda ya anotada (T6b): el nombre es el de la deuda
+            persona, escrita = pedido.persona, pedido.lugar
         if not persona:
             return False
         pedido.persona = persona
@@ -497,9 +525,11 @@ def _anotar(ctx: ContextoMensaje, conv: ConversacionWpp, estado: dict, cuenta: O
         if conv is not None:
             conv.slot_filling_activo = False
             conv.accion_ejecutada = "cancelada"
-        _guardar(ctx, e.mensaje, None)
+        _guardar(ctx, texto_error(e), None)
         return
     texto = texto_listo(deuda, estado, nombre_wpp(cuenta) if cuenta else None, hoy, antes)
+    if estado["accion"] not in ENTRA:
+        texto += linea_negativo(db, cuenta)
     conv.accion_ejecutada = f"deuda:{deuda.id}"
     emitir_evento_actualizacion(db, usuario.id, "billeteras")
     emitir_evento_actualizacion(db, usuario.id, "transacciones")

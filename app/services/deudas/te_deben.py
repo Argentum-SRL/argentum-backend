@@ -198,7 +198,7 @@ def confirmada(tx: Transaccion) -> bool:
     return estado is None or valor_de(estado) == EstadoVerificacionTransaccion.CONFIRMADA.value
 
 
-def _gasto_repartible(db: Session, tx: Transaccion) -> None:
+def gasto_repartible(db: Session, tx: Transaccion) -> None:
     """
     Un gasto común pagado desde una billetera: naturaleza egreso (no cuotas, resumen, meta,
     suscripción ni espejo), sin deuda, confirmado y sin reintegros.
@@ -256,7 +256,7 @@ def repartir_gasto(
 
     hoy = hoy or hoy_argentina()
     tx = transaccion_de(db, usuario.id, transaccion_id)
-    _gasto_repartible(db, tx)
+    gasto_repartible(db, tx)
     nombres = [nombre_limpio(p.nombre) for p in partes]
     claves = [clave_de_persona(n) for n in nombres]
     if len(set(claves)) != len(claves):

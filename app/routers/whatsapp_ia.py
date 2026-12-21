@@ -36,6 +36,7 @@ from app.routers.whatsapp.db_lookups import (
 )
 from app.routers.whatsapp.recordatorio_impago_wpp import agregar_recordatorio_impago
 from app.routers.whatsapp.aviso_personas_wpp import agregar_aviso_personas
+from app.routers.whatsapp.deudas_preguntas_wpp import agregar_preguntas_deudas
 from app.routers.whatsapp.recordatorio_pagos_wpp import agregar_recordatorio_pagos
 from app.routers.whatsapp.aviso_fin_de_mes_wpp import agregar_aviso_fin_de_mes
 from app.routers.whatsapp.plazo_fijo_wpp import agregar_aviso_plazo_fijo
@@ -422,16 +423,19 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
                 # Etapa 3: Estados pendientes y handlers determinísticos
                 procesar_estados_y_handlers_deterministicos(ctx)
                 if ctx.terminado:
+                    agregar_preguntas_deudas(ctx, dt_inicio_mensaje)
                     return
 
                 # Etapa 4: Llamada a IA y normalización de entidades
                 procesar_llamada_ia_y_normalizacion(ctx)
                 if ctx.terminado:
+                    agregar_preguntas_deudas(ctx, dt_inicio_mensaje)
                     return
 
                 # Etapa 5: Resolución de billeteras, cuotas, lotes y propuestas
                 procesar_resolucion_billetera_y_propuestas(ctx)
                 if ctx.terminado:
+                    agregar_preguntas_deudas(ctx, dt_inicio_mensaje)
                     return
 
             # Etapa 6: Despacho por intent, ejecución y registro
@@ -443,6 +447,7 @@ def _procesar_mensaje_whatsapp_background(datos_mensaje: dict) -> None:
                 whatsapp_service.enviar_whatsapp(from_number, ctx.resultado_ia["respuesta_usuario"])
                 t_envio_end = time.perf_counter()
                 logger.info("[LATENCIA][ENVIO_META] Envío de mensaje: %.2fs", t_envio_end - t_envio_start)
+                agregar_preguntas_deudas(ctx, dt_inicio_mensaje)
                 agregar_recordatorio_impago(db, usuario)
                 agregar_aviso_personas(db, usuario, dt_inicio_mensaje)
                 agregar_recordatorio_pagos(db, usuario)
