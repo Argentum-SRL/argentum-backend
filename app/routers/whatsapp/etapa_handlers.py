@@ -15,7 +15,7 @@ from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
-from app.routers.whatsapp import cuotas_sin_tarjeta_wpp
+from app.routers.whatsapp import cuotas_sin_tarjeta_wpp, deudas_wpp
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.alta_cuenta_wpp import (
     manejar_alta_cuenta,
@@ -143,9 +143,11 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         ctx.terminado = True
         return
 
-    # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c)
+    # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c);
+    # respuesta a la pregunta de deudas: cuenta o Sí/No (7.1 T6)
     if (
-        manejar_respuesta_alta_cuenta(ctx)
+        deudas_wpp.manejar_respuesta(ctx)
+        or manejar_respuesta_alta_cuenta(ctx)
         or manejar_respuesta_crearla(ctx)
         or manejar_respuesta_renombrar(ctx)
     ):
@@ -570,6 +572,11 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
 
     # 7.4 Detección determinística de '¿me lo puedo permitir?' (Fase 3 F2)
     if manejar_consulta_permitirse(ctx):
+        ctx.terminado = True
+        return
+
+    # 7.44 Deudas: te prestó, le prestaste, devoluciones, préstamo, adelanto y consultas (7.1 T6)
+    if deudas_wpp.manejar_deuda(ctx):
         ctx.terminado = True
         return
 

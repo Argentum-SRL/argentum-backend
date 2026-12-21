@@ -322,6 +322,24 @@ D23 Metas con cuentas por WhatsApp (fase_vc4d, decisiones 4A y 14A):
   Cuenta no encontrada: No encontré esa cuenta. Decime su nombre, así: _Galicia Ahorro_.
   Aporte a una meta con cuentas: los mismos textos de aportes (¿Aporto ...?); es un pase.
   Mis metas: {actual} es el avance (saldos de las cuentas de la meta más lo aportado fuera).
+D24 Deudas por WhatsApp (7.1 T6, sin IA; {quién} dice "tu viejo" si la persona escribió "mi viejo"; {cuándo} es " ayer" o " el {dd/mm}" si no es hoy):
+  Cuenta: con varias cuentas de día a día en esa moneda, el menú de siempre (¿A qué cuenta entró? / ¿De qué cuenta salió?) y el número anota sin otra pregunta.
+  Te prestó: ¿Anoto que {quién} te prestó {monto} en {cuenta}{cuándo}?  Listo: Listo, anoté que {quién} te prestó {monto}.  (si ya le debías: Le debés {total} en total.)
+  Le prestaste: ¿Anoto que le prestaste {monto} a {quién} desde {cuenta}{cuándo}?  Listo: Listo, anoté que le prestaste {monto} a {quién}.  (si ya te debía: Te debe {total} en total.)
+  Le devolviste: ¿Anoto que le devolviste {monto} a {quién} desde {cuenta}{cuándo}?  Listo: Listo, anoté que le devolviste {monto} a {quién}. + Le debés {resto}. | Ya no le debés nada.
+  Te devolvió: ¿Anoto que {quién} te devolvió {monto} en {cuenta}{cuándo}?  Listo: Listo, anoté que {quién} te devolvió {monto}. + Te debe {resto}. | Ya no te debe nada.
+  Sin nada anotado (devolver o cobrar, P1), antes de la pregunta: No tenías nada anotado con {quién}: queda saldado.
+  Préstamo: ¿Anoto un préstamo de {monto} en {n} cuotas{ de {cuota}}{ en {cuenta}}{cuándo}?  Listo: Listo, anoté tu préstamo de {nombre}: {n} cuotas de {cuota exacta | unos {cuota estimada}}. + La primera sale sola de {cuenta} el {dd/mm}.
+  Adelanto: ¿Anoto un adelanto de sueldo de {monto} en {cuenta}{cuándo}?  Listo: Listo, anoté tu adelanto de sueldo de {monto}. + Se descuenta solo de {cuenta} el {dd/mm}: unos {total} con su costo.
+  Falta la cantidad de cuotas: Decime también en cuántas cuotas, así: _saqué un préstamo de {monto} en 12 cuotas_.
+  Sin cuentas en esa moneda: personas: No tenés cuentas en {pesos | dólares}: va sin cuenta. (antes de la pregunta); préstamo o adelanto: No tenés cuentas en {pesos | dólares}. Creala en miargentum.com
+  No: Listo, no lo anoto.  Número fuera de la lista: Ese número no está en la lista. Elegí del 1 al {n}.
+  ¿Cuánto debo?: Debés {total pesos}{ y {total dólares}}: + una línea por deuda (- {nombre}: {saldo}{ (con atraso)}; préstamo: Préstamo de {nombre}; adelanto: Adelanto de sueldo de {nombre}; descubierto: Descubierto de {cuenta}); sin nada: No tenés deudas anotadas.
+  ¿Quién me debe?: Te deben {total}: + - {quién}: {saldo}{, quedó para el {dd/mm}}; sin nada: No tenés anotado que alguien te deba plata.
+  Por persona: Le debés {saldo} a {quién}. | No le debés nada a {quién}.  {Quién} te debe {saldo}. | {Quién} no te debe nada.
+  ¿Qué vence?: En los próximos 7 días: + - {nombre}: {monto}{ hoy | (atrasado) | el {dd/mm}} o - {quién} te devuelve {monto} el {dd/mm}; sin nada: No te vence nada en los próximos 7 días.
+  Más de 8 líneas: las primeras 7 y - y {n} más en miargentum.com
+  Borrar o cambiar después de anotar una deuda: Las deudas no se borran por acá. Hacelo en miargentum.com  /  Las deudas no se cambian por acá. Hacelo en miargentum.com
 D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones. Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json). Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 
