@@ -64,6 +64,7 @@ class Atrasada:
 
     deuda_id: UUID
     nombre: str
+    tipo: str
     monto: Decimal
     dias_atraso: int
 
@@ -118,7 +119,8 @@ def _mes_de(hoy: date, meses: int) -> date:
     return date(hoy.year, hoy.month, 1) + relativedelta(months=meses)
 
 
-def _mes_texto(dia: date) -> str:
+def mes_texto(dia: date) -> str:
+    """"abril de 2027" (también lo usa el bot)."""
     return f"{_MESES[dia.month - 1]} de {dia.year}"
 
 
@@ -166,7 +168,7 @@ def _atrasadas(debes: list[DeudaResumen]) -> list[Atrasada]:
     con_atraso.sort(key=lambda r: (r.tipo == "persona", -r.dias_atraso, r.nombre))
     return [
         Atrasada(
-            deuda_id=r.id, nombre=r.nombre,
+            deuda_id=r.id, nombre=r.nombre, tipo=r.tipo,
             monto=sum((p.monto for p in r.pendientes if p.atrasado), CERO),
             dias_atraso=r.dias_atraso,
         )
@@ -178,7 +180,7 @@ def _como_venis(base: Resultado, por_id: dict[str, DeudaResumen], hoy: date) -> 
     """Cuándo termina sin poner nada de más."""
     solas = [por_id[i].nombre for i, mes in base.cierres.items() if mes is None]
     if not solas:
-        return f"Como venís, terminás en {_mes_texto(_mes_de(hoy, base.meses or 0))}."
+        return f"Como venís, terminás en {mes_texto(_mes_de(hoy, base.meses or 0))}."
     if len(solas) == 1:
         return f"Como venís, lo de {solas[0]} no baja solo."
     return f"Como venís, hay {len(solas)} deudas que no bajan solas."
@@ -196,7 +198,7 @@ def _camino(
         if termina is None:
             texto = "Con ese monto no se llega a terminar. Probá con uno más alto."
         else:
-            texto = f"Terminás en {_mes_texto(termina)}"
+            texto = f"Terminás en {mes_texto(termina)}"
             if base.meses is not None:
                 antes = max(base.meses - con_extra.meses, 0)
                 ahorro = max(base.costo - con_extra.costo, CERO)

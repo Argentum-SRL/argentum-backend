@@ -77,9 +77,13 @@ _RX_CONSULTAS = (
                        r"(?:ver )?mis deudas|que deudas tengo|tengo deudas|"
                        r"a quien(?:es)? le(?:s)? debo(?: plata)?|cuales son mis deudas"),
     ("consulta_persona_debes", r"cuanto le debo a (?P<p>.+)"),
+    ("consulta_persona_debes", r"cuanto (?:vale|es|seria)(?: hoy)? lo que le debo a (?P<p>.+?)"
+                               r"(?: hoy| en (?:plata|pesos) de hoy)?"),
     ("consulta_te_deben", r"(?:quien|quienes) me debe(?:n)?(?: plata)?|cuanto me deben(?: en total)?|"
                           r"que me deben"),
     ("consulta_persona_te_debe", r"cuanto me debe (?P<p>.+)"),
+    ("consulta_persona_te_debe", r"cuanto (?:vale|es|seria)(?: hoy)? lo que me debe (?P<p>.+?)"
+                                 r"(?: hoy| en (?:plata|pesos) de hoy)?"),
     ("consulta_vence", r"que (?:me )?vence(?: (?:esta semana|pronto|en estos dias|estos dias))?|"
                        r"(?:que vencimientos tengo|mis vencimientos)"),
 )

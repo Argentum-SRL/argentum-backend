@@ -11,7 +11,7 @@ por saldo (P1): devolver o cobrar sin nada anotado anota lo que faltaba y queda 
 
 Lo demás (T6b) usa las piezas de acá: deudas_acciones_wpp ("ya me devolvió", perdonar, préstamo),
 deudas_reparto_wpp (dividir un gasto), deudas_cobro_wpp ("¿Qué era?") y deudas_preguntas_wpp
-(descubierto).
+(descubierto). Las preguntas para salir de las deudas (T8b) están en deudas_salida_wpp.
 """
 from __future__ import annotations
 
@@ -54,6 +54,7 @@ from app.services.deudas.errores import ErrorDeuda
 from app.services.deudas.nombres import clave_de_persona
 from app.services.deudas.pagos import registrar_pago, saldo_a
 from app.services.deudas.te_deben import anotar_alta, deuda_activa_con, deuda_te_debe, prestar
+from app.services.deudas.valor_hoy import valor_de_hoy
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
@@ -79,6 +80,7 @@ TEXTO_SIN_DEUDAS = "No tenés deudas anotadas."
 TEXTO_NADIE_TE_DEBE = "No tenés anotado que alguien te deba plata."
 TEXTO_NADA_VENCE = "No te vence nada en los próximos 7 días."
 TEXTO_NEGATIVO = "{cuenta} quedó en negativo."
+TEXTO_VALOR_HOY = "Por la inflación, equivale a unos {monto} de hoy."
 
 
 # ---------------------------------------------------------------- utilidades
@@ -182,17 +184,21 @@ def _guardar(
 # ---------------------------------------------------------------- consultas
 
 
+def nombre_de_deuda(nombre: str, tipo: str) -> str:
+    """Cómo se llama una deuda en una lista: "Tu viejo", "Préstamo de Galicia"."""
+    if tipo == TipoDeuda.PERSONA.value:
+        return quien_wpp(nombre, al_inicio=True)
+    if tipo == TipoDeuda.ADELANTO_SUELDO.value:
+        return f"Adelanto de sueldo de {nombre}"
+    if tipo == TipoDeuda.DESCUBIERTO.value:
+        return f"Descubierto de {nombre}"
+    if re.match(r"^(pr[eé]stamo|cr[eé]dito)\b", nombre, flags=re.IGNORECASE):
+        return nombre
+    return f"Préstamo de {nombre}"
+
+
 def _linea_debes(r: Any) -> str:
-    if r.tipo == TipoDeuda.PERSONA.value:
-        nombre = quien_wpp(r.nombre, al_inicio=True)
-    elif r.tipo == TipoDeuda.ADELANTO_SUELDO.value:
-        nombre = f"Adelanto de sueldo de {r.nombre}"
-    elif r.tipo == TipoDeuda.DESCUBIERTO.value:
-        nombre = f"Descubierto de {r.nombre}"
-    elif re.match(r"^(pr[eé]stamo|cr[eé]dito)\b", r.nombre, flags=re.IGNORECASE):
-        nombre = r.nombre
-    else:
-        nombre = f"Préstamo de {r.nombre}"
+    nombre = nombre_de_deuda(r.nombre, r.tipo)
     atraso = " (con atraso)" if r.cuotas_atrasadas > 0 else ""
     return f"- {nombre}: {_plata(r.saldo, r.moneda)}{atraso}"
 
@@ -236,23 +242,36 @@ def texto_te_deben(db: Session, usuario_id: UUID, hoy: date) -> str:
     )
 
 
+def _linea_valor_hoy(db: Session, items: list, hoy: date) -> str:
+    """Segunda línea con lo que falta en pesos de hoy (valor_hoy, T8a), si cambió bastante."""
+    for r in items:
+        valor = valor_de_hoy(db, db.get(Deuda, r.id), r.saldo, hoy)
+        if valor is not None:
+            return "\n" + TEXTO_VALOR_HOY.format(monto=_plata(valor, r.moneda))
+    return ""
+
+
 def texto_persona(db: Session, usuario_id: UUID, persona: str, debes: bool, hoy: date) -> str:
     clave = clave_de_persona(persona)
     res = resumen_deudas(db, usuario_id, hoy=hoy)
     lista = res.debes if debes else res.te_deben
-    saldos = [
-        _plata(r.saldo, r.moneda) for r in lista
+    items = [
+        r for r in lista
         if r.tipo == TipoDeuda.PERSONA.value and clave_de_persona(r.nombre) == clave
         and r.saldo > CERO
     ]
+    saldos = [_plata(r.saldo, r.moneda) for r in items]
     nombre = nombre_para_guardar(persona)
     if debes:
         if not saldos:
             return f"No le debés nada a {quien_wpp(nombre)}."
-        return f"Le debés {' y '.join(saldos)} a {quien_wpp(nombre)}."
+        return f"Le debés {' y '.join(saldos)} a {quien_wpp(nombre)}." + _linea_valor_hoy(db, items, hoy)
     if not saldos:
         return f"{quien_wpp(nombre, al_inicio=True)} no te debe nada."
-    return f"{quien_wpp(nombre, al_inicio=True)} te debe {' y '.join(saldos)}."
+    return (
+        f"{quien_wpp(nombre, al_inicio=True)} te debe {' y '.join(saldos)}."
+        + _linea_valor_hoy(db, items, hoy)
+    )
 
 
 def texto_vence(db: Session, usuario: Any, hoy: date) -> str:

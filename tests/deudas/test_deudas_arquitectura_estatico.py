@@ -28,6 +28,7 @@ ROUTERS_PROPIOS = {
     "app/routers/whatsapp/deudas_reparto_wpp.py",
     "app/routers/whatsapp/deudas_cobro_wpp.py",
     "app/routers/whatsapp/deudas_preguntas_wpp.py",
+    "app/routers/whatsapp/deudas_salida_wpp.py",
 }
 TOPE_LINEAS_MODULO = 400
 

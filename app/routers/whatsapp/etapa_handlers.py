@@ -19,6 +19,7 @@ from app.routers.whatsapp import (
     cuotas_sin_tarjeta_wpp,
     deudas_acciones_wpp,
     deudas_cobro_wpp,
+    deudas_salida_wpp,
     deudas_wpp,
 )
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
@@ -583,8 +584,13 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         return
 
     # 7.44 Deudas: te prestó, le prestaste, devoluciones, préstamo, adelanto y consultas (7.1 T6);
-    # recordatorios, perdonar, cuota real, cancelar y dividir un gasto (7.1 T6b)
-    if deudas_wpp.manejar_deuda(ctx) or deudas_acciones_wpp.manejar_accion(ctx):
+    # plan para salir, me falta plata y qué pasa si no pago (7.1 T8b); recordatorios, perdonar,
+    # cuota real, cancelar y dividir un gasto (7.1 T6b)
+    if (
+        deudas_wpp.manejar_deuda(ctx)
+        or deudas_salida_wpp.manejar_salida(ctx)
+        or deudas_acciones_wpp.manejar_accion(ctx)
+    ):
         ctx.terminado = True
         return
     # "gasté 60 mil en la cena, dividilo con Juan": sigue solo con el gasto
