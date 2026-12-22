@@ -1,4 +1,4 @@
-"""Textos exactos de los avisos de la campanita web (familias N1 a N17)."""
+"""Textos exactos de los avisos de la campanita web (familias N1 a N20)."""
 from __future__ import annotations
 
 from datetime import date
@@ -76,6 +76,16 @@ def texto_resumen_tarjeta_vence(
     )
 
 
+def texto_resumen_tarjeta_vence_hoy(
+    tarjeta_nombre: str,
+    monto: Monto,
+    moneda: Union[Moneda, str] = Moneda.ARS,
+) -> str:
+    """N6, el día del vencimiento (7.1 T5): con lo que hay que pagar."""
+    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}."
+
+
 def texto_cuota_sin_tarjeta_vence(
     numero: int | str,
     total: int | str,
@@ -84,18 +94,91 @@ def texto_cuota_sin_tarjeta_vence(
     monto: Monto,
     moneda: Union[Moneda, str] = Moneda.ARS,
     cuenta: str | None = None,
+    hoy: date | None = None,
 ) -> str:
-    """N7: Cuota sin tarjeta por vencer. V6: con la cuenta de la que sale, la nombra."""
+    """
+    N7: Cuota sin tarjeta por vencer. V6: con la cuenta de la que sale, la nombra.
+    7.1 T5: el día del vencimiento dice "hoy" en vez de la fecha.
+    """
     monto_fmt = formatear_monto(monto, moneda)
+    cuando = "hoy" if hoy is not None and fecha_vencimiento == hoy else f"el {fecha_dm(fecha_vencimiento)}"
     if cuenta:
         return (
             f"La cuota {numero} de {total} de {descripcion} sale de {cuenta} "
-            f"el {fecha_dm(fecha_vencimiento)}: {monto_fmt}."
+            f"{cuando}: {monto_fmt}."
         )
     return (
         f"La cuota {numero} de {total} de {descripcion} "
-        f"vence el {fecha_dm(fecha_vencimiento)}: {monto_fmt}."
+        f"vence {cuando}: {monto_fmt}."
     )
+
+
+def _cuando_vence(fecha: date, hoy: date) -> str:
+    """"hoy", "mañana" o "el d/mm" (REGLAS_TEXTOS_WEB C5)."""
+    if fecha == hoy:
+        return "hoy"
+    if (fecha - hoy).days == 1:
+        return "mañana"
+    return f"el {fecha_dm(fecha)}"
+
+
+def _titulo_con_nombre(armar: Any, nombre: str) -> str:
+    """Arma el título y, si pasa de 90 caracteres, recorta el nombre con "…"."""
+    titulo = armar(nombre)
+    if len(titulo) <= 90:
+        return titulo
+    sobra = len(titulo) - 90
+    corto = nombre[: max(len(nombre) - sobra - 1, 6)].rstrip() + "…"
+    return armar(corto)
+
+
+def texto_recordatorio_deuda(
+    tipo: str,
+    sentido: str,
+    nombre: str,
+    monto: Monto,
+    moneda: Union[Moneda, str],
+    fecha: date,
+    hoy: date,
+    numero_cuota: int | None = None,
+    cantidad_cuotas: int | None = None,
+    es_estimado: bool = False,
+    cuenta: str | None = None,
+) -> str:
+    """
+    N20 (7.1 T5): recordatorio de una deuda o un cobro, días antes y el día. Cuotas de préstamos con
+    el monto exacto; adelanto y personas, sin centavos; "(estimado)" si sale de una tasa estimada.
+    Si lo que debés sale de una cuenta, segundo renglón con la cuenta.
+    A la otra persona nunca se le escribe: el aviso es solo para quien usa la app.
+    """
+    cuando = _cuando_vence(fecha, hoy)
+    if sentido == "te_deben":
+        monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+        return _titulo_con_nombre(lambda n: f"{n} quedó en devolverte {cuando}: {monto_fmt}.", nombre)
+    if tipo == "persona":
+        monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+        titulo = _titulo_con_nombre(lambda n: f"Quedaste en devolverle a {n} {cuando}: {monto_fmt}.", nombre)
+    else:
+        estimado = " (estimado)" if es_estimado else ""
+        monto_fmt = formatear_monto(monto, moneda) + estimado
+        if tipo == "adelanto_sueldo":
+            monto_fmt = formatear_monto(monto, moneda, con_decimales=False) + estimado
+            titulo = _titulo_con_nombre(
+                lambda n: f"Tu adelanto de sueldo de {n} se descuenta {cuando}: {monto_fmt}.", nombre
+            )
+        elif numero_cuota is not None and cantidad_cuotas:
+            titulo = _titulo_con_nombre(
+                lambda n: (
+                    f"La cuota {numero_cuota} de {cantidad_cuotas} de tu préstamo de {n} "
+                    f"vence {cuando}: {monto_fmt}."
+                ),
+                nombre,
+            )
+        else:
+            titulo = _titulo_con_nombre(lambda n: f"Lo de {n} vence {cuando}: {monto_fmt}.", nombre)
+    if cuenta:
+        return "\n".join([titulo, f"Sale de {cuenta}."])
+    return titulo
 
 
 def texto_suscripcion_hoy(

@@ -510,16 +510,12 @@ def registrar_movimiento(
     db.flush()
     
     if data.tipo == TipoMovimientoMeta.APORTE:
-        # Bloquear billetera antes de validar saldo suficiente
+        # Bloquear billetera antes de mover el saldo
         bloquear_billeteras(db, [billetera.id], usuario_id)
 
-        # Validar saldo suficiente en billetera
-        if billetera.saldo_actual < data.monto:
-            raise HTTPException(
-                status_code=400,
-                detail=f"No te alcanza el saldo de {billetera.nombre_visible}.",
-            )
-            
+        # 7.1 T4 (decisión A de Sebastián, 17/12): un aporte nunca se frena por saldo (P1).
+        # Si la cuenta queda en negativo, Deudas pregunta o avisa que falta anotar algo.
+
         # Crear la transacción vinculada (EGRESO)
         from app.schemas.transaccion import TransaccionCreate
         from app.models.transaccion import TipoTransaccion, MetodoPago, OrigenTransaccion

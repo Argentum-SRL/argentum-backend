@@ -142,6 +142,7 @@ def test_sb4_preguntas_si_no_reales():
         "¿Creo ": "¿Creo la cuenta Brubank con $50.000?",
         "¿La creo": "Mercado Pago no tiene cuenta en dólares. ¿La creo?",
         "¿La plata que ya ": "¿La plata que ya juntaste para Viaje está en Galicia · Ahorro?",
+        "¿Lo divido": "Cena: $60.000.\n¿Lo divido con Juan y Ana: $20.000 cada uno?",
     }
     assert set(ejemplos_por_comienzo.keys()) == set(SI_NO)
 

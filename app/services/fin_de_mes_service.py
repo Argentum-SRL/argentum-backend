@@ -1,6 +1,9 @@
 """
 app/services/fin_de_mes_service.py — Cálculo del disponible libre y proyección a fin de mes.
 
+Deudas (7.1 T4): lo que debés con fecha entra en lo que vence (pagos_proximos_service, tipo
+"deuda"); por eso el costo de las cuotas y el perdón no cuentan en el gasto del día a día.
+
 Respaldo:
 Rango por cuantiles empíricos de la propia historia, sin modelo, porque con 3 a 12 datos los
 métodos simples rinden igual o mejor (Makridakis y otros 2020, M4); riesgo como frecuencia
@@ -457,6 +460,9 @@ def calcular_fin_de_mes(
                 or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
                 Transaccion.suscripcion_id.is_(None),
                 Transaccion.es_cuota_hija.is_(False),
+                # 7.1 T4: el costo de una cuota ya está en lo que vence (pagos de deudas) y el
+                # perdón no mueve plata: ninguno es gasto del día a día.
+                Transaccion.rol_deuda.is_(None),
             )
             .group_by(Transaccion.fecha)
             .all()

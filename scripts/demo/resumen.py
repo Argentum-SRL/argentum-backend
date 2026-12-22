@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.models.ajuste_saldo import AjusteSaldo
 from app.models.billetera import Billetera
 from app.models.cuota import Cuota
+from app.models.deuda import Deuda, MovimientoDeuda
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.meta import Meta
 from app.models.movimiento_meta import MovimientoMeta
@@ -28,6 +29,7 @@ from app.models.transaccion import Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Usuario
 from app.services import conciliacion_service, dashboard_service
+from app.services.deudas import resumen_deudas
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,11 @@ def construir_resumen(db: Session, usuario: Usuario, cat: CatalogoDemo, hoy: dat
         "rendimientos": db.execute(select(func.count(RendimientoBilletera.id)).join(Billetera, RendimientoBilletera.billetera_id == Billetera.id).where(Billetera.usuario_id == usuario.id)).scalar() or 0,
         "movimientos_meta": db.execute(select(func.count(MovimientoMeta.id)).join(Meta, MovimientoMeta.meta_id == Meta.id).where(Meta.usuario_id == usuario.id)).scalar() or 0,
         "cuotas": db.execute(select(func.count(Cuota.id)).join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id).where(GrupoCuotas.usuario_id == usuario.id)).scalar() or 0,
+        "deudas": db.execute(select(func.count(Deuda.id)).where(Deuda.usuario_id == usuario.id)).scalar() or 0,
+        "movimientos_deuda": db.execute(select(func.count(MovimientoDeuda.id)).where(MovimientoDeuda.usuario_id == usuario.id)).scalar() or 0,
     }
+    # Paso T9: lo que debe y lo que le deben hoy, del resumen único de la app
+    deudas = resumen_deudas(db, usuario.id, hoy=hoy)
 
     # Disponible libre de hoy vía dashboard_service
     disponible_libre_ars = Decimal("0.00")
@@ -94,6 +100,8 @@ def construir_resumen(db: Session, usuario: Usuario, cat: CatalogoDemo, hoy: dat
         "hoy": hoy.isoformat(),
         "conteos": conteos,
         "saldos": saldos_info,
+        "debe": deudas.total_debes,
+        "le_deben": deudas.total_te_deben,
         "disponible_libre_ars": disponible_libre_ars,
     }
 
@@ -110,6 +118,9 @@ def imprimir_resumen(resumen: Dict[str, Any]) -> None:
     for nombre, s in resumen["saldos"].items():
         estado = "OK (IGUALES)" if s["iguales"] else "DISCREPANCIA"
         print(f"  - {nombre} ({s['moneda']}): Actual = {s['saldo_actual']} | Teórico = {s['saldo_teorico']} -> {estado}")
+    for titulo, totales in (("DEBE", resumen["debe"]), ("LE DEBEN", resumen["le_deben"])):
+        texto = " | ".join(f"{moneda} {monto}" for moneda, monto in sorted(totales.items())) or "nada"
+        print(f"{titulo} HOY: {texto}")
     print(f"\nDISPONIBLE LIBRE ARS: ${resumen['disponible_libre_ars']:,.2f}")
     print("=" * 60)
 

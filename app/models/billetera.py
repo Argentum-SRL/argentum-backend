@@ -84,6 +84,10 @@ class Billetera(Base):
             "pf_modalidad IS NULL) OR pf_fecha_vencimiento IS NOT NULL",
             name="ck_billeteras_plazo_fijo_campos",
         ),
+        CheckConstraint(
+            "descubierto IS NULL OR descubierto IN ('si', 'no', 'no_se')",
+            name="ck_billeteras_descubierto",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -139,6 +143,9 @@ class Billetera(Base):
     fecha_ultimo_control: Mapped[date | None] = mapped_column(Date, nullable=True)
     # hasta qué día no se pregunta el saldo de esta billetera (Saltear)
     pregunta_saldo_pospuesta_hasta: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # 7.1 T3: respuesta a "¿Tu banco te deja quedar en negativo?" ('si', 'no' o 'no_se').
+    # Vacía mientras no contestó. La maneja app/services/deudas/descubierto.py.
+    descubierto: Mapped[str | None] = mapped_column(String(6), nullable=True)
 
     @property
     def fecha_saldo_efectiva(self) -> date | None:

@@ -31,6 +31,11 @@ from app.utils.cuotas import calcular_plan_cuotas
 
 logger = logging.getLogger(__name__)
 
+# Deudas (7.1 T1): un movimiento de una deuda se cambia o se borra desde Deudas, para que la
+# deuda y la cuenta no queden distintas. Acá solo se cambian la descripción y la categoría.
+TEXTO_DEUDA_EDITAR = "Este movimiento es de una deuda. El monto, la fecha y la billetera se cambian en Deudas."
+TEXTO_DEUDA_ELIMINAR = "Este movimiento es de una deuda. Se elimina desde Deudas."
+
 # Helper de normalización a nivel módulo para búsqueda insensible a mayúsculas/acentos y escape de LIKE
 _normalizar_texto_busqueda = lambda texto: (
     texto.lower()
@@ -557,6 +562,14 @@ def actualizar_transaccion(
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
 ) -> Transaccion:
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
+    if transaccion.movimiento_deuda_id is not None:
+        datos_deuda = data.model_dump(exclude_unset=True)
+        if any(
+            c in datos_deuda and str(datos_deuda[c]) != str(getattr(transaccion, c, None))
+            and datos_deuda[c] != getattr(transaccion, c, None)
+            for c in ("monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion")
+        ):
+            raise HTTPException(status_code=400, detail=TEXTO_DEUDA_EDITAR)
     
     # D6: si la compra tiene espejo reintegro y cambia billetera_id, tarjeta_id, metodo_pago o moneda:
     # 400 "Primero quitá el reintegro para cambiar el medio de pago o la billetera."
@@ -725,6 +738,8 @@ def eliminar_transaccion(
 ):
     from app.services import factura_service
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
+    if transaccion.movimiento_deuda_id is not None:
+        raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
     
     # Bloquear al principio la billetera de la transacción y las de sus percepciones (pago_origen_id)
     percepciones_billeteras = db.execute(

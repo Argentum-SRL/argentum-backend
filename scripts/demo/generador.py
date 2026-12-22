@@ -56,6 +56,7 @@ from app.utils.fecha import hoy_argentina
 from scripts.demo.catalogo import CatalogoDemo
 from scripts.demo.cuentas_demo import cargar_cuentas_demo
 from scripts.demo.cuadre_saldos_demo import cuadrar_saldos_demo
+from scripts.demo.deudas_demo import cargar_deudas_demo
 from scripts.demo.resumen import (
     construir_resumen as _construir_resumen,
     fecha_a_utc_12_argentina,
@@ -1128,6 +1129,9 @@ def _cargar_datos(
 
     # 14b. Varias cuentas (paso V7): apartados, plazo fijo, meta Mudanza y Mercado Crédito
     cat.cuentas_v7 = cargar_cuentas_demo(db, usuario, cat.b_galicia, cat.b_mp, hoy, _fijar_hoy)
+
+    # 14c. Deudas (paso T9 de 7.1): préstamo, personas, adelanto, gastos compartidos y perdón
+    cargar_deudas_demo(db, usuario, cat.b_galicia, cat.b_dolares, hoy, _fijar_hoy)
 
     # 15. Aplicar movimientos restantes hasta hoy
     with _fijar_hoy(hoy):

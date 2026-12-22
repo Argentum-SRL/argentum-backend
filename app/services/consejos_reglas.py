@@ -72,6 +72,8 @@ NUMERO_CATALOGO: dict[str, int] = {
     "dolares": 13,
     "sin_rubro": 14,
     "sin_ingresos": 15,
+    "deuda_cara": 16,
+    "peso_cuotas": 17,
 }
 
 PUNTOS_PRIORIDAD: dict[int, dict[str, int]] = {
@@ -79,10 +81,10 @@ PUNTOS_PRIORIDAD: dict[int, dict[str, int]] = {
     2: {"colchon": 1, "arrastre": 1},
     3: {"plata_quieta": 1},
     4: {"meta": 1},
-    5: {"arrastre": 1, "carga": 1},
+    5: {"arrastre": 1, "carga": 1, "deuda_cara": 1, "peso_cuotas": 1},
     6: {},
     7: {"hormiga": -1, "pico": -1},
-    8: {"colchon": 1, "carga": 1},
+    8: {"colchon": 1, "carga": 1, "peso_cuotas": 1},
 }
 
 ESPERA_DIAS: dict[str, int] = {
@@ -1027,8 +1029,8 @@ def ahorro_en_pesos(c: Consejo, cotizacion_compra: Decimal | None) -> Decimal | 
 
 
 def grupo(c: Consejo, cot: Decimal | None) -> int:
-    """Grupo de ordenamiento: 0 arrastre, 1 colchon, 2 ahorro no nulo, 3 resto."""
-    if c.tipo == "arrastre":
+    """Grupo de ordenamiento: 0 arrastre y deuda cara, 1 colchon, 2 ahorro no nulo, 3 resto."""
+    if c.tipo in ("arrastre", "deuda_cara"):
         return 0
     if c.tipo == "colchon":
         return 1

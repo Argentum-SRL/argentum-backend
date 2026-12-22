@@ -15,6 +15,7 @@ from app.models.subcategoria import Subcategoria
 from app.models.transaccion import OrigenTransaccion, Transaccion
 from app.models.usuario import Usuario
 from app.services import whatsapp_service
+from app.services.deudas import resumen_deudas
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,19 @@ TEXTO_PREGUNTA_COBRO = (
     "¿Qué era? 1) Me pagaron 2) Me devolvieron parte de un gasto "
     "3) Solo pasó por mi cuenta"
 )
+# 7.1 T6b: cuando alguien le debe plata en esa moneda, suma la opción 4 (deudas_cobro_wpp)
+TEXTO_PREGUNTA_COBRO_DEUDAS = (
+    "¿Qué era? 1) Me pagaron 2) Parte de un gasto 3) Pasó por mi cuenta 4) Me debían"
+)
+
+
+def _le_deben(db: Session, usuario: Usuario, transaccion_id) -> bool:
+    """Si alguien le debe plata en la moneda de ese ingreso (resumen único, P5)."""
+    tx = db.get(Transaccion, transaccion_id)
+    if tx is None:
+        return False
+    moneda = getattr(tx.moneda, "value", str(tx.moneda))
+    return any(r.moneda == moneda and r.saldo > 0 for r in resumen_deudas(db, usuario.id).te_deben)
 
 
 def agregar_aviso_personas(
@@ -45,7 +59,8 @@ def agregar_aviso_personas(
     Prioridad:
     1. Si hubo al menos un movimiento en 'Pagos a personas' -> TEXTO_AVISO_PAGOS.
     2. Si hubo 'Cobros de personas' y ninguno en 'Pagos a personas':
-       - Si hay exactamente una transacción -> TEXTO_PREGUNTA_COBRO y crea ConversacionWpp 'que_es_esta_plata'.
+       - Si hay exactamente una transacción -> TEXTO_PREGUNTA_COBRO (o la de deudas, con la
+         opción 4, si alguien le debe plata) y crea ConversacionWpp 'que_es_esta_plata'.
        - Si hay más de una -> TEXTO_AVISO_COBROS.
     3. Ninguno -> no se agrega aviso.
     
@@ -80,7 +95,12 @@ def agregar_aviso_personas(
             return buzon.agregar_aviso(TEXTO_AVISO_PAGOS, "aviso_personas")
         elif len(cobros) == 1:
             tx_id = cobros[0][0]
-            ok = buzon.agregar_aviso(TEXTO_PREGUNTA_COBRO, "que_es_esta_plata")
+            con_deudas = _le_deben(db, usuario, tx_id)
+            pregunta = TEXTO_PREGUNTA_COBRO_DEUDAS if con_deudas else TEXTO_PREGUNTA_COBRO
+            entidades = {"transaccion_id": str(tx_id)}
+            if con_deudas:
+                entidades["con_deudas"] = True
+            ok = buzon.agregar_aviso(pregunta, "que_es_esta_plata")
             if ok:
                 nueva_conv = ConversacionWpp(
                     usuario_id=usuario.id,
@@ -88,9 +108,9 @@ def agregar_aviso_personas(
                     mensaje_usuario="",
                     tipo_mensaje=TipoMensajeWpp.TEXTO,
                     transcripcion=None,
-                    mensaje_bot=TEXTO_PREGUNTA_COBRO,
+                    mensaje_bot=pregunta,
                     intent_detectado="que_es_esta_plata",
-                    entidades={"transaccion_id": str(tx_id)},
+                    entidades=entidades,
                     accion_ejecutada=None,
                     confianza=Decimal("1.000"),
                     slot_filling_activo=False,

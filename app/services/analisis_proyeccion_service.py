@@ -14,6 +14,7 @@ from app.models.transaccion import Transaccion
 from app.models.usuario import Usuario
 from app.services import cuotas_sin_tarjeta_service, dolar_service
 from app.services.analisis_ciclos_service import MESES_CORTOS
+from app.services.analisis_deudas import cuotas_de_deudas_proyeccion
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.excel_estilos import mes_corto
 from app.services.perfil_financiero_textos import mes_de_ciclo, mes_txt
@@ -63,6 +64,8 @@ def _armar_buckets_proyeccion(
             "fecha_inicio": ini,
             "fecha_fin": fin,
             "cuotas_dec": Decimal("0"),
+            # 7.1 T4b: la parte de cuotas_dec que son cuotas de préstamos y adelantos
+            "deudas_dec": Decimal("0"),
             "suscripciones_dec": Decimal("0"),
             "cantidad_cuotas": 0,
             "planes_que_finalizan": 0,
@@ -367,7 +370,8 @@ def obtener_proyeccion_compromisos(
     """
     Proyecta la carga futura de tarjetas, cuotas pendientes y suscripciones activas
     para los próximos ciclos financieros del usuario, identificando cuándo finalizan planes
-    y cuánto flujo se libera.
+    y cuánto flujo se libera. Las cuotas de préstamos y adelantos que debés (7.1 T4b) van en
+    las cuotas de cada ciclo (y aparte en monto_deudas) y cada préstamo suma su plan.
     """
     ref_hoy = hoy or hoy_argentina()
     horizonte = max(3, min(12, meses))
@@ -389,6 +393,13 @@ def obtener_proyeccion_compromisos(
         db, usuario.id, ciclos, primer_ciclo_inicio, ultimo_ciclo_fin,
         modo, tc_oficial_hoy, billetera_id, tarjeta_id, ref_hoy=ref_hoy
     )
+
+    # 7.1 T4b: cuotas de préstamos y adelantos que debés (resumen único de deudas, P5)
+    planes_deudas, total_deudas_dec = cuotas_de_deudas_proyeccion(
+        db, usuario.id, ciclos, modo, tc_oficial_hoy, billetera_id, tarjeta_id, ref_hoy
+    )
+    planes_activos = sorted(planes_activos + planes_deudas, key=lambda p: -p["saldo_pendiente"])
+    total_cuotas_pendientes_dec += total_deudas_dec
 
     carga_mensual_suscripciones_dec = _procesar_suscripciones_futuras(
         db, usuario.id, ciclos, primer_ciclo_inicio, ultimo_ciclo_fin,
@@ -422,6 +433,7 @@ def obtener_proyeccion_compromisos(
             "nombre_corto": mes_corto(b["etiqueta"]),
             "rango_texto": b["rango_texto"],
             "monto_cuotas": round(float(c_dec), 2),
+            "monto_deudas": round(float(b["deudas_dec"]), 2),
             "monto_suscripciones": round(float(s_dec), 2),
             "monto_total": round(float(tot_dec), 2),
             "cantidad_cuotas": b["cantidad_cuotas"],
@@ -432,6 +444,7 @@ def obtener_proyeccion_compromisos(
     compromiso_mes_actual = serie_mensual[0]["monto_total"] if serie_mensual else 0.0
 
     tot_cuotas = sum((Decimal(str(item["monto_cuotas"])) for item in serie_mensual), Decimal("0"))
+    tot_deudas = sum((Decimal(str(item["monto_deudas"])) for item in serie_mensual), Decimal("0"))
     tot_subs = sum((Decimal(str(item["monto_suscripciones"])) for item in serie_mensual), Decimal("0"))
     tot_tot = sum((Decimal(str(item["monto_total"])) for item in serie_mensual), Decimal("0"))
     tot_planes = sum(item["planes_que_finalizan"] for item in serie_mensual)
@@ -439,6 +452,7 @@ def obtener_proyeccion_compromisos(
 
     totales_serie = {
         "monto_cuotas": round(float(tot_cuotas), 2),
+        "monto_deudas": round(float(tot_deudas), 2),
         "monto_suscripciones": round(float(tot_subs), 2),
         "monto_total": round(float(tot_tot), 2),
         "planes_que_finalizan": tot_planes,
@@ -454,6 +468,7 @@ def obtener_proyeccion_compromisos(
         "kpis": {
             "compromiso_mes_actual": compromiso_mes_actual,
             "total_cuotas_ventana": round(float(total_cuotas_pendientes_dec), 2),
+            "total_deudas_ventana": round(float(total_deudas_dec), 2),
             "carga_mensual_suscripciones": round(float(carga_mensual_suscripciones_dec), 2),
             "cantidad_planes_activos": len(planes_activos),
             "mes_mayor_alivio": mes_mayor_alivio,

@@ -1145,6 +1145,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 from app.routers import auth, onboarding, usuarios, billeteras, transacciones, transferencias, categorias, dashboard, tarjetas, presupuestos, suscripciones, metas, notificaciones, tools, grupos_cuotas, whatsapp_ia, admin, perfil_financiero, importacion, reporte_error, memoria_comercios, facturas, patrones, salud, movimientos, uso, consejos, analisis
 from app.routers import contenedores
 from app.routers import avisos_cuentas, plazos_fijos
+from app.routers import deudas
 
 app.include_router(salud.router)
 app.include_router(auth.router)
@@ -1179,6 +1180,7 @@ app.include_router(uso.router)
 app.include_router(consejos.router)
 app.include_router(plazos_fijos.router)
 app.include_router(avisos_cuentas.router)
+app.include_router(deudas.router)
 
 # Servir archivos estáticos de media (Ignorado por git)
 os.makedirs("media/fotos", exist_ok=True)

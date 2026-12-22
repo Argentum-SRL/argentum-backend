@@ -10,13 +10,18 @@ agrupando tres componentes independientes por moneda:
   b) Suscripciones: equivalente mensual al precio vigente de cada suscripción activa.
   c) Gastos fijos detectados: último monto convertido a equivalente mensual de los streams
      que el clasificador marca como COMPROMISO y MADURO (y señal distinta de DECLARADO).
+  d) Préstamos (7.1 T4): la próxima cuota que falta de cada préstamo que debés, leída del
+     resumen único de deudas (P5). El adelanto de sueldo y lo que quedaste en devolverle a una
+     persona son pagos de una sola vez: van en lo que vence, no en lo de todos los meses. Lo que
+     te deben no cuenta (P4).
 
 Definiciones derivadas:
-- Deudas y suscripciones = a + b.
-- Compromisos mensuales totales = a + b + c.
+- Deudas y suscripciones = a + b + d.
+- Compromisos mensuales totales = a + b + c + d.
 - Gasto variable típico: promedio del gasto devengado en los ciclos con historia
   (hasta 3 ciclos completos) según definiciones_service, deduciendo cuotas de compras
-  en varias cuotas, cobros de suscripciones y transacciones de los gastos fijos (c).
+  en varias cuotas, cobros de suscripciones, transacciones de los gastos fijos (c) y las
+  transacciones de deudas (el costo de las cuotas ya está en d; el perdón no mueve plata).
 """
 from __future__ import annotations
 
@@ -43,6 +48,7 @@ from app.services.definiciones_service import (
     condicion_gasto,
     naturaleza,
 )
+from app.services.deudas import resumen_deudas
 from app.services.suscripcion_service import calcular_costo_mensual
 from app.utils.fecha import hoy_argentina
 
@@ -81,6 +87,18 @@ class ItemCompromisoFijo:
 
 
 @dataclass(frozen=True)
+class ItemCompromisoDeuda:
+    deuda_id: UUID
+    nombre: str
+    numero_cuota: int
+    cantidad_cuotas: Optional[int]
+    fecha_vencimiento: date
+    monto: Decimal
+    moneda: str
+    es_estimado: bool
+
+
+@dataclass(frozen=True)
 class ResultadoCompromisos:
     cuotas: Decimal
     suscripciones: Decimal
@@ -91,6 +109,37 @@ class ResultadoCompromisos:
     detalle_cuotas: list[ItemCompromisoCuota] = field(default_factory=list)
     detalle_suscripciones: list[ItemCompromisoSuscripcion] = field(default_factory=list)
     detalle_fijos: list[ItemCompromisoFijo] = field(default_factory=list)
+    # 7.1 T4: próxima cuota de cada préstamo que debés (parte d)
+    prestamos: Decimal = ZERO
+    detalle_prestamos: list[ItemCompromisoDeuda] = field(default_factory=list)
+
+
+def cuotas_de_prestamos(resumen: Any, moneda: Moneda | str) -> list[ItemCompromisoDeuda]:
+    """
+    Parte d (7.1 T4): la próxima cuota que falta (atrasada o no) de cada préstamo que debés en
+    esa moneda, del resumen único de deudas. Función pura.
+    """
+    moneda_str = normalizar_moneda(moneda)
+    items: list[ItemCompromisoDeuda] = []
+    for deuda in getattr(resumen, "debes", []) or []:
+        if deuda.tipo != "prestamo" or normalizar_moneda(deuda.moneda) != moneda_str:
+            continue
+        proximo = deuda.proximo
+        if proximo is None or proximo.numero_cuota is None:
+            continue
+        items.append(
+            ItemCompromisoDeuda(
+                deuda_id=deuda.id,
+                nombre=deuda.nombre,
+                numero_cuota=proximo.numero_cuota,
+                cantidad_cuotas=deuda.cantidad_cuotas,
+                fecha_vencimiento=proximo.fecha,
+                monto=Decimal(str(proximo.monto)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                moneda=moneda_str,
+                es_estimado=proximo.es_estimado,
+            )
+        )
+    return items
 
 
 def normalizar_moneda(m: Any) -> str:
@@ -147,10 +196,12 @@ def calcular_compromisos_memoria(
     streams: list[Any],
     hoy: date,
     moneda: Moneda | str = Moneda.ARS,
+    prestamos: Optional[list[ItemCompromisoDeuda]] = None,
 ) -> ResultadoCompromisos:
     """
     Función pura que calcula los compromisos mensuales a partir de estructuras en memoria.
     No realiza consultas I/O ni llamadas a bases de datos ni servicios externos.
+    `prestamos` es la parte d (cuotas_de_prestamos); sin ella, cero.
     """
     moneda_str = normalizar_moneda(moneda)
 
@@ -309,11 +360,20 @@ def calcular_compromisos_memoria(
                 )
             )
 
+    # PARTE D (7.1 T4): próxima cuota de cada préstamo que debés, en esta moneda
+    detalle_prestamos = [p for p in (prestamos or []) if p.moneda == moneda_str]
+    total_prestamos = sum((p.monto for p in detalle_prestamos), Decimal("0"))
+
     total_cuotas = total_cuotas.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     total_subs = total_subs.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     total_fijos = total_fijos.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    total = (total_cuotas + total_subs + total_fijos).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    deudas_y_subs = (total_cuotas + total_subs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_prestamos = total_prestamos.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total = (total_cuotas + total_subs + total_fijos + total_prestamos).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    deudas_y_subs = (total_cuotas + total_subs + total_prestamos).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
 
     return ResultadoCompromisos(
         cuotas=total_cuotas,
@@ -325,6 +385,8 @@ def calcular_compromisos_memoria(
         detalle_cuotas=detalle_cuotas,
         detalle_suscripciones=detalle_subs,
         detalle_fijos=detalle_fijos,
+        prestamos=total_prestamos,
+        detalle_prestamos=detalle_prestamos,
     )
 
 
@@ -390,6 +452,9 @@ def calcular_compromisos_mensuales(
         )
         streams = res_clasif.streams
 
+    # 5. Préstamos que debés (7.1 T4), del resumen único de deudas
+    prestamos = cuotas_de_prestamos(resumen_deudas(db, usuario.id, hoy=ref_hoy), moneda_str)
+
     return calcular_compromisos_memoria(
         cuotas_con_grupo=cuotas_con_grupo,
         suscripciones=suscripciones,
@@ -397,6 +462,7 @@ def calcular_compromisos_mensuales(
         streams=streams,
         hoy=ref_hoy,
         moneda=moneda_str,
+        prestamos=prestamos,
     )
 
 
@@ -505,6 +571,8 @@ def gastos_variables_por_ciclo(
                     continue
                 if t.id in tx_ids_streams_c:
                     continue
+                if t.rol_deuda is not None:
+                    continue
                 suma_c += Decimal(str(t.monto))
         gastos_por_ciclo.append(suma_c.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
@@ -594,6 +662,8 @@ def calcular_gasto_variable_tipico(
         if t.suscripcion_id is not None:
             continue
         if t.id in tx_ids_streams_c:
+            continue
+        if t.rol_deuda is not None:
             continue
 
         suma_variables += Decimal(str(t.monto))

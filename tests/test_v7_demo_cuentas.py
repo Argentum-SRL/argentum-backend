@@ -5,7 +5,8 @@ tests/test_v7_demo_cuentas.py — La demo de Lucía con varias cuentas (paso V7)
 Apartados de Mercado Pago (Mudanza y Verdulería), plazo fijo de Galicia renovado cada 30 días,
 meta Mudanza respaldada por los dos, cuotas sin tarjeta (Mercado Crédito), demo vieja que se
 pone al día igual que una nueva, reintegros que llegaron después de una corrida y la foto con
-el avance de las metas.
+el avance de las metas. Desde T9 (7.1) los montos de Galicia incluyen las deudas de la demo
+(+481.000,02 al 14/12/2026: lo que le prestaron y le devolvieron menos lo que prestó y pagó).
 """
 from __future__ import annotations
 
@@ -164,7 +165,7 @@ def test_dv2_montos_de_las_cuentas_nuevas_y_meta(db: Session):
     gen.ejecutar_crear(db, password=PW, hoy=HOY)
     u = _usuario(db)
     c = _cuentas(db, u)
-    assert _saldos(db)["Galicia"] == Decimal("2502280.20")
+    assert _saldos(db)["Galicia"] == Decimal("2983280.22")
     assert _saldos(db)["Mercado Pago · Verdulería"] == Decimal("52696.00")
     assert _saldos(db)["Mercado Pago · Mudanza"] == Decimal("200000.00")
     pf = c["Galicia · Plazo fijo"]
@@ -229,7 +230,7 @@ def test_dv4_plata_para_gastar_de_la_demo(db: Session):
         )
     s = _saldos(db)
     esperado = s["Galicia"] + s["Mercado Pago"] + s["Mercado Pago · Verdulería"] + s["Efectivo"]
-    assert esperado == Decimal("3040928.20")
+    assert esperado == Decimal("3521928.22")
     assert Decimal(str(disp["ars"]["saldo_total"])) == esperado
     assert Decimal(str(disp["usd"]["saldo_total"])) == s["Efectivo · Dólares"]
 
@@ -364,7 +365,7 @@ def test_dv11_avisos_de_cuenta_en_la_demo(db: Session):
         )
     c = {b.id: k for k, b in _cuentas(db, u).items()}
     assert [(c[a.billetera_id], a.tipo, a.monto) for a in avisos] == [
-        ("Galicia", "no_rinde", Decimal("455017.45"))
+        ("Galicia", "no_rinde", Decimal("936017.47"))
     ]
 
 

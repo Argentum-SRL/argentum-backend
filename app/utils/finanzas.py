@@ -573,6 +573,9 @@ def clasificar_gastos(
         if es_gasto(tx, ctx)
         and naturaleza(tx) is not Naturaleza.CUOTA_HIJA
         and not es_espejo(tx)
+        # 7.1 T4: el costo de una cuota y el perdón de una deuda no son un hábito ni un fijo
+        # (la cuota entera ya es un compromiso de deudas)
+        and getattr(tx, "rol_deuda", None) is None
     ]
     if not txs:
         return ClasificacionGasto(tuple(recurrentes_declarados), (), (), frozenset(), ())

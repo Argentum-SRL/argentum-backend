@@ -591,7 +591,12 @@ def pase_meta(
     else:
         origen, destino = cuenta_meta, otra
 
-    if Decimal(str(origen.saldo_actual)) < Decimal(str(body.monto)):
+    # 7.1 T4 (decisión A de Sebastián, 17/12): un aporte nunca se frena por saldo (P1); la
+    # cuenta puede quedar en negativo. Sacar de la meta más de lo que tiene su cuenta sigue
+    # frenando.
+    if body.tipo != TipoMovimientoMeta.APORTE and Decimal(str(origen.saldo_actual)) < Decimal(
+        str(body.monto)
+    ):
         raise HTTPException(
             status_code=400,
             detail=f"No te alcanza el saldo de {origen.nombre_visible}.",

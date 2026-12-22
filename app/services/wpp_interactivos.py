@@ -17,7 +17,10 @@ import logging
 import re
 
 from app.core.reglas_texto_wpp import _sin_cursiva
-from app.routers.whatsapp.aviso_personas_wpp import TEXTO_PREGUNTA_COBRO
+from app.routers.whatsapp.aviso_personas_wpp import (
+    TEXTO_PREGUNTA_COBRO,
+    TEXTO_PREGUNTA_COBRO_DEUDAS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +56,7 @@ SI_NO: tuple[str, ...] = (
     "¿Creo ",
     "¿La creo",
     "¿La plata que ya ",
+    "¿Lo divido",
 )
 
 # Preguntas de sí o no cuyo comienzo es un nombre variable (D18 ambigüedad).
@@ -62,8 +66,7 @@ SI_NO_FINALES: tuple[str, ...] = (
 
 # Catálogo ordenado de las 10 funciones de la lista "Ver funciones" (Y-2).
 FUNCIONES_AYUDA: tuple[tuple[str, str, str], ...] = (
-    ("gasto", "Anotar un gasto", "En pesos o en dólares"),
-    ("ingreso", "Anotar un ingreso", "Sueldo, changas, lo que te entre"),
+    ("anotar", "Gastos e ingresos", "En pesos o en dólares"),
     ("tarjeta", "Compra con tarjeta", "En un pago o en cuotas"),
     ("pasar", "Pasar entre cuentas", "Entre tus cuentas, cajero o compra de dólares"),
     ("fotos", "Fotos, audios y PDF", "Tickets, facturas y audios"),
@@ -72,9 +75,11 @@ FUNCIONES_AYUDA: tuple[tuple[str, str, str], ...] = (
     ("plata", "Cuánta plata tengo", "Saldo, gastos del mes y fin de mes"),
     ("suscripciones", "Suscripciones", "Altas, bajas y aumentos"),
     ("metas", "Metas", "Lo que guardás para algo"),
+    ("deudas", "Deudas y préstamos", "Lo que debés, lo que te deben y dividir un gasto"),
 )
 
 _RX_OPCION_NUMERADA = re.compile(r"^(\d{1,2})\.\s+(.+)$")
+_RX_DESCUBIERTO = re.compile(r"^¿.+ te deja quedar en negativo\?$")
 _RX_TOTAL_O_CUOTA = re.compile(r"^¿Los .+ son el total o cada cuota\?$")
 
 
@@ -170,7 +175,16 @@ def _extraer_ultima_pregunta(texto: str) -> tuple[str, int, list[str]] | None:
 
 
 def _intentar_que_era(texto: str) -> dict | None:
-    """S-3a: pregunta '¿Qué era? 1) ... 2) ... 3) ...' convertida a 3 botones."""
+    """
+    S-3a: pregunta '¿Qué era? 1) ... 2) ... 3) ...' convertida a 3 botones; con la opción de lo
+    que le debían (7.1 T6b) son 4 y van en una lista.
+    """
+    if TEXTO_PREGUNTA_COBRO_DEUDAS in texto:
+        opciones = ("Me pagaron", "Reintegro", "Pasó por mi cuenta", "Me debían esa plata")
+        return _armar_lista(
+            texto.replace(TEXTO_PREGUNTA_COBRO_DEUDAS, "¿Qué era?"), "Elegir", "Opciones",
+            [{"id": f"k5|op|{n}", "title": t} for n, t in enumerate(opciones, 1)],
+        )
     if TEXTO_PREGUNTA_COBRO not in texto:
         return None
     cuerpo = texto.replace(TEXTO_PREGUNTA_COBRO, "¿Qué era?")
@@ -288,6 +302,14 @@ def _intentar_total_o_cuota(texto: str) -> dict | None:
     )
 
 
+def _intentar_descubierto(texto: str) -> dict | None:
+    """7.1 T6b: ¿Tu banco te deja quedar en negativo? con Sí, No y No sé."""
+    res = _extraer_ultima_pregunta(texto)
+    if res is None or res[1] != len(res[2]) - 1 or not _RX_DESCUBIERTO.match(res[0]):
+        return None
+    return _armar_botones(texto, [("k5|si", "Sí"), ("k5|no", "No"), ("k5|nose", "No sé")])
+
+
 def _intentar_si_no(texto: str) -> dict | None:
     """S-3d: pregunta cerrada de sí o no al final del mensaje."""
     res = _extraer_ultima_pregunta(texto)
@@ -332,6 +354,11 @@ def armar_interactivo(
 
     # S-3c: "¿Los {monto} son el total o cada cuota?"
     bloque = _intentar_total_o_cuota(texto)
+    if bloque is not None:
+        return bloque
+
+    # 7.1 T6b: descubierto (Sí, No o No sé)
+    bloque = _intentar_descubierto(texto)
     if bloque is not None:
         return bloque
 

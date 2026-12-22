@@ -428,34 +428,7 @@ def manejar_aporte_meta(
                     if conv_activa:
                         conv_activa.slot_filling_activo = False
                         db.flush()
-                    if billetera_sel.saldo_actual < monto:
-                        monto_disp = formatear_monto(
-                            float(billetera_sel.saldo_actual),
-                            billetera_sel.moneda,
-                            con_decimales=False,
-                        )
-                        msg_resp = (
-                            f"No te alcanza: {billetera_sel.nombre} tiene {monto_disp}. "
-                            "Elegí otra cuenta o un monto menor."
-                        )
-                        nueva_conv = ConversacionWpp(
-                            usuario_id=usuario.id,
-                            wamid=wamid,
-                            mensaje_usuario=mensaje_texto,
-                            tipo_mensaje=TipoMensajeWpp.TEXTO,
-                            transcripcion=None,
-                            mensaje_bot=msg_resp,
-                            intent_detectado="aportar_meta",
-                            entidades={},
-                            accion_ejecutada="sin_efecto",
-                            confianza=Decimal("1.000"),
-                            slot_filling_activo=False,
-                            slot_filling_estado=None,
-                        )
-                        db.add(nueva_conv)
-                        db.commit()
-                        whatsapp_service.enviar_whatsapp(from_number, msg_resp)
-                        return True
+                    # 7.1 T4 (decisión A, 17/12): el aporte nunca se frena por saldo (P1).
                     monto_fmt = formatear_monto(
                         float(monto), meta_obj.moneda, con_decimales=False
                     )
@@ -714,32 +687,8 @@ def manejar_aporte_meta(
         whatsapp_service.enviar_whatsapp(from_number, pregunta)
         return True
 
-    # Validar saldo suficiente
-    if billetera.saldo_actual < monto_val:
-        saldo_val = float(billetera.saldo_actual)
-        monto_disp = formatear_monto(saldo_val, billetera.moneda, con_decimales=False)
-        msg_resp = (
-            f"No te alcanza: {billetera.nombre} tiene {monto_disp}. "
-            "Elegí otra cuenta o un monto menor."
-        )
-        nueva_conv = ConversacionWpp(
-            usuario_id=usuario.id,
-            wamid=wamid,
-            mensaje_usuario=mensaje_texto,
-            tipo_mensaje=TipoMensajeWpp.TEXTO,
-            transcripcion=None,
-            mensaje_bot=msg_resp,
-            intent_detectado="aportar_meta",
-            entidades={},
-            accion_ejecutada="sin_efecto",
-            confianza=Decimal("1.000"),
-            slot_filling_activo=False,
-            slot_filling_estado=None,
-        )
-        db.add(nueva_conv)
-        db.commit()
-        whatsapp_service.enviar_whatsapp(from_number, msg_resp)
-        return True
+    # 7.1 T4 (decisión A, 17/12): el aporte nunca se frena por saldo (P1); la cuenta puede
+    # quedar en negativo y Deudas pregunta o avisa que falta anotar algo.
 
     # Armar propuesta de confirmación
     monto_fmt = formatear_monto(float(monto_val), meta.moneda, con_decimales=False)

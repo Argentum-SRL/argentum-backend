@@ -56,7 +56,7 @@ def get_resumen_analisis(
     t_uuid = _parse_optional_uuid(tarjeta_id, "tarjeta_id")
     c_uuid = _parse_optional_uuid(categoria_id, "categoria_id")
 
-    return analisis_resumen_service.obtener_resumen_analisis(
+    return analisis_resumen_service.obtener_resumen_con_deudas(
         db=db,
         usuario=current_user,
         moneda_modo=moneda_modo,

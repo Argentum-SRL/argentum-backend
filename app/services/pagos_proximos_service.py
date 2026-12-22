@@ -4,6 +4,10 @@ app/services/pagos_proximos_service.py — Servicio de pagos próximos y disponi
 Calcula la lista de pagos próximos hasta el fin del ciclo actual del usuario (suscripciones, cuotas,
 resúmenes de tarjetas y facturas) y el disponible libre resultante (saldo total - compromisos impagos).
 No importa dashboard_service ni contexto_financiero_service.
+Deudas (7.1 T4): lo que debés con fecha (cuotas de préstamos, adelanto de sueldo y lo que quedaste
+en devolverle a una persona) entra como tipo "deuda", leído del resumen único de deudas (P5). Lo
+que te deben no es plata disponible (P4) y el descubierto ya está en el saldo de su cuenta: ninguno
+de los dos se descuenta.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ from app.models.transaccion import TipoTransaccion, Transaccion, EstadoVerificac
 from app.models.usuario import Usuario
 from app.services import factura_service
 from app.services.definiciones_service import cond_plata_para_gastar
+from app.services.deudas import PagoPendiente, resumen_deudas
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
 from app.utils.cuotas import monto_efectivo_cuota_sql
@@ -60,6 +65,7 @@ def listar_pagos_proximos(
     d. Si el resumen de una tarjeta vence después del fin del ciclo pero quedan cuotas de resúmenes anteriores
        vencidas y sin pagar (no cubiertas), incluye un ítem 'Resumen •••• XXXX' vencido.
     e. Facturas de items_proximos_pagos con límite = fecha_fin_ciclo.
+    f. Lo que debés con fecha hasta fecha_fin_ciclo (incluye lo atrasado), tipo "deuda" (7.1 T4).
     """
     if hoy is None:
         hoy = hoy_argentina()
@@ -407,12 +413,72 @@ def listar_pagos_proximos(
     facturas_items = factura_service.items_proximos_pagos(db, usuario.id, hoy, fecha_fin_ciclo)
     proximos_pagos.extend(facturas_items)
 
+    # 5b. Deudas (7.1 T4): lo que debés con fecha hasta el fin del ciclo
+    proximos_pagos.extend(
+        pagos_de_deudas(db, usuario, fecha_fin_ciclo, hoy, billetera_ids=billetera_ids)
+    )
+
     # 6. Ordenar lista completa: primero vencidos (por fecha ascendente), luego próximos (por fecha ascendente)
     proximos_pagos.sort(
         key=lambda x: (0 if x["dias_restantes"] < 0 else 1, x["fecha_cobro"])
     )
 
     return proximos_pagos
+
+
+def _nombre_pago_deuda(p: PagoPendiente) -> str:
+    """Cómo se llama el pago en la lista: la cuota, el adelanto o lo que quedó en devolver."""
+    if p.tipo == "prestamo" and p.numero_cuota is not None:
+        return f"Cuota {p.numero_cuota} de {p.nombre}"
+    if p.tipo == "adelanto_sueldo":
+        return f"Adelanto de sueldo de {p.nombre}"
+    if p.tipo == "persona":
+        return f"Devolverle a {p.nombre}"
+    return p.nombre
+
+
+def pagos_de_deudas(
+    db: Session,
+    usuario: Usuario,
+    fecha_fin_ciclo: date,
+    hoy: date,
+    billetera_ids: Optional[List[UUID]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Lo que debés con fecha hasta fecha_fin_ciclo, con lo atrasado (7.1 T4), sacado del resumen
+    único de deudas (P5). Solo el lado Debés: lo que te deben no es plata disponible (P4). Con
+    filtro de cuentas, solo las deudas atadas a esas cuentas.
+    """
+    resumen = resumen_deudas(db, usuario.id, hoy=hoy, horizonte_dias=max((fecha_fin_ciclo - hoy).days, 0))
+    filtro = {str(b) for b in billetera_ids} if billetera_ids else None
+    items: List[Dict[str, Any]] = []
+    for p in resumen.pagos_proximos:
+        if p.sentido != "debes" or p.fecha > fecha_fin_ciclo or p.monto <= Decimal("0"):
+            continue
+        cuenta = str(p.billetera_id) if p.billetera_id is not None else None
+        if filtro is not None and cuenta not in filtro:
+            continue
+        dias_rest = (p.fecha - hoy).days
+        items.append({
+            "id": f"{p.deuda_id}-{p.numero_cuota or 0}",
+            "nombre": _nombre_pago_deuda(p),
+            "monto": float(p.monto),
+            "moneda": p.moneda,
+            "fecha_cobro": p.fecha.isoformat(),
+            "dias_restantes": dias_rest,
+            "tipo": "deuda",
+            "color": None,
+            "red": None,
+            "billetera_nombre": p.billetera_nombre,
+            "billetera_id": cuenta,
+            "es_vencido": dias_rest < 0,
+            "factura_id": None,
+            "estado_factura": None,
+            "deuda_id": str(p.deuda_id),
+            "numero_cuota": p.numero_cuota,
+            "es_estimado": p.es_estimado,
+        })
+    return items
 
 
 def calcular_disponible_libre(
@@ -507,6 +573,7 @@ def calcular_disponible_libre(
     cuotas_pendientes_usd = Decimal("0.00")
     suscripciones_pendientes_usd = Decimal("0.00")
     facturas_pendientes_usd = Decimal("0.00")
+    deudas_pendientes_usd = Decimal("0.00")
 
     for p in pagos_usd:
         monto_dec = Decimal(str(p.get("monto") or 0))
@@ -516,6 +583,8 @@ def calcular_disponible_libre(
             suscripciones_pendientes_usd += monto_dec
         elif p.get("tipo") == "factura":
             facturas_pendientes_usd += monto_dec
+        elif p.get("tipo") == "deuda":
+            deudas_pendientes_usd += monto_dec
 
         compromisos_usd.append({
             "id": str(p.get("id")),
@@ -579,6 +648,7 @@ def calcular_disponible_libre(
     cuotas_pendientes_ars = Decimal("0.00")
     suscripciones_pendientes_ars = Decimal("0.00")
     facturas_pendientes_ars = Decimal("0.00")
+    deudas_pendientes_ars = Decimal("0.00")
 
     for p in pagos_ars:
         monto_dec = Decimal(str(p.get("monto") or 0))
@@ -588,6 +658,8 @@ def calcular_disponible_libre(
             suscripciones_pendientes_ars += monto_dec
         elif p.get("tipo") == "factura":
             facturas_pendientes_ars += monto_dec
+        elif p.get("tipo") == "deuda":
+            deudas_pendientes_ars += monto_dec
 
         compromisos_ars.append({
             "id": str(p.get("id")),
@@ -601,7 +673,10 @@ def calcular_disponible_libre(
         compromisos_ars.append(item_dolar)
 
     cuotas_pendientes_ars += total_pesos_de_usd
-    libre_ars = saldo_total["ars"] - cuotas_pendientes_ars - suscripciones_pendientes_ars - facturas_pendientes_ars
+    libre_ars = (
+        saldo_total["ars"] - cuotas_pendientes_ars - suscripciones_pendientes_ars
+        - facturas_pendientes_ars - deudas_pendientes_ars
+    )
 
     return {
         "ars": {
@@ -609,6 +684,7 @@ def calcular_disponible_libre(
             "cuotas_pendientes": cuotas_pendientes_ars,
             "suscripciones_pendientes": suscripciones_pendientes_ars,
             "facturas_pendientes": facturas_pendientes_ars,
+            "deudas_pendientes": deudas_pendientes_ars,
             "saldo_disponible": libre_ars,
             "compromisos": compromisos_ars,
         },
@@ -617,6 +693,7 @@ def calcular_disponible_libre(
             "cuotas_pendientes": cuotas_pendientes_usd,
             "suscripciones_pendientes": suscripciones_pendientes_usd,
             "facturas_pendientes": facturas_pendientes_usd,
+            "deudas_pendientes": deudas_pendientes_usd,
             "saldo_disponible": libre_usd,
             "compromisos": compromisos_usd,
         },

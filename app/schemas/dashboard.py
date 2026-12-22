@@ -32,6 +32,7 @@ class DisponibleRealMoneda(BaseModel):
     saldo_billeteras: float = Field(..., description="Saldo total actual en billeteras activas")
     cuotas_proximo_ciclo: float = Field(..., ge=0, description="Cuotas comprometidas a vencer")
     suscripciones_mensuales: float = Field(default=0.0, ge=0, description="Costo equivalente mensual de suscripciones")
+    deudas_proximo_ciclo: float = Field(default=0.0, ge=0, description="Lo que debés con fecha hasta el fin del ciclo (7.1 T4)")
     disponible: float = Field(..., description="Saldo disponible real (saldo - cuotas - suscripciones)")
 
 
@@ -57,7 +58,8 @@ class SaldoDisponibleMoneda(BaseModel):
     cuotas_pendientes: Decimal = Field(..., ge=0, description="Cuotas con pagada=False y vencimiento <= fin del ciclo actual, excluyendo cubiertas por pago de resumen")
     suscripciones_pendientes: Decimal = Field(..., ge=0, description="Suscripciones activas con próximo cobro <= fin del ciclo actual")
     facturas_pendientes: Decimal = Field(default=Decimal("0.00"), ge=0, description="Facturas pendientes de pago en el ciclo actual")
-    saldo_disponible: Decimal = Field(..., description="Saldo disponible para gastar (saldo_total - cuotas - suscripciones - facturas)")
+    deudas_pendientes: Decimal = Field(default=Decimal("0.00"), ge=0, description="Lo que debés con fecha hasta el fin del ciclo, con lo atrasado (7.1 T4)")
+    saldo_disponible: Decimal = Field(..., description="Saldo disponible para gastar (saldo_total - cuotas - suscripciones - facturas - deudas)")
     compromisos: List[CompromisoDisponibleItem] = Field(default_factory=list, description="Lista detallada de compromisos descontados del disponible")
 
     @computed_field
@@ -98,7 +100,7 @@ class PagoDashboard(BaseModel):
     moneda: str = Field(..., description="Moneda: 'ARS' o 'USD'")
     fecha_cobro: str = Field(..., description="Fecha de vencimiento/cobro en formato YYYY-MM-DD")
     dias_restantes: int = Field(..., description="Días restantes hasta la fecha de cobro")
-    tipo: str = Field(..., description="Tipo: 'suscripcion', 'cuota', 'resumen_tarjeta', 'factura'")
+    tipo: str = Field(..., description="Tipo: 'suscripcion', 'cuota', 'resumen_tarjeta', 'factura', 'deuda'")
     color: Optional[str] = None
     red: Optional[str] = None
     billetera_nombre: Optional[str] = None
@@ -106,6 +108,10 @@ class PagoDashboard(BaseModel):
     es_vencido: Optional[bool] = False
     factura_id: Optional[str] = None
     estado_factura: Optional[str] = None
+    # 7.1 T4: solo en los pagos de deudas (tipo 'deuda')
+    deuda_id: Optional[str] = None
+    numero_cuota: Optional[int] = None
+    es_estimado: Optional[bool] = None
 
 
 class CategoriaGastoItem(BaseModel):

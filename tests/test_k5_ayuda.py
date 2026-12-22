@@ -34,6 +34,7 @@ from app.models.usuario import (
 )
 from app.routers import whatsapp_ia
 from app.routers.whatsapp.ayuda_wpp import EJEMPLOS_AYUDA, TEXTO_MENU_AYUDA
+from app.routers.whatsapp.deudas_texto_wpp import leer_pedido
 from app.services import (
     ai_service,
     salientes_wpp_service,
@@ -41,6 +42,7 @@ from app.services import (
     whatsapp_service,
 )
 from app.services.whatsapp_service import ResultadoMeta
+from app.services.wpp_interactivos import FUNCIONES_AYUDA
 from app.utils.fecha import TZ_ARGENTINA
 from scripts.seed_categorias import seed_categorias
 from tests.reloj import fijar_hoy
@@ -58,14 +60,9 @@ LISTA_AYUDA_ESPERADA = {
                 "title": "Funciones",
                 "rows": [
                     {
-                        "id": "k5|ayuda|gasto",
-                        "title": "Anotar un gasto",
+                        "id": "k5|ayuda|anotar",
+                        "title": "Gastos e ingresos",
                         "description": "En pesos o en dólares",
-                    },
-                    {
-                        "id": "k5|ayuda|ingreso",
-                        "title": "Anotar un ingreso",
-                        "description": "Sueldo, changas, lo que te entre",
                     },
                     {
                         "id": "k5|ayuda|tarjeta",
@@ -106,6 +103,11 @@ LISTA_AYUDA_ESPERADA = {
                         "id": "k5|ayuda|metas",
                         "title": "Metas",
                         "description": "Lo que guardás para algo",
+                    },
+                    {
+                        "id": "k5|ayuda|deudas",
+                        "title": "Deudas y préstamos",
+                        "description": "Lo que debés, lo que te deben y dividir un gasto",
                     },
                 ],
             }
@@ -373,6 +375,17 @@ def test_ya2_ayuda_no_toca_propuesta_pendiente(monkeypatch):
 def test_ya3_cada_renglon_ayuda_devuelve_ejemplo_exacto_y_aviso_tipo(monkeypatch):
     """YA.3: cada renglón k5|ayuda|<clave> responde el texto exacto y guarda aviso_tipo='ayuda'."""
     esperados = {
+        "anotar": (
+            "Escribime el gasto como lo dirías: _gasté 5000 en el kiosco_ "
+            "o _cena 60 dólares_.\n"
+            "Y lo que entró: _cobré el sueldo, 850 mil_."
+        ),
+        "deudas": (
+            "Contame qué prestaste o te prestaron: _le presté 50 lucas a Juan_.\n"
+            "Preguntame _cuánto debo_ o _quién me debe_.\n"
+            "Y dividí un gasto: _dividí la cena con Juan y Ana_."
+        ),
+        # Los dos de la lista anterior (T9): los botones ya mandados siguen contestando
         "gasto": (
             "Escribime el gasto como lo dirías: _gasté 5000 en el kiosco_ "
             "o _cena 60 dólares_."
@@ -461,7 +474,17 @@ def test_ya4_ejemplos_ayuda_provienen_de_frases_o_bot():
                 or sin_signos in frases_validas
                 or ej in ejemplos_bot
                 or sin_signos in ejemplos_bot
+                or leer_pedido(ej, HOY_TEST) is not None  # deudas (7.1): el bot lo lee sin IA
             ), f"Ejemplo {ej!r} de '{clave}' no está en frases_bot.json ni en el bot"
+
+
+def test_ya4b_la_lista_y_los_ejemplos_van_juntos():
+    """YA.4b: la lista tiene 10 renglones (el tope de WhatsApp) y cada uno tiene su ejemplo."""
+    claves = [clave for clave, _t, _d in FUNCIONES_AYUDA]
+    assert len(claves) == len(set(claves)) == 10
+    assert set(EJEMPLOS_AYUDA) - set(claves) == {"gasto", "ingreso"}
+    assert set(claves) <= set(EJEMPLOS_AYUDA)
+    assert all(len(t) <= 24 and len(d) <= 72 for _c, t, d in FUNCIONES_AYUDA)
 
 
 def test_ya5_saludo_sin_y_con_operacion_a_medias(monkeypatch):

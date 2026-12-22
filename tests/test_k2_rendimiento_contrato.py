@@ -345,6 +345,19 @@ def crear_entorno_contrato(monkeypatch: Any | None = None):
     return client, sql_counter, _cleanup
 
 
+def _sin_datos_de_deuda(valor):
+    """Saca rol_deuda y movimiento_deuda_id (7.1 T7b, posteriores a la referencia) si van vacíos."""
+    if isinstance(valor, list):
+        return [_sin_datos_de_deuda(v) for v in valor]
+    if isinstance(valor, dict):
+        return {
+            k: _sin_datos_de_deuda(v)
+            for k, v in valor.items()
+            if not (k in ("rol_deuda", "movimiento_deuda_id") and v is None)
+        }
+    return valor
+
+
 def test_rp1_respuestas_identicas_a_fixtures_de_referencia(monkeypatch):
     """RP.1: /movimientos, /transacciones y /grupos-cuotas coinciden con JSON de referencia."""
     client, _counter, cleanup = crear_entorno_contrato(monkeypatch)
@@ -360,7 +373,7 @@ def test_rp1_respuestas_identicas_a_fixtures_de_referencia(monkeypatch):
             esperado = json.loads(ruta.read_text(encoding="utf-8"))
             resp = client.get(url)
             assert resp.status_code == 200
-            assert resp.json() == esperado, f"Respuesta distinta en {url}"
+            assert _sin_datos_de_deuda(resp.json()) == esperado, f"Respuesta distinta en {url}"
     finally:
         cleanup()
 

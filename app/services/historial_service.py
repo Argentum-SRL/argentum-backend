@@ -54,6 +54,7 @@ from app.services.historial_presentacion import (
 from app.services.definiciones_service import (
     Naturaleza,
     cargar_contexto,
+    con_perdones,
     es_espejo,
     etiqueta_movimiento,
     naturaleza,
@@ -309,6 +310,9 @@ def listar_movimientos(
         db, usuario_id, list(tx_list), todos_usuario=True
     )
 
+    if modo == "general":
+        # 7.1 T4b: el cierre de un perdón no se ve (lo perdonado sí)
+        ctx = con_perdones(db, ctx, tx_list)
     for tx in tx_list:
         if modo == "general" and not visible_en_historial(tx, ctx):
             continue

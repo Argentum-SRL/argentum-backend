@@ -32,6 +32,9 @@ from app.services.transaccion_service import obtener_transaccion
 
 
 OPCIONES = ("me_pagaron", "parte_de_gasto", "paso_por_mi_cuenta")
+# 7.1 T2: la cuarta opción, "Me devolvió plata que me debía", la hace Deudas (POST /deudas/cobros).
+# La plata de una deuda no se cambia por acá ni se ofrece para vincular a un gasto.
+TEXTO_PLATA_DE_DEUDA = "Esta plata es de una deuda. Se cambia desde Deudas."
 
 
 def gastos_para_vincular(
@@ -45,7 +48,7 @@ def gastos_para_vincular(
     """
     Busca compras candidatas para vincular una plata que entró como parte de un gasto.
     Compras: tipo EGRESO, reintegro_de_id nulo, es_cuota_hija falso, pago_resumen_vencimiento nulo,
-    movimiento_meta_id nulo, billetera que no es de inversión, estado confirmada o nulo,
+    movimiento_meta_id nulo, movimiento_deuda_id nulo (7.1 T2), billetera que no es de inversión, estado confirmada o nulo,
     misma moneda, categoría distinta de «Ahorro», subcategoría distinta de Banco > «Tarjeta de crédito»
     y de «Pasó por mi cuenta», fecha entre fecha − 60 días y fecha + 60 días, y disponible >= monto.
     """
@@ -77,6 +80,7 @@ def gastos_para_vincular(
             Transaccion.es_cuota_hija.is_(False),
             Transaccion.pago_resumen_vencimiento.is_(None),
             Transaccion.movimiento_meta_id.is_(None),
+            Transaccion.movimiento_deuda_id.is_(None),
             cond_billetera_operativa(),
             or_(
                 Transaccion.estado_verificacion.is_(None),
@@ -175,6 +179,8 @@ def responder(
     Opciones: me_pagaron, parte_de_gasto, paso_por_mi_cuenta.
     """
     tx = obtener_transaccion(db, usuario_id, transaccion_id)
+    if tx.movimiento_deuda_id is not None:
+        raise HTTPException(status_code=400, detail=TEXTO_PLATA_DE_DEUDA)
 
     billetera = tx.billetera or db.get(Billetera, tx.billetera_id)
     es_billetera_inv = es_billetera_de_inversion(billetera)
@@ -276,6 +282,7 @@ def responder(
             or gasto.es_cuota_hija
             or gasto.pago_resumen_vencimiento is not None
             or gasto.movimiento_meta_id is not None
+            or gasto.movimiento_deuda_id is not None
             or es_gasto_inv
             or estado_val not in (None, "confirmada")
             or es_cat_ahorro

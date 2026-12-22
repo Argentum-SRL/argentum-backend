@@ -525,18 +525,8 @@ def test_pa3_validaciones_pase_meta(db_sqlite: Session):
         404,
         "Esa cuenta no está unida a esta meta.",
     )
-    # Saldo insuficiente en aporte y en retiro (usa nombre_visible)
-    _verificar_error(
-        esc["viaje"].id,
-        {
-            "tipo": "aporte",
-            "billetera_id": str(esc["galicia"].id),
-            "monto": "1000000.00",
-            "fecha": hoy.isoformat(),
-        },
-        400,
-        "No te alcanza el saldo de Galicia.",
-    )
+    # Saldo insuficiente en retiro (usa nombre_visible). El aporte ya no se frena por saldo
+    # (7.1 T4, decisión A del 17/12): lo prueba test_pa7.
     _verificar_error(
         esc["viaje"].id,
         {
@@ -960,3 +950,52 @@ def test_mw2_retiro_web_tope_aportado_fuera_y_servicio_sigue_libre(
         ),
     )
     assert mov.id is not None
+
+
+def test_pa7_aporte_sin_saldo_no_se_frena(db_sqlite: Session):
+    """PA.7 (7.1 T4, decisión A): aportar más de lo que tiene la cuenta pasa y la deja en negativo."""
+    esc = _armar_escenario_pases(db_sqlite)
+    client = _cliente_con_usuario(db_sqlite, esc["p1"])
+    hoy = hoy_argentina()
+    resp = client.post(
+        f"/goals/{esc['viaje'].id}/pase",
+        json={
+            "tipo": "aporte",
+            "billetera_id": str(esc["galicia"].id),
+            "monto": "1000000.00",
+            "fecha": hoy.isoformat(),
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    db_sqlite.refresh(esc["galicia"])
+    db_sqlite.refresh(esc["reserva"])
+    assert Decimal(str(esc["galicia"].saldo_actual)) == Decimal("-900000.00")
+    assert Decimal(str(esc["reserva"].saldo_actual)) == Decimal("1030000.00")
+
+
+def test_pa8_aporte_sin_cuentas_sin_saldo_no_se_frena(db_sqlite: Session):
+    """PA.8 (7.1 T4, decisión A): en una meta sin cuentas el aporte tampoco se frena por saldo."""
+    p1, galicia, _viaje = _armar_viaje_con_reserva(db_sqlite)
+    hoy = hoy_argentina()
+    sola = meta_service.crear_meta(
+        db_sqlite,
+        p1.id,
+        MetaCreate(nombre="Sola", monto_objetivo=Decimal("500000.00"), moneda=Moneda.ARS),
+    )
+    mov = meta_service.registrar_movimiento(
+        db_sqlite,
+        p1.id,
+        sola.id,
+        MovimientoMetaCreate(
+            tipo=TipoMovimientoMeta.APORTE,
+            monto=Decimal("150000.00"),
+            moneda_movimiento=Moneda.ARS,
+            billetera_id=galicia.id,
+            fecha=hoy,
+        ),
+    )
+    assert mov.id is not None
+    db_sqlite.refresh(galicia)
+    db_sqlite.refresh(sola)
+    assert Decimal(str(galicia.saldo_actual)) == Decimal("-50000.00")
+    assert Decimal(str(sola.monto_actual)) == Decimal("150000.00")

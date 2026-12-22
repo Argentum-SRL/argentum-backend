@@ -20,7 +20,7 @@ def test_mg1_alembic_head_unico_vc1():
     alembic_cfg.set_main_option("script_location", str(RAIZ / "alembic"))
     script = ScriptDirectory.from_config(alembic_cfg)
 
-    assert script.get_heads() == ["f3a5c7e9b1d4"]
+    assert script.get_heads() == ["c3e5a7b9d1f4"]
     rev = script.get_revision("a7c3e9b1d5f2")
     assert rev is not None
     assert rev.down_revision == "b8d0f2a4c6e1"

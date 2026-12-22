@@ -117,18 +117,8 @@ def procesar_despacho_y_respuesta(ctx: ContextoMensaje) -> None:
                     "opciones_menu_ids": ids_opciones_menu(bills_mon),
                 }
                 resultado_ia["slot_filling"] = True
-            elif billetera_obj.saldo_actual < monto_val:
-                monto_disp = formatear_monto(
-                    float(billetera_obj.saldo_actual),
-                    billetera_obj.moneda,
-                    con_decimales=False,
-                )
-                resultado_ia["respuesta_usuario"] = (
-                    f"No te alcanza: {billetera_obj.nombre} tiene {monto_disp}. "
-                    "Elegí otra cuenta o un monto menor."
-                )
-                resultado_ia["slot_filling"] = False
             else:
+                # 7.1 T4 (decisión A, 17/12): el aporte nunca se frena por saldo (P1).
                 monto_fmt = formatear_monto(
                     float(monto_val), meta_obj.moneda, con_decimales=False
                 )

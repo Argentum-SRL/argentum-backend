@@ -559,6 +559,9 @@ def _buscar_ultimo_movimiento_whatsapp(usuario_id: UUID, db: Session) -> tuple[T
         accion = str(conv_reciente.accion_ejecutada)
         if accion.startswith("deshecho:"):
             return None, "YA_DESHECHO"
+        if accion.startswith("deuda:"):
+            # 7.1 T6: lo anotado en Deudas por WhatsApp se borra o se cambia en la web
+            return None, "ES_DEUDA"
         if accion.startswith("lote:"):
             try:
                 ids_str = accion.replace("lote:", "").split(",")

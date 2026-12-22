@@ -29,7 +29,14 @@ PALABRAS_AYUDA: frozenset[str] = frozenset({
 })
 
 # Respuesta exacta al tocar cada renglón k5|ayuda|<clave> (Y-3).
+# "gasto" e "ingreso" ya no están en la lista (T9: los juntó "anotar"), pero el botón de un
+# mensaje anterior los sigue mandando.
 EJEMPLOS_AYUDA: dict[str, str] = {
+    "anotar": (
+        "Escribime el gasto como lo dirías: _gasté 5000 en el kiosco_ "
+        "o _cena 60 dólares_.\n"
+        "Y lo que entró: _cobré el sueldo, 850 mil_."
+    ),
     "gasto": (
         "Escribime el gasto como lo dirías: _gasté 5000 en el kiosco_ "
         "o _cena 60 dólares_."
@@ -62,6 +69,11 @@ EJEMPLOS_AYUDA: dict[str, str] = {
     ),
     "metas": (
         "Contame cuánto guardaste: _aporté 20 lucas a la meta de bariloche_."
+    ),
+    "deudas": (
+        "Contame qué prestaste o te prestaron: _le presté 50 lucas a Juan_.\n"
+        "Preguntame _cuánto debo_ o _quién me debe_.\n"
+        "Y dividí un gasto: _dividí la cena con Juan y Ana_."
     ),
 }
 

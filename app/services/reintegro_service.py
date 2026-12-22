@@ -81,13 +81,15 @@ def _validar_compra_para_reintegro(transaccion: Transaccion, monto: Decimal) -> 
     if monto <= Decimal("0"):
         raise HTTPException(status_code=400, detail="El reintegro tiene que ser mayor a cero.")
 
-    # Solo un gasto puede tener reintegro (excluye ingresos, pagos de resumen, metas, espejos, cuotas hijas)
+    # Solo un gasto puede tener reintegro (excluye ingresos, pagos de resumen, metas, espejos,
+    # cuotas hijas y transacciones de una deuda)
     if (
         transaccion.tipo != TipoTransaccion.EGRESO
         or transaccion.pago_resumen_vencimiento is not None
         or transaccion.movimiento_meta_id is not None
         or transaccion.reintegro_de_id is not None
         or transaccion.es_cuota_hija
+        or transaccion.rol_deuda is not None  # 7.1 T4: la plata de una deuda se cambia en Deudas
     ):
         raise HTTPException(status_code=400, detail="Solo un gasto puede tener reintegro.")
 
@@ -285,6 +287,7 @@ def eliminar_reintegro(
         or compra.movimiento_meta_id is not None
         or compra.reintegro_de_id is not None
         or compra.es_cuota_hija
+        or compra.rol_deuda is not None
     ):
         raise HTTPException(status_code=400, detail="Solo un gasto puede tener reintegro.")
 

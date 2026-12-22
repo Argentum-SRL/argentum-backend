@@ -10,6 +10,8 @@ Verifica con PRAGMA foreign_keys=ON que eliminar una cuenta vía DELETE /v1/admi
 4. (3.3b, 16/12/2026) Borra las billeteras con varias cuentas (contenedores), los vínculos
    de metas con cuentas (metas_cuentas) y los movimientos de metas, sin tocar los de otra persona;
    con solo teléfono, un teléfono que no coincide no borra nada.
+5. (7.1 T0, 16/12/2026) Borra las deudas, sus movimientos y las transacciones vinculadas a
+   ellas, sin tocar las de otra persona.
 """
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -578,3 +580,86 @@ def test_admin_no_elimina_solo_telefono_si_el_telefono_no_coincide(db_session, c
     assert "El teléfono ingresado no coincide con el de la cuenta a eliminar." in res.text
     assert db_session.scalar(select(Usuario).where(Usuario.id == solo_tel_id)) is not None
     assert _quedan(db_session, ids) == TODO_INTACTO
+
+
+# ---------------------------------------------------------------------------
+# 7.1 T0: deudas y movimientos de deudas
+# ---------------------------------------------------------------------------
+
+def _deuda_con_movimiento(db_session, usuario_id) -> dict:
+    """Préstamo de una persona con su alta y la plata que entró a una cuenta."""
+    from app.models.deuda import Deuda, MovimientoDeuda, TipoDeuda, TipoMovimientoDeuda, SentidoDeuda
+
+    cuenta = Billetera(
+        id=uuid4(), usuario_id=usuario_id, nombre="Banco", moneda=Moneda.ARS,
+        saldo_inicial=Decimal("0"), saldo_actual=Decimal("0"), tipo_cuenta=TipoCuenta.DIA_A_DIA,
+    )
+    db_session.add(cuenta)
+    db_session.flush()
+    deuda = Deuda(
+        id=uuid4(), usuario_id=usuario_id, sentido=SentidoDeuda.DEBES, tipo=TipoDeuda.PERSONA,
+        nombre="Mi viejo", clave_persona="mi viejo", moneda=Moneda.ARS,
+        billetera_id=cuenta.id, fecha_inicio=date(2026, 12, 1),
+    )
+    db_session.add(deuda)
+    db_session.flush()
+    alta = MovimientoDeuda(
+        id=uuid4(), deuda_id=deuda.id, usuario_id=usuario_id, tipo=TipoMovimientoDeuda.ALTA,
+        monto_capital=Decimal("200000"), fecha=date(2026, 12, 1),
+    )
+    db_session.add(alta)
+    db_session.flush()
+    tx = Transaccion(
+        id=uuid4(), usuario_id=usuario_id, tipo=TipoTransaccion.INGRESO,
+        monto=Decimal("200000"), moneda=Moneda.ARS, fecha=date(2026, 12, 1),
+        descripcion="Me prestó mi viejo", billetera_id=cuenta.id,
+        origen=OrigenTransaccion.MANUAL, metodo_pago=MetodoPago.TRANSFERENCIA,
+        movimiento_deuda_id=alta.id, rol_deuda="pedido",
+    )
+    db_session.add(tx)
+    db_session.flush()
+    return {"deuda": deuda.id, "movimiento": alta.id, "transaccion": tx.id}
+
+
+def _quedan_deudas(db_session, ids: dict) -> tuple[bool, bool, bool]:
+    from app.models.deuda import Deuda, MovimientoDeuda
+
+    db_session.expire_all()
+    return (
+        db_session.scalar(select(Deuda).where(Deuda.id == ids["deuda"])) is not None,
+        db_session.scalar(select(MovimientoDeuda).where(MovimientoDeuda.id == ids["movimiento"])) is not None,
+        db_session.scalar(select(Transaccion).where(Transaccion.id == ids["transaccion"])) is not None,
+    )
+
+
+def test_admin_elimina_cuenta_con_deudas_sin_tocar_las_de_otro(db_session, client, monkeypatch):
+    admin = _admin("admin_deudas@argentum.app")
+    target = Usuario(
+        id=uuid4(),
+        email="deudas@argentum.app",
+        nombre="Lucía",
+        apellido="Deudas",
+        password_hash=get_password_hash("UserPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, target])
+    db_session.flush()
+    del_target = _deuda_con_movimiento(db_session, target.id)
+    del_admin = _deuda_con_movimiento(db_session, admin.id)
+    db_session.commit()
+    target_id = target.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{target_id}",
+        json={"email_confirmacion": "deudas@argentum.app", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 200, res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
+    assert _quedan_deudas(db_session, del_target) == (False, False, False)
+    assert _quedan_deudas(db_session, del_admin) == (True, True, True)

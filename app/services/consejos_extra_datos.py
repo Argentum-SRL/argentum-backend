@@ -19,9 +19,11 @@ from app.models.movimiento_meta import MovimientoMeta, TipoMovimientoMeta
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, EstadoSaldoArrastrado
 from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
+from app.models.tasa_entidad import TasaEntidad
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services import gasto_filas, metas_cuentas_service
+from app.services.consejos_deudas import TIPOS_CON_TASA, DatosDeudas, DeudaConTasaDato
 from app.services.consejos_extra import (
     DatosExtra,
     IngresoDato,
@@ -31,12 +33,15 @@ from app.services.consejos_extra import (
 )
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
+    cond_apartado_de_ahorro,
     cond_plata_para_gastar,
     condicion_ingreso,
 )
+from app.services.deudas import resumen_deudas
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
+from app.services.tasas_service import DIAS_VIGENCIA_PF, FUENTE_PF_ARGENTINADATOS, FUENTE_PF_BCRA
 from app.utils.fecha import TZ_ARGENTINA
 
 
@@ -48,7 +53,7 @@ def recolectar_extra(
     ciclo_actual: tuple[date, date],
 ) -> DatosExtra:
     """
-    Recolecta datos extendidos para consejos C8 a C13.
+    Recolecta datos extendidos para consejos C8 a C13 y los de deudas (C16 y C17).
     Solo lectura: sin commit, sin flush, sin red.
     """
     # 1. Saldos arrastrados activos con monto_restante > 0 de las tarjetas del usuario (también archivadas)
@@ -244,7 +249,12 @@ def recolectar_extra(
             )
         )
 
+    # 8. Deudas (7.1 T4b): lo que debés con tasa, plazo fijo de referencia, apartados de
+    # ahorro y cuotas de préstamos y adelantos del próximo ciclo (resumen único, P5).
+    deudas = _datos_deudas(db, usuario, hoy, inicio1, fin1)
+
     return DatosExtra(
+        deudas=deudas,
         saldos=saldos,
         resumenes_usd=resumenes_usd,
         usd_propios=usd_propios,
@@ -255,3 +265,47 @@ def recolectar_extra(
         metas=tuple(metas_lista),
     )
 
+
+
+def _datos_deudas(db: Session, usuario: Usuario, hoy: date, inicio1: date, fin1: date) -> DatosDeudas:
+    """Datos de deudas para C16 y C17. Solo lectura."""
+    resumen = resumen_deudas(db, usuario.id, hoy=hoy)
+    con_tasa: list[DeudaConTasaDato] = []
+    cuotas_prox: dict[str, Decimal] = {}
+    for d in resumen.debes:
+        if d.moneda == "ARS" and d.tipo in TIPOS_CON_TASA and d.tna is not None and d.saldo > Decimal("0"):
+            con_tasa.append(
+                DeudaConTasaDato(
+                    deuda_id=str(d.id), tipo=d.tipo, nombre=d.nombre,
+                    tna=Decimal(str(d.tna)), es_estimado=d.es_estimado, saldo=d.saldo,
+                )
+            )
+        for p in d.pendientes:
+            if p.numero_cuota is not None and inicio1 <= p.fecha <= fin1:
+                cuotas_prox[d.moneda] = cuotas_prox.get(d.moneda, Decimal("0")) + p.monto
+
+    tasa_pf = (
+        db.query(func.max(TasaEntidad.tna))
+        .filter(
+            TasaEntidad.fuente.in_([FUENTE_PF_ARGENTINADATOS, FUENTE_PF_BCRA]),
+            TasaEntidad.fecha_dato >= hoy - timedelta(days=DIAS_VIGENCIA_PF),
+            TasaEntidad.fecha_dato <= hoy,
+        )
+        .scalar()
+    )
+    apartados = (
+        db.query(func.coalesce(func.sum(Billetera.saldo_actual), 0))
+        .filter(
+            Billetera.usuario_id == usuario.id,
+            Billetera.moneda == Moneda.ARS,
+            Billetera.estado == EstadoBilletera.ACTIVA,
+            cond_apartado_de_ahorro(),
+        )
+        .scalar()
+    )
+    return DatosDeudas(
+        deudas=tuple(con_tasa),
+        tasa_plazo_fijo=Decimal(str(tasa_pf)) if tasa_pf is not None else None,
+        apartados_ahorro=max(Decimal(str(apartados or 0)), Decimal("0")),
+        cuotas_prestamos_proximas=cuotas_prox,
+    )

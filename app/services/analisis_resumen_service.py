@@ -26,6 +26,7 @@ from app.services.analisis_ciclos_service import (
     sumar_periodo,
 )
 from app.services.analisis_comercios_service import desglose_comercios
+from app.services.analisis_deudas import lineas_deudas
 from app.services.analisis_filtros_service import (
     armar_respuesta_resumen,
     obtener_filtros_disponibles,
@@ -449,6 +450,43 @@ def obtener_resumen_analisis(
         total_desglose=total_desglose,
         filtros=filtros,
     )
+
+
+def obtener_resumen_con_deudas(
+    db: Session,
+    usuario: Usuario,
+    moneda_modo: str = "solo_ars",
+    cantidad_ciclos: int = 6,
+    billetera_id: Optional[UUID] = None,
+    tarjeta_id: Optional[UUID] = None,
+    categoria_id: Optional[UUID] = None,
+    naturaleza: Optional[str] = None,
+    hoy: Optional[date] = None,
+    pesos_de_hoy: bool = False,
+) -> Dict[str, Any]:
+    """
+    El resumen de Análisis de la pantalla (GET /analisis/resumen) con las deudas como línea propia
+    con signo (7.1 T4b): no son gasto ni ingreso, así que no tocan los totales, las categorías ni
+    el balance. El Excel usa obtener_resumen_analisis, sin esta línea.
+    """
+    ref_hoy = hoy or hoy_argentina()
+    respuesta = obtener_resumen_analisis(
+        db, usuario, moneda_modo, cantidad_ciclos, billetera_id, tarjeta_id, categoria_id,
+        naturaleza, ref_hoy, pesos_de_hoy,
+    )
+    periodo = respuesta["periodo_seleccionado"]
+    respuesta["deudas"] = lineas_deudas(
+        db,
+        usuario.id,
+        date.fromisoformat(periodo["fecha_inicio"]),
+        date.fromisoformat(periodo["fecha_fin"]),
+        respuesta["moneda_modo"],
+        billetera_id=billetera_id,
+        solo_gastos=bool(respuesta["kpis"].get("solo_gastos")),
+        ref_hoy=ref_hoy,
+        ipc_hoy=indices_ipc(db) if respuesta["pesos_de_hoy"].get("aplicado") else None,
+    )
+    return respuesta
 
 
 def obtener_movimientos_drilldown(

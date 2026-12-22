@@ -16,7 +16,8 @@ class ConfiguracionNotificacion(Base):
     cuota_vence_activo = Column(
         Boolean, default=True, server_default=text("true"), nullable=False
     )
-    cuota_vence_anticipacion_dias = Column(Integer, default=3, nullable=False)
+    # 7.1 T5: días antes del recordatorio de todo lo que vence (además del aviso del mismo día)
+    cuota_vence_anticipacion_dias = Column(Integer, default=2, nullable=False)
     cuota_vence_web = Column(Boolean, default=True, nullable=False)
     cuota_vence_whatsapp = Column(Boolean, default=True, nullable=False)
 

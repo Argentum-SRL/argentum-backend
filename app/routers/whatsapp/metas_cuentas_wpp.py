@@ -200,11 +200,7 @@ def aportar_con_pase(
         raise HTTPException(
             status_code=400, detail=f"Esta meta no tiene una cuenta en {nom}."
         )
-    if Decimal(str(origen.saldo_actual)) < Decimal(str(monto)):
-        raise HTTPException(
-            status_code=400,
-            detail=f"No te alcanza el saldo de {nombre_wpp(origen)}.",
-        )
+    # 7.1 T4 (decisión A, 17/12): un aporte nunca se frena por saldo (P1).
     tr = transferencia_service.crear_transferencia(
         db,
         usuario_id,

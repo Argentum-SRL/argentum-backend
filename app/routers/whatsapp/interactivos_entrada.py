@@ -22,6 +22,7 @@ MSG_OTRA_TARJETA = "Escribí el nombre de la tarjeta."
 EQUIVALENCIAS_FIJAS: dict[str, str] = {
     "k5|si": "sí",
     "k5|no": "no",
+    "k5|nose": "no sé",
     "k5|total": "el total",
     "k5|cuota": "cada cuota",
 }
