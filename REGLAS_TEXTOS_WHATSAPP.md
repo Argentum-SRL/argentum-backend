@@ -367,7 +367,7 @@ D24 Deudas por WhatsApp (7.1 T6, sin IA; {quién} dice "tu viejo" si la persona 
   Lo que falta en pesos de hoy, segunda línea de Por persona cuando cambió 5% o más (también _cuánto vale hoy lo que me debe Juan_): Por la inflación, equivale a unos {monto} de hoy.
   Errores de los servicios de deudas: el mismo texto de la web con "cuenta" en lugar de "billetera".
   Borrar o cambiar después de anotar una deuda: Las deudas no se borran por acá. Hacelo en miargentum.com  /  Las deudas no se cambian por acá. Hacelo en miargentum.com
-D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones. Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json). Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
+D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones (10 renglones, el tope de WhatsApp; desde T9 de 7.1 Gastos e ingresos van juntos y se suma Deudas y préstamos). Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json) o de las que el bot lee sin IA. Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 
 E. EXCEPCIONES (las únicas)

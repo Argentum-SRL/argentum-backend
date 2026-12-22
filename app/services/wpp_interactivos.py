@@ -66,8 +66,7 @@ SI_NO_FINALES: tuple[str, ...] = (
 
 # Catálogo ordenado de las 10 funciones de la lista "Ver funciones" (Y-2).
 FUNCIONES_AYUDA: tuple[tuple[str, str, str], ...] = (
-    ("gasto", "Anotar un gasto", "En pesos o en dólares"),
-    ("ingreso", "Anotar un ingreso", "Sueldo, changas, lo que te entre"),
+    ("anotar", "Gastos e ingresos", "En pesos o en dólares"),
     ("tarjeta", "Compra con tarjeta", "En un pago o en cuotas"),
     ("pasar", "Pasar entre cuentas", "Entre tus cuentas, cajero o compra de dólares"),
     ("fotos", "Fotos, audios y PDF", "Tickets, facturas y audios"),
@@ -76,6 +75,7 @@ FUNCIONES_AYUDA: tuple[tuple[str, str, str], ...] = (
     ("plata", "Cuánta plata tengo", "Saldo, gastos del mes y fin de mes"),
     ("suscripciones", "Suscripciones", "Altas, bajas y aumentos"),
     ("metas", "Metas", "Lo que guardás para algo"),
+    ("deudas", "Deudas y préstamos", "Lo que debés, lo que te deben y dividir un gasto"),
 )
 
 _RX_OPCION_NUMERADA = re.compile(r"^(\d{1,2})\.\s+(.+)$")

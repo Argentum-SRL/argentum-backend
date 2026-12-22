@@ -3,7 +3,7 @@
 Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, manda CLAUDE.md. Las reglas de producto (principios P1-P8, contexto argentino y reglas del dominio) están en claude/BASE_CONOCIMIENTO_FINANZAS.md del Project y ningún paso puede contradecirlas. El plan de pasos (T0-T9) está en claude/PLAN_VIGENTE.md.
 
 ### Rama
-- Todo 7.1 va en la rama deudas de los dos repos, creada desde main el 16/12/2026. A main solo al cierre (T9) con la aprobación de Sebastián. Las migraciones quedan en la rama hasta T9.
+- 7.1 se hizo en la rama deudas de los dos repos (16/12/2026 a T9) y se cerró con T9: las dos migraciones (d7b3e9f1a5c8 y c3e5a7b9d1f4) se aplican a producción antes del push a main. Desde ahí, todo va en main.
 
 ### Datos (T0, migración d7b3e9f1a5c8)
 - deudas: una deuda que la persona debe (sentido debes) o que le deben (te_deben), con una persona (tipo persona) o una entidad (prestamo, adelanto_sueldo, descubierto). Te deben solo con personas. Puede no tener cuenta (billetera_id nulo). Préstamo y adelanto guardan lo recibido (capital), la cantidad de cuotas, la TNA (estimada, deducida o sin_costo en origen_tasa), la cuota real si se conoce (cuota_informada) y el primer vencimiento. Una persona puede tener fecha_acordada para devolver.
@@ -132,6 +132,12 @@ Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, man
 - Atrasos: "¿qué pasa si no pago?" (o la cuota, el préstamo de X, la tarjeta) explica lo más urgente, en el mismo orden que el plan; sin nada atrasado explica cómo funciona. "Hoy no tenés nada atrasado" mira también resúmenes, facturas y cuotas de compras (recordatorios_service.vencimientos). "¿qué pasa si no le pago a Juan?" y "¿qué hago si Juan no me paga?" usan lo anotado con esa persona; sin nada anotado, siguen su camino.
 - Valor de hoy: "¿cuánto me debe Juan?" y "¿cuánto le debo a Juan?" suman la línea de la inflación cuando la web la muestra; también "¿cuánto vale hoy lo que me debe Juan?".
 - Textos: REGLAS_TEXTOS_WHATSAPP D24 (T8b). Tests: tests/deudas/test_deudas_whatsapp_salida.py.
+
+### Cierre: demo, personas, suite y ayuda (T9)
+- Demo de Lucía (scripts/demo/deudas_demo.py): lista fija de eventos con fecha (EVENTOS) desde el 05/11/2026 con un caso de cada cosa del módulo; cada corrida anota, en orden y con la fecha de cada uno, los que ya llegaron y no están. Una demo de antes de T9 puesta al día queda igual que una nueva. Lo que alguien borró o cerró a mano se saltea. El resumen de la corrida dice cuánto debe y cuánto le deben. Un caso nuevo del módulo se suma ahí. Tests: tests/test_t9_demo_deudas.py.
+- Personas sintéticas (tests/deudas/test_deudas_personas.py): la misma base con cada caso por separado y con todo junto. Controlan que la plata para gastar sea la misma en toda la app y las relaciones fijas (que te presten no es ingreso, prestar no es gasto, de un gasto compartido solo tu parte es gasto, lo que te deben no suma, todo junto es la suma de los casos). Un caso nuevo de deudas se suma a CASOS.
+- Suite de WhatsApp (scripts/regresion/suite/catalogo_deudas.py): escenarios P24.1 a P24.12, sin IA.
+- Ayuda del bot: la lista Ver funciones suma "Deudas y préstamos"; como WhatsApp permite 10 renglones, gastos e ingresos van juntos ("Gastos e ingresos"). Los renglones de antes siguen contestando si alguien toca un mensaje viejo.
 
 ### Carpetas e imports
 - Modelos en app/models/deuda.py; servicios en el paquete app/services/deudas/ (un módulo chico por responsabilidad, 400 líneas como mucho); router app/routers/deudas.py; esquemas app/schemas/deudas.py; WhatsApp en app/routers/whatsapp/deudas_*.py (los lectores de texto deudas_texto_wpp.py, deudas_texto_acciones_wpp.py y deudas_texto_salida_wpp.py no importan el paquete); tests en tests/deudas/ (nombres test_deudas_*).

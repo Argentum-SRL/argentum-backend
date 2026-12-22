@@ -23,6 +23,15 @@ Este módulo provee la generación completa, determinística y realista del usua
   - Mercado Crédito (cuotas sin tarjeta) desde Mercado Pago: aire acondicionado (28/10/2026,
     6 cuotas de $90.000) y colchón (15/04/2027, 6 cuotas de $60.000), con un pase de Galicia
     el día antes de cada cuota.
+- **Deudas (paso T9 de 7.1, `scripts/demo/deudas_demo.py`, desde el 05/11/2026)**:
+  - Debés: préstamo del Galicia ($600.000 en 6 cuotas, la primera de $125.000), plata que le
+    prestó su mamá y devuelve en partes, un adelanto de sueldo en febrero de 2027 y un préstamo
+    del Banco Nación desde junio de 2027.
+  - Te deben: Caro (devuelve en partes), Nico (US$ 50) y los gastos compartidos (asado, regalo
+    grupal y finde en la costa), que se cobran por "¿Qué es esta plata?".
+  - Cerradas: lo de Tomi, perdonado, y lo que se fue saldando.
+  - Es una lista fija de eventos con fecha: cada corrida anota los que ya llegaron y no están.
+    Lo que alguien borró o cerró a mano se saltea.
 - **Tarjetas de crédito**:
   - `•••• 4521 (apodo Visa Galicia)` (cierre día 20, vencimiento día 3 del mes siguiente,
     percepción 30%).
@@ -57,7 +66,7 @@ python -m scripts.demo.cargar_demo --crear --hoy 2026-11-02
 
 ### 2. Ponerse al Día (`--ponerse-al-dia`)
 Actualiza los movimientos que no podían fecharse a futuro en la creación inicial (pagos de resumen de tarjeta, rendimientos devengados, aportes a metas y controles de saldo) que hayan vencido entre la última carga y la fecha actual. Es una operación idempotente.
-Sobre una demo creada antes de V7 agrega las cuentas, la meta, los pases y las cuotas sin tarjeta que faltan y queda igual a una demo nueva. También anota el reintegro de una compra cuyo reintegro llegó después de la corrida anterior (si el resumen de esa fecha todavía no se pagó). Los movimientos con fecha futura quedan con fecha de carga de hoy.
+Sobre una demo creada antes de V7 agrega las cuentas, la meta, los pases y las cuotas sin tarjeta que faltan y queda igual a una demo nueva; sobre una de antes de T9, las deudas. También anota el reintegro de una compra cuyo reintegro llegó después de la corrida anterior (si el resumen de esa fecha todavía no se pagó). Los movimientos con fecha futura quedan con fecha de carga de hoy.
 
 ```bash
 python -m scripts.demo.cargar_demo --ponerse-al-dia
