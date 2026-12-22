@@ -26,6 +26,8 @@ atrasado primero; sale de recordatorios_service).
 T7a: GET /deudas/cerradas (las que ya terminaron, para verlas y deshacer algo mal anotado).
 T7b: POST /deudas/gastos-compartidos/vista-previa (cómo queda un gasto repartido, sin guardar) y
 GET /deudas/por-movimiento/{movimiento_id} (la deuda de una transacción, para abrirla).
+T8a: GET /deudas/plan-salida (en qué orden pagar y cuándo se termina con plata de más) y
+GET /deudas/me-falta-plata (cuánto cuesta cada forma de conseguir un monto). Solo leen.
 """
 from __future__ import annotations
 
@@ -40,7 +42,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.models.deuda import TipoDeuda
-from app.models.usuario import Usuario
+from app.models.usuario import Moneda, Usuario
 from app.schemas.deudas import (
     AdelantoCreate,
     CancelarDeudaIn,
@@ -54,10 +56,12 @@ from app.schemas.deudas import (
     DeudaResumenRead,
     DeudaUpdate,
     DescubiertoIn,
+    FaltaPlataRead,
     GastoCompartidoIn,
     GastoCompartidoRead,
     PagoDeudaIn,
     PerdonIn,
+    PlanSalidaRead,
     PrestadoCreate,
     PrestamoCreate,
     RecordatoriosRead,
@@ -80,6 +84,7 @@ from app.services.deudas.descubierto import (
 from app.services.deudas.detalle import detalle_deuda, deuda_del_movimiento
 from app.services.deudas.edicion import borrar_deuda, editar_deuda, informar_cuota_real
 from app.services.deudas.errores import ErrorDeuda
+from app.services.deudas.falta_plata import me_falta_plata
 from app.services.deudas.pagos import (
     borrar_movimiento_de_deuda,
     cancelar_antes,
@@ -88,6 +93,7 @@ from app.services.deudas.pagos import (
     registrar_pago,
 )
 from app.services.deudas.perdon import perdonar
+from app.services.deudas.plan_salida import plan_para_salir
 from app.services.deudas.resumen import resumir_deuda
 from app.services.deudas.tasas import tasa_estimada
 from app.services.deudas.te_deben import (
@@ -207,6 +213,30 @@ def ver_recordatorios(
     hoy = hoy_argentina()
     items = recordatorios_service.vencimientos(db, usuario, hoy=hoy, dias=dias)
     return {"hoy": hoy, "dias": dias, "items": items}
+
+
+@router.get("/plan-salida", response_model=PlanSalidaRead)
+def ver_plan_salida(
+    moneda: Moneda | None = Query(None),
+    extra: Decimal | None = Query(None, ge=0, le=Decimal("999999999999")),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """En qué orden conviene pagar lo que debe; sin extra, usa el monto sugerido. No escribe nada."""
+    return asdict(plan_para_salir(
+        db, usuario, moneda.value if moneda else None, extra, hoy_argentina()
+    ))
+
+
+@router.get("/me-falta-plata", response_model=FaltaPlataRead)
+def ver_me_falta_plata(
+    monto: Decimal = Query(..., gt=0, le=Decimal("999999999999")),
+    plazo: int = Query(0, ge=0, le=12),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Cuánto cuesta cada forma de conseguir ese monto en pesos (plazo 0 = hasta el próximo cobro)."""
+    return _hacer(lambda: asdict(me_falta_plata(db, usuario, monto, plazo, hoy_argentina())))
 
 
 @router.get("/descubierto/{billetera_id}", response_model=CuentaDescubiertoRead)

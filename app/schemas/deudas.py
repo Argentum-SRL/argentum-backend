@@ -1,6 +1,7 @@
 """
 Esquemas de la API de deudas (7.1 T0 lectura; T1 altas, pagos y cambios de lo que se debe; T2
-te deben, gastos compartidos, cobros y perdón; T3 descubierto y saldos negativos).
+te deben, gastos compartidos, cobros y perdón; T3 descubierto y saldos negativos; T8a plan para
+salir, ¿me falta plata? y atrasos explicados).
 """
 from __future__ import annotations
 
@@ -188,6 +189,17 @@ class MovimientoDeudaRead(BaseModel):
     futuro: bool
 
 
+class ExplicacionAtrasoRead(BaseModel):
+    """Qué significa el atraso y qué hacer (7.1 T8a)."""
+
+    dias: int
+    situacion: Optional[int] = None
+    titulo: str
+    texto: str
+    que_hacer: str
+    hasta: Optional[date] = None
+
+
 class DetalleDeudaRead(BaseModel):
     """Una deuda: cómo está hoy, su plan de cuotas y todo lo anotado."""
 
@@ -205,6 +217,8 @@ class DetalleDeudaRead(BaseModel):
     nota: Optional[str] = None
     cuotas: list[CuotaDetalleRead]
     movimientos: list[MovimientoDeudaRead]
+    atraso: Optional[ExplicacionAtrasoRead] = None
+    valor_hoy: Optional[Decimal] = None
 
 
 # ---------------------------------------------------------------------------
@@ -330,3 +344,75 @@ class RecordatoriosRead(BaseModel):
     hoy: date
     dias: int
     items: list[RecordatorioRead]
+
+
+# ---------------------------------------------------------------------------
+# T8a: plan para salir y ¿me falta plata?
+# ---------------------------------------------------------------------------
+
+
+class AtrasadaRead(BaseModel):
+    deuda_id: UUID
+    nombre: str
+    monto: Decimal
+    dias_atraso: int
+
+
+class PasoPlanRead(BaseModel):
+    deuda_id: UUID
+    nombre: str
+    tipo: str
+    saldo: Decimal
+    motivo: str
+    termina: Optional[date] = None
+
+
+class CaminoRead(BaseModel):
+    """Un orden para pagar: cara (la más cara primero) o chica (la más chica primero)."""
+
+    modo: str
+    titulo: str
+    detalle: str
+    termina: Optional[date] = None
+    ahorro: Optional[Decimal] = None
+    meses_antes: Optional[int] = None
+    texto: Optional[str] = None
+    pasos: list[PasoPlanRead]
+
+
+class PlanSalidaRead(BaseModel):
+    """Lo atrasado, cómo viene la persona y los caminos con lo que ponga de más por mes."""
+
+    moneda: str
+    monedas: list[str]
+    extra: Decimal
+    extra_sugerido: Optional[Decimal] = None
+    te_queda: Optional[Decimal] = None
+    al_dia: list[AtrasadaRead]
+    total_al_dia: Decimal
+    como_venis: Optional[str] = None
+    caminos: list[CaminoRead]
+    es_estimado: bool
+
+
+class SalidaRead(BaseModel):
+    """Una forma de conseguir la plata; costo vacío si no hay dato o no alcanza."""
+
+    clave: str
+    titulo: str
+    texto: str
+    costo: Optional[Decimal] = None
+    cuota: Optional[Decimal] = None
+    cuotas: Optional[int] = None
+    alcanza: bool
+    aviso: Optional[str] = None
+
+
+class FaltaPlataRead(BaseModel):
+    """Las salidas para un monto y un plazo, de la que menos cuesta a la que más."""
+
+    monto: Decimal
+    plazo: int
+    hasta: date
+    salidas: list[SalidaRead]
+    hay_dato: bool

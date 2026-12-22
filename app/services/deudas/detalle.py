@@ -19,12 +19,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.deuda import Deuda, MovimientoDeuda, TipoMovimientoDeuda
+from app.models.deuda import Deuda, EstadoDeuda, MovimientoDeuda, TipoMovimientoDeuda
 from app.services.deudas import errores
+from app.services.deudas.atrasos import ExplicacionAtraso, explicar_atraso
 from app.services.deudas.calculo import plan_de_deuda
 from app.services.deudas.pagos import obtener_deuda
 from app.services.deudas.programa import es_automatico
 from app.services.deudas.resumen import DeudaResumen, resumir_deuda
+from app.services.deudas.valor_hoy import valor_de_hoy
 from app.utils.fecha import hoy_argentina
 
 
@@ -69,6 +71,9 @@ class DetalleDeuda:
     nota: Optional[str]
     cuotas: list[CuotaDetalle]
     movimientos: list[MovimientoDetalle]
+    # T8a: qué significa el atraso (None si está al día) y lo que falta en pesos de hoy.
+    atraso: Optional[ExplicacionAtraso] = None
+    valor_hoy: Optional[Decimal] = None
 
 
 def _plata(valor) -> Decimal:
@@ -137,8 +142,10 @@ def detalle_deuda(
         )
         for m in sorted(deuda.movimientos, key=lambda m: (m.fecha, m.numero_cuota or 0))
     ]
+    resumen = resumir_deuda(deuda, hoy)
+    activa = deuda.estado == EstadoDeuda.ACTIVA
     return DetalleDeuda(
-        resumen=resumir_deuda(deuda, hoy),
+        resumen=resumen,
         estado=_valor(deuda.estado),
         billetera_id=deuda.billetera_id,
         entidad_id=deuda.entidad_id,
@@ -152,4 +159,9 @@ def detalle_deuda(
         nota=deuda.nota,
         cuotas=_cuotas(deuda, hoy),
         movimientos=movimientos,
+        atraso=explicar_atraso(
+            resumen.dias_atraso, resumen.situacion_bcra is not None, hoy,
+            te_deben=resumen.sentido == "te_deben",
+        ) if activa else None,
+        valor_hoy=valor_de_hoy(db, deuda, resumen.saldo, hoy) if activa else None,
     )
