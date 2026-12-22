@@ -24,6 +24,8 @@ Ninguna billetera se frena por quedar en negativo (P1).
 T5: GET /deudas/recordatorios (todo lo que vence en los próximos días, para pagar o cobrar, con lo
 atrasado primero; sale de recordatorios_service).
 T7a: GET /deudas/cerradas (las que ya terminaron, para verlas y deshacer algo mal anotado).
+T7b: POST /deudas/gastos-compartidos/vista-previa (cómo queda un gasto repartido, sin guardar) y
+GET /deudas/por-movimiento/{movimiento_id} (la deuda de una transacción, para abrirla).
 """
 from __future__ import annotations
 
@@ -60,6 +62,8 @@ from app.schemas.deudas import (
     PrestamoCreate,
     RecordatoriosRead,
     ResumenDeudasRead,
+    VistaRepartoIn,
+    VistaRepartoRead,
 )
 from app.services import idempotencia_service, recordatorios_service, transaccion_service
 from app.services.deudas import errores, resumen_deudas
@@ -73,7 +77,7 @@ from app.services.deudas.descubierto import (
     responder,
     saldos_negativos,
 )
-from app.services.deudas.detalle import detalle_deuda
+from app.services.deudas.detalle import detalle_deuda, deuda_del_movimiento
 from app.services.deudas.edicion import borrar_deuda, editar_deuda, informar_cuota_real
 from app.services.deudas.errores import ErrorDeuda
 from app.services.deudas.pagos import (
@@ -86,7 +90,13 @@ from app.services.deudas.pagos import (
 from app.services.deudas.perdon import perdonar
 from app.services.deudas.resumen import resumir_deuda
 from app.services.deudas.tasas import tasa_estimada
-from app.services.deudas.te_deben import ParteGasto, Reparto, prestar, repartir_gasto
+from app.services.deudas.te_deben import (
+    ParteGasto,
+    Reparto,
+    prestar,
+    repartir_gasto,
+    vista_del_reparto,
+)
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.fecha import hoy_argentina
 
@@ -323,6 +333,17 @@ def gasto_compartido(
     )
 
 
+@router.post("/gastos-compartidos/vista-previa", response_model=VistaRepartoRead)
+def vista_previa_reparto(
+    data: VistaRepartoIn,
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Tu parte y la de cada persona antes de guardar (mismos controles). No escribe nada."""
+    partes = [ParteGasto(nombre=p.nombre, monto=p.monto) for p in data.personas]
+    mia, montos = _hacer(lambda: vista_del_reparto(data.monto, partes))
+    return VistaRepartoRead(mi_parte=mia, partes=montos)
+
+
 @router.post("/cobros", response_model=DetalleDeudaRead, status_code=status.HTTP_201_CREATED)
 def cobro(
     request: Request,
@@ -369,6 +390,18 @@ def perdonar_deuda(
 
     return _financiera(
         db, request, usuario, data.model_dump(mode="json"), _operar, status.HTTP_200_OK
+    )
+
+
+@router.get("/por-movimiento/{movimiento_id}", response_model=DetalleDeudaRead)
+def ver_deuda_del_movimiento(
+    movimiento_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """La deuda a la que pertenece una transacción (movimiento_deuda_id)."""
+    return _hacer(
+        lambda: _detalle(db, usuario, deuda_del_movimiento(db, usuario.id, movimiento_id))
     )
 
 

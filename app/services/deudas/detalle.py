@@ -16,9 +16,11 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.deuda import Deuda, TipoMovimientoDeuda
+from app.models.deuda import Deuda, MovimientoDeuda, TipoMovimientoDeuda
+from app.services.deudas import errores
 from app.services.deudas.calculo import plan_de_deuda
 from app.services.deudas.pagos import obtener_deuda
 from app.services.deudas.programa import es_automatico
@@ -107,6 +109,18 @@ def _cuotas(deuda: Deuda, hoy: date) -> list[CuotaDetalle]:
             )
         )
     return salida
+
+
+def deuda_del_movimiento(db: Session, usuario_id: UUID, movimiento_id: UUID) -> UUID:
+    """De qué deuda es un movimiento (7.1 T7b: para abrirla desde Transacciones); 404 si no es suyo."""
+    deuda_id = db.execute(
+        select(MovimientoDeuda.deuda_id).where(
+            MovimientoDeuda.id == movimiento_id, MovimientoDeuda.usuario_id == usuario_id
+        )
+    ).scalar_one_or_none()
+    if deuda_id is None:
+        raise errores.ErrorDeuda(errores.NO_EXISTE_MOVIMIENTO, 404)
+    return deuda_id
 
 
 def detalle_deuda(

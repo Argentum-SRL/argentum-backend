@@ -144,6 +144,10 @@ class TransaccionRead(TransaccionBase):
     subcategoria: SubcategoriaRead | None = None
     reintegro: ReintegroRead | None = None
     tipo_espejo: str | None = None
+    # 7.1 T7b: si la plata es de una deuda, qué parte es y con qué movimiento va (la web abre
+    # la deuda en lugar de editar la transacción).
+    rol_deuda: str | None = None
+    movimiento_deuda_id: UUID | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

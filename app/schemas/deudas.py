@@ -247,6 +247,20 @@ class GastoCompartidoRead(BaseModel):
     deudas: list[DeudaResumenRead]
 
 
+class VistaRepartoIn(BaseModel):
+    """Cómo quedaría un gasto repartido, antes de guardarlo (7.1 T7b)."""
+
+    monto: Decimal = Field(gt=0, le=MONTO_MAXIMO)
+    personas: list[ParteGastoIn] = Field(default_factory=list, max_length=50)
+
+
+class VistaRepartoRead(BaseModel):
+    """Tu parte (lo único que es gasto) y la de cada persona, en el orden en que vinieron."""
+
+    mi_parte: Decimal
+    partes: list[Decimal]
+
+
 class CobroIn(BaseModel):
     """"Me devolvió plata que me debía": de quién es la plata que entró."""
 

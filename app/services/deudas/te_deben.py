@@ -240,6 +240,20 @@ def partes_del_gasto(total: Decimal, partes: list[ParteGasto]) -> tuple[Decimal,
     return mia, montos
 
 
+def nombres_del_reparto(partes: list[ParteGasto]) -> list[str]:
+    """Los nombres prolijos de las personas del gasto; ninguna puede estar dos veces."""
+    nombres = [nombre_limpio(p.nombre) for p in partes]
+    if len({clave_de_persona(n) for n in nombres}) != len(nombres):
+        raise errores.ErrorDeuda(errores.PERSONA_REPETIDA)
+    return nombres
+
+
+def vista_del_reparto(total, partes: list[ParteGasto]) -> tuple[Decimal, list[Decimal]]:
+    """Cómo quedaría el gasto repartido, con los mismos controles que al guardar. Solo calcula."""
+    nombres_del_reparto(partes)
+    return partes_del_gasto(_monto(total), partes)
+
+
 def repartir_gasto(
     db: Session,
     usuario: Usuario,
@@ -257,10 +271,7 @@ def repartir_gasto(
     hoy = hoy or hoy_argentina()
     tx = transaccion_de(db, usuario.id, transaccion_id)
     gasto_repartible(db, tx)
-    nombres = [nombre_limpio(p.nombre) for p in partes]
-    claves = [clave_de_persona(n) for n in nombres]
-    if len(set(claves)) != len(claves):
-        raise errores.ErrorDeuda(errores.PERSONA_REPETIDA)
+    nombres = nombres_del_reparto(partes)
     total = Decimal(str(tx.monto)).quantize(CENTAVO)
     mia, montos = partes_del_gasto(total, partes)
 
