@@ -63,6 +63,19 @@ class ResumenDeudasRead(BaseModel):
     con_atraso: int
 
 
+class DeudaCerradaRead(BaseModel):
+    """Una deuda que ya terminó (7.1 T7a): saldada o perdonada, con su total y su cierre."""
+
+    id: UUID
+    sentido: str
+    tipo: str
+    nombre: str
+    moneda: str
+    estado: str
+    monto: Decimal
+    fecha_cierre: Optional[date] = None
+
+
 class CuotaEstimadaRead(BaseModel):
     """Cuota estimada de un préstamo en pesos con la tasa promedio del BCRA."""
 

@@ -106,6 +106,11 @@ Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, man
 - ¿Me lo puedo permitir?: linea_peso_cuotas (T4b) también sale por WhatsApp.
 - Textos: REGLAS_TEXTOS_WHATSAPP D24 (los errores de los servicios salen con "cuenta" en lugar de "billetera", deudas_wpp.texto_error). Tests: tests/deudas/test_deudas_whatsapp_acciones.py.
 
+### Pantalla Deudas (T7a)
+- El front muestra Debés, Te deben y Recordatorios en /app/deudas con estos mismos servicios (docs/reglas/pantallas.md del front). Todo número sale del servidor.
+- GET /deudas/cerradas (app/services/deudas/cerradas.py): las últimas 50 que ya terminaron, la más nueva primero: saldadas, perdonadas y los préstamos o adelantos con todo pago (que siguen activos en la base pero no están en el resumen). Trae el total anotado y la fecha de cierre (o la del último pago). El descubierto no entra. Sirve para deshacer: como una transacción de una deuda no se borra desde Transacciones, borrar el pago o el perdón desde el detalle de una cerrada la reabre.
+- Falta para T7b: Inicio, Análisis, ¿me lo puedo permitir?, "¿Qué es esta plata?", dividir un gasto, la pregunta del descubierto en la cuenta y Perfil.
+
 ### Carpetas e imports
 - Modelos en app/models/deuda.py; servicios en el paquete app/services/deudas/ (un módulo chico por responsabilidad, 400 líneas como mucho); router app/routers/deudas.py; esquemas app/schemas/deudas.py; WhatsApp en app/routers/whatsapp/deudas_*.py (los lectores de texto deudas_texto_wpp.py y deudas_texto_acciones_wpp.py no importan el paquete); tests en tests/deudas/ (nombres test_deudas_*).
 - Dirección única routers → services → models. Imports absolutos desde app. Fuera del paquete, de sus routers y de sus archivos de WhatsApp, solo se importa la puerta pública (from app.services.deudas import resumen_deudas y sus tipos). Lo controla tests/deudas/test_deudas_arquitectura_estatico.py.

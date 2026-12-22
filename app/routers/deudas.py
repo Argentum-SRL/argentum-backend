@@ -23,6 +23,7 @@ GET /deudas/descubierto/{billetera_id} y PUT /deudas/descubierto/{billetera_id} 
 Ninguna billetera se frena por quedar en negativo (P1).
 T5: GET /deudas/recordatorios (todo lo que vence en los próximos días, para pagar o cobrar, con lo
 atrasado primero; sale de recordatorios_service).
+T7a: GET /deudas/cerradas (las que ya terminaron, para verlas y deshacer algo mal anotado).
 """
 from __future__ import annotations
 
@@ -45,6 +46,7 @@ from app.schemas.deudas import (
     CuotaEstimadaRead,
     CobroIn,
     CuotaRealIn,
+    DeudaCerradaRead,
     DetalleDeudaRead,
     DeudaPersonaCreate,
     DeudaResumenRead,
@@ -63,6 +65,7 @@ from app.services import idempotencia_service, recordatorios_service, transaccio
 from app.services.deudas import errores, resumen_deudas
 from app.services.deudas.altas import crear_adelanto, crear_deuda_persona, crear_prestamo
 from app.services.deudas.calculo import CANTIDAD_CUOTAS_MAXIMA, plan_prestamo
+from app.services.deudas.cerradas import deudas_cerradas
 from app.services.deudas.cobros import cobrar_con_transaccion, deshacer_cobro
 from app.services.deudas.descubierto import (
     estado_de_cuenta,
@@ -141,6 +144,15 @@ def ver_resumen(
 ):
     """Resumen de las deudas activas de la persona, calculado hoy."""
     return resumen_deudas(db, usuario.id, hoy_argentina())
+
+
+@router.get("/cerradas", response_model=list[DeudaCerradaRead])
+def ver_cerradas(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Las deudas que ya terminaron, la más nueva primero (GET /deudas/{id} da el detalle)."""
+    return [asdict(c) for c in deudas_cerradas(db, usuario.id, hoy_argentina())]
 
 
 @router.get("/cuota-estimada", response_model=CuotaEstimadaRead)
