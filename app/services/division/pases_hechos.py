@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.models.division import (
     PASE_AVISADO,
     PASE_CONFIRMADO,
+    PASE_PERDON,
     GrupoDivision,
     ParticipanteDivision,
     PaseDivision,
@@ -30,7 +31,7 @@ from app.services.division.eventos import anotar
 from app.utils.fecha import hoy_argentina
 
 
-def _foto_pase(pase: PaseDivision, nombre_de: str, nombre_a: str) -> dict[str, Any]:
+def foto_pase(pase: PaseDivision, nombre_de: str, nombre_a: str) -> dict[str, Any]:
     return {
         "de": {"id": str(pase.de_id), "nombre": nombre_de},
         "a": {"id": str(pase.a_id), "nombre": nombre_a},
@@ -83,7 +84,7 @@ def crear_pase(
         "pase_cargado",
         "pase",
         pase.id,
-        despues=_foto_pase(pase, de.nombre, a.nombre),
+        despues=foto_pase(pase, de.nombre, a.nombre),
     )
     return pase
 
@@ -103,14 +104,15 @@ def eliminar_pase(
     pase.borrado_en = datetime.now(timezone.utc)
     pase.borrado_por_id = quien.id
     db.flush()
+    tipo_ev = "perdon_eliminado" if pase.tipo == PASE_PERDON else "pase_eliminado"
     anotar(
         db,
         grupo,
         quien,
-        "pase_eliminado",
+        tipo_ev,
         "pase",
         pase.id,
-        antes=_foto_pase(pase, de.nombre, a.nombre),
+        antes=foto_pase(pase, de.nombre, a.nombre),
     )
     return pase
 
@@ -130,13 +132,14 @@ def restaurar_pase(
     pase.borrado_en = None
     pase.borrado_por_id = None
     db.flush()
+    tipo_ev = "perdon_restaurado" if pase.tipo == PASE_PERDON else "pase_restaurado"
     anotar(
         db,
         grupo,
         quien,
-        "pase_restaurado",
+        tipo_ev,
         "pase",
         pase.id,
-        despues=_foto_pase(pase, de.nombre, a.nombre),
+        despues=foto_pase(pase, de.nombre, a.nombre),
     )
     return pase

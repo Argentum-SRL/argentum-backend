@@ -135,12 +135,15 @@ def agregar_fila(
     fecha: date,
     descripcion: str,
     hoy: date,
+    entra: Optional[bool] = None,
+    categoria: tuple[Optional[UUID], Optional[UUID]] = (None, None),
 ) -> Optional[Transaccion]:
     """Crea una transacción ligada al movimiento de deuda, bloqueando antes la cuenta."""
     bloqueadas = bloquear_billeteras(db, [billetera.id], deuda.usuario_id)
     cuenta = bloqueadas.get(billetera.id) or billetera
     return vinculos.agregar_transaccion(
-        db, deuda, mov, cuenta, rol, monto, fecha, descripcion, hoy
+        db, deuda, mov, cuenta, rol, monto, fecha, descripcion, hoy,
+        entra=entra, categoria=categoria,
     )
 
 

@@ -42,6 +42,10 @@ def _casos_con_grupo(pid: str, gasto_id: str, pase_id: str) -> dict[tuple[str, s
             "/division/grupos/{gid}",
             {"version": 1, "nombre": "Intruso"},
         ),
+        ("PATCH", "/division/grupos/{grupo_id}/mi-anotacion"): (
+            "/division/grupos/{gid}/mi-anotacion",
+            {"anotar": "preguntar"},
+        ),
         ("DELETE", "/division/grupos/{grupo_id}"): (
             "/division/grupos/{gid}?version=1&anotado=sacar",
             None,
@@ -84,6 +88,10 @@ def _casos_con_grupo(pid: str, gasto_id: str, pase_id: str) -> dict[tuple[str, s
                 "pagadores": [{"participante_id": pid}],
             },
         ),
+        ("PUT", "/division/grupos/{grupo_id}/gastos/{gasto_id}/mi-anotacion"): (
+            f"/division/grupos/{{gid}}/gastos/{gasto_id}/mi-anotacion",
+            {"anotar": False},
+        ),
         ("DELETE", "/division/grupos/{grupo_id}/gastos/{gasto_id}"): (
             f"/division/grupos/{{gid}}/gastos/{gasto_id}?version=1",
             None,
@@ -103,6 +111,10 @@ def _casos_con_grupo(pid: str, gasto_id: str, pase_id: str) -> dict[tuple[str, s
         ("POST", "/division/grupos/{grupo_id}/pases"): (
             "/division/grupos/{gid}/pases",
             {"de_id": pid, "a_id": str(uuid4()), "monto": "100"},
+        ),
+        ("POST", "/division/grupos/{grupo_id}/perdones"): (
+            "/division/grupos/{gid}/perdones",
+            {"de_id": pid, "a_id": str(uuid4())},
         ),
         ("GET", "/division/grupos/{grupo_id}/pases"): ("/division/grupos/{gid}/pases", None),
         ("DELETE", "/division/grupos/{grupo_id}/pases/{pase_id}"): (
@@ -200,9 +212,21 @@ def test_ac2_entidades_de_otro_grupo_del_mismo_dueno(sdb, monkeypatch):
             errores.NO_EXISTE_PERSONA,
         ),
         (
+            "post",
+            f"/division/grupos/{gid_a}/perdones",
+            {"de_id": persona_b, "a_id": pids_a["Ana"]},
+            errores.NO_EXISTE_PERSONA,
+        ),
+        (
             "get",
             f"/division/grupos/{gid_a}/gastos/{gasto_b}",
             None,
+            errores.NO_EXISTE_GASTO,
+        ),
+        (
+            "put",
+            f"/division/grupos/{gid_a}/gastos/{gasto_b}/mi-anotacion",
+            {"anotar": False},
             errores.NO_EXISTE_GASTO,
         ),
         (

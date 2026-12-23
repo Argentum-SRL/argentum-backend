@@ -29,6 +29,7 @@ from app.models.deuda import (
     MovimientoDeuda,
     TipoMovimientoDeuda,
 )
+from app.models.division import PASE_PERDON, AnotacionDivision, PaseDivision
 from app.models.transaccion import EstadoVerificacionTransaccion, Transaccion
 from app.services.analisis_ciclos_service import MESES_CORTOS, convertir_movimiento, obtener_mapa_cotizaciones
 from app.services.deudas import resumen_deudas
@@ -61,6 +62,14 @@ def cond_movimientos_de_deudas(
         MovimientoDeuda.usuario_id == usuario_id,
         MovimientoDeuda.tipo == TipoMovimientoDeuda.PERDON,
     )
+    cierre_perdon_grupo = (
+        select(AnotacionDivision.id)
+        .join(PaseDivision, AnotacionDivision.pase_id == PaseDivision.id)
+        .where(
+            AnotacionDivision.usuario_id == usuario_id,
+            PaseDivision.tipo == PASE_PERDON,
+        )
+    )
     conds = [
         Transaccion.usuario_id == usuario_id,
         Transaccion.rol_deuda.in_([rol for rol, _e, _s in LINEAS_DEUDAS]),
@@ -75,6 +84,12 @@ def cond_movimientos_de_deudas(
         or_(
             Transaccion.anotacion_division_id.is_(None),
             Transaccion.rol_deuda != ROL_PEDIDO,
+        ),
+        # División de gastos (7.14 D2): el cierre de un perdón del grupo no movió plata.
+        or_(
+            Transaccion.anotacion_division_id.is_(None),
+            Transaccion.rol_deuda.not_in((ROL_COBRADO, ROL_DEVUELTO)),
+            Transaccion.anotacion_division_id.not_in(cierre_perdon_grupo),
         ),
     ]
     if billetera_id is not None:

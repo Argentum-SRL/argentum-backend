@@ -30,7 +30,9 @@ def tiene_anotado(db: Session, grupo_id: UUID, usuario_id: UUID) -> bool:
     return con_filas is not None or deudas_de_grupo.hay_movimientos(db, usuario_id, grupo_id)
 
 
-def sacar_lo_anotado(db: Session, grupo_id: UUID, usuario_id: UUID) -> None:
+def sacar_lo_anotado(
+    db: Session, grupo_id: UUID, usuario_id: UUID, *, conservar_anotaciones: bool = False
+) -> None:
     """Deshace todo lo que el grupo anotó en las cuentas de esa persona."""
     for anot in db.scalars(
         select(AnotacionDivision)
@@ -38,7 +40,7 @@ def sacar_lo_anotado(db: Session, grupo_id: UUID, usuario_id: UUID) -> None:
         .order_by(AnotacionDivision.fecha_creacion, AnotacionDivision.id)
     ).all():
         modulo = anotar_gastos if anot.gasto_id is not None else anotar_pases
-        modulo.quitar_anotacion(db, anot)
+        modulo.quitar_anotacion(db, anot, borrar=not conservar_anotaciones)
     deudas_de_grupo.borrar_vacias(db, usuario_id, grupo_id)
 
 

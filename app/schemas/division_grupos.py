@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -136,16 +136,50 @@ class GastoCreateIn(_EntradaBase):
     consumos: list[ConsumoGastoIn] = Field(default_factory=list, max_length=CONSUMOS_MAXIMOS)
     extras: list[ExtraGastoIn] = Field(default_factory=list, max_length=EXTRAS_MAXIMOS)
     mi_pago: Optional[MiPagoIn] = None
+    anotar: Optional[bool] = None
 
     @model_validator(mode="after")
     def _consumos_solo_en_items(self) -> GastoCreateIn:
         if self.consumos and self.modo != ModoReparto.ITEMS:
             raise ValueError("Los consumos solo aplican al modo por consumo.")
+        if self.mi_pago is not None and self.anotar is False:
+            raise ValueError("Para elegir con qué pagaste, el gasto se tiene que anotar.")
         return self
 
 
 class GastoUpdateIn(GastoCreateIn):
     version: Version
+
+
+class MiAnotacionGastoIn(_EntradaBase):
+    """Elección personal sobre si anotar un gasto en mis cuentas."""
+
+    anotar: bool
+    mi_pago: Optional[MiPagoIn] = None
+
+    @model_validator(mode="after")
+    def _pago_pide_anotar(self) -> MiAnotacionGastoIn:
+        if self.mi_pago is not None and not self.anotar:
+            raise ValueError("Para elegir con qué pagaste, el gasto se tiene que anotar.")
+        return self
+
+
+class MiAnotacionGrupoIn(_EntradaBase):
+    """Preferencia de la persona para anotar los gastos del grupo."""
+
+    anotar: Literal["siempre", "preguntar", "nunca"]
+    anotado: Optional[Literal["sacar"]] = None
+
+
+class PerdonCreateIn(_EntradaBase):
+    """Perdonar toda o parte de una deuda dentro del grupo."""
+
+    de_id: UUID
+    a_id: UUID
+    monto: Optional[Monto] = None
+    moneda: Optional[Moneda] = None
+    fecha: Optional[date] = None
+    familiar: bool = False
 
 
 class ReintegroIn(_EntradaBase):
@@ -229,6 +263,8 @@ class GrupoDetalleRead(BaseModel):
     version: int
     mi_participante_id: UUID
     tiene_anotado: bool
+    mi_anotar: str
+    por_decidir: int
     personas: list[PersonaGrupoRead]
     monedas: list[MonedaGrupoRead]
 
@@ -340,6 +376,7 @@ class PaseRead(BaseModel):
     moneda: Moneda
     fecha: date
     estado: str
+    tipo: str = "pase"
     mi_anotacion: Optional[MiAnotacionRead] = None
     eliminado_en: Optional[datetime]
     eliminado_por: Optional[str]

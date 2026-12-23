@@ -40,11 +40,13 @@ from tests.division.ayuda_grupos import mensaje_error
 
 SEMILLA = 20261223
 SEMILLA_BORRAR = 20261224
+SEMILLA_ELIGE = 20261225
 FRENOS_AL_EDITAR = {
     errores.REINTEGRO_DE_OTRO, errores.REINTEGRO_GRANDE, errores.PAGO_CON_REINTEGRO,
-    errores.REINTEGRO_YA_USADO,
+    errores.REINTEGRO_YA_USADO, errores.GRUPO_SIN_ANOTAR,
 }
 FRENOS_SIN_REPARTIR = {errores.REINTEGRO_SIN_PAGO}
+FRENOS_PERDON = {errores.SIN_DEUDA, errores.PERDON_GRANDE}
 CORRIDAS = 40
 OPS_POR_CORRIDA = 30
 HOY_FUTURO = date(2028, 12, 31)
@@ -419,3 +421,232 @@ def test_az2_borrar_grupos_al_azar(sdb, monkeypatch):
             assert sdb.scalar(
                 select(func.count(modelo.id)).where(modelo.usuario_id == uid)
             ) == 0, (corrida, dejar)
+
+
+def _verificar_gasto_no_negativo(db, usuario_id: UUID) -> None:
+    """
+    El gasto con todas las cuotas nunca queda por debajo de 0. No se mira mes por mes: el reintegro
+    de una compra en cuotas baja el mes en que llega, como en cualquier compra (D2).
+    """
+    for moneda in (Moneda.ARS, Moneda.USD):
+        assert gasto_total(db, usuario_id, moneda=moneda, hoy=HOY_FUTURO) >= CERO, moneda
+
+
+def test_az3_eleccion_y_perdones_al_azar(sdb, monkeypatch):
+    """AZ3: 40 corridas de 30 operaciones sumando perdones, mi-anotacion y cambios de preferencia."""
+    rng = random.Random(SEMILLA_ELIGE)
+
+    for corrida in range(CORRIDAS):
+        esc = armar_escenario(sdb, monkeypatch, con_cuenta_usd=True)
+        api, ana, gid, pids = esc["api"], esc["ana"], esc["gid"], esc["pids"]
+        pref = "siempre"
+        gastos_vivos: dict[str, dict] = {}
+        gastos_borrados: dict[str, dict] = {}
+        pases_vivos: list[str] = []
+        pases_borrados: list[str] = []
+
+        for op_idx in range(OPS_POR_CORRIDA):
+            acciones = [
+                "alta_gasto", "alta_gasto", "alta_pase", "alta_perdon", "cambiar_preferencia",
+            ]
+            if gastos_vivos:
+                acciones.extend([
+                    "editar_gasto", "eliminar_gasto", "reintegro", "sin_reintegro", "mi_anotacion",
+                ])
+            if gastos_borrados:
+                acciones.append("restaurar_gasto")
+            if pases_vivos:
+                acciones.append("eliminar_pase")
+            if pases_borrados:
+                acciones.append("restaurar_pase")
+            accion = rng.choice(acciones)
+
+            if accion == "alta_gasto":
+                moneda = rng.choice(["ARS", "ARS", "USD"])
+                total_str = _monto_azar(rng)
+                pagadores, ana_paga = _pagadores_azar(rng, pids, Decimal(total_str))
+                fecha = (HOY - timedelta(days=rng.randint(0, 15))).isoformat()
+                cuerpo: dict = {
+                    "descripcion": f"G{corrida}_{op_idx}",
+                    "total": total_str,
+                    "moneda": moneda,
+                    "fecha": fecha,
+                    "pagadores": pagadores,
+                    "partes": _partes_azar(rng, pids),
+                }
+                if pref != "nunca" and ana_paga and rng.random() < 0.7:
+                    cuerpo["mi_pago"] = _mi_pago_azar(rng, esc, moneda, True)
+                elif pref != "nunca" and rng.random() < 0.3:
+                    cuerpo["anotar"] = rng.choice([True, False])
+                r = post_gasto(api, gid, cuerpo)
+                assert r.status_code == 201, (corrida, op_idx, r.text)
+                gd = r.json()
+                gastos_vivos[gd["id"]] = {
+                    "version": gd["version"], "moneda": moneda, "cuerpo": cuerpo,
+                    "ana_paga": ana_paga, "reintegro": False,
+                }
+
+            elif accion == "editar_gasto":
+                gasto_id = rng.choice(list(gastos_vivos))
+                info = gastos_vivos[gasto_id]
+                moneda = info["moneda"]
+                total_str = _monto_azar(rng)
+                pagadores, ana_paga = _pagadores_azar(rng, pids, Decimal(total_str))
+                cuerpo = {
+                    "version": info["version"],
+                    "descripcion": f"E{corrida}_{op_idx}",
+                    "total": total_str,
+                    "moneda": moneda,
+                    "fecha": info["cuerpo"]["fecha"],
+                    "pagadores": pagadores,
+                    "partes": _partes_azar(rng, pids),
+                }
+                if pref != "nunca" and ana_paga and rng.random() < 0.6:
+                    cuerpo["mi_pago"] = _mi_pago_azar(rng, esc, moneda, True)
+                r = api.put(f"/division/grupos/{gid}/gastos/{gasto_id}", json=cuerpo)
+                if r.status_code == 400 and mensaje_error(r) in FRENOS_AL_EDITAR:
+                    sdb.rollback()
+                else:
+                    assert r.status_code == 200, (corrida, op_idx, r.text)
+                    gd = r.json()
+                    gastos_vivos[gasto_id] = {
+                        "version": gd["version"], "moneda": moneda, "cuerpo": cuerpo,
+                        "ana_paga": ana_paga, "reintegro": info["reintegro"],
+                    }
+
+            elif accion == "mi_anotacion":
+                gasto_id = rng.choice(list(gastos_vivos))
+                info = gastos_vivos[gasto_id]
+                elegir = rng.choice([True, False])
+                cuerpo = {"anotar": elegir}
+                if elegir and info["ana_paga"] and rng.random() < 0.6:
+                    cuerpo["mi_pago"] = _mi_pago_azar(rng, esc, info["moneda"], True)
+                r = api.put(f"/division/grupos/{gid}/gastos/{gasto_id}/mi-anotacion", json=cuerpo)
+                if r.status_code == 400 and mensaje_error(r) in (
+                    errores.GRUPO_SIN_ANOTAR, errores.PAGO_CON_REINTEGRO, errores.REINTEGRO_YA_USADO
+                ):
+                    sdb.rollback()
+                else:
+                    assert r.status_code == 200, (corrida, op_idx, r.text)
+
+            elif accion == "cambiar_preferencia":
+                nuevo = rng.choice(["siempre", "preguntar", "nunca"])
+                cuerpo = {"anotar": nuevo}
+                if nuevo == "nunca":
+                    cuerpo["anotado"] = "sacar"
+                r = api.patch(f"/division/grupos/{gid}/mi-anotacion", json=cuerpo)
+                assert r.status_code == 200, (corrida, op_idx, r.text)
+                pref = nuevo
+
+            elif accion == "alta_perdon":
+                moneda = rng.choice(["ARS", "ARS", "USD"])
+                de_nom, a_nom = rng.sample(["Ana", "Beto", "Caro"], 2)
+                cuerpo = {
+                    "de_id": pids[de_nom],
+                    "a_id": pids[a_nom],
+                    "moneda": moneda,
+                    "fecha": (HOY - timedelta(days=rng.randint(0, 10))).isoformat(),
+                    "familiar": rng.choice([True, False]),
+                }
+                if rng.random() < 0.5:
+                    cuerpo["monto"] = _monto_azar(rng)
+                r = api.post(f"/division/grupos/{gid}/perdones", json=cuerpo)
+                if r.status_code == 400 and mensaje_error(r) in FRENOS_PERDON:
+                    sdb.rollback()
+                else:
+                    assert r.status_code == 201, (corrida, op_idx, r.text)
+                    pases_vivos.append(r.json()["id"])
+
+            elif accion == "reintegro":
+                gasto_id = rng.choice(list(gastos_vivos))
+                info = gastos_vivos[gasto_id]
+                detalle = api.get(f"/division/grupos/{gid}/gastos/{gasto_id}").json()
+                quien = rng.choice(detalle["pagadores"])
+                repartir = rng.random() < 0.6
+                tope = int(Decimal(quien["monto"]) * 100)
+                r = api.post(f"/division/grupos/{gid}/gastos/{gasto_id}/reintegro", json={
+                    "version": info["version"],
+                    "monto": str(Decimal(rng.randint(1, tope)) / 100),
+                    "repartir": repartir,
+                    "participante_id": quien["participante_id"],
+                    "fecha": (HOY - timedelta(days=rng.randint(0, 10))).isoformat(),
+                })
+                if not repartir and r.status_code == 400:
+                    assert mensaje_error(r) in FRENOS_SIN_REPARTIR, (corrida, op_idx, r.text)
+                    sdb.rollback()
+                else:
+                    assert r.status_code == 200, (corrida, op_idx, r.text)
+                    info["version"], info["reintegro"] = r.json()["version"], True
+
+            elif accion == "sin_reintegro":
+                gasto_id = rng.choice(list(gastos_vivos))
+                info = gastos_vivos[gasto_id]
+                r = api.delete(
+                    f"/division/grupos/{gid}/gastos/{gasto_id}/reintegro?version={info['version']}"
+                )
+                assert r.status_code == 200, (corrida, op_idx, r.text)
+                info["version"], info["reintegro"] = r.json()["version"], False
+
+            elif accion == "eliminar_gasto":
+                gasto_id = rng.choice(list(gastos_vivos))
+                info = gastos_vivos.pop(gasto_id)
+                r = api.delete(f"/division/grupos/{gid}/gastos/{gasto_id}?version={info['version']}")
+                assert r.status_code == 200, (corrida, op_idx, r.text)
+                info["version"] = r.json()["version"]
+                gastos_borrados[gasto_id] = info
+
+            elif accion == "restaurar_gasto":
+                gasto_id = rng.choice(list(gastos_borrados))
+                info = gastos_borrados.pop(gasto_id)
+                r = api.post(
+                    f"/division/grupos/{gid}/gastos/{gasto_id}/restaurar",
+                    json={"version": info["version"]},
+                )
+                assert r.status_code == 200, (corrida, op_idx, r.text)
+                info["version"] = r.json()["version"]
+                gastos_vivos[gasto_id] = info
+
+            elif accion == "alta_pase":
+                moneda = rng.choice(["ARS", "ARS", "USD"])
+                de_nom, a_nom = rng.sample(["Ana", "Beto", "Caro"], 2)
+                cuerpo = {
+                    "de_id": pids[de_nom], "a_id": pids[a_nom], "monto": _monto_azar(rng),
+                    "moneda": moneda,
+                    "fecha": (HOY - timedelta(days=rng.randint(0, 10))).isoformat(),
+                }
+                if pref != "nunca" and "Ana" in (de_nom, a_nom) and rng.random() < 0.7:
+                    cuerpo["cuenta_id"] = str(
+                        esc["banco"].id if moneda == "ARS" else esc["banco_usd"].id
+                    )
+                r = api.post(f"/division/grupos/{gid}/pases", json=cuerpo)
+                assert r.status_code == 201, (corrida, op_idx, r.text)
+                pases_vivos.append(r.json()["id"])
+
+            elif accion == "eliminar_pase":
+                pid_pase = rng.choice(pases_vivos)
+                pases_vivos.remove(pid_pase)
+                r = api.delete(f"/division/grupos/{gid}/pases/{pid_pase}")
+                assert r.status_code == 200, (corrida, op_idx, r.text)
+                pases_borrados.append(pid_pase)
+
+            elif accion == "restaurar_pase":
+                pid_pase = rng.choice(pases_borrados)
+                pases_borrados.remove(pid_pase)
+                r = api.post(f"/division/grupos/{gid}/pases/{pid_pase}/restaurar")
+                assert r.status_code == 200, (corrida, op_idx, r.text)
+                pases_vivos.append(pid_pase)
+
+            verificar_invariantes_grupo(sdb, ana.id, gid)
+            _verificar_gasto_no_negativo(sdb, ana.id)
+            if pref == "nunca":
+                assert sdb.scalar(
+                    select(func.count(Transaccion.id)).where(
+                        Transaccion.usuario_id == ana.id,
+                        Transaccion.anotacion_division_id.is_not(None),
+                    )
+                ) == 0
+                assert sdb.scalar(
+                    select(func.count(Deuda.id)).where(
+                        Deuda.usuario_id == ana.id, Deuda.grupo_division_id == UUID(gid)
+                    )
+                ) == 0

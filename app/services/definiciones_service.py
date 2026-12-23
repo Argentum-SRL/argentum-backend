@@ -42,6 +42,7 @@ from app.models.deuda import (
     MovimientoDeuda,
     TipoMovimientoDeuda,
 )
+from app.models.division import PASE_PERDON, AnotacionDivision, PaseDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import (
@@ -593,8 +594,9 @@ def cargar_contexto(
 
 def con_perdones(db: Session, ctx: ContextoDefiniciones, txs: Any) -> ContextoDefiniciones:
     """
-    7.1 T4b: el contexto con los movimientos de perdón de las transacciones de deudas que se van a
-    mostrar (una consulta solo si hay alguna que puede ser el cierre de un perdón).
+    7.1 T4b y 7.14 D2: el contexto con los movimientos de perdón de las transacciones de deudas
+    que se van a mostrar (una consulta solo si hay alguna que puede ser el cierre de un perdón,
+    y una segunda solo si hay alguna fila marcada por un grupo).
     """
     ids = {
         getattr(tx, "movimiento_deuda_id", None)
@@ -603,12 +605,39 @@ def con_perdones(db: Session, ctx: ContextoDefiniciones, txs: Any) -> ContextoDe
     } - {None}
     if not ids:
         return ctx
-    perdones = db.execute(
-        select(MovimientoDeuda.id).where(
-            MovimientoDeuda.id.in_(ids),
-            MovimientoDeuda.tipo == TipoMovimientoDeuda.PERDON,
+    perdones = set(
+        db.execute(
+            select(MovimientoDeuda.id).where(
+                MovimientoDeuda.id.in_(ids),
+                MovimientoDeuda.tipo == TipoMovimientoDeuda.PERDON,
+            )
+        ).scalars().all()
+    )
+    anot_ids = {
+        getattr(tx, "anotacion_division_id", None)
+        for tx in txs
+        if getattr(tx, "rol_deuda", None) in (ROL_COBRADO, ROL_DEVUELTO)
+        and getattr(tx, "movimiento_deuda_id", None) is not None
+        and getattr(tx, "anotacion_division_id", None) is not None
+    }
+    if anot_ids:
+        anots_perdon = set(
+            db.execute(
+                select(AnotacionDivision.id)
+                .join(PaseDivision, AnotacionDivision.pase_id == PaseDivision.id)
+                .where(
+                    AnotacionDivision.id.in_(anot_ids),
+                    PaseDivision.tipo == PASE_PERDON,
+                )
+            ).scalars().all()
         )
-    ).scalars().all()
+        perdones.update(
+            getattr(tx, "movimiento_deuda_id", None)
+            for tx in txs
+            if getattr(tx, "rol_deuda", None) in (ROL_COBRADO, ROL_DEVUELTO)
+            and getattr(tx, "anotacion_division_id", None) in anots_perdon
+            and getattr(tx, "movimiento_deuda_id", None) is not None
+        )
     return replace(ctx, movimientos_perdon_ids=frozenset(perdones))
 
 

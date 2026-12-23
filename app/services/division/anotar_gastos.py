@@ -15,12 +15,16 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.billetera import Billetera
 from app.models.deuda import ROL_PEDIDO
 from app.models.division import (
     ANOTACION_ANOTADO,
     ANOTACION_FALTA_PAGO,
+    ANOTACION_NO_ANOTADO,
+    ANOTACION_POR_DECIDIR,
     ANOTACION_SIN_CUENTA,
+    ANOTACION_SOLO_DEUDA,
+    ANOTAR_NUNCA,
+    ANOTAR_SIEMPRE,
     GASTO_FIRME,
     AnotacionDivision,
     GastoDivision,
@@ -29,22 +33,16 @@ from app.models.division import (
     ParteGastoDivision,
     ParticipanteDivision,
 )
-from app.models.grupo_cuotas import GrupoCuotas
-from app.models.transaccion import (
-    EstadoVerificacionTransaccion,
-    MetodoPago,
-    TipoTransaccion,
-    Transaccion,
-)
+from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
 from app.services import reintegro_service, transaccion_service
-from app.services.definiciones_service import (
-    Naturaleza,
-    es_billetera_de_inversion,
-    es_espejo,
-    naturaleza,
-)
 from app.services.deudas import deudas_de_grupo
 from app.services.division import anotar_cuentas as ac, errores
+from app.services.division.anotar_formas import (
+    _misma_forma,
+    _misma_plata,
+    _mismo_pago,
+    _validar_enganchada,
+)
 from app.services.division.anotar_pares import crear_pares_prestado
 from app.services.division.anotar_reintegro import (
     disponible_de,
@@ -59,13 +57,6 @@ from app.services.fila_manual_service import crear_fila_manual
 from app.utils.fecha import hoy_argentina
 
 SIN_CAMBIO = object()
-# Clases de movimiento con las que se puede haber pagado un gasto del grupo.
-_SIRVEN_DE_PAGO = (
-    Naturaleza.EGRESO,
-    Naturaleza.PADRE_CUOTAS,
-    Naturaleza.COBRO_SUSCRIPCION,
-    Naturaleza.CARGO_DE_PAGO,
-)
 
 
 def _buscar_anotacion(db: Session, gasto_id: UUID, pid: UUID) -> Optional[AnotacionDivision]:
@@ -76,35 +67,17 @@ def _buscar_anotacion(db: Session, gasto_id: UUID, pid: UUID) -> Optional[Anotac
     ).scalar_one_or_none()
 
 
-def _misma_plata(compra: Optional[Transaccion], monto_a: Decimal, gasto: GastoDivision) -> bool:
-    return (
-        compra is not None
-        and Decimal(str(compra.monto)).quantize(CENTAVO) == monto_a
-        and ac.valor_enum(compra.moneda) == ac.valor_enum(gasto.moneda)
-        and compra.fecha == gasto.fecha
-    )
-
-
-def _mismo_pago(nuevo: Optional[dict[str, Any]], previo: dict[str, Any]) -> bool:
-    """True si se eligió la misma forma de pago que ya tenía."""
-    sin_fechas = [
-        {k: v for k, v in (d or {}).items() if k != "fechas_prepago"} for d in (nuevo, previo)
-    ]
-    return sin_fechas[0] == sin_fechas[1]
-
-
-def _misma_forma(
-    db: Session, compra: Transaccion, forma: tuple[UUID, Optional[UUID], MetodoPago, int]
-) -> bool:
-    billetera_id, tarjeta_id, metodo, cuotas = forma
-    if (
-        compra.billetera_id != billetera_id
-        or compra.tarjeta_id != tarjeta_id
-        or compra.metodo_pago != metodo
-    ):
-        return False
-    gc = db.get(GrupoCuotas, compra.grupo_cuotas_id) if compra.grupo_cuotas_id else None
-    return (gc.cantidad_cuotas if gc is not None else 1) == cuotas
+def _decidir_anotar(
+    preferencia: str, anot: Optional[AnotacionDivision], anotar_pedido: Any, mi_pago: Any
+) -> Optional[bool]:
+    """1) lo que se mandó (mi_pago cuenta como True); 2) lo ya decidido; 3) la preferencia."""
+    if mi_pago is not SIN_CAMBIO and mi_pago is not None:
+        return True
+    if anotar_pedido in (True, False):
+        return anotar_pedido
+    if anot is not None and anot.anotar is not None:
+        return anot.anotar
+    return True if preferencia == ANOTAR_SIEMPRE else None
 
 
 def _deshacer_anotacion(
@@ -157,39 +130,15 @@ def _deshacer_anotacion(
     ac.quitar_movimiento_de_anotacion(db, anot)
 
 
-def _validar_enganchada(
-    db: Session, usuario_id: UUID, tx_id: UUID, gasto: GastoDivision, monto_a: Decimal
-) -> Transaccion:
-    tx = db.execute(
-        select(Transaccion).where(Transaccion.id == tx_id, Transaccion.usuario_id == usuario_id)
-    ).scalar_one_or_none()
-    if tx is None:
-        raise ErrorDivision(errores.PAGO_NO_EXISTE, 404)
-    b = db.get(Billetera, tx.billetera_id)
-    confirmada = tx.estado_verificacion in (None, EstadoVerificacionTransaccion.CONFIRMADA)
-    if (
-        tx.tipo != TipoTransaccion.EGRESO
-        or not confirmada
-        or tx.rol_deuda is not None
-        or tx.movimiento_deuda_id is not None
-        or tx.anotacion_division_id is not None
-        or es_espejo(tx)
-        or naturaleza(tx) not in _SIRVEN_DE_PAGO
-        or b is None
-        or es_billetera_de_inversion(b)
-    ):
-        raise ErrorDivision(errores.PAGO_NO_SIRVE, 400)
-    if ac.valor_enum(tx.moneda) != ac.valor_enum(gasto.moneda):
-        raise ErrorDivision(errores.PAGO_OTRA_MONEDA, 400)
-    if disponible_de(db, tx) < monto_a:
-        raise ErrorDivision(errores.PAGO_CHICO, 400)
-    return tx
-
-
-def quitar_anotacion(db: Session, anot: AnotacionDivision) -> None:
-    """Deshace lo anotado por un gasto y borra la anotación (al borrar el grupo)."""
+def quitar_anotacion(
+    db: Session, anot: AnotacionDivision, *, borrar: bool = True
+) -> None:
+    """Deshace lo anotado por un gasto; borra la anotación o la deja como no_anotado."""
     _deshacer_anotacion(db, anot, al_eliminar=True)
-    db.delete(anot)
+    if borrar:
+        db.delete(anot)
+    else:
+        anot.estado = ANOTACION_NO_ANOTADO
     db.flush()
 
 
@@ -213,10 +162,13 @@ def _sincronizar_participante(
     db: Session, grupo: GrupoDivision, gasto: GastoDivision, p: ParticipanteDivision,
     mi_pago: Any, hoy: date, *, al_restaurar: bool,
     categoria_antes: Optional[tuple[Optional[str], Optional[str]]],
+    anotar_pedido: Any = SIN_CAMBIO,
 ) -> None:
     usuario_id = p.usuario_id
     anot = _buscar_anotacion(db, gasto.id, p.id)
     if gasto.estado != GASTO_FIRME or gasto.borrado_en is not None:
+        if p.anotar == ANOTAR_NUNCA:
+            return
         if anot is not None:
             _deshacer_anotacion(db, anot, al_eliminar=True)
             if gasto.borrado_en is None and anot.datos_pago is None:
@@ -224,22 +176,63 @@ def _sincronizar_participante(
                 db.flush()
         return
 
-    previo = dict(anot.datos_pago) if anot is not None and anot.datos_pago else {}
-    previo.pop("reintegro_de_mas", None)
-    guardado, prepagada = previo.pop("reintegro", None), previo.pop("prepagada", False)
-    prepago = ac.prepago_vivo(db, previo)
+    if p.anotar == ANOTAR_NUNCA:
+        if anotar_pedido is True or (mi_pago is not SIN_CAMBIO and mi_pago is not None):
+            raise ErrorDivision(errores.GRUPO_SIN_ANOTAR, 400)
+        return
+
     monto_a, monto_q, delta = _montos_participante(db, gasto, p.id)
     if mi_pago is not SIN_CAMBIO and mi_pago is not None and monto_a == CERO:
         raise ErrorDivision(errores.PAGO_SIN_PONER, 400)
     if monto_a == CERO and monto_q == CERO:
         if anot is not None:
+            previo_v = dict(anot.datos_pago) if anot.datos_pago else {}
+            prepago_v = ac.prepago_vivo(db, previo_v)
             _deshacer_anotacion(db, anot)
-            if prepago is None:
+            if prepago_v is None:
                 db.delete(anot)
             else:  # Si vuelve a entrar, hay que saber que ya lo prepagó.
-                anot.datos_pago, anot.estado = {"prepago_id": prepago}, ANOTACION_ANOTADO
+                anot.datos_pago, anot.estado = {"prepago_id": prepago_v}, ANOTACION_ANOTADO
             db.flush()
         return
+
+    anotar_val = _decidir_anotar(p.anotar, anot, anotar_pedido, mi_pago)
+    if anotar_val is not True:
+        estado_sin = ANOTACION_POR_DECIDIR if anotar_val is None else ANOTACION_SOLO_DEUDA
+        if anot is None:
+            anot = AnotacionDivision(
+                grupo_id=grupo.id, participante_id=p.id, usuario_id=usuario_id,
+                gasto_id=gasto.id, estado=estado_sin, anotar=anotar_val,
+            )
+            db.add(anot)
+            db.flush()
+        else:
+            _deshacer_anotacion(db, anot, al_eliminar=True)
+            anot.anotar = anotar_val
+        if delta != CERO:
+            deuda = deudas_de_grupo.deuda_de_grupo(
+                db, usuario_id, grupo.id, grupo.nombre, gasto.moneda, gasto.fecha
+            )
+            mov = deudas_de_grupo.mover(db, deuda, delta, gasto.fecha, nota=gasto.descripcion)
+            anot.movimiento_deuda_id = mov.id if mov else None
+        anot.estado = estado_sin
+        db.flush()
+        return
+
+    volviendo = (
+        anot is not None
+        and mi_pago is SIN_CAMBIO
+        and (
+            anot.anotar is not True
+            or anot.estado in (ANOTACION_NO_ANOTADO, ANOTACION_POR_DECIDIR, ANOTACION_SOLO_DEUDA)
+        )
+    )
+    restaurando = al_restaurar or volviendo
+
+    previo = dict(anot.datos_pago) if anot is not None and anot.datos_pago else {}
+    previo.pop("reintegro_de_mas", None)
+    guardado, prepagada = previo.pop("reintegro", None), previo.pop("prepagada", False)
+    prepago = ac.prepago_vivo(db, previo)
 
     if mi_pago is SIN_CAMBIO:
         # Lo prepagado ya salió de la cuenta: al restaurar no se vuelve a crear la compra.
@@ -277,7 +270,7 @@ def _sincronizar_participante(
         try:
             forma = ac.resolver_forma_pago(db, usuario_id, datos_pago, gasto.moneda)
         except ErrorDivision:
-            if not al_restaurar:
+            if not restaurando:
                 raise
             datos_pago = None
         if forma is not None and cand is not None and _misma_forma(db, cand, forma):
@@ -286,7 +279,7 @@ def _sincronizar_participante(
     if anot is None:
         anot = AnotacionDivision(
             grupo_id=grupo.id, participante_id=p.id, usuario_id=usuario_id,
-            gasto_id=gasto.id, estado=ANOTACION_ANOTADO, datos_pago=datos_pago,
+            gasto_id=gasto.id, estado=ANOTACION_ANOTADO, anotar=True, datos_pago=datos_pago,
         )
         db.add(anot)
         db.flush()
@@ -294,6 +287,7 @@ def _sincronizar_participante(
         _deshacer_anotacion(db, anot, conservar_compra_id=conservar_compra.id if conservar_compra else None)
         if conservar_compra is not None and anot.datos_pago and "fechas_prepago" in anot.datos_pago:
             datos_pago = {**(datos_pago or {}), "fechas_prepago": anot.datos_pago["fechas_prepago"]}
+        anot.anotar = True
         anot.datos_pago = (
             datos_pago if prepago is None else {**(datos_pago or {}), "prepago_id": prepago}
         )
@@ -306,7 +300,7 @@ def _sincronizar_participante(
             try:
                 compra = _validar_enganchada(db, usuario_id, UUID(datos_pago["transaccion_id"]), gasto, monto_a)
             except ErrorDivision:
-                if not al_restaurar:
+                if not restaurando:
                     raise
                 falta_pago, compra = True, None
             else:
@@ -327,7 +321,8 @@ def _sincronizar_participante(
 
     reintegro = reintegro_que_va(db, gasto, p.id, guardado) if compra is not None else None
     if reintegro is not None:
-        poner_reintegro(db, compra, reintegro)
+        if es_repartido_de(gasto, p.id) or Decimal(reintegro["monto"]) <= disponible_de(db, compra):
+            poner_reintegro(db, compra, reintegro)
 
     deuda, mov = None, None
     if delta != CERO:
@@ -371,12 +366,12 @@ def sincronizar_gasto(
     db: Session, grupo: GrupoDivision, gasto: GastoDivision, mi_pago: Any = SIN_CAMBIO,
     *, usuario_pago_id: Optional[UUID] = None, al_restaurar: bool = False,
     categoria_antes: Optional[tuple[Optional[str], Optional[str]]] = None,
+    anotar: Any = SIN_CAMBIO, solo_usuario_id: Optional[UUID] = None,
     hoy: Optional[date] = None,
 ) -> None:
     """
-    Sincroniza el gasto en las finanzas de todo participante con cuenta de Argentum. La
-    categoría que alguien cambió a mano en lo suyo no se pisa; categoria_antes es la del gasto
-    antes de editarlo.
+    Sincroniza el gasto en las finanzas de todo participante con cuenta de Argentum (o solo de
+    `solo_usuario_id`). La categoría que alguien cambió a mano en lo suyo no se pisa.
     """
     ref_hoy = hoy or hoy_argentina()
     quien_pago = usuario_pago_id if usuario_pago_id is not None else grupo.dueno_id
@@ -387,8 +382,11 @@ def sincronizar_gasto(
         )
     ).all()
     for p in participantes:
+        if solo_usuario_id is not None and p.usuario_id != solo_usuario_id:
+            continue
         pago_p = mi_pago if p.usuario_id == quien_pago else SIN_CAMBIO
+        anotar_p = anotar if p.usuario_id == quien_pago else SIN_CAMBIO
         _sincronizar_participante(
             db, grupo, gasto, p, pago_p, ref_hoy, al_restaurar=al_restaurar,
-            categoria_antes=categoria_antes,
+            categoria_antes=categoria_antes, anotar_pedido=anotar_p,
         )

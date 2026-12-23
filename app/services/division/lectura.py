@@ -32,6 +32,7 @@ from app.services.division.anotar_lectura import (
     anotacion_dict,
     anotaciones_por_gastos,
     anotaciones_por_pases,
+    contar_por_decidir,
     reintegro_dict,
 )
 from app.services.division.calculo import CENTAVO, CERO
@@ -156,13 +157,10 @@ def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -
         for liq in liq_monedas
     ]
     return {
-        "id": grupo.id,
-        "nombre": grupo.nombre,
-        "moneda": grupo.moneda,
-        "estado": grupo.estado,
-        "version": grupo.version,
-        "mi_participante_id": yo.id,
+        "id": grupo.id, "nombre": grupo.nombre, "moneda": grupo.moneda,
+        "estado": grupo.estado, "version": grupo.version, "mi_participante_id": yo.id,
         "tiene_anotado": tiene_anotado(db, grupo.id, yo.usuario_id),
+        "mi_anotar": yo.anotar, "por_decidir": contar_por_decidir(db, grupo.id, yo.id),
         "personas": [
             {"id": p.id, "nombre": p.nombre, "peso": _q(p.peso), "rol": p.rol, "activo": p.activo}
             for p in personas
@@ -333,7 +331,7 @@ def _pase_dict(
     return {
         "id": pase.id, "de_id": pase.de_id, "de": nombres[pase.de_id],
         "a_id": pase.a_id, "a": nombres[pase.a_id], "monto": _q(pase.monto),
-        "moneda": pase.moneda, "fecha": pase.fecha, "estado": pase.estado,
+        "moneda": pase.moneda, "fecha": pase.fecha, "estado": pase.estado, "tipo": pase.tipo,
         "mi_anotacion": anotacion_dict(anot, pase.borrado_en is not None),
         "eliminado_en": pase.borrado_en,
         "eliminado_por": nombres.get(pase.borrado_por_id) if pase.borrado_por_id else None,

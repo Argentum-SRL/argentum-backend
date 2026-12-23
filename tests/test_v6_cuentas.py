@@ -662,6 +662,6 @@ def test_mg1_migracion_aviso_cuenta():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["b4d6f8a1c3e5"]
+    assert script.get_heads() == ["d5a7c9e1f3b6"]
     assert script.get_revision("f3a5c7e9b1d4").down_revision == "e7f1a3c5b9d2"
     assert TipoNotificacion.AVISO_CUENTA.value == "AVISO_CUENTA"

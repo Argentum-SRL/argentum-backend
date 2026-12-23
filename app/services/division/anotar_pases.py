@@ -16,10 +16,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera
-from app.models.deuda import ROL_COBRADO, ROL_DEVUELTO
+from app.models.deuda import ROL_COBRADO, ROL_DEVUELTO, ROL_PERDON
 from app.models.division import (
     ANOTACION_ANOTADO,
+    ANOTACION_NO_ANOTADO,
     ANOTACION_SOLO_DEUDA,
+    ANOTAR_NUNCA,
+    PASE_PERDON,
     PASE_RECHAZADO,
     AnotacionDivision,
     GrupoDivision,
@@ -43,6 +46,7 @@ from app.services.definiciones_service import (
 )
 from app.services.deudas import deudas_de_grupo
 from app.services.division import anotar_cuentas as ac, errores
+from app.services.division.anotar_perdon import sincronizar_perdon
 from app.services.division.calculo import CENTAVO
 from app.services.division.errores import ErrorDivision
 from app.services.transaccion_service import quitar_fila_marcada
@@ -91,6 +95,14 @@ def _deshacer_anotacion(db: Session, anot: AnotacionDivision) -> None:
                     db, tx, revertir=False, commit=False
                 )
         else:
+            if (
+                tx.rol_deuda == ROL_PERDON
+                and tx.tipo == TipoTransaccion.EGRESO
+                and tx.saldo_aplicado
+            ):
+                presupuesto_service.registrar_impacto_presupuesto(
+                    db, tx, revertir=True, commit=False
+                )
             quitar_fila_marcada(db, tx)
 
     anot.transaccion_id = None
@@ -100,10 +112,15 @@ def _deshacer_anotacion(db: Session, anot: AnotacionDivision) -> None:
     ac.quitar_movimiento_de_anotacion(db, anot)
 
 
-def quitar_anotacion(db: Session, anot: AnotacionDivision) -> None:
-    """Deshace lo anotado por un pase y borra la anotación (al borrar el grupo)."""
+def quitar_anotacion(
+    db: Session, anot: AnotacionDivision, *, borrar: bool = True
+) -> None:
+    """Deshace lo anotado por un pase; borra la anotación o la deja como no_anotado."""
     _deshacer_anotacion(db, anot)
-    db.delete(anot)
+    if borrar:
+        db.delete(anot)
+    else:
+        anot.estado = ANOTACION_NO_ANOTADO
     db.flush()
 
 
@@ -179,6 +196,7 @@ def _sincronizar_participante(
             usuario_id=usuario_id,
             pase_id=pase.id,
             estado=ANOTACION_SOLO_DEUDA,
+            anotar=True,
             datos_pago=datos_pago,
         )
         db.add(anot)
@@ -186,6 +204,7 @@ def _sincronizar_participante(
     else:
         _deshacer_anotacion(db, anot)
         anot.datos_pago = datos_pago
+        anot.anotar = True
 
     soy_de = p.id == pase.de_id
     monto = Decimal(str(pase.monto)).quantize(CENTAVO)
@@ -263,9 +282,11 @@ def sincronizar_pase(
     usuario_pago_id: Optional[UUID] = None,
     conservar_datos: bool = False,
     al_restaurar: bool = False,
+    familiar: Optional[bool] = None,
+    solo_usuario_id: Optional[UUID] = None,
     hoy: Optional[date] = None,
 ) -> None:
-    """Sincroniza el pase en las finanzas de quienes participan y tienen cuenta."""
+    """Sincroniza el pase o perdón en las finanzas de quienes participan y tienen cuenta."""
     ref_hoy = hoy or hoy_argentina()
     quien_pago = usuario_pago_id if usuario_pago_id is not None else grupo.dueno_id
     involucrados = db.execute(
@@ -276,10 +297,31 @@ def sincronizar_pase(
     ).scalars().all()
     nombres = {p.id: p.nombre for p in involucrados}
 
-    if (cuenta_id is not None or transaccion_id is not None) and not any(
-        p.usuario_id == quien_pago for p in involucrados
-    ):
-        raise ErrorDivision(errores.PASE_AJENO, 400)
+    if pase.tipo == PASE_PERDON:
+        for p in involucrados:
+            if p.usuario_id is None or p.anotar == ANOTAR_NUNCA:
+                continue
+            if solo_usuario_id is not None and p.usuario_id != solo_usuario_id:
+                continue
+            fam_p = None if conservar_datos else familiar
+            sincronizar_perdon(
+                db, grupo, pase, p, nombres, fam_p, ref_hoy, _deshacer_anotacion
+            )
+        return
+
+    if cuenta_id is not None or transaccion_id is not None:
+        quien_p = next((p for p in involucrados if p.usuario_id == quien_pago), None)
+        if quien_p is None:
+            quien_p = db.execute(
+                select(ParticipanteDivision).where(
+                    ParticipanteDivision.grupo_id == grupo.id,
+                    ParticipanteDivision.usuario_id == quien_pago,
+                )
+            ).scalar_one_or_none()
+        if quien_p is not None and quien_p.anotar == ANOTAR_NUNCA:
+            raise ErrorDivision(errores.GRUPO_SIN_ANOTAR, 400)
+        if not any(p.usuario_id == quien_pago for p in involucrados):
+            raise ErrorDivision(errores.PASE_AJENO, 400)
 
     datos_quien: Any = SIN_CAMBIO
     if not conservar_datos:
@@ -291,7 +333,9 @@ def sincronizar_pase(
             datos_quien = None
 
     for p in involucrados:
-        if p.usuario_id is None:
+        if p.usuario_id is None or p.anotar == ANOTAR_NUNCA:
+            continue
+        if solo_usuario_id is not None and p.usuario_id != solo_usuario_id:
             continue
         datos_p = datos_quien if p.usuario_id == quien_pago else SIN_CAMBIO
         _sincronizar_participante(

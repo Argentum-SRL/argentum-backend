@@ -29,8 +29,11 @@ from app.schemas.division_grupos import (
     GrupoListaRead,
     GrupoUpdateIn,
     HistorialRead,
+    MiAnotacionGastoIn,
+    MiAnotacionGrupoIn,
     PaseCreateIn,
     PaseRead,
+    PerdonCreateIn,
     PersonaNuevaIn,
     PersonaUpdateIn,
     ReintegroIn,
@@ -42,6 +45,10 @@ from app.services.division.acceso import (
     gasto_del_grupo,
     grupo_para_cambiar,
     grupo_para_ver,
+)
+from app.services.division.anotar_eleccion import (
+    cambiar_preferencia_grupo,
+    elegir_anotacion_gasto,
 )
 from app.services.division.anotar_gastos import SIN_CAMBIO, sincronizar_gasto
 from app.services.division.anotar_pases import fecha_de_transaccion_pase, sincronizar_pase
@@ -87,6 +94,7 @@ from app.services.division.pases_hechos import (
     eliminar_pase,
     restaurar_pase,
 )
+from app.services.division.perdones import crear_perdon
 from app.services.division.reintegros import cargar_reintegro, quitar_reintegro
 from app.services.division.reparto_gasto import (
     ConsumoEntrada,
@@ -274,6 +282,24 @@ def editar_grupo(
     return detalle_grupo(db, grupo, yo)
 
 
+@router.patch("/grupos/{grupo_id}/mi-anotacion", response_model=GrupoDetalleRead)
+def editar_mi_anotacion_grupo(
+    grupo_id: UUID,
+    data: MiAnotacionGrupoIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Cambia si los gastos de este grupo se anotan siempre, preguntando o nunca."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        cambiar_preferencia_grupo(db, grupo, yo, data.anotar, anotado=data.anotado)
+        return grupo, yo
+
+    grupo, yo = _correr(db, _op)
+    return detalle_grupo(db, grupo, yo)
+
+
 @router.delete("/grupos/{grupo_id}", status_code=status.HTTP_204_NO_CONTENT)
 def eliminar_grupo(
     grupo_id: UUID,
@@ -418,7 +444,10 @@ def alta_gasto(
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         gasto = crear_gasto(db, grupo, yo, _datos_gasto(data))
         mi_pago = data.mi_pago if data.mi_pago is not None else None
-        sincronizar_gasto(db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id)
+        anotar_val = data.anotar if data.anotar is not None else SIN_CAMBIO
+        sincronizar_gasto(
+            db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id, anotar=anotar_val
+        )
         return grupo, yo, gasto
 
     return _alta(
@@ -479,12 +508,37 @@ def editar_gasto(
         categoria_antes = categoria_del_gasto(db, grupo, gasto_id)
         gasto = cambiar_gasto(db, grupo, yo, gasto_id, data.version, _datos_gasto(data))
         mi_pago_vino = "mi_pago" in data.model_fields_set
-        if gasto.version != version_antes or mi_pago_vino:
+        anotar_vino = "anotar" in data.model_fields_set and data.anotar is not None
+        if gasto.version != version_antes or mi_pago_vino or anotar_vino:
             mi_pago = data.mi_pago if mi_pago_vino else SIN_CAMBIO
+            anotar_val = data.anotar if anotar_vino else SIN_CAMBIO
             sincronizar_gasto(
                 db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id,
-                categoria_antes=categoria_antes,
+                categoria_antes=categoria_antes, anotar=anotar_val,
             )
+        return grupo, yo, gasto
+
+    grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto)
+
+
+@router.put(
+    "/grupos/{grupo_id}/gastos/{gasto_id}/mi-anotacion", response_model=GastoDetalleRead
+)
+def editar_mi_anotacion_gasto(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    data: MiAnotacionGastoIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Elige si anotar o no un gasto en mis cuentas (personal: no sube versión ni deja evento)."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        gasto = elegir_anotacion_gasto(
+            db, grupo, yo, gasto_id, data.anotar, mi_pago=data.mi_pago
+        )
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)
@@ -603,6 +657,40 @@ def alta_pase(
             cuenta_id=data.cuenta_id,
             transaccion_id=data.transaccion_id,
             usuario_pago_id=usuario.id,
+        )
+        return grupo, yo, pase
+
+    return _alta(
+        db,
+        request,
+        usuario,
+        data.model_dump(mode="json"),
+        _op,
+        lambda terna: _json_pase(db, terna),
+    )
+
+
+@router.post(
+    "/grupos/{grupo_id}/perdones",
+    response_model=PaseRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def alta_perdon(
+    grupo_id: UUID,
+    data: PerdonCreateIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Perdona toda o parte de la deuda entre dos personas del grupo."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        pase = crear_perdon(
+            db, grupo, yo, data.de_id, data.a_id, data.monto, data.moneda, data.fecha
+        )
+        sincronizar_pase(
+            db, grupo, pase, usuario_pago_id=usuario.id, familiar=data.familiar
         )
         return grupo, yo, pase
 

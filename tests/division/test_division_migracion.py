@@ -25,9 +25,10 @@ def _script() -> ScriptDirectory:
 
 
 def test_mg1_head_unico_sobre_deudas():
-    """MG1: b4d6f8a1c3e5 sigue a a9c1e3f5b7d2 (sobre c3e5a7b9d1f4) y es el único head."""
+    """MG1: d5a7c9e1f3b6 sigue a b4d6f8a1c3e5 (sobre a9c1e3f5b7d2) y es el único head."""
     script = _script()
-    assert script.get_heads() == ["b4d6f8a1c3e5"]
+    assert script.get_heads() == ["d5a7c9e1f3b6"]
+    assert script.get_revision("d5a7c9e1f3b6").down_revision == "b4d6f8a1c3e5"
     assert script.get_revision("b4d6f8a1c3e5").down_revision == "a9c1e3f5b7d2"
     assert script.get_revision("a9c1e3f5b7d2").down_revision == "c3e5a7b9d1f4"
 
@@ -37,6 +38,7 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
     script = _script()
     rev_d0 = script.get_revision("a9c1e3f5b7d2")
     rev_d2 = script.get_revision("b4d6f8a1c3e5")
+    rev_el = script.get_revision("d5a7c9e1f3b6")
     engine = create_engine("sqlite://", poolclass=StaticPool)
     base_tablas = {"usuarios", "billeteras", "transacciones", "deudas", "movimientos_deuda"}
     try:
@@ -58,6 +60,7 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
             with Operations.context(MigrationContext.configure(conn)):
                 rev_d0.module.upgrade()
                 rev_d2.module.upgrade()
+                rev_el.module.upgrade()
             insp = inspect(conn)
             assert set(insp.get_table_names()) == base_tablas | {t.__tablename__ for t in TABLAS}
             for modelo in TABLAS:
@@ -81,8 +84,38 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
                 "version, fecha_creacion) VALUES ('g1', 'a', 'Viaje', 'ARS', 'borrado', 0, 1, "
                 "'2026-12-23')"
             ))
+            conn.execute(text(
+                "INSERT INTO participantes_division (id, grupo_id, usuario_id, nombre, "
+                "clave_persona, peso, rol, es_pozo, anotar, activo, fecha_creacion) VALUES "
+                "('p1', 'g1', 'a', 'Ana', 'ana', 1, 'dueno', 0, 'preguntar', 1, '2026-12-23'), "
+                "('p2', 'g1', NULL, 'Beto', 'beto', 1, 'carga', 0, 'siempre', 1, '2026-12-23')"
+            ))
+            conn.execute(text(
+                "INSERT INTO pases_division (id, grupo_id, de_id, a_id, monto, moneda, fecha, "
+                "estado, tipo, cargado_por_id, fecha_creacion) VALUES "
+                "('ps1', 'g1', 'p2', 'p1', 100, 'ARS', '2026-12-23', 'confirmado', 'perdon', "
+                "'p1', '2026-12-23')"
+            ))
+            conn.execute(text(
+                "INSERT INTO anotaciones_division (id, grupo_id, participante_id, usuario_id, "
+                "pase_id, transaccion_creada, estado, anotar, fecha_creacion) VALUES "
+                "('an1', 'g1', 'p1', 'a', 'ps1', 0, 'por_decidir', NULL, '2026-12-23')"
+            ))
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
+                rev_el.module.downgrade()
+                # Estados nuevos pasan a solo_deuda y los perdones quedan como pases.
+                assert conn.execute(
+                    text("SELECT estado FROM anotaciones_division WHERE id = 'an1'")
+                ).scalar_one() == "solo_deuda"
+                assert conn.execute(text("SELECT COUNT(*) FROM pases_division")).scalar_one() == 1
+                assert "tipo" not in {c["name"] for c in inspect(conn).get_columns("pases_division")}
+                assert "anotar" not in {
+                    c["name"] for c in inspect(conn).get_columns("participantes_division")
+                }
+                assert "anotar" not in {
+                    c["name"] for c in inspect(conn).get_columns("anotaciones_division")
+                }
                 rev_d2.module.downgrade()
                 # Un grupo borrado no frena la bajada: queda archivado.
                 assert conn.execute(text("SELECT estado FROM grupos_division")).scalar_one() == "archivado"

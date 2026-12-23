@@ -172,4 +172,22 @@ def texto_evento(
             {},
             {"quien": actor, "de": _nombre_pase(d, "de"), "a": _nombre_pase(d, "a")},
         )
+    if tipo == "perdon_cargado":
+        return _armar(
+            "{a} le perdonó {monto} a {de}.",
+            {"monto": _monto(d)},
+            {"a": _nombre_pase(d, "a"), "de": _nombre_pase(d, "de")},
+        )
+    if tipo == "perdon_eliminado":
+        return _armar(
+            "{quien} eliminó el perdón de {a} a {de}.",
+            {},
+            {"quien": actor, "a": _nombre_pase(a, "a"), "de": _nombre_pase(a, "de")},
+        )
+    if tipo == "perdon_restaurado":
+        return _armar(
+            "{quien} restauró el perdón de {a} a {de}.",
+            {},
+            {"quien": actor, "a": _nombre_pase(d, "a"), "de": _nombre_pase(d, "de")},
+        )
     return _armar("{quien} actualizó el grupo.", {}, {"quien": actor})

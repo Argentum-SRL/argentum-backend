@@ -35,6 +35,8 @@ def test_gr1_crear_ver_y_listar(sdb, monkeypatch):
         "version": 1,
         "mi_participante_id": pids["Ana"],
         "tiene_anotado": False,
+        "mi_anotar": "siempre",
+        "por_decidir": 0,
         "personas": [
             {"id": pids["Ana"], "nombre": "Ana", "peso": "1.00", "rol": "dueno", "activo": True},
             {"id": pids["Beto"], "nombre": "Beto", "peso": "1.00", "rol": "carga", "activo": True},

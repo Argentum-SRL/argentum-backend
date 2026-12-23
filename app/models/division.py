@@ -75,15 +75,28 @@ PASE_CONFIRMADO = "confirmado"
 PASE_RECHAZADO = "rechazado"
 ESTADOS_PASE = (PASE_AVISADO, PASE_CONFIRMADO, PASE_RECHAZADO)
 
+PASE_NORMAL = "pase"
+PASE_PERDON = "perdon"
+TIPOS_PASE = (PASE_NORMAL, PASE_PERDON)
+
+ANOTAR_SIEMPRE = "siempre"
+ANOTAR_PREGUNTAR = "preguntar"
+ANOTAR_NUNCA = "nunca"
+OPCIONES_ANOTAR = (ANOTAR_SIEMPRE, ANOTAR_PREGUNTAR, ANOTAR_NUNCA)
+
 ANOTACION_ANOTADO = "anotado"
 ANOTACION_FALTA_PAGO = "falta_pago"
 ANOTACION_SIN_CUENTA = "sin_cuenta"
 ANOTACION_SOLO_DEUDA = "solo_deuda"
+ANOTACION_POR_DECIDIR = "por_decidir"
+ANOTACION_NO_ANOTADO = "no_anotado"
 ESTADOS_ANOTACION = (
     ANOTACION_ANOTADO,
     ANOTACION_FALTA_PAGO,
     ANOTACION_SIN_CUENTA,
     ANOTACION_SOLO_DEUDA,
+    ANOTACION_POR_DECIDIR,
+    ANOTACION_NO_ANOTADO,
 )
 
 
@@ -143,6 +156,7 @@ class ParticipanteDivision(Base):
     __table_args__ = (
         CheckConstraint("peso > 0", name="ck_participantes_division_peso"),
         CheckConstraint(_en("rol", ROLES_PARTICIPANTE), name="ck_participantes_division_rol"),
+        CheckConstraint(_en("anotar", OPCIONES_ANOTAR), name="ck_participantes_division_anotar"),
         # Nadie está dos veces en un grupo: ni por nombre ni por cuenta de Argentum.
         Index(
             "uq_participantes_division_persona", "grupo_id", "clave_persona", unique=True
@@ -188,6 +202,10 @@ class ParticipanteDivision(Base):
     )
     # Alias para que le pasen la plata (lo carga la propia persona, si quiere).
     alias_cobro: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    # Preferencia para anotar lo del grupo en sus cuentas: siempre, preguntar o nunca.
+    anotar: Mapped[str] = mapped_column(
+        String(10), nullable=False, default=ANOTAR_SIEMPRE, server_default=ANOTAR_SIEMPRE
+    )
     # Falso si se fue del grupo: sus gastos anteriores siguen contando.
     activo: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
@@ -353,6 +371,7 @@ class PaseDivision(Base):
         CheckConstraint("monto > 0", name="ck_pases_division_monto"),
         CheckConstraint("de_id <> a_id", name="ck_pases_division_distintos"),
         CheckConstraint(_en("estado", ESTADOS_PASE), name="ck_pases_division_estado"),
+        CheckConstraint(_en("tipo", TIPOS_PASE), name="ck_pases_division_tipo"),
         Index("ix_pases_division_grupo_fecha", "grupo_id", "fecha"),
     )
 
@@ -372,6 +391,10 @@ class PaseDivision(Base):
     # "Le pasé" queda avisado hasta que quien recibe lo confirma o lo rechaza.
     estado: Mapped[str] = mapped_column(
         String(12), nullable=False, default=PASE_AVISADO, server_default=PASE_AVISADO
+    )
+    # 'pase' si se pasaron plata; 'perdon' si se dejó así una deuda dentro del grupo.
+    tipo: Mapped[str] = mapped_column(
+        String(10), nullable=False, default=PASE_NORMAL, server_default=PASE_NORMAL
     )
     cargado_por_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), _fk("participantes_division.id"), nullable=False
@@ -503,6 +526,10 @@ class AnotacionDivision(Base):
         PGUUID(as_uuid=True), _fk("billeteras.id", "SET NULL"), nullable=True
     )
     estado: Mapped[str] = mapped_column(String(12), nullable=False)
+    # True: se anota; False: solo la deuda; NULL: falta decidir.
+    anotar: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, default=True, server_default=text("true")
+    )
     datos_pago: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora

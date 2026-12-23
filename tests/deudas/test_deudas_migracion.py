@@ -23,9 +23,9 @@ def _script() -> ScriptDirectory:
 
 
 def test_m1_head_unico_sobre_aviso_cuenta():
-    """M1: d7b3e9f1a5c8 sigue a f3a5c7e9b1d4; desde 7.14 D2 el head es b4d6f8a1c3e5."""
+    """M1: d7b3e9f1a5c8 sigue a f3a5c7e9b1d4; desde 7.14 D2 elige el head es d5a7c9e1f3b6."""
     script = _script()
-    assert script.get_heads() == ["b4d6f8a1c3e5"]
+    assert script.get_heads() == ["d5a7c9e1f3b6"]
     assert script.get_revision("d7b3e9f1a5c8").down_revision == "f3a5c7e9b1d4"
 
 

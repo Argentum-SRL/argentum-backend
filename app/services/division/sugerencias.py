@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.division import (
+    ANOTAR_NUNCA,
     GRUPO_ACTIVO,
     EventoDivision,
     GrupoDivision,
@@ -75,17 +76,27 @@ def sugerencias_de_cobro(
     ).all():
         personas[p.id] = p
         orden[p.grupo_id].append(p.id)
+    grupos_ok = [
+        gid
+        for gid in grupos
+        if any(
+            personas[pid].usuario_id == usuario_id and personas[pid].anotar != ANOTAR_NUNCA
+            for pid in orden[gid]
+        )
+    ]
+    if not grupos_ok:
+        return []
     ultimos = dict(
         db.execute(
             select(EventoDivision.grupo_id, func.max(EventoDivision.fecha_creacion))
-            .where(EventoDivision.grupo_id.in_(grupos))
+            .where(EventoDivision.grupo_id.in_(grupos_ok))
             .group_by(EventoDivision.grupo_id)
         ).all()
     )
 
     monto = Decimal(str(tx.monto)).quantize(CENTAVO)
     halladas: list[tuple[tuple, dict[str, Any]]] = []
-    for gid, monedas in liquidar_grupos(db, list(grupos), personas_por_grupo=orden).items():
+    for gid, monedas in liquidar_grupos(db, grupos_ok, personas_por_grupo=orden).items():
         ultimo = ultimos.get(gid) or grupos[gid].fecha_creacion
         if ultimo.tzinfo is None:
             ultimo = ultimo.replace(tzinfo=timezone.utc)

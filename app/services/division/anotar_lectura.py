@@ -8,10 +8,16 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.division import AnotacionDivision, GastoDivision, ParteGastoDivision
+from app.models.division import (
+    ANOTACION_NO_ANOTADO,
+    ANOTACION_POR_DECIDIR,
+    AnotacionDivision,
+    GastoDivision,
+    ParteGastoDivision,
+)
 from app.models.transaccion import Transaccion
 from app.services.division.anotar_reintegro import reintegro_de_compra
 from app.services.division.calculo import CENTAVO, CERO
@@ -19,9 +25,26 @@ from app.services.division.calculo import CENTAVO, CERO
 
 def anotacion_dict(anot: Optional[AnotacionDivision], borrado: bool) -> Optional[dict[str, Any]]:
     """Resumen de mi_anotacion para las respuestas de lectura de gastos y pases."""
-    if anot is None or borrado:
+    if anot is None or borrado or anot.estado == ANOTACION_NO_ANOTADO:
         return None
     return {"estado": anot.estado, "transaccion_id": anot.transaccion_id, "cuenta_id": anot.cuenta_id}
+
+
+def contar_por_decidir(db: Session, grupo_id: UUID, participante_id: UUID) -> int:
+    """Cantidad de gastos vivos del grupo que esperan decisión de esa persona."""
+    return int(
+        db.scalar(
+            select(func.count(AnotacionDivision.id))
+            .join(GastoDivision, AnotacionDivision.gasto_id == GastoDivision.id)
+            .where(
+                AnotacionDivision.grupo_id == grupo_id,
+                AnotacionDivision.participante_id == participante_id,
+                AnotacionDivision.estado == ANOTACION_POR_DECIDIR,
+                GastoDivision.borrado_en.is_(None),
+            )
+        )
+        or 0
+    )
 
 
 def _de_mas(db: Session, anot: AnotacionDivision) -> Decimal:

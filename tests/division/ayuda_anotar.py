@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.models.billetera import Billetera, EstadoBilletera, ModalidadPlazoFijo, TipoCuenta
 from app.models.categoria import Categoria, TipoCategoria
 from app.models.deuda import Deuda, MovimientoDeuda, TipoMovimientoDeuda
-from app.models.division import ParticipanteDivision
+from app.models.division import ANOTAR_NUNCA, AnotacionDivision, ParticipanteDivision
 from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import EstadoTarjeta, RedTarjeta, TarjetaCredito
 from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
@@ -304,12 +304,27 @@ def verificar_invariantes_grupo(
     ).scalar_one_or_none()
     assert participante is not None
 
-    liqs = liquidar_grupos(db, [gid], con_pases=False).get(gid, [])
-    saldos_motor = {liq.moneda: Decimal(str(liq.saldos.get(participante.id, CERO))).quantize(CENTAVO) for liq in liqs}
-    for moneda in (Moneda.ARS, Moneda.USD):
-        esp = saldos_motor.get(moneda, CERO)
-        real = saldo_deuda_grupo_en_movimientos(db, usuario_id, gid, moneda)
-        assert real == esp, f"Deuda grupo {moneda.value}: movs={real} != motor={esp}"
+    if participante.anotar == ANOTAR_NUNCA:
+        deudas_g = db.scalars(
+            select(Deuda).where(Deuda.usuario_id == usuario_id, Deuda.grupo_division_id == gid)
+        ).all()
+        assert deudas_g == [], f"En 'nunca' no debe haber deuda del grupo: {deudas_g}"
+        marcadas = db.scalars(
+            select(Transaccion.id)
+            .join(AnotacionDivision, Transaccion.anotacion_division_id == AnotacionDivision.id)
+            .where(AnotacionDivision.grupo_id == gid, AnotacionDivision.usuario_id == usuario_id)
+        ).all()
+        assert marcadas == [], f"En 'nunca' no debe haber filas marcadas: {marcadas}"
+    else:
+        liqs = liquidar_grupos(db, [gid], con_pases=False).get(gid, [])
+        saldos_motor = {
+            liq.moneda: Decimal(str(liq.saldos.get(participante.id, CERO))).quantize(CENTAVO)
+            for liq in liqs
+        }
+        for moneda in (Moneda.ARS, Moneda.USD):
+            esp = saldos_motor.get(moneda, CERO)
+            real = saldo_deuda_grupo_en_movimientos(db, usuario_id, gid, moneda)
+            assert real == esp, f"Deuda grupo {moneda.value}: movs={real} != motor={esp}"
 
     cuentas = db.scalars(select(Billetera).where(Billetera.usuario_id == usuario_id)).all()
     for cuenta in cuentas:

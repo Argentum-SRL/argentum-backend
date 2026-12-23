@@ -403,7 +403,7 @@ def test_ve10_migracion_fecha_tna():
         "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
     )
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["b4d6f8a1c3e5"]
+    assert script.get_heads() == ["d5a7c9e1f3b6"]
     assert script.get_revision("e7f1a3c5b9d2").down_revision == "c5d9e3a7f1b2"
     mod = _migracion()
     engine = create_engine("sqlite:///:memory:")

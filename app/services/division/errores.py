@@ -81,6 +81,11 @@ REINTEGRO_GRANDE = "El reintegro no puede ser más de lo que puso esa persona."
 REINTEGRO_YA_USADO = "Las partes ya devueltas y el reintegro superan ese gasto. Revisá los montos."
 REINTEGRO_ELIMINADO = "Este gasto está eliminado. Restauralo para cargar el reintegro."
 
+# Perdonar y elegir si anotar (D2 elige)
+SIN_DEUDA = "Entre esas dos personas no hay nada para perdonar."
+PERDON_GRANDE = "Es más de lo que falta saldar. Revisá el monto."
+GRUPO_SIN_ANOTAR = "Este grupo no se anota en tus cuentas. Cambialo para elegir una cuenta."
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -134,4 +139,7 @@ TODOS = (
     REINTEGRO_GRANDE,
     REINTEGRO_YA_USADO,
     REINTEGRO_ELIMINADO,
+    SIN_DEUDA,
+    PERDON_GRANDE,
+    GRUPO_SIN_ANOTAR,
 )
