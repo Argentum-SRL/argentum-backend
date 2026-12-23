@@ -134,7 +134,7 @@ def test_ts3_simbolos_definiciones_service() -> None:
 
 
 def test_tc9_idempotencia_operar_usa_commit_false() -> None:
-    """TC.9: las 12 llamadas (V6: renovar y volvió del plazo fijo; 7.1 T1: deudas) a idempotencia_service.ejecutar pasan operar=lambda con commit=False."""
+    """TC.9: las 13 llamadas (V6: renovar y volvió del plazo fijo; 7.1 T1: deudas; 7.14 D1: división) a idempotencia_service.ejecutar pasan operar=lambda con commit=False."""
     llamadas_encontradas = 0
     for py_path in sorted(ROUTERS_DIR.rglob("*.py")):
         rel = py_path.relative_to(ROOT).as_posix()
@@ -171,6 +171,6 @@ def test_tc9_idempotencia_operar_usa_commit_false() -> None:
             assert commits_encontrados >= 1, (
                 f"{rel}:L{node.lineno} lambda operar no pasa commit=False"
             )
-    assert llamadas_encontradas == 12, (
-        f"Se esperaban 12 llamadas a idempotencia_service.ejecutar, hubo {llamadas_encontradas}"
+    assert llamadas_encontradas == 13, (
+        f"Se esperaban 13 llamadas a idempotencia_service.ejecutar, hubo {llamadas_encontradas}"
     )

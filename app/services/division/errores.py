@@ -38,6 +38,26 @@ PARTES_CERO = "Ingresá al menos una parte mayor a 0."
 PORCENTAJE_NO_SUMA = "Los porcentajes tienen que sumar 100."
 MONTOS_NO_SUMAN = "Los montos de cada persona no suman el total. Revisalos o dejá uno vacío."
 
+# Grupos, gastos y pases (D1)
+NO_EXISTE_GRUPO = "No se encontró ese grupo."
+NO_EXISTE_PERSONA = "No se encontró esa persona en el grupo."
+NO_EXISTE_GASTO = "No se encontró ese gasto."
+NO_EXISTE_PASE = "No se encontró ese pase."
+GRUPO_CAMBIO = "El grupo cambió mientras lo editabas. Volvé a abrirlo."
+GASTO_CAMBIO = "El gasto cambió mientras lo editabas. Volvé a abrirlo."
+GRUPO_CERRADO = "Este grupo está archivado. Reabrilo para cambiarlo."
+FALTA_NOMBRE_GRUPO = "Escribí el nombre del grupo."
+FALTA_DESCRIPCION = "Escribí en qué se gastó."
+FALTA_PAGADOR = "Elegí quién pagó."
+PERSONA_DOS_VECES = "Una persona está dos veces en el gasto. Dejala una sola vez."
+PERSONA_SE_FUE = "Una persona del gasto ya no está en el grupo. Sacala o sumala de nuevo."
+FECHA_FUTURA = "Elegí una fecha de hoy o de antes."
+CATEGORIA_NO_ESTA = "Elegí una categoría de la lista."
+DUENO_SIGUE = "No se puede sacar a quien creó el grupo. Si terminó, archivalo."
+GRUPO_LLENO = "El grupo ya tiene 50 personas. Sacá una para sumar otra."
+PASE_MISMA_PERSONA = "Elegí dos personas distintas."
+GASTO_ELIMINADO = "Este gasto está eliminado. Restauralo para cambiarlo."
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -54,4 +74,22 @@ TODOS = (
     PARTES_CERO,
     PORCENTAJE_NO_SUMA,
     MONTOS_NO_SUMAN,
+    NO_EXISTE_GRUPO,
+    NO_EXISTE_PERSONA,
+    NO_EXISTE_GASTO,
+    NO_EXISTE_PASE,
+    GRUPO_CAMBIO,
+    GASTO_CAMBIO,
+    GRUPO_CERRADO,
+    FALTA_NOMBRE_GRUPO,
+    FALTA_DESCRIPCION,
+    FALTA_PAGADOR,
+    PERSONA_DOS_VECES,
+    PERSONA_SE_FUE,
+    FECHA_FUTURA,
+    CATEGORIA_NO_ESTA,
+    DUENO_SIGUE,
+    GRUPO_LLENO,
+    PASE_MISMA_PERSONA,
+    GASTO_ELIMINADO,
 )

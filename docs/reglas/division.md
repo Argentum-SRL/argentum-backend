@@ -5,8 +5,20 @@ Se lee solo cuando el paso toca la división de gastos. Si algo de acá choca co
 ### Rama
 - 7.14 se hace en la rama division de los dos repos, desde main (22/12/2026). Va a main solo en D9, con la aprobación de Sebastián. Hasta ahí, sus migraciones viven solo en la rama y en la copia local.
 
-### Qué hay (D0)
-- Las tablas, el motor puro y la calculadora rápida (POST /division/calcular), que no guarda nada. Todavía no hay pantalla, ni WhatsApp, ni rutas para guardar grupos: llegan en D1 (grupos y gastos), D2 (anotar lo mío), D3 (links e invitados), D4 (foto del ticket), D5 (WhatsApp) y D6 (front).
+### Qué hay (D0-D1)
+- D0: las tablas, el motor puro y la calculadora rápida (POST /division/calcular), que no guarda nada.
+- D1: grupos, personas, gastos con todas las formas de dividir, edición/borrado/restauración, pases hechos, saldos por moneda, pases mínimos pendientes e historial (solo backend, sin crear transacciones, deudas ni avisos).
+- Todavía no hay pantalla, links compartidos ni anotar en las finanzas propias: llegan en D2 (anotar lo mío y borrar grupo), D3 (links e invitados), D4 (foto del ticket), D5 (WhatsApp) y D6 (front).
+
+### Grupos, gastos, pases e historial (D1)
+- Acceso (`acceso.py`): puerta única (`grupo_para_ver` y `grupo_para_cambiar`). En D1 entra solo el dueño (`dueno_id == usuario_id`); grupo inexistente o ajeno devuelven el mismo 404 (`NO_EXISTE_GRUPO`). Gastos, personas y pases se buscan siempre por `id` y `grupo_id`.
+- Versiones y bloqueo: `grupo_para_cambiar` hace `SELECT ... FOR UPDATE` con `populate_existing=True` sobre el grupo antes de leer nada más. `grupo.version` sube con cambios de grupo o personas (no con gastos ni pases); `gasto.version` sube con cambios, borrado o restauración del gasto. Versión vieja → 409 (`GRUPO_CAMBIO` / `GASTO_CAMBIO`). Grupo archivado → 409 (`GRUPO_CERRADO`) en escrituras, lecturas abiertas; se puede archivar con saldos sin saldar (P1).
+- Turno: al crear un gasto es la cantidad de gastos previos del grupo contando los eliminados; al editar se conserva. El motor recibe siempre las personas en el orden del grupo `(fecha_creacion, id)`.
+- Qué cuenta en los saldos (`liquidacion.py`): solo gastos con estado `firme` y `borrado_en` vacío, y pases sin borrar con estado distinto de `rechazado` (los `avisado` y `confirmado` cuentan). Tres consultas con `SUM` y `GROUP BY` (pagadores, partes, pases) que pasan por `saldos()` y `pases_minimos()` del motor. Monedas separadas: ARS primero, USD después.
+- Personas que se van (`participantes.py`): el dueño no se puede sacar (`DUENO_SIGUE`). Si no tiene referencias en ningún gasto (aun eliminado), pase, invitación ni evento, se borra la fila; si tiene, queda `activo = False` y sus gastos siguen contando. Volver a sumarla con la misma clave la reactiva con el mismo `id`.
+- Historial (`eventos.py`, `textos.py`): solo `anotar()` crea `EventoDivision`, con `fecha_creacion` estrictamente creciente por grupo; nunca se edita ni se borra. Los textos se arman al leer con `formatear_monto` y tope de 90 caracteres recortando con `…`.
+- Sin borrar grupo en D1: llega en D2 con el tratamiento de lo ya anotado en finanzas propias.
+- Archivos nuevos: `app/schemas/division_grupos.py` y los módulos internos `acceso.py`, `eventos.py`, `grupos.py`, `participantes.py`, `gastos.py`, `reparto_gasto.py`, `pases_hechos.py`, `liquidacion.py`, `lectura.py` y `textos.py` en `app/services/division/` (tope 400 líneas cada uno; `__all__` sin cambios).
 
 ### El reparto (app/services/division/calculo.py, sin base)
 - El total es todo lo que se pagó. Primero se separan los extras (propina, cubierto, envío, otro) y el resto se divide según el modo: iguales (por peso, con un ajuste de más o de menos por persona), partes, porcentaje, montos (los vacíos se reparten lo que falta) o items (cada consumo entre quienes lo consumieron; sin nadie, entre todos).
