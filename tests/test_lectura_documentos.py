@@ -700,6 +700,11 @@ def test_vencimiento_dia_mes_y_dos_vencimientos_del_mismo_total():
     assert err is None
     assert (res.movimientos[0].monto, res.cuotas) == (Decimal("12272.01"), [])
     assert res.vencimiento == date(2022, 12, 7)
+    # Con el día y el mes cambiados el vencimiento no se pierde
+    datos.update(vencimiento="2022-07-12", vencimiento_impreso="07/12/2022")
+    datos["cuotas"][0]["vencimiento"] = "2022-07-12"
+    res, _ = procesar(datos, None, date(2022, 12, 1))
+    assert (res.vencimiento, res.cuotas) == (date(2022, 12, 7), [])
     # Dos cuotas de verdad quedan
     datos.update(saldo_anterior=None, cargos_periodo=None, total_a_pagar=43330.06)
     res, _ = procesar(datos, None, date(2022, 12, 1))

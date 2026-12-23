@@ -561,7 +561,7 @@ def _construir_prompt_sistema_extraccion(
         "- Resumen de tarjeta de crédito (con saldo actual y pago mínimo): documento_tipo es resumen_tarjeta y movimientos es [].\n"
         "- Préstamo otorgado, simulado o aprobado (dice el monto total que se recibe y cuántas cuotas se van a pagar): documento_tipo es prestamo y movimientos es []. Una sola cuota de un préstamo no es prestamo: si está por vencer es factura_servicio, y si ya se pagó es un egreso.\n"
         "- Fechas: en Argentina son día/mes/año (05/08/2024 es 2024-08-05; 8/5/2024 es 2024-05-08). Leé cada cifra; si no se distingue, null.\n"
-        "- Listas de precios, menús, folletos, carteles, tickets de entrada a un estacionamiento sin importe y catálogos no son comprobantes: legible=false.\n"
+        "- Listas de precios, menús, folletos, carteles (también los de precio de la nafta), tickets de entrada a un estacionamiento sin importe y catálogos no son comprobantes: legible=false.\n"
     )
 
     if nombre_anonimo:
@@ -754,9 +754,17 @@ def _procesar_y_validar_respuesta_extraccion(
                 venc_obj = venc_parsed
 
         raw_cuotas = data.get("cuotas") or []
+        # Primer y segundo vencimiento del mismo total con deuda anterior: no son cuotas
+        if suma_exacta and all(
+            corregir_miles_monto(parsear_monto_documento(c.get("monto"))) == total_a_pagar_dec
+            for c in raw_cuotas
+        ):
+            raw_cuotas = []
         cuotas_invalida = False
         for c in raw_cuotas:
-            c_venc = parsear_fecha_documento(c.get("vencimiento"))
+            c_venc = corregir_dia_mes(
+                parsear_fecha_documento(c.get("vencimiento")), data.get("vencimiento_impreso")
+            )
             c_monto = corregir_miles_monto(parsear_monto_documento(c.get("monto")))
             if (
                 c_venc is None
@@ -772,12 +780,6 @@ def _procesar_y_validar_respuesta_extraccion(
         if cuotas_invalida:
             cuotas_validas = []
             venc_obj = None
-        elif suma_exacta and cuotas_validas and all(
-            c.monto == total_a_pagar_dec for c in cuotas_validas
-        ):
-            # Primer y segundo vencimiento del mismo total con deuda anterior: no son cuotas
-            venc_obj = venc_obj or min(c.vencimiento for c in cuotas_validas)
-            cuotas_validas = []
         elif cuotas_validas:
             cuota_temprana = min(cuotas_validas, key=lambda c: c.vencimiento)
             if movs_validos:
