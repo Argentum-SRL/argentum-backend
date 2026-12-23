@@ -118,8 +118,9 @@ _RX_Y_PICO = r"\by (?:pico|algo|monedas|chirolas)\b"
 # "que me había prestado el auto": lo prestado es una cosa, no plata
 _RX_PRESTO_ALGO = r"\bque me (?:habia|habian) prestado\s+(?P<algo>.+)$"
 _RX_ALGO_ES_PLATA = (
-    r"^(?:(?:el|la|los|las|esa|ese|unos|unas|un|una|algo de|de) )*(?:plata|guita|dinero|efectivo|pesos|"
-    r"dolares|mangos|lucas|\d|hoy|ayer|anteayer|antes|para|por|en|hace|cuando|mes|ano|semana|dia|"
+    r"^(?:(?:el|la|los|las|esa|ese|unos|unas|un|una|algo de|de) )*(?:plata|guita|dinero|efectivo|"
+    rf"{monedas_pesos_rx()}|{monedas_dolares_rx()}|{sufijo_multiplicador_rx()}|"
+    r"\d|hoy|ayer|anteayer|antes|para|por|en|hace|cuando|mes|ano|semana|dia|"
     rf"otro|otra|vez|{_RX_DIAS}|{_RX_MESES})\b"
 )
 # A quien no se le devuelve como a una persona ("le pagué 50 mil al banco de la deuda")
