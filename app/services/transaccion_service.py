@@ -932,6 +932,25 @@ def eliminar_transaccion(
     if pagos_a_reaplicar:
         db.flush()
         pago_resumen_service.reaplicar_pagos(db, pagos_a_reaplicar)
+        db.flush()
+        # Si el pago reaplicado ya no descuenta el reintegro, la compra deja de recordarlo
+        for compra in db.query(Transaccion).filter(
+            Transaccion.reintegro_pago_id.in_([p.id for p in pagos_a_reaplicar])
+        ).all():
+            lo_descuenta = (
+                db.query(Cuota.id)
+                .join(Transaccion, Cuota.transaccion_id == Transaccion.id)
+                .filter(
+                    Transaccion.reintegro_de_id == compra.id,
+                    Transaccion.tipo_espejo.is_distinct_from("parte"),
+                    Cuota.transaccion_pago_id == compra.reintegro_pago_id,
+                )
+                .first()
+            )
+            if lo_descuenta is None:
+                compra.reintegro_pago_id = None
+                compra.reintegro_resumen = None
+                compra.reintegro_vencimiento = None
 
     # Transaccion normal
     if _afecta_saldo(transaccion) and transaccion.saldo_aplicado:
