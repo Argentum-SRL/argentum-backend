@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -104,6 +104,145 @@ def _validar_compra_para_reintegro(transaccion: Transaccion, monto: Decimal) -> 
         raise HTTPException(status_code=400, detail="El reintegro no puede ser mayor que la compra.")
 
 
+def _pago_resumen_valido(pago: Transaccion | None, tarjeta_id: UUID | None) -> bool:
+    """Verifica si la transacción corresponde a un pago de resumen confirmado de la tarjeta."""
+    if pago is None or tarjeta_id is None:
+        return False
+    return (
+        pago.tarjeta_id == tarjeta_id
+        and pago.pago_resumen_vencimiento is not None
+        and pago.estado_verificacion in (EstadoVerificacionTransaccion.CONFIRMADA, None)
+    )
+
+
+def recordar_resumen_pagado(db: Session, espejo: Transaccion) -> None:
+    """
+    Antes de borrar un reintegro con tarjeta, guarda en la compra el pago de resumen
+    que ya lo descontó si su cuota estaba pagada con transaccion_pago_id.
+    """
+    if espejo.reintegro_de_id is None or espejo.tipo_espejo == "parte":
+        return
+
+    grupo_id = espejo.grupo_cuotas_id
+    if grupo_id is None and espejo.es_padre_cuotas:
+        grupo_id = db.execute(
+            select(GrupoCuotas.id).where(GrupoCuotas.transaccion_padre_id == espejo.id)
+        ).scalar_one_or_none()
+    if grupo_id is None:
+        return
+
+    cuota = db.execute(
+        select(Cuota).where(Cuota.grupo_id == grupo_id)
+    ).scalars().first()
+    if cuota is None or not cuota.pagada or cuota.transaccion_pago_id is None:
+        return
+
+    compra = db.get(Transaccion, espejo.reintegro_de_id)
+    if compra is not None:
+        compra.reintegro_pago_id = cuota.transaccion_pago_id
+        compra.reintegro_resumen = "pagado"
+
+
+def _situacion_reintegro(
+    db: Session,
+    compra: Transaccion,
+) -> tuple[Transaccion | None, date | None, Literal["pagado", "siguiente"] | None]:
+    """
+    Devuelve (pago_que_lo_desconto, vencimiento_en_lo_pagado, donde) para una compra con tarjeta.
+    donde indica dónde está o iría sin elegir: 'pagado', 'siguiente' o None.
+    """
+    if compra.metodo_pago != MetodoPago.CREDITO or not compra.tarjeta_id:
+        return None, None, None
+
+    # 1. Si hoy hay reintegro recibido y su cuota está pagada con transaccion_pago_id
+    cuota_actual = db.execute(
+        select(Cuota)
+        .join(Transaccion, Cuota.transaccion_id == Transaccion.id)
+        .where(
+            Transaccion.reintegro_de_id == compra.id,
+            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+        )
+    ).scalars().first()
+    if cuota_actual is not None and cuota_actual.pagada and cuota_actual.transaccion_pago_id is not None:
+        pago = db.get(Transaccion, cuota_actual.transaccion_pago_id)
+        if _pago_resumen_valido(pago, compra.tarjeta_id):
+            return pago, cuota_actual.fecha_vencimiento, "pagado"
+
+    # 2. Si no, revisar el pago recordado en la compra
+    if compra.reintegro_pago_id is not None:
+        pago = db.get(Transaccion, compra.reintegro_pago_id)
+        if _pago_resumen_valido(pago, compra.tarjeta_id):
+            donde = (
+                compra.reintegro_resumen
+                if compra.reintegro_resumen in ("pagado", "siguiente")
+                else None
+            )
+            return pago, pago.pago_resumen_vencimiento, donde
+
+    return None, None, None
+
+
+def _proximo_vencimiento_reintegro(
+    db: Session,
+    tarjeta: TarjetaCredito,
+    fecha_ref: date,
+    vencimiento_pagado: date | None = None,
+) -> date:
+    """Busca el primer vencimiento sin pago confirmado y posterior al pago de la situación, si hay."""
+    cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(tarjeta, fecha_ref)
+    while tiene_pago_resumen_confirmado(db, tarjeta.id, vencimiento) or (
+        vencimiento_pagado is not None and vencimiento <= vencimiento_pagado
+    ):
+        cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(
+            tarjeta, cierre + timedelta(days=1)
+        )
+    return vencimiento
+
+
+def opciones_resumen_reintegro(
+    db: Session,
+    usuario_id: UUID,
+    transaccion_id: UUID,
+) -> dict[str, Literal["pagado", "siguiente"] | date | None]:
+    """Devuelve en qué resumen está o iría el reintegro de una compra con tarjeta."""
+    compra = obtener_transaccion(db, usuario_id, transaccion_id)
+    pago, venc_pagado, donde = _situacion_reintegro(db, compra)
+    if pago is None:
+        return {
+            "donde": None,
+            "vencimiento_pagado": None,
+            "vencimiento_siguiente": None,
+        }
+
+    tarjeta = db.get(TarjetaCredito, compra.tarjeta_id)
+    if tarjeta is None:
+        return {
+            "donde": None,
+            "vencimiento_pagado": None,
+            "vencimiento_siguiente": None,
+        }
+
+    espejo_padre = db.execute(
+        select(Transaccion).where(
+            Transaccion.reintegro_de_id == compra.id,
+            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+            Transaccion.es_cuota_hija.is_(False),
+        )
+    ).scalars().first()
+    fecha_ref = espejo_padre.fecha if espejo_padre is not None else hoy_argentina()
+    venc_siguiente = _proximo_vencimiento_reintegro(
+        db,
+        tarjeta,
+        fecha_ref,
+        pago.pago_resumen_vencimiento,
+    )
+    return {
+        "donde": donde,
+        "vencimiento_pagado": venc_pagado,
+        "vencimiento_siguiente": venc_siguiente,
+    }
+
+
 def registrar_o_actualizar_reintegro(
     db: Session,
     usuario_id: UUID,
@@ -112,6 +251,7 @@ def registrar_o_actualizar_reintegro(
     recibido: bool,
     fecha_recibido: Optional[date] = None,
     commit: bool = True,
+    resumen: Literal["pagado", "siguiente"] | None = None,
 ) -> Transaccion:
     """
     Registra o actualiza el reintegro de una transacción de gasto.
@@ -119,6 +259,18 @@ def registrar_o_actualizar_reintegro(
     """
     compra = obtener_transaccion(db, usuario_id, transaccion_id)
     _validar_compra_para_reintegro(compra, monto)
+
+    es_credito = compra.metodo_pago == MetodoPago.CREDITO and compra.tarjeta_id is not None
+    pago_situacion: Transaccion | None = None
+    venc_pagado: date | None = None
+    donde_situacion: Literal["pagado", "siguiente"] | None = None
+    if recibido and es_credito:
+        pago_situacion, venc_pagado, donde_situacion = _situacion_reintegro(db, compra)
+        if resumen == "pagado" and pago_situacion is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Ese reintegro no estaba en un resumen pagado.",
+            )
 
     # 1. Borrar espejo anterior si ya existía (solo espejos tipo 'reintegro')
     espejos_existentes = db.execute(
@@ -139,14 +291,27 @@ def registrar_o_actualizar_reintegro(
     if recibido:
         f_llegada = fecha_recibido or hoy_argentina()
 
-        if compra.metodo_pago == MetodoPago.CREDITO and compra.tarjeta_id:
+        if es_credito:
             # D5. Con crédito: padre + GrupoCuotas de 1 cuota + cuota hija NEGATIVA
             tarjeta = db.get(TarjetaCredito, compra.tarjeta_id)
-            cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(tarjeta, f_llegada)
-            while tiene_pago_resumen_confirmado(db, tarjeta.id, vencimiento):
-                cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(
-                    tarjeta, cierre + timedelta(days=1)
+            va_al_pagado = pago_situacion is not None and (
+                resumen == "pagado" or (resumen is None and donde_situacion == "pagado")
+            )
+            if va_al_pagado:
+                vencimiento = venc_pagado
+                fecha_hija = min(vencimiento, pago_situacion.fecha)
+                cuota_pagada = True
+                pago_cuota_id = pago_situacion.id
+            else:
+                vencimiento = _proximo_vencimiento_reintegro(
+                    db,
+                    tarjeta,
+                    f_llegada,
+                    pago_situacion.pago_resumen_vencimiento if pago_situacion is not None else None,
                 )
+                fecha_hija = vencimiento
+                cuota_pagada = False
+                pago_cuota_id = None
 
             espejo_padre = Transaccion(
                 usuario_id=usuario_id,
@@ -194,7 +359,7 @@ def registrar_o_actualizar_reintegro(
                 tipo=TipoTransaccion.EGRESO,
                 monto=-monto,
                 moneda=compra.moneda,
-                fecha=vencimiento,
+                fecha=fecha_hija,
                 descripcion=espejo_padre.descripcion,
                 categoria_id=compra.categoria_id,
                 subcategoria_id=compra.subcategoria_id,
@@ -219,10 +384,18 @@ def registrar_o_actualizar_reintegro(
                 numero_cuota=1,
                 monto_proyectado=-monto,
                 fecha_vencimiento=vencimiento,
-                pagada=False,
+                pagada=cuota_pagada,
+                transaccion_pago_id=pago_cuota_id,
             )
             db.add(cuota_reg)
             db.flush()
+
+            if pago_situacion is not None:
+                compra.reintegro_pago_id = pago_situacion.id
+                compra.reintegro_resumen = "pagado" if va_al_pagado else "siguiente"
+            else:
+                compra.reintegro_pago_id = None
+                compra.reintegro_resumen = None
 
         else:
             # D4. Sin crédito: débito, efectivo, transferencia, etc.

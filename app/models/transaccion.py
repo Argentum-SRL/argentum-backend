@@ -90,6 +90,12 @@ class Transaccion(Base):
             "(reintegro_de_id IS NULL AND tipo_espejo IS NULL) OR (reintegro_de_id IS NOT NULL AND tipo_espejo IN ('reintegro', 'parte'))",
             name="ck_transacciones_tipo_espejo",
         ),
+        # Reintegro en resumen pagado (23/12/2026): recuerda en la compra el pago que ya lo descontó
+        Index("ix_transacciones_reintegro_pago_id", "reintegro_pago_id", postgresql_where=text("reintegro_pago_id IS NOT NULL")),
+        CheckConstraint(
+            "reintegro_resumen IS NULL OR reintegro_resumen IN ('pagado', 'siguiente')",
+            name="ck_transacciones_reintegro_resumen",
+        ),
         # Deudas (7.1 T0): vínculo y rol van juntos; el rol de la parte de la deuda va con
         # su tipo (lo que entra es ingreso, lo que sale es egreso).
         Index("ix_transacciones_movimiento_deuda_id", "movimiento_deuda_id", postgresql_where=text("movimiento_deuda_id IS NOT NULL")),
@@ -189,6 +195,13 @@ class Transaccion(Base):
         PGUUID(as_uuid=True), ForeignKey("transacciones.id", ondelete="CASCADE"), nullable=True
     )
     tipo_espejo: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Vínculo en la compra con el pago de resumen que ya descontó su reintegro y dónde quedó
+    reintegro_pago_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("transacciones.id", ondelete="SET NULL", name="fk_transacciones_reintegro_pago_id"),
+        nullable=True,
+    )
+    reintegro_resumen: Mapped[str | None] = mapped_column(String(10), nullable=True)
     espejos_reintegro: Mapped[list[Transaccion]] = relationship(
         "Transaccion",
         foreign_keys="[Transaccion.reintegro_de_id]",
