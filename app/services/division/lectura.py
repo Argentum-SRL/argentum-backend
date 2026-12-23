@@ -29,7 +29,7 @@ from app.models.division import (
     ParticipanteDivision,
 )
 from app.services.division import anotar_lectura as al
-from app.services.division.acceso import personas_con_acceso
+from app.services.division.acceso import personas_con_acceso, puede_editar_item
 from app.services.division.ajustes import ajuste_dict
 from app.services.division.anotar_borrado import tiene_anotado
 from app.services.division.calculo import CENTAVO, CERO
@@ -175,13 +175,15 @@ def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -
         "id": grupo.id, "nombre": grupo.nombre, "moneda": grupo.moneda,
         "estado": grupo.estado, "version": grupo.version, "mi_participante_id": yo.id,
         "mi_rol": yo.rol, "aprueba_dueno": grupo.aprueba_dueno,
+        "editan": grupo.editan, "resuelven": grupo.resuelven,
         "por_aprobar": int(estados_g.get(GASTO_PENDIENTE, 0)),
         "en_duda": int(estados_g.get(GASTO_EN_DUDA, 0)),
-        "ultimo_cambio": ultimo, "mis_avisos": yo.avisos,
+        "ultimo_cambio": ultimo, "mis_avisos": yo.avisos, "mi_alias_cobro": yo.alias_cobro,
         "tiene_anotado": (
             tiene_anotado(db, grupo.id, yo.usuario_id) if yo.usuario_id is not None else False
         ),
-        "mi_anotar": yo.anotar, "por_decidir": al.contar_por_decidir(db, grupo.id, yo.id),
+        "mi_anotar": yo.anotar,
+        "por_decidir": al.contar_por_decidir(db, grupo.id, yo.id, yo.usuario_id),
         "personas": [
             {
                 "id": p.id, "nombre": p.nombre, "peso": _q(p.peso), "rol": p.rol,
@@ -195,8 +197,9 @@ def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -
 
 
 def _resumen_gasto(
-    gasto: GastoDivision, pagadores: list[PagadorGastoDivision], mi_parte: Decimal,
-    nombres: dict[UUID, str], orden: dict[UUID, int], yo_id: UUID,
+    grupo: GrupoDivision, yo: ParticipanteDivision, gasto: GastoDivision,
+    pagadores: list[PagadorGastoDivision], mi_parte: Decimal,
+    nombres: dict[UUID, str], orden: dict[UUID, int],
     anots: list[AnotacionDivision] | None = None,
 ) -> dict[str, Any]:
     pags = sorted(pagadores, key=lambda p: orden[p.participante_id])
@@ -214,7 +217,8 @@ def _resumen_gasto(
         "subcategoria": gasto.subcategoria, "fecha": gasto.fecha, "moneda": gasto.moneda,
         "total": _q(gasto.total), "modo": gasto.modo, "estado": gasto.estado,
         "version": gasto.version, "cargado_por_id": gasto.cargado_por_id,
-        "cargado_por": nombres[gasto.cargado_por_id], "duda": duda,
+        "cargado_por": nombres[gasto.cargado_por_id],
+        "puedo_editar": puede_editar_item(grupo, yo, gasto.cargado_por_id), "duda": duda,
         "pagadores": [
             {
                 "participante_id": p.participante_id, "nombre": nombres[p.participante_id],
@@ -223,7 +227,7 @@ def _resumen_gasto(
             for p in pags
         ],
         "mi_parte": _q(mi_parte),
-        "mi_anotacion": al.anotacion_gasto_dict(gasto, pagadores, yo_id, anots),
+        "mi_anotacion": al.anotacion_gasto_dict(gasto, pagadores, yo.id, anots),
         "eliminado_en": gasto.borrado_en,
         "eliminado_por": nombres.get(gasto.borrado_por_id) if gasto.borrado_por_id else None,
     }
@@ -271,12 +275,13 @@ def listar_gastos(
             )
         ).all()
     )
-    anots = al.anotaciones_por_gastos(db, gasto_ids, yo.id)
+    anots = al.anotaciones_por_gastos(db, gasto_ids, yo.id, yo.usuario_id)
     return {
         "total": total,
         "gastos": [
             _resumen_gasto(
-                g, pags_map[g.id], mi_parte.get(g.id, CERO), nombres, orden, yo.id, anots.get(g.id)
+                grupo, yo, g, pags_map[g.id], mi_parte.get(g.id, CERO), nombres, orden,
+                anots.get(g.id),
             )
             for g in gastos
         ],
@@ -325,9 +330,9 @@ def detalle_gasto(
     partes.sort(key=lambda p: orden[p.participante_id])
     mia = next((pt for pt in partes if pt.participante_id == yo.id), None)
     mi_parte = mia.monto + mia.ajuste - mia.reintegro if mia is not None else CERO
-    anots_g = al.anotaciones_por_gastos(db, [gasto.id], yo.id).get(gasto.id, [])
+    anots_g = al.anotaciones_por_gastos(db, [gasto.id], yo.id, yo.usuario_id).get(gasto.id, [])
     anot = next((a for a in anots_g if a.medio == 0), None)
-    base = _resumen_gasto(gasto, pagadores, mi_parte, nombres, orden, yo.id, anots_g)
+    base = _resumen_gasto(grupo, yo, gasto, pagadores, mi_parte, nombres, orden, anots_g)
     diferencia = (
         _q(Decimal(gasto.total) - sum((Decimal(it.monto) for it in items), CERO))
         if gasto.modo == ModoReparto.ITEMS.value

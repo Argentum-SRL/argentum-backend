@@ -19,6 +19,7 @@ from app.models.division import (
     AnotacionDivision,
     GastoDivision,
     ParteGastoDivision,
+    ParticipanteDivision,
 )
 from app.models.transaccion import Transaccion
 from app.services.division.anotar_reintegro import compras_anotadas, reintegro_de_compra
@@ -87,23 +88,30 @@ def anotacion_dict(
     }
 
 
-def contar_por_decidir(db: Session, grupo_id: UUID, participante_id: UUID) -> int:
+def contar_por_decidir(
+    db: Session, grupo_id: UUID, participante_id: UUID, usuario_id: Optional[UUID] = None
+) -> int:
     """Cantidad de gastos vivos del grupo que esperan decisión de esa persona."""
-    return int(
-        db.scalar(
-            select(func.count(AnotacionDivision.id))
-            .join(GastoDivision, AnotacionDivision.gasto_id == GastoDivision.id)
-            .where(
-                AnotacionDivision.grupo_id == grupo_id,
-                AnotacionDivision.participante_id == participante_id,
-                AnotacionDivision.medio == 0,
-                AnotacionDivision.estado == ANOTACION_POR_DECIDIR,
-                GastoDivision.borrado_en.is_(None),
-                GastoDivision.estado == GASTO_FIRME,
-            )
+    stmt = (
+        select(func.count(AnotacionDivision.id))
+        .join(GastoDivision, AnotacionDivision.gasto_id == GastoDivision.id)
+        .where(
+            AnotacionDivision.grupo_id == grupo_id,
+            AnotacionDivision.participante_id == participante_id,
+            AnotacionDivision.medio == 0,
+            AnotacionDivision.estado == ANOTACION_POR_DECIDIR,
+            AnotacionDivision.congelada.is_(False),
+            GastoDivision.borrado_en.is_(None),
+            GastoDivision.estado == GASTO_FIRME,
         )
-        or 0
     )
+    if usuario_id is not None:
+        stmt = stmt.where(AnotacionDivision.usuario_id == usuario_id)
+    else:
+        stmt = stmt.join(
+            ParticipanteDivision, ParticipanteDivision.id == AnotacionDivision.participante_id
+        ).where(AnotacionDivision.usuario_id == ParticipanteDivision.usuario_id)
+    return int(db.scalar(stmt) or 0)
 
 
 def _de_mas(db: Session, anot: AnotacionDivision) -> Decimal:
@@ -130,7 +138,7 @@ def reintegro_dict(
     if anot is None:
         return None
     propio = None
-    for _a, compra in compras_anotadas(db, gasto.id, yo_id):
+    for _a, compra in compras_anotadas(db, gasto.id, yo_id, usuario_id=anot.usuario_id):
         propio = reintegro_de_compra(db, compra)
         if propio is not None:
             break
@@ -143,38 +151,52 @@ def reintegro_dict(
 
 
 def anotaciones_por_gastos(
-    db: Session, gasto_ids: Sequence[UUID], participante_id: UUID
+    db: Session,
+    gasto_ids: Sequence[UUID],
+    participante_id: UUID,
+    usuario_id: Optional[UUID] = None,
 ) -> dict[UUID, list[AnotacionDivision]]:
     """Una sola consulta con todas las anotaciones (medios 0..4) por gasto en orden."""
     if not gasto_ids:
         return {}
+    stmt = select(AnotacionDivision).where(
+        AnotacionDivision.gasto_id.in_(gasto_ids),
+        AnotacionDivision.participante_id == participante_id,
+    )
+    if usuario_id is not None:
+        stmt = stmt.where(AnotacionDivision.usuario_id == usuario_id)
+    else:
+        stmt = stmt.join(
+            ParticipanteDivision, ParticipanteDivision.id == AnotacionDivision.participante_id
+        ).where(AnotacionDivision.usuario_id == ParticipanteDivision.usuario_id)
     salida: dict[UUID, list[AnotacionDivision]] = {}
-    for a in db.scalars(
-        select(AnotacionDivision)
-        .where(
-            AnotacionDivision.gasto_id.in_(gasto_ids),
-            AnotacionDivision.participante_id == participante_id,
-        )
-        .order_by(AnotacionDivision.medio.asc())
-    ).all():
+    for a in db.scalars(stmt.order_by(AnotacionDivision.medio.asc())).all():
         if a.gasto_id is not None:
             salida.setdefault(a.gasto_id, []).append(a)
     return salida
 
 
 def anotaciones_por_pases(
-    db: Session, pase_ids: Sequence[UUID], participante_id: UUID
+    db: Session,
+    pase_ids: Sequence[UUID],
+    participante_id: UUID,
+    usuario_id: Optional[UUID] = None,
 ) -> dict[UUID, AnotacionDivision]:
     """Una sola consulta para traer las anotaciones del usuario sobre una lista de pases."""
     if not pase_ids:
         return {}
+    stmt = select(AnotacionDivision).where(
+        AnotacionDivision.pase_id.in_(pase_ids),
+        AnotacionDivision.participante_id == participante_id,
+    )
+    if usuario_id is not None:
+        stmt = stmt.where(AnotacionDivision.usuario_id == usuario_id)
+    else:
+        stmt = stmt.join(
+            ParticipanteDivision, ParticipanteDivision.id == AnotacionDivision.participante_id
+        ).where(AnotacionDivision.usuario_id == ParticipanteDivision.usuario_id)
     return {
         a.pase_id: a
-        for a in db.scalars(
-            select(AnotacionDivision).where(
-                AnotacionDivision.pase_id.in_(pase_ids),
-                AnotacionDivision.participante_id == participante_id,
-            )
-        ).all()
+        for a in db.scalars(stmt).all()
         if a.pase_id is not None
     }

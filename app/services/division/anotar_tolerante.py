@@ -214,7 +214,7 @@ def sincronizar_gasto_participante(
     Sincroniza a un participante. Si es otro (no quien hizo la acción), nunca frena con
     ErrorDivision y devuelve True si pasó a falta_pago con esta acción.
     """
-    anots_antes = am.buscar_anotaciones(db, gasto.id, p.id)
+    anots_antes = am.buscar_anotaciones(db, gasto.id, p.id, p.usuario_id)
     if esta_congelada(anots_antes):
         return False
 
@@ -235,7 +235,7 @@ def sincronizar_gasto_participante(
                 categoria_antes=categoria_antes, anotar_pedido=anotar_p, es_otro=True,
             )
     except ErrorDivision:
-        anots_act = am.buscar_anotaciones(db, gasto.id, p.id)
+        anots_act = am.buscar_anotaciones(db, gasto.id, p.id, p.usuario_id)
         if anots_act:
             deshacer_todas(db, anots_act, {}, al_eliminar=True, categoria_antes=categoria_antes)
             db.flush()
@@ -246,6 +246,8 @@ def sincronizar_gasto_participante(
 
     if gasto.estado != GASTO_FIRME or gasto.borrado_en is not None:
         return False
-    anot0_desp = next((a for a in am.buscar_anotaciones(db, gasto.id, p.id) if a.medio == 0), None)
+    anot0_desp = next(
+        (a for a in am.buscar_anotaciones(db, gasto.id, p.id, p.usuario_id) if a.medio == 0), None
+    )
     es_falta = anot0_desp is not None and anot0_desp.estado == ANOTACION_FALTA_PAGO
     return es_falta and not era_falta

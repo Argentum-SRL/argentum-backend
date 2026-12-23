@@ -1,4 +1,4 @@
-"""Textos exactos de los avisos de la campanita web (familias N1 a N20)."""
+"""Textos exactos de los avisos de la campanita web (familias N1 a N30)."""
 from __future__ import annotations
 
 from datetime import date
@@ -423,3 +423,128 @@ def texto_aviso_cuenta(tipo: str, cuenta: str, a: str, b: str = "", c: str = "")
     if tipo == "inflacion":
         return f"{cuenta} rinde menos que la inflación.\n" + texto_cuenta_inflacion(a, b, c)
     return f"{cuenta} te cobra comisiones todos los meses.\n" + texto_cuenta_mantenimiento(a, b)
+
+
+# N21 a N30 (7.14 D3 parte 2): avisos de grupos compartidos de división de gastos.
+
+
+def _recortar_division(
+    plantilla: str,
+    fijos: Mapping[str, str],
+    orden_recorte: Sequence[tuple[str, str]],
+) -> str:
+    """Rellena la plantilla; si pasa de 90 caracteres recorta en el orden dado (gasto, grupo...)."""
+    actuales = {k: v for k, v in orden_recorte}
+    texto = plantilla.format(**fijos, **actuales)
+    if len(texto) <= 90:
+        return texto
+    for piso in (6, 1):
+        for clave, original in orden_recorte:
+            exceso = len(texto) - 90
+            if exceso <= 0:
+                return texto
+            actual = actuales[clave]
+            largo_base = len(actual) - (1 if actual.endswith("…") else 0)
+            if largo_base <= piso:
+                continue
+            objetivo = max(piso, largo_base - exceso - (0 if actual.endswith("…") else 1))
+            base = original[:objetivo].rstrip() or original[:objetivo]
+            actuales[clave] = base + "…"
+            texto = plantilla.format(**fijos, **actuales)
+    return texto
+
+
+def texto_division_falta_pago(gasto: str, grupo: str) -> str:
+    """N21: alguien quedó en falta_pago por un cambio de otro."""
+    return _recortar_division(
+        "Cambió {gasto} en {grupo}. Elegí de nuevo con qué pagaste.",
+        {},
+        (("gasto", gasto), ("grupo", grupo)),
+    )
+
+
+def texto_division_pase_avisado(
+    persona: str, monto: Monto, moneda: Union[Moneda, str], grupo: str
+) -> str:
+    """N22: a quien recibe un pase avisado."""
+    monto_fmt = formatear_monto(monto, moneda)
+    return _recortar_division(
+        "{persona} anotó que te pasó {monto} en {grupo}. ¿Te llegó?",
+        {"monto": monto_fmt},
+        (("grupo", grupo), ("persona", persona)),
+    )
+
+
+def texto_division_pase_rechazado(
+    persona: str, monto: Monto, moneda: Union[Moneda, str], grupo: str
+) -> str:
+    """N23: a quien pagó un pase rechazado."""
+    monto_fmt = formatear_monto(monto, moneda)
+    return _recortar_division(
+        "{persona} dijo que no le llegó tu pase de {monto} en {grupo}.",
+        {"monto": monto_fmt},
+        (("grupo", grupo), ("persona", persona)),
+    )
+
+
+def texto_division_gasto_en_duda(persona: str, gasto: str, grupo: str) -> str:
+    """N24: a quien cargó el gasto y al dueño, por una duda."""
+    return _recortar_division(
+        "{persona} dijo que {gasto} no fue así en {grupo}.",
+        {},
+        (("gasto", gasto), ("grupo", grupo), ("persona", persona)),
+    )
+
+
+def texto_division_gasto_pendiente(persona: str, gasto: str, grupo: str) -> str:
+    """N25: al dueño, por un gasto pendiente de aprobación."""
+    return _recortar_division(
+        "{persona} cargó {gasto} en {grupo}. Falta que lo apruebes.",
+        {},
+        (("gasto", gasto), ("grupo", grupo), ("persona", persona)),
+    )
+
+
+def texto_division_persona_entro(persona: str, grupo: str) -> str:
+    """N26: al dueño, cuando alguien entra al grupo."""
+    return _recortar_division(
+        "{persona} se sumó a {grupo}.",
+        {},
+        (("grupo", grupo), ("persona", persona)),
+    )
+
+
+def texto_division_persona_sacada(grupo: str) -> str:
+    """N27: a quien sacaron del grupo."""
+    return _recortar_division(
+        "Ya no estás en {grupo}. Lo que tenías anotado en tus cuentas queda igual.",
+        {},
+        (("grupo", grupo),),
+    )
+
+
+def texto_division_novedades(grupo: str, cantidad: int) -> str:
+    """N28: novedades agrupadas de un grupo (1 o varias)."""
+    if cantidad == 1:
+        return _recortar_division("Hay 1 novedad en {grupo}.", {}, (("grupo", grupo),))
+    return _recortar_division(
+        "Hay {n} novedades en {grupo}.", {"n": str(cantidad)}, (("grupo", grupo),)
+    )
+
+
+def texto_division_grupo_pasado(persona: str, grupo: str) -> str:
+    """N29: a quien le pasaron el grupo."""
+    return _recortar_division(
+        "{persona} te pasó el grupo {grupo}. Ahora lo manejás vos.",
+        {},
+        (("grupo", grupo), ("persona", persona)),
+    )
+
+
+def texto_division_grupo_borrado(persona: str, grupo: str) -> str:
+    """N30: a los demás con cuenta cuando se borra el grupo."""
+    return _recortar_division(
+        "{persona} borró {grupo}. Lo que tenías anotado en tus cuentas queda igual.",
+        {},
+        (("grupo", grupo), ("persona", persona)),
+    )

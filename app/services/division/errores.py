@@ -103,6 +103,19 @@ RESUELVE_DUENO = "Lo resuelve quien creó el grupo o quien dijo que no fue así.
 PASE_LO_CONFIRMA = "Ese pase lo confirma la persona que recibió la plata."
 ES_PERDON = "Eso es un perdón, no un pase. Si no va, eliminalo."
 
+# Links, sumarse, opciones, sumar a gastos anteriores y pasar el grupo (D3 parte 2)
+LINK_NO_SIRVE = "Este link no sirve o ya venció. Pedile uno nuevo a quien te lo pasó."
+NO_EXISTE_LINK = "No se encontró ese link."
+DEMASIADOS_LINKS = "Ya hay 10 links activos. Apagá alguno para crear otro."
+LINK_SOLO_MIRA = "Este link es solo para mirar el grupo."
+NOMBRE_OCUPADO = "Ese nombre ya lo usa otra persona. Elegí otro o sumate con el tuyo."
+TE_SACARON = "Quien creó el grupo te sacó. Pedile que te sume de nuevo."
+ELEGI_NOMBRE = "Elegí quién sos o escribí tu nombre."
+EDITA_QUIEN_CARGO = "Eso lo cambia quien lo cargó o quien creó el grupo."
+DIVIDIDO_A_MANO = "Ese gasto está dividido a mano. Editalo para sumar a esa persona."
+YA_ESTA_EN_GASTO = "Esa persona ya está en ese gasto."
+SIN_CUENTA_PARA_GRUPO = "El grupo solo puede pasar a alguien que entre con su cuenta."
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -172,4 +185,15 @@ TODOS = (
     RESUELVE_DUENO,
     PASE_LO_CONFIRMA,
     ES_PERDON,
+    LINK_NO_SIRVE,
+    NO_EXISTE_LINK,
+    DEMASIADOS_LINKS,
+    LINK_SOLO_MIRA,
+    NOMBRE_OCUPADO,
+    TE_SACARON,
+    ELEGI_NOMBRE,
+    EDITA_QUIEN_CARGO,
+    DIVIDIDO_A_MANO,
+    YA_ESTA_EN_GASTO,
+    SIN_CUENTA_PARA_GRUPO,
 )

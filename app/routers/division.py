@@ -17,8 +17,23 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.limiter import limiter
 from app.models.usuario import Usuario
 from app.schemas.division import CuentaDivisionIn, CuentaDivisionRead
+from app.schemas.division_compartir import (
+    GastosAnterioresRead,
+    LinkApagarIn,
+    LinkCreadoRead,
+    LinkCreateIn,
+    LinkRead,
+    PasarGrupoIn,
+    SalirGrupoIn,
+    SumarAGastosIn,
+    UnirseIn,
+    VerLinkIn,
+    VerLinkRead,
+    YoUpdateIn,
+)
 from app.schemas.division_grupos import (
     GastoCreateIn,
     GastoDetalleRead,
@@ -44,14 +59,16 @@ from app.schemas.division_grupos import (
     VersionIn,
 )
 from app.services import idempotencia_service
-from app.services.division import acciones
+from app.services.division import acciones, invitaciones, salir, sumar_a_gastos, unirse
 from app.services.division.acceso import (
     PERMISO_CARGAR,
     PERMISO_DUENO,
     PERMISO_LO_MIO,
+    controlar_permiso,
     gasto_del_grupo,
     grupo_para_cambiar,
     grupo_para_ver,
+    puede_editar_item,
 )
 from app.services.division.ajustes import SIN_CAMBIO_AJUSTE, AjusteEntrada
 from app.services.division.anotar_eleccion import (
@@ -141,9 +158,15 @@ def _json_gasto(db: Session, terna: tuple) -> dict[str, Any]:
     )
 
 
+def _pase_resp(db: Session, grupo, pase, yo) -> dict[str, Any]:
+    item = detalle_pase(db, grupo, pase, yo)
+    item["puedo_editar"] = puede_editar_item(grupo, yo, item["cargado_por_id"])
+    return item
+
+
 def _json_pase(db: Session, terna: tuple) -> dict[str, Any]:
     grupo, yo, pase = terna
-    return PaseRead.model_validate(detalle_pase(db, grupo, pase, yo)).model_dump(mode="json")
+    return PaseRead.model_validate(_pase_resp(db, grupo, pase, yo)).model_dump(mode="json")
 
 
 def _datos_gasto(data: GastoCreateIn, *, en_put: bool = False) -> DatosGasto:
@@ -240,6 +263,38 @@ def ver_sugerencias_de_cobro(
     return _hacer(lambda: sugerencias_de_cobro(db, usuario.id, transaccion_id))
 
 
+@router.post("/unirse/ver", response_model=VerLinkRead)
+@limiter.limit("30/minute")
+def post_ver_link(
+    request: Request,
+    data: VerLinkIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Muestra nombre del grupo, rol del link, si ya estoy y personas libres."""
+    return _hacer(lambda: unirse.ver_link(db, usuario, data.token))
+
+
+@router.post("/unirse", response_model=GrupoDetalleRead)
+@limiter.limit("10/minute")
+def post_unirse(
+    request: Request,
+    data: UnirseIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Suma la cuenta actual a un grupo vigente usando un link de carga."""
+
+    def _op():
+        return unirse.unirse_por_link(
+            db, usuario, data.token, participante_id=data.participante_id,
+            nombre=data.nombre, anotar=data.anotar,
+        )
+
+    grupo, yo = _correr(db, _op)
+    return detalle_grupo(db, grupo, yo)
+
+
 # ---- Rutas de un grupo ----
 
 
@@ -261,18 +316,141 @@ def editar_grupo(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ):
-    """Edita nombre, moneda y/o aprueba_dueno del grupo controlando versión."""
+    """Edita nombre, moneda u opciones del grupo controlando versión."""
 
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
         acciones.accion_editar_grupo(
             db, grupo, yo, data.version, nombre=data.nombre, moneda=data.moneda,
-            aprueba_dueno=data.aprueba_dueno,
+            aprueba_dueno=data.aprueba_dueno, editan=data.editan, resuelven=data.resuelven,
         )
         return grupo, yo
 
     grupo, yo = _correr(db, _op)
     return detalle_grupo(db, grupo, yo)
+
+
+@router.patch("/grupos/{grupo_id}/yo", response_model=GrupoDetalleRead)
+def editar_yo_en_grupo(
+    grupo_id: UUID,
+    data: YoUpdateIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Cambia mi nombre, alias de cobro y/o preferencia de avisos en el grupo."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_LO_MIO)
+        salir.actualizar_yo(
+            db, grupo, yo, nombre=data.nombre, alias_cobro=data.alias_cobro,
+            alias_vino="alias_cobro" in data.model_fields_set, avisos_pref=data.avisos,
+        )
+        return grupo, yo
+
+    grupo, yo = _correr(db, _op)
+    return detalle_grupo(db, grupo, yo)
+
+
+@router.post("/grupos/{grupo_id}/salir", status_code=status.HTTP_204_NO_CONTENT)
+def post_salir_grupo(
+    grupo_id: UUID,
+    data: Optional[SalirGrupoIn] = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> None:
+    """Saca al usuario actual del grupo (nunca al dueño), dejando o sacando lo anotado."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(
+            db, usuario.id, grupo_id, archivado_ok=True, permiso=PERMISO_LO_MIO
+        )
+        salir.salir_del_grupo(db, grupo, yo, anotado=data.anotado if data else None)
+
+    _correr(db, _op)
+
+
+@router.post("/grupos/{grupo_id}/pasar", response_model=GrupoDetalleRead)
+def post_pasar_grupo(
+    grupo_id: UUID,
+    data: PasarGrupoIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Pasa el grupo a otra persona activa con cuenta; el dueño anterior queda con rol carga."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(
+            db, usuario.id, grupo_id, archivado_ok=True, permiso=PERMISO_DUENO
+        )
+        salir.pasar_grupo(db, grupo, yo, data.persona_id, data.version)
+        return grupo, yo
+
+    grupo, yo = _correr(db, _op)
+    return detalle_grupo(db, grupo, yo)
+
+
+# ---- Links de invitación ----
+
+
+@router.post(
+    "/grupos/{grupo_id}/links",
+    response_model=LinkCreadoRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def alta_link(
+    grupo_id: UUID,
+    data: LinkCreateIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Crea un link para sumarse o mirar (sin idempotencia: el token no se guarda nunca)."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
+        return invitaciones.crear_link(db, grupo, yo, data.rol, data.dias)
+
+    return _correr(db, _op)
+
+
+@router.get("/grupos/{grupo_id}/links", response_model=list[LinkRead])
+def ver_links(
+    grupo_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Lista los links del grupo sin token ni URL (solo dueño)."""
+
+    def _op():
+        grupo, yo = grupo_para_ver(db, usuario.id, grupo_id)
+        controlar_permiso(yo, PERMISO_DUENO)
+        return invitaciones.listar_links(db, grupo)
+
+    return _hacer(_op)
+
+
+@router.delete("/grupos/{grupo_id}/links/{link_id}", response_model=LinkRead)
+def borrar_link(
+    grupo_id: UUID,
+    link_id: UUID,
+    cerrar_entradas: Optional[bool] = Query(None),
+    data: Optional[LinkApagarIn] = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Apaga un link y opcionalmente cierra las sesiones de invitado que entraron por él."""
+    cerrar = (
+        data.cerrar_entradas
+        if data is not None
+        else (cerrar_entradas if cerrar_entradas is not None else True)
+    )
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(
+            db, usuario.id, grupo_id, archivado_ok=True, permiso=PERMISO_DUENO
+        )
+        return invitaciones.apagar_link(db, grupo, yo, link_id, cerrar_entradas=cerrar)
+
+    return _correr(db, _op)
 
 
 @router.patch("/grupos/{grupo_id}/mi-anotacion", response_model=GrupoDetalleRead)
@@ -419,6 +597,74 @@ def borrar_persona(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
         acciones.accion_sacar_persona(db, grupo, yo, persona_id, version)
+        return grupo, yo
+
+    grupo, yo = _correr(db, _op)
+    return detalle_grupo(db, grupo, yo)
+
+
+@router.post(
+    "/grupos/{grupo_id}/personas/{persona_id}/liberar", response_model=GrupoDetalleRead
+)
+def post_liberar_persona(
+    grupo_id: UUID,
+    persona_id: UUID,
+    data: VersionIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Libera un nombre ocupado por otra cuenta o sesión de invitado congelando lo anotado."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
+        salir.liberar_persona(db, grupo, yo, persona_id, data.version)
+        return grupo, yo
+
+    grupo, yo = _correr(db, _op)
+    return detalle_grupo(db, grupo, yo)
+
+
+@router.get(
+    "/grupos/{grupo_id}/personas/{persona_id}/gastos-anteriores",
+    response_model=GastosAnterioresRead,
+)
+def ver_gastos_anteriores(
+    grupo_id: UUID,
+    persona_id: UUID,
+    limite: int = Query(50, ge=1, le=100),
+    desde: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Gastos sin eliminar donde esa persona no tiene parte, indicando cuáles admiten sumarla."""
+
+    def _op():
+        grupo, yo = grupo_para_ver(db, usuario.id, grupo_id)
+        return sumar_a_gastos.listar_gastos_anteriores(
+            db, grupo, yo, persona_id, limite=limite, desde=desde
+        )
+
+    return _hacer(_op)
+
+
+@router.post(
+    "/grupos/{grupo_id}/personas/{persona_id}/sumar-a-gastos",
+    response_model=GrupoDetalleRead,
+)
+def post_sumar_a_gastos(
+    grupo_id: UUID,
+    persona_id: UUID,
+    data: SumarAGastosIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Suma a una persona activa a los gastos anteriores elegidos (todo o nada)."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        sumar_a_gastos.sumar_persona_a_gastos(
+            db, grupo, yo, persona_id, [(g.gasto_id, g.version) for g in data.gastos]
+        )
         return grupo, yo
 
     grupo, yo = _correr(db, _op)
@@ -757,7 +1003,10 @@ def ver_pases(
 ):
     """Lista los pases hechos del grupo, lo más nuevo primero."""
     grupo, yo = _hacer(lambda: grupo_para_ver(db, usuario.id, grupo_id))
-    return listar_pases(db, grupo, yo, eliminados=eliminados)
+    items = listar_pases(db, grupo, yo, eliminados=eliminados)
+    for it in items:
+        it["puedo_editar"] = puede_editar_item(grupo, yo, it["cargado_por_id"])
+    return items
 
 
 @router.delete("/grupos/{grupo_id}/pases/{pase_id}", response_model=PaseRead)
@@ -775,7 +1024,7 @@ def borrar_pase(
         return grupo, yo, pase
 
     grupo, yo, pase = _correr(db, _op)
-    return detalle_pase(db, grupo, pase, yo)
+    return _pase_resp(db, grupo, pase, yo)
 
 
 @router.post("/grupos/{grupo_id}/pases/{pase_id}/restaurar", response_model=PaseRead)
@@ -793,7 +1042,7 @@ def post_restaurar_pase(
         return grupo, yo, pase
 
     grupo, yo, pase = _correr(db, _op)
-    return detalle_pase(db, grupo, pase, yo)
+    return _pase_resp(db, grupo, pase, yo)
 
 
 @router.post("/grupos/{grupo_id}/pases/{pase_id}/confirmar", response_model=PaseRead)
@@ -817,7 +1066,7 @@ def post_confirmar_pase(
         return grupo, yo, pase
 
     grupo, yo, pase = _correr(db, _op)
-    return detalle_pase(db, grupo, pase, yo)
+    return _pase_resp(db, grupo, pase, yo)
 
 
 @router.post("/grupos/{grupo_id}/pases/{pase_id}/rechazar", response_model=PaseRead)
@@ -835,7 +1084,7 @@ def post_rechazar_pase(
         return grupo, yo, pase
 
     grupo, yo, pase = _correr(db, _op)
-    return detalle_pase(db, grupo, pase, yo)
+    return _pase_resp(db, grupo, pase, yo)
 
 
 @router.put("/grupos/{grupo_id}/pases/{pase_id}/mi-anotacion", response_model=PaseRead)
@@ -857,7 +1106,7 @@ def editar_mi_anotacion_pase(
         return grupo, yo, pase
 
     grupo, yo, pase = _correr(db, _op)
-    return detalle_pase(db, grupo, pase, yo)
+    return _pase_resp(db, grupo, pase, yo)
 
 
 # ---- Historial ----

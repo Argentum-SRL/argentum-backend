@@ -51,6 +51,8 @@ class GrupoUpdateIn(_EntradaBase):
     nombre: Optional[NombreGrupo] = None
     moneda: Optional[Moneda] = None
     aprueba_dueno: Optional[bool] = None
+    editan: Optional[Literal["todos", "propios"]] = None
+    resuelven: Optional[Literal["dueno", "partes"]] = None
 
 
 class VersionIn(_EntradaBase):
@@ -321,10 +323,13 @@ class GrupoDetalleRead(BaseModel):
     mi_participante_id: UUID
     mi_rol: str
     aprueba_dueno: bool
+    editan: str
+    resuelven: str
     por_aprobar: int
     en_duda: int
     ultimo_cambio: datetime
     mis_avisos: str
+    mi_alias_cobro: Optional[str] = None
     tiene_anotado: bool
     mi_anotar: str
     por_decidir: int
@@ -371,6 +376,7 @@ class GastoListaItemRead(BaseModel):
     version: int
     cargado_por_id: UUID
     cargado_por: str
+    puedo_editar: bool = False
     duda: Optional[DudaGastoRead] = None
     pagadores: list[PagadorGastoRead]
     mi_parte: Decimal
@@ -473,6 +479,7 @@ class PaseRead(BaseModel):
     tipo: str = "pase"
     cargado_por_id: UUID
     cargado_por: str
+    puedo_editar: bool = False
     puedo_confirmar: bool = False
     mi_anotacion: Optional[MiAnotacionRead] = None
     eliminado_en: Optional[datetime]

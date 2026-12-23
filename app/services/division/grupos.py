@@ -106,8 +106,10 @@ def cambiar_grupo(
     nombre: Optional[str] = None,
     moneda: Optional[Moneda] = None,
     aprueba_dueno: Optional[bool] = None,
+    editan: Optional[str] = None,
+    resuelven: Optional[str] = None,
 ) -> GrupoDivision:
-    """Cambia nombre, moneda y/o aprueba_dueno del grupo. Sin cambios reales, no sube versión."""
+    """Cambia nombre, moneda u opciones del grupo. Sin cambios reales, no sube versión."""
     if grupo.version != version:
         raise ErrorDivision(errores.GRUPO_CAMBIO, 409)
 
@@ -127,6 +129,14 @@ def cambiar_grupo(
         antes["aprueba_dueno"] = grupo.aprueba_dueno
         despues["aprueba_dueno"] = aprueba_dueno
         grupo.aprueba_dueno = aprueba_dueno
+    if editan is not None and editan != grupo.editan:
+        antes["editan"] = grupo.editan
+        despues["editan"] = editan
+        grupo.editan = editan
+    if resuelven is not None and resuelven != grupo.resuelven:
+        antes["resuelven"] = grupo.resuelven
+        despues["resuelven"] = resuelven
+        grupo.resuelven = resuelven
 
     if not despues:
         return grupo

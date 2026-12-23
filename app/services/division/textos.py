@@ -220,4 +220,37 @@ def texto_evento(
             {},
             {"quien": actor, "a": _nombre_pase(d, "a"), "de": _nombre_pase(d, "de")},
         )
+    if tipo == "link_creado":
+        plantilla = (
+            "{quien} creó un link para mirar."
+            if d.get("rol") == "mira"
+            else "{quien} creó un link para sumarse."
+        )
+        return _armar(plantilla, {}, {"quien": actor})
+    if tipo == "link_apagado":
+        return _armar("{quien} apagó un link.", {}, {"quien": actor})
+    if tipo == "persona_entro":
+        return _armar(
+            "{persona} se sumó al grupo.",
+            {},
+            {"persona": str(d.get("nombre", actor))},
+        )
+    if tipo == "persona_se_fue":
+        return _armar(
+            "{persona} se fue del grupo.",
+            {},
+            {"persona": str(a.get("nombre", actor))},
+        )
+    if tipo == "persona_liberada":
+        return _armar(
+            "{quien} dejó libre el nombre {persona}.",
+            {},
+            {"quien": actor, "persona": str(d.get("nombre", a.get("nombre", "")))},
+        )
+    if tipo == "grupo_pasado":
+        return _armar(
+            "{quien} le pasó el grupo a {persona}.",
+            {},
+            {"quien": actor, "persona": str(d.get("nombre", ""))},
+        )
     return _armar("{quien} actualizó el grupo.", {}, {"quien": actor})

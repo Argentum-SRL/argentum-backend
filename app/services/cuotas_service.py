@@ -23,6 +23,9 @@ _TEXTO_GRUPO_EDITAR = (
 )
 _TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
 _TEXTO_GRUPO_BORRADO = "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
+_TEXTO_GRUPO_SALIDO = (
+    "Este movimiento viene de un grupo del que saliste. Eliminalo y cargalo de nuevo."
+)
 
 
 def _es_grupo_de_division(db: Session, grupo: GrupoCuotas) -> bool:
@@ -47,12 +50,15 @@ def _frenar_si_es_de_grupo(db: Session, grupo: GrupoCuotas, eliminar: bool) -> N
     from sqlalchemy import select
     from app.models.division import GRUPO_BORRADO, AnotacionDivision, GrupoDivision
 
-    estado = db.execute(
-        select(GrupoDivision.estado)
+    fila = db.execute(
+        select(GrupoDivision.estado, AnotacionDivision.congelada)
         .join(AnotacionDivision, AnotacionDivision.grupo_id == GrupoDivision.id)
         .join(Transaccion, Transaccion.anotacion_division_id == AnotacionDivision.id)
         .where(Transaccion.id == grupo.transaccion_padre_id)
-    ).scalar_one_or_none()
+    ).first()
+    estado, congelada = fila if fila is not None else (None, False)
+    if congelada:
+        raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_SALIDO)
     if estado == GRUPO_BORRADO:
         raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_BORRADO)
     if eliminar:

@@ -104,6 +104,18 @@ N20 Recordatorio de una deuda o un cobro (CUOTA_VENCE, 7.1 T5; los días antes q
   Lo que una persona quedó en devolverte: {nombre} quedó en devolverte {cuándo}: {monto}.
   A la otra persona nunca se le escribe.
 
+N21 a N30 Avisos de grupos compartidos de división de gastos (GRUPO_DIVISION, 7.14 D3 parte 2; solo campanita: nunca WhatsApp ni email; deep_link /grupos/{grupo_id}; si el texto pasa de 90 caracteres se recorta el nombre del gasto y después el del grupo con "…"):
+  N21 Falta elegir pago por cambio de otro: Cambió {gasto} en {grupo}. Elegí de nuevo con qué pagaste.
+  N22 Pase avisado a quien recibe: {persona} anotó que te pasó {monto} en {grupo}. ¿Te llegó?
+  N23 Pase rechazado a quien pagó: {persona} dijo que no le llegó tu pase de {monto} en {grupo}.
+  N24 Gasto en duda a quien lo cargó y al dueño: {persona} dijo que {gasto} no fue así en {grupo}.
+  N25 Gasto pendiente al dueño: {persona} cargó {gasto} en {grupo}. Falta que lo apruebes.
+  N26 Alguien se sumó al dueño: {persona} se sumó a {grupo}.
+  N27 A quien sacaron: Ya no estás en {grupo}. Lo que tenías anotado en tus cuentas queda igual.
+  N28 Novedades agrupadas sin leer (cambia de número en el mismo aviso): Hay 1 novedad en {grupo}.  /  Hay {n} novedades en {grupo}.
+  N29 A quien le pasaron el grupo: {persona} te pasó el grupo {grupo}. Ahora lo manejás vos.
+  N30 Al borrar el grupo a los demás con cuenta: {persona} borró {grupo}. Lo que tenías anotado en tus cuentas queda igual.
+
 Los datos de las plantillas de Meta (datos_template) no cambian: las plantillas viven en Meta.
 
 

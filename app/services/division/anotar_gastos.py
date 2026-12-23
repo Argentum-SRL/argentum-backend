@@ -56,16 +56,6 @@ from app.utils.fecha import hoy_argentina
 SIN_CAMBIO = object()
 
 
-def _buscar_anotacion(db: Session, gasto_id: UUID, pid: UUID) -> Optional[AnotacionDivision]:
-    return db.execute(
-        select(AnotacionDivision).where(
-            AnotacionDivision.gasto_id == gasto_id,
-            AnotacionDivision.participante_id == pid,
-            AnotacionDivision.medio == 0,
-        )
-    ).scalar_one_or_none()
-
-
 def _decidir_anotar(
     preferencia: str, anot: Optional[AnotacionDivision], anotar_pedido: Any, pagos_entrada: Any
 ) -> Optional[bool]:
@@ -195,7 +185,7 @@ def _sincronizar_participante(
     anotar_pedido: Any = SIN_CAMBIO, es_otro: bool = False,
 ) -> None:
     usuario_id = p.usuario_id
-    anots = am.buscar_anotaciones(db, gasto.id, p.id)
+    anots = am.buscar_anotaciones(db, gasto.id, p.id, usuario_id)
     if at.esta_congelada(anots):
         return
     anot0 = next((a for a in anots if a.medio == 0), None)

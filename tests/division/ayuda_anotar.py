@@ -444,6 +444,26 @@ def armar_escenario_compartido(
     return esc
 
 
+def crear_usuario_con_banco(
+    sdb: Session, nombre: str = "Dani", *, con_cuenta_usd: bool = False
+) -> dict[str, Any]:
+    """Crea un usuario con Banco ARS (saldo 0) y Visa, opcionalmente Banco USD."""
+    from tests.deudas.ayuda_deudas import crear_usuario
+
+    u = crear_usuario(sdb, f"{nombre.lower()}_{uuid4().hex[:6]}@argentum.com")
+    u.nombre = nombre
+    sdb.flush()
+    banco = crear_cuenta(sdb, u, f"Banco {nombre}", moneda=Moneda.ARS, saldo=CERO)
+    visa = crear_tarjeta(sdb, u, banco, f"Visa {nombre}", dia_cierre=20, dia_vencimiento=5)
+    banco_usd = (
+        crear_cuenta(sdb, u, f"Banco {nombre} USD", moneda=Moneda.USD, saldo=CERO)
+        if con_cuenta_usd
+        else None
+    )
+    sdb.commit()
+    return {"usuario": u, "banco": banco, "visa": visa, "banco_usd": banco_usd}
+
+
 def verificar_ambos(db: Session, esc: dict[str, Any], hoy: date = HOY) -> None:
     """Verifica invariantes de grupo y cuentas para Ana y Beto."""
     verificar_invariantes_grupo(db, esc["ana"].id, esc["gid"], hoy=hoy)

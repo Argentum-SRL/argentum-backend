@@ -122,18 +122,25 @@ def reintegro_que_va(
 
 
 def compras_anotadas(
-    db: Session, gasto_id: UUID, participante_id: UUID
+    db: Session,
+    gasto_id: UUID,
+    participante_id: UUID,
+    usuario_id: Optional[UUID] = None,
 ) -> list[tuple[AnotacionDivision, Transaccion]]:
-    """Todas las compras anotadas de esa persona para el gasto, en orden de medio."""
-    anots = db.scalars(
-        select(AnotacionDivision)
-        .where(
-            AnotacionDivision.gasto_id == gasto_id,
-            AnotacionDivision.participante_id == participante_id,
-            AnotacionDivision.transaccion_id.is_not(None),
-        )
-        .order_by(AnotacionDivision.medio.asc())
-    ).all()
+    """Compras anotadas (no congeladas) de esa persona/usuario para el gasto, por medio."""
+    stmt = select(AnotacionDivision).where(
+        AnotacionDivision.gasto_id == gasto_id,
+        AnotacionDivision.participante_id == participante_id,
+        AnotacionDivision.transaccion_id.is_not(None),
+        AnotacionDivision.congelada.is_(False),
+    )
+    if usuario_id is not None:
+        stmt = stmt.where(AnotacionDivision.usuario_id == usuario_id)
+    else:
+        stmt = stmt.join(
+            ParticipanteDivision, ParticipanteDivision.id == AnotacionDivision.participante_id
+        ).where(AnotacionDivision.usuario_id == ParticipanteDivision.usuario_id)
+    anots = db.scalars(stmt.order_by(AnotacionDivision.medio.asc())).all()
     salida: list[tuple[AnotacionDivision, Transaccion]] = []
     for a in anots:
         tx = db.get(Transaccion, a.transaccion_id)

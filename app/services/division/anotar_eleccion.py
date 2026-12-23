@@ -7,32 +7,24 @@ Elección personal de si anotar en mis cuentas por grupo y por gasto (7.14 D2, E
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.division import (
     ANOTAR_NUNCA,
     GASTO_FIRME,
-    PASE_RECHAZADO,
     GastoDivision,
     GrupoDivision,
     ParticipanteDivision,
-    PaseDivision,
 )
 from app.services.division import errores
 from app.services.division.acceso import gasto_del_grupo
 from app.services.division.anotar_borrado import sacar_lo_anotado, tiene_anotado
 from app.services.division.anotar_gastos import SIN_CAMBIO, sincronizar_gasto
-from app.services.division.anotar_pases import sincronizar_pase
+from app.services.division.anotar_resincronizar import resincronizar_persona
 from app.services.division.errores import ErrorDivision
-
-
-def _utc(fecha: datetime) -> datetime:
-    return fecha if fecha.tzinfo is not None else fecha.replace(tzinfo=timezone.utc)
 
 
 def elegir_anotacion_gasto(
@@ -95,50 +87,4 @@ def cambiar_preferencia_grupo(
     if antes != ANOTAR_NUNCA:
         return
 
-    gastos = list(
-        db.scalars(
-            select(GastoDivision).where(
-                GastoDivision.grupo_id == grupo.id,
-                GastoDivision.borrado_en.is_(None),
-                GastoDivision.estado == GASTO_FIRME,
-            )
-        ).all()
-    )
-    pases = list(
-        db.scalars(
-            select(PaseDivision).where(
-                PaseDivision.grupo_id == grupo.id,
-                PaseDivision.borrado_en.is_(None),
-                PaseDivision.estado != PASE_RECHAZADO,
-            )
-        ).all()
-    )
-    items: list[tuple[tuple, str, Any]] = [
-        ((g.fecha, _utc(g.fecha_creacion), 0, str(g.id)), "gasto", g) for g in gastos
-    ]
-    items.extend(
-        ((ps.fecha, _utc(ps.fecha_creacion), 1, str(ps.id)), "pase", ps) for ps in pases
-    )
-    items.sort(key=lambda par: par[0])
-
-    for _clave, clase, obj in items:
-        if clase == "gasto":
-            sincronizar_gasto(
-                db,
-                grupo,
-                obj,
-                mi_pago=SIN_CAMBIO,
-                usuario_pago_id=yo.usuario_id,
-                al_restaurar=True,
-                solo_usuario_id=yo.usuario_id,
-            )
-        else:
-            sincronizar_pase(
-                db,
-                grupo,
-                obj,
-                usuario_pago_id=yo.usuario_id,
-                conservar_datos=True,
-                al_restaurar=True,
-                solo_usuario_id=yo.usuario_id,
-            )
+    resincronizar_persona(db, grupo, yo)

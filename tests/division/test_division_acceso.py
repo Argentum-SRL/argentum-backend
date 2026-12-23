@@ -7,9 +7,11 @@ from uuid import UUID, uuid4
 
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from limits.storage import MemoryStorage
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.limiter import limiter
 from app.main import app
 from app.models.division import ParticipanteDivision
 from app.services.division import errores
@@ -34,13 +36,37 @@ def _rutas_division() -> list[tuple[str, str]]:
     return sorted(salida)
 
 
-def _casos_con_grupo(pid: str, gasto_id: str, pase_id: str) -> dict[tuple[str, str], tuple[str, dict | None]]:
+def _casos_con_grupo(
+    pid: str, gasto_id: str, pase_id: str, link_id: str | None = None
+) -> dict[tuple[str, str], tuple[str, dict | None]]:
     """Cada ruta de /division con {grupo_id} y un pedido válido (parámetros + cuerpo)."""
+    lid = link_id or str(uuid4())
     return {
         ("GET", "/division/grupos/{grupo_id}"): ("/division/grupos/{gid}", None),
         ("PATCH", "/division/grupos/{grupo_id}"): (
             "/division/grupos/{gid}",
             {"version": 1, "nombre": "Intruso"},
+        ),
+        ("PATCH", "/division/grupos/{grupo_id}/yo"): (
+            "/division/grupos/{gid}/yo",
+            {"alias_cobro": "mi.alias"},
+        ),
+        ("POST", "/division/grupos/{grupo_id}/salir"): (
+            "/division/grupos/{gid}/salir",
+            {"anotado": "dejar"},
+        ),
+        ("POST", "/division/grupos/{grupo_id}/pasar"): (
+            "/division/grupos/{gid}/pasar",
+            {"persona_id": pid, "version": 1},
+        ),
+        ("POST", "/division/grupos/{grupo_id}/links"): (
+            "/division/grupos/{gid}/links",
+            {"rol": "carga", "dias": 7},
+        ),
+        ("GET", "/division/grupos/{grupo_id}/links"): ("/division/grupos/{gid}/links", None),
+        ("DELETE", "/division/grupos/{grupo_id}/links/{link_id}"): (
+            f"/division/grupos/{{gid}}/links/{lid}",
+            None,
         ),
         ("PATCH", "/division/grupos/{grupo_id}/mi-anotacion"): (
             "/division/grupos/{gid}/mi-anotacion",
@@ -69,6 +95,18 @@ def _casos_con_grupo(pid: str, gasto_id: str, pase_id: str) -> dict[tuple[str, s
         ("DELETE", "/division/grupos/{grupo_id}/personas/{persona_id}"): (
             f"/division/grupos/{{gid}}/personas/{pid}?version=1",
             None,
+        ),
+        ("POST", "/division/grupos/{grupo_id}/personas/{persona_id}/liberar"): (
+            f"/division/grupos/{{gid}}/personas/{pid}/liberar",
+            {"version": 1},
+        ),
+        ("GET", "/division/grupos/{grupo_id}/personas/{persona_id}/gastos-anteriores"): (
+            f"/division/grupos/{{gid}}/personas/{pid}/gastos-anteriores",
+            None,
+        ),
+        ("POST", "/division/grupos/{grupo_id}/personas/{persona_id}/sumar-a-gastos"): (
+            f"/division/grupos/{{gid}}/personas/{pid}/sumar-a-gastos",
+            {"gastos": [{"gasto_id": gasto_id, "version": 1}]},
         ),
         ("POST", "/division/grupos/{grupo_id}/gastos"): (
             "/division/grupos/{gid}/gastos",
@@ -311,6 +349,9 @@ def test_ac3_sin_sesion_da_401_en_todas_las_rutas(sdb, monkeypatch):
     """AC3: sin sesión ninguna ruta de /division responde distinto de 401."""
     monkeypatch.setitem(app.dependency_overrides, get_db, lambda: sdb)
     monkeypatch.delitem(app.dependency_overrides, get_current_user, raising=False)
+    mem = MemoryStorage()
+    monkeypatch.setattr(limiter, "_storage", mem)
+    monkeypatch.setattr(limiter._limiter, "storage", mem)
     cliente = TestClient(app)
 
     ficticio = str(uuid4())
@@ -320,6 +361,7 @@ def test_ac3_sin_sesion_da_401_en_todas_las_rutas(sdb, monkeypatch):
             .replace("{persona_id}", ficticio)
             .replace("{gasto_id}", ficticio)
             .replace("{pase_id}", ficticio)
+            .replace("{link_id}", ficticio)
             .replace("{transaccion_id}", ficticio)
         )
         r = cliente.request(metodo, url, json={} if metodo in ("POST", "PUT", "PATCH") else None)
@@ -401,6 +443,12 @@ def test_ro1_participante_con_cuenta_entra_y_no_ve_cuentas_ajenas(sdb, monkeypat
 _PERMISOS_RUTAS_CON_GRUPO: dict[tuple[str, str], str] = {
     ("GET", "/division/grupos/{grupo_id}"): "ver",
     ("PATCH", "/division/grupos/{grupo_id}"): "dueno",
+    ("PATCH", "/division/grupos/{grupo_id}/yo"): "lo_mio",
+    ("POST", "/division/grupos/{grupo_id}/salir"): "lo_mio",
+    ("POST", "/division/grupos/{grupo_id}/pasar"): "dueno",
+    ("POST", "/division/grupos/{grupo_id}/links"): "dueno",
+    ("GET", "/division/grupos/{grupo_id}/links"): "dueno",
+    ("DELETE", "/division/grupos/{grupo_id}/links/{link_id}"): "dueno",
     ("PATCH", "/division/grupos/{grupo_id}/mi-anotacion"): "lo_mio",
     ("DELETE", "/division/grupos/{grupo_id}"): "dueno",
     ("POST", "/division/grupos/{grupo_id}/archivar"): "dueno",
@@ -408,6 +456,9 @@ _PERMISOS_RUTAS_CON_GRUPO: dict[tuple[str, str], str] = {
     ("POST", "/division/grupos/{grupo_id}/personas"): "cargar",
     ("PATCH", "/division/grupos/{grupo_id}/personas/{persona_id}"): "dueno",
     ("DELETE", "/division/grupos/{grupo_id}/personas/{persona_id}"): "dueno",
+    ("POST", "/division/grupos/{grupo_id}/personas/{persona_id}/liberar"): "dueno",
+    ("GET", "/division/grupos/{grupo_id}/personas/{persona_id}/gastos-anteriores"): "ver",
+    ("POST", "/division/grupos/{grupo_id}/personas/{persona_id}/sumar-a-gastos"): "cargar",
     ("POST", "/division/grupos/{grupo_id}/gastos"): "cargar",
     ("GET", "/division/grupos/{grupo_id}/gastos"): "ver",
     ("GET", "/division/grupos/{grupo_id}/gastos/{gasto_id}"): "ver",
@@ -545,6 +596,40 @@ def test_ro2_matriz_completa_de_roles_y_sin_escrituras_al_rebotar(sdb, monkeypat
     usar_usuario(monkeypatch, mira_u)
     r_arch_mira = api.post(f"/division/grupos/{gid}/personas", json={"nombre": "Z"})
     assert (r_arch_mira.status_code, mensaje_error(r_arch_mira)) == (403, errores.SOLO_MIRA)
+
+
+def test_ro2_link_de_otro_grupo_no_da_acceso_a_este(sdb, monkeypatch):
+    """RO2 extra: Dani con un link de otro grupo se suma allá, pero no llega a este grupo."""
+    api, ana = crear_cliente(sdb, monkeypatch, nombre="Ana")
+    grupo_a = crear_grupo_base(api, nombre="Grupo A")
+    gid_a = grupo_a["id"]
+    grupo_b = crear_grupo_base(api, nombre="Grupo B")
+    gid_b = grupo_b["id"]
+    link_b = api.post(f"/division/grupos/{gid_b}/links", json={"rol": "carga", "dias": 7}).json()
+    token_b = link_b["url"].split("#", 1)[1]
+
+    dani = crear_usuario(sdb, f"dani_ro2_{uuid4().hex[:6]}@argentum.com")
+    dani.nombre = "Dani"
+    sdb.commit()
+    usar_usuario(monkeypatch, dani)
+
+    r_join = api.post("/division/unirse", json={"token": token_b, "nombre": "Dani"})
+    assert r_join.status_code == 200 and r_join.json()["id"] == gid_b
+
+    r_a = api.get(f"/division/grupos/{gid_a}")
+    assert (r_a.status_code, mensaje_error(r_a)) == (404, errores.NO_EXISTE_GRUPO)
+    r_links_a = api.get(f"/division/grupos/{gid_a}/links")
+    assert (r_links_a.status_code, mensaje_error(r_links_a)) == (404, errores.NO_EXISTE_GRUPO)
+    # Tampoco puede apagar un link del grupo A usando su acceso en B.
+    usar_usuario(monkeypatch, ana)
+    link_a = api.post(f"/division/grupos/{gid_a}/links", json={"rol": "carga", "dias": 7}).json()
+    usar_usuario(monkeypatch, dani)
+    r_del = api.delete(f"/division/grupos/{gid_b}/links/{link_a['id']}")
+    assert (r_del.status_code, mensaje_error(r_del)) == (403, errores.SOLO_DUENO)
+    # Incluso siendo dueño de su propio grupo, apagar un link de otro grupo da NO_EXISTE_LINK 404.
+    grupo_dani = crear_grupo_base(api, nombre="Grupo Dani", mi_nombre="Dani")
+    r_ajeno = api.delete(f"/division/grupos/{grupo_dani['id']}/links/{link_a['id']}")
+    assert (r_ajeno.status_code, mensaje_error(r_ajeno)) == (404, errores.NO_EXISTE_LINK)
 
 
 def test_ro3_entidades_de_otro_grupo_donde_tambien_soy_participante(sdb, monkeypatch):

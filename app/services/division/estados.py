@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.models.division import (
     GASTO_EN_DUDA,
     GASTO_FIRME,
+    RESUELVEN_PARTES,
     ROL_DUENO,
     GastoDivision,
     GrupoDivision,
@@ -79,10 +80,12 @@ def resolver_gasto(
     if gasto.estado != GASTO_EN_DUDA:
         raise ErrorDivision(errores.NO_ESTA_EN_DUDA, 409)
     if yo.rol != ROL_DUENO:
-        if gasto.duda_por_id != yo.id:
-            raise ErrorDivision(errores.RESUELVE_DUENO, 403)
-        if como == "eliminar":
-            raise ErrorDivision(errores.SOLO_DUENO, 403)
+        es_creador = grupo.resuelven == RESUELVEN_PARTES and gasto.cargado_por_id == yo.id
+        if not es_creador:
+            if gasto.duda_por_id != yo.id:
+                raise ErrorDivision(errores.RESUELVE_DUENO, 403)
+            if como == "eliminar":
+                raise ErrorDivision(errores.SOLO_DUENO, 403)
     if gasto.version != version:
         raise ErrorDivision(errores.GASTO_CAMBIO, 409)
 

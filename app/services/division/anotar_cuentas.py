@@ -305,6 +305,7 @@ def renombrar_grupo_en_finanzas(
             AnotacionDivision.grupo_id == grupo_id,
             AnotacionDivision.transaccion_creada.is_(True),
             AnotacionDivision.transaccion_id.is_not(None),
+            AnotacionDivision.congelada.is_(False),
         )
     ).scalars().all()
     for anot in anotaciones:

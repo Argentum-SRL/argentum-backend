@@ -41,6 +41,7 @@ TEXTO_DEUDA_ELIMINAR = "Este movimiento es de una deuda. Se elimina desde Deudas
 TEXTO_GRUPO_EDITAR = "Este movimiento es de un grupo. El monto y la fecha se cambian en el grupo."
 TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
 TEXTO_GRUPO_BORRADO = "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
+TEXTO_GRUPO_SALIDO = "Este movimiento viene de un grupo del que saliste. Eliminalo y cargalo de nuevo."
 TEXTO_DE_UN_REINTEGRO = "Este movimiento viene de un reintegro. Cambialo desde la compra."
 TEXTO_REINTEGRO_DE_GRUPO = "Ese reintegro está repartido en un grupo. Se cambia desde el grupo."
 CAMPOS_DE_PLATA = (
@@ -61,9 +62,10 @@ def _anotacion_de_grupo(db: Session, tx: Transaccion) -> Optional[AnotacionDivis
 
 
 def de_grupo_borrado(db: Session, anot: AnotacionDivision) -> bool:
-    """True si el grupo de esa anotación se borró dejando lo anotado."""
-    grupo = db.get(GrupoDivision, anot.grupo_id)
-    return grupo is not None and grupo.estado == GRUPO_BORRADO
+    """True si el grupo se borró o la anotación quedó congelada al salir."""
+    return bool(anot.congelada) or (
+        (g := db.get(GrupoDivision, anot.grupo_id)) is not None and g.estado == GRUPO_BORRADO
+    )
 
 
 def _partes_pase_grupo(db: Session, tx: Transaccion) -> list[AnotacionDivision]:
@@ -98,7 +100,7 @@ def frenar_si_es_de_grupo(db: Session, tx: Transaccion, eliminar: bool) -> None:
     if not de_grupo_borrado(db, anot):
         raise HTTPException(status_code=400, detail=TEXTO_GRUPO_ELIMINAR if eliminar else TEXTO_GRUPO_EDITAR)
     if es_compra:
-        raise HTTPException(status_code=400, detail=TEXTO_GRUPO_BORRADO)
+        raise HTTPException(status_code=400, detail=TEXTO_GRUPO_SALIDO if anot.congelada else TEXTO_GRUPO_BORRADO)
     raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR if eliminar else TEXTO_DEUDA_EDITAR)
 
 

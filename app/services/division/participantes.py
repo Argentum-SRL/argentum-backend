@@ -30,9 +30,11 @@ from app.models.division import (
 )
 from app.services.division import errores
 from app.services.division.acceso import persona_del_grupo
+from app.services.division.anotar_borrado import congelar_lo_anotado
 from app.services.division.calculo import CENTAVO
 from app.services.division.errores import ErrorDivision
 from app.services.division.eventos import anotar
+from app.utils.fecha import hoy_argentina
 from app.utils.nombres import clave_de_persona
 
 PERSONAS_MAXIMAS = 50
@@ -94,6 +96,8 @@ def sumar_persona(
 
     peso_q = Decimal(peso).quantize(CENTAVO)
     if existente is not None:
+        if existente.usuario_id is not None and quien.rol != ROL_DUENO:
+            raise ErrorDivision(errores.SOLO_DUENO, 403)
         antes = {"nombre": existente.nombre, "peso": _dec(existente.peso)}
         existente.activo = True
         existente.nombre = limpio
@@ -255,7 +259,10 @@ def sacar_persona(
 
     antes = {"nombre": persona.nombre, "peso": _dec(persona.peso)}
     pid = persona.id
-    if _tiene_referencias(db, grupo.id, pid):
+    if persona.usuario_id is not None:
+        congelar_lo_anotado(db, grupo.id, persona.usuario_id, hoy_argentina())
+        persona.activo = False
+    elif _tiene_referencias(db, grupo.id, pid):
         persona.activo = False
     else:
         db.delete(persona)

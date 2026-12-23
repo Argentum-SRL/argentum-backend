@@ -213,14 +213,18 @@ def _nombre_libre(db: Session, deuda: Deuda) -> str:
     return nombre
 
 
-def pasar_a_comunes(db: Session, grupo_id: UUID, hoy: date) -> None:
+def pasar_a_comunes(
+    db: Session, grupo_id: UUID, hoy: date, usuario_id: Optional[UUID] = None
+) -> None:
     """
-    Al borrar un grupo, su deuda pasa a ser una deuda común con el mismo saldo. Si era algo que
-    debo, cambia de lado y sus movimientos se dan vuelta. En cero queda saldada.
+    Al borrar un grupo o al salir una persona dejando lo anotado, su deuda pasa a ser una deuda
+    común con el mismo saldo. Si era algo que debo, cambia de lado y sus movimientos se dan
+    vuelta. En cero queda saldada.
     """
-    for deuda in db.execute(
-        select(Deuda).where(Deuda.grupo_division_id == grupo_id).order_by(Deuda.id)
-    ).scalars().all():
+    stmt = select(Deuda).where(Deuda.grupo_division_id == grupo_id)
+    if usuario_id is not None:
+        stmt = stmt.where(Deuda.usuario_id == usuario_id)
+    for deuda in db.execute(stmt.order_by(Deuda.id)).scalars().all():
         saldo = CERO
         for mov in deuda.movimientos:
             capital = Decimal(str(mov.monto_capital))

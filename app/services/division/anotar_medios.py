@@ -88,14 +88,15 @@ def planear_medios(
     return PlanMedios(tuple(costos), tuple(pares), de_mas)
 
 
-def buscar_anotaciones(db: Session, gasto_id: UUID, pid: UUID) -> list[AnotacionDivision]:
-    """Todas las anotaciones del participante para ese gasto, ordenadas por medio (0, 1, ...)."""
+def buscar_anotaciones(
+    db: Session, gasto_id: UUID, pid: UUID, usuario_id: Optional[UUID] = None
+) -> list[AnotacionDivision]:
+    """Anotaciones del participante (y usuario) para ese gasto, ordenadas por medio."""
+    cond = [AnotacionDivision.gasto_id == gasto_id, AnotacionDivision.participante_id == pid]
+    if usuario_id is not None:
+        cond.append(AnotacionDivision.usuario_id == usuario_id)
     return list(
-        db.scalars(
-            select(AnotacionDivision)
-            .where(AnotacionDivision.gasto_id == gasto_id, AnotacionDivision.participante_id == pid)
-            .order_by(AnotacionDivision.medio.asc())
-        ).all()
+        db.scalars(select(AnotacionDivision).where(*cond).order_by(AnotacionDivision.medio.asc())).all()
     )
 
 

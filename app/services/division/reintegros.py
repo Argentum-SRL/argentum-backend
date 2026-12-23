@@ -175,7 +175,11 @@ def _marcar_recibe_reintegro(
 
 
 def _sacar_reparto(
-    db: Session, grupo: GrupoDivision, quien: ParticipanteDivision, gasto: GastoDivision
+    db: Session,
+    grupo: GrupoDivision,
+    quien: ParticipanteDivision,
+    gasto: GastoDivision,
+    falta_pago_out: Optional[list[ParticipanteDivision]] = None,
 ) -> None:
     """Vuelve el gasto a como estaba sin reintegro, también en las compras de quien lo recibió."""
     partes, nombres = _partes_en_orden(db, grupo.id, gasto.id)
@@ -188,13 +192,16 @@ def _sacar_reparto(
     gasto.version += 1
     db.flush()
     anotar(db, grupo, quien, "reintegro_quitado", "gasto", gasto.id, antes=antes)
-    sincronizar_gasto(db, grupo, gasto, usuario_pago_id=quien.usuario_id)
+    pasaron = sincronizar_gasto(db, grupo, gasto, usuario_pago_id=quien.usuario_id)
+    if falta_pago_out is not None:
+        falta_pago_out.extend(pasaron)
 
 
 def _repartir(
     db: Session, grupo: GrupoDivision, quien: ParticipanteDivision, gasto: GastoDivision,
     recibio_id: UUID, monto: Decimal, fecha: date,
     transaccion_id: Optional[UUID] = None,
+    falta_pago_out: Optional[list[ParticipanteDivision]] = None,
 ) -> None:
     anterior_id = gasto.reintegro_participante_id
     if anterior_id is not None and anterior_id != recibio_id:
@@ -225,13 +232,16 @@ def _repartir(
         db, grupo, quien, "reintegro_repartido", "gasto", gasto.id,
         antes=antes, despues=_foto(gasto, partes, nombres, fecha),
     )
-    sincronizar_gasto(db, grupo, gasto, usuario_pago_id=quien.usuario_id)
+    pasaron = sincronizar_gasto(db, grupo, gasto, usuario_pago_id=quien.usuario_id)
+    if falta_pago_out is not None:
+        falta_pago_out.extend(pasaron)
 
 
 def cargar_reintegro(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID, version: int,
     monto: Decimal, *, repartido: bool = False, fecha: Optional[date] = None,
     participante_id: Optional[UUID] = None, transaccion_id: Optional[UUID] = None,
+    falta_pago_out: Optional[list[ParticipanteDivision]] = None,
 ) -> GastoDivision:
     """Carga (o reemplaza) el reintegro de un gasto: mío, o repartido entre todos."""
     gasto = _gasto_para_reintegro(db, grupo, gasto_id, version)
@@ -250,12 +260,15 @@ def cargar_reintegro(
     if repartido:
         controlar_en_nombre_de(db, yo, recibio_persona)
         controlar_quien_recibio(monto, recibio_id, pagadores)
-        _repartir(db, grupo, yo, gasto, recibio_id, monto, dia, transaccion_id=transaccion_id)
+        _repartir(
+            db, grupo, yo, gasto, recibio_id, monto, dia,
+            transaccion_id=transaccion_id, falta_pago_out=falta_pago_out,
+        )
         return gasto
 
     if yo.id not in pagadores:
         raise ErrorDivision(errores.REINTEGRO_DE_OTRO)
-    pares = compras_anotadas(db, gasto.id, yo.id)
+    pares = compras_anotadas(db, gasto.id, yo.id, usuario_id=yo.usuario_id)
     if not pares:
         raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
     if transaccion_id is not None:
@@ -270,22 +283,31 @@ def cargar_reintegro(
         _anot_el, compra_el = elegir_compra_reintegro(db, pares, monto, None)
     elegida_id = compra_el.id
     if gasto.reintegro_monto is not None:
-        _sacar_reparto(db, grupo, yo, gasto)
-    for _a, c in compras_anotadas(db, gasto.id, yo.id):
+        _sacar_reparto(db, grupo, yo, gasto, falta_pago_out=falta_pago_out)
+    for _a, c in compras_anotadas(db, gasto.id, yo.id, usuario_id=yo.usuario_id):
         if c.id != elegida_id:
             sacar_reintegro(db, c)
     datos = {"monto": str(monto), "recibido": True, "fecha": dia.isoformat()}
-    destino = next(c for _a, c in compras_anotadas(db, gasto.id, yo.id) if c.id == elegida_id)
+    destino = next(
+        c for _a, c in compras_anotadas(db, gasto.id, yo.id, usuario_id=yo.usuario_id)
+        if c.id == elegida_id
+    )
     poner_reintegro(db, destino, datos)
     return gasto
 
 
 def quitar_reintegro(
-    db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID, version: int
+    db: Session,
+    grupo: GrupoDivision,
+    yo: ParticipanteDivision,
+    gasto_id: UUID,
+    version: int,
+    *,
+    falta_pago_out: Optional[list[ParticipanteDivision]] = None,
 ) -> GastoDivision:
     """Quita el reparto del reintegro y el de mis compras. Sin reintegro, no hace nada."""
     gasto = _gasto_para_reintegro(db, grupo, gasto_id, version)
     if gasto.reintegro_monto is not None:
-        _sacar_reparto(db, grupo, yo, gasto)
+        _sacar_reparto(db, grupo, yo, gasto, falta_pago_out=falta_pago_out)
     _sacar_reintegros_de(db, gasto.id, yo.id)
     return gasto

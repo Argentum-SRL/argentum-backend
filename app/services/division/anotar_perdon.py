@@ -34,12 +34,13 @@ from app.services.division.calculo import CENTAVO
 
 
 def _buscar_anotacion(
-    db: Session, pase_id: UUID, participante_id: UUID
+    db: Session, pase_id: UUID, participante_id: UUID, usuario_id: UUID
 ) -> Optional[AnotacionDivision]:
     return db.execute(
         select(AnotacionDivision).where(
             AnotacionDivision.pase_id == pase_id,
             AnotacionDivision.participante_id == participante_id,
+            AnotacionDivision.usuario_id == usuario_id,
         )
     ).scalar_one_or_none()
 
@@ -79,7 +80,7 @@ def sincronizar_perdon(
 ) -> None:
     """Sincroniza un perdón en las finanzas del participante si es 'de' o 'a'."""
     usuario_id = p.usuario_id
-    anot = _buscar_anotacion(db, pase.id, p.id)
+    anot = _buscar_anotacion(db, pase.id, p.id, usuario_id)
     if anot is not None and anot.congelada:
         return
     cuenta = pase.borrado_en is None and pase.estado != PASE_RECHAZADO

@@ -16,6 +16,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.division import (
+    EDITAN_PROPIOS,
+    GRUPO_ACTIVO,
     GRUPO_ARCHIVADO,
     GRUPO_BORRADO,
     ROL_CARGA,
@@ -60,6 +62,25 @@ def controlar_permiso(yo: ParticipanteDivision, permiso: str) -> None:
         return
     if yo.rol != ROL_DUENO:
         raise ErrorDivision(errores.SOLO_DUENO, 403)
+
+
+def puede_editar_item(
+    grupo: GrupoDivision, yo: ParticipanteDivision, cargado_por_id: UUID
+) -> bool:
+    """True si `yo` puede editar ese gasto o pase según rol, estado del grupo y opción editan."""
+    if grupo.estado != GRUPO_ACTIVO or yo.rol not in (ROL_DUENO, ROL_CARGA):
+        return False
+    if grupo.editan == EDITAN_PROPIOS and yo.rol != ROL_DUENO:
+        return cargado_por_id == yo.id
+    return True
+
+
+def controlar_edicion_item(
+    grupo: GrupoDivision, yo: ParticipanteDivision, cargado_por_id: UUID
+) -> None:
+    """Frena con 403 EDITA_QUIEN_CARGO si editan='propios' y no cargó el item ni es dueño."""
+    if grupo.editan == EDITAN_PROPIOS and yo.rol != ROL_DUENO and cargado_por_id != yo.id:
+        raise ErrorDivision(errores.EDITA_QUIEN_CARGO, 403)
 
 
 def grupo_para_ver(
