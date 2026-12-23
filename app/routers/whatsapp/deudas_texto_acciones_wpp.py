@@ -163,9 +163,8 @@ def _leer_prestamo(original: str, norm: str) -> Optional[PedidoAccion]:
     else:
         return None
     trabajo = _vaciar(rx, trabajo)
-    m_fecha = re.search(_RX_FECHA, trabajo)
-    if m_fecha:
-        trabajo = _tapar(trabajo, m_fecha.start(), m_fecha.end())
+    trabajo = _vaciar(_RX_FECHA, trabajo)
+    trabajo = _vaciar(r"\b(?:este mes|el mes pasado|mes pasado|hoy|ayer|todavia)\b", trabajo)
     trabajo = _vaciar(_RX_PRESTAMO, trabajo)
     trabajo = _vaciar(r"\b(?:la|el|las|mi|una|un|cuotas?|numero|nro|real|me|ya|del|de|con|en|por)\b",
                       trabajo)
@@ -222,6 +221,9 @@ def _leer_saldado(original: str, norm: str, hoy: date) -> Optional[PedidoAccion]
         trabajo = _tapar(trabajo, m_fecha.start(), m_fecha.end())
     if re.search(r"\d", trabajo):
         return None
+    # "no le devolví nada a Juan", "todavía no me pagó": no saldó nada
+    if re.search(r"(?<!\bya )\b(?:no|nunca|jamas|tampoco)\b", trabajo):
+        return None
     limpio = " ".join(trabajo.replace(",", " ").split())
     if re.fullmatch(_RX_YA_PAGUE, limpio):
         return PedidoAccion(accion=YA_PAGUE, fecha=fecha)
@@ -253,8 +255,13 @@ def _leer_saldado(original: str, norm: str, hoy: date) -> Optional[PedidoAccion]
 # ---------------------------------------------------------------- "Juan me debe 20 mil"
 
 _RX_ME_DEBE = r"\bme (?:debe|deben|esta debiendo)\b"
-_RX_LE_DEBO = r"\b(?:(?:le|les) )?(?:debo|estoy debiendo)\b"
+_RX_LE_DEBO = r"\b(?:(?:le|les) )?(?:debo|estoy debiendo|quede debiendo)\b|\bme fio\b"
 _RX_NO_ES_PERSONA = r"\b(?:bancos?|tarjetas?|visa|master|mastercard|amex|cuotas?|prestamo|credito|alquiler)\b"
+_NO_PLURAL_COSA = frozenset({
+    "los", "las", "mis", "tus", "sus", "unos", "unas", "esos", "esas",
+    "mas", "menos", "antes", "despues",
+    "euros", "reales", "libras", "soles", "francos", "yenes", "chilenos", "uruguayos",
+})
 
 
 def _leer_debe(original: str, norm: str) -> Optional[PedidoAccion]:
@@ -269,6 +276,19 @@ def _leer_debe(original: str, norm: str) -> Optional[PedidoAccion]:
         monto, moneda = _monto_y_moneda(m_monto.group(0))
         if not monto or monto <= 0:
             return None
+        # Un número pelado seguido de una palabra en plural que no es moneda no es plata ("3 birras")
+        raw_m = m_monto.group(0).strip()
+        if moneda is None and re.fullmatch(r"\d+(?:[.,]\d+)*", raw_m):
+            pos_fin = m.end() + m_monto.end()
+            m_sig = re.match(r"\s+([a-z]{2,})\b", norm[pos_fin:])
+            if m_sig:
+                sig = m_sig.group(1)
+                orig_sig = original[pos_fin + m_sig.start(1):pos_fin + m_sig.end(1)]
+                es_nombre = (
+                    not original.isupper() and orig_sig[:1].isupper() and orig_sig[1:].islower()
+                )
+                if sig.endswith("s") and sig not in _NO_PLURAL_COSA and not es_nombre:
+                    return None
         trabajo = _tapar(_tapar(norm, m.start(), m.end()),
                          m.end() + m_monto.start(), m.end() + m_monto.end())
         if re.search(_RX_DOLARES_SUELTO, trabajo):
@@ -284,9 +304,11 @@ def _leer_debe(original: str, norm: str) -> Optional[PedidoAccion]:
             return None
         if re.search(_RX_NO_ES_PERSONA, _alineado(persona)[1]):
             return None
-        # "debo 20 mil de la luz" no es con una persona: tiene que decir "le" o "a Juan"
-        if accion == LE_DEBO and not re.search(r"\bles?\b", m.group(0)) and not re.search(
-            r"\ba\b", antes
+        # "debo 20 mil de la luz" no es con una persona: tiene que decir "le", "me fio" o "a Juan"
+        if (
+            accion == LE_DEBO
+            and not re.search(r"\b(?:les?|me fio)\b", m.group(0))
+            and not re.search(r"\ba\b", antes)
         ):
             return None
         return PedidoAccion(accion=accion, persona=persona, monto=monto, moneda=moneda)

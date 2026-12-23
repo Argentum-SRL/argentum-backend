@@ -19,6 +19,9 @@ MULTIPLICADORES: dict[str, int] = {
     "melones": 1000000,
 }
 
+# No es jerga (por eso no va en MULTIPLICADORES ni en el prompt), pero multiplica igual
+MILLONES: dict[str, int] = {"millón": 1000000, "millon": 1000000, "millones": 1000000}
+
 PALABRAS_PESOS: tuple[str, ...] = ("pesos", "peso", "mangos", "mango", "ars")
 
 PALABRAS_DOLARES: tuple[str, ...] = (
@@ -42,8 +45,8 @@ def _grupo_rx(palabras: Iterable[str]) -> str:
 
 
 def sufijo_multiplicador_rx() -> str:
-    """Devuelve el grupo regex armado desde MULTIPLICADORES."""
-    return _grupo_rx(MULTIPLICADORES.keys())
+    """Devuelve el grupo regex armado desde MULTIPLICADORES y MILLONES."""
+    return _grupo_rx((*MULTIPLICADORES, *MILLONES))
 
 
 def monedas_pesos_rx() -> str:
@@ -60,4 +63,5 @@ def multiplicador_de(palabra: str | None) -> int | None:
     """Devuelve el multiplicador numérico para una palabra de jerga, o None."""
     if not palabra:
         return None
-    return MULTIPLICADORES.get(palabra.strip().lower())
+    clave = palabra.strip().lower()
+    return MULTIPLICADORES.get(clave) or MILLONES.get(clave)

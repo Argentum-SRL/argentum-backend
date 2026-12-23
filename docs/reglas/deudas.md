@@ -93,6 +93,7 @@ Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, man
 - Una sola pregunta antes de anotar (¿Anoto que...?). Sí anota; No no anota; otro mensaje cierra la pregunta y sigue su camino; un saludo la deja abierta. Devolver o cobrar sin nada anotado (P1) anota lo que faltaba sin mover la cuenta y queda saldado, como "¿Qué es esta plata?" (nota "Lo prestado no estaba anotado").
 - Consultas: "¿cuánto debo?", "¿quién me debe?", "¿cuánto le debo a X?", "¿cuánto me debe X?" (del resumen único, P5, por moneda) y "¿qué vence?" (recordatorios_service.vencimientos, 7 días).
 - Lo anotado por acá no se borra ni se cambia por WhatsApp ("borrá eso", "eran 30000"): avisa que se hace en la web (motivo ES_DEUDA). Textos: REGLAS_TEXTOS_WHATSAPP D24. Tests: tests/deudas/test_deudas_whatsapp.py.
+- Lectura ampliada (tests/deudas/test_deudas_frases.py): millones, "y medio/media" con multiplicador y montos en palabras con multiplicador; rechaza frases negadas y comercios en cobrar, tapa colas con fechas y motivos, toma "el banco/financiera me prestó" como préstamo y suma frases de pedir/dejar prestado, pagar de la deuda, cobros parciales, adelanto del sueldo y cuotas en veces/pagos/meses.
 
 ### Lo demás de deudas por WhatsApp (T6b)
 - Sin IA y con los mismos servicios que la web. app/routers/whatsapp/deudas_texto_acciones_wpp.py lee el pedido; deudas_acciones_wpp.py lo resuelve y atiende todas las respuestas (intent_origen "deuda_accion", en 0.56); deudas_reparto_wpp.py divide un gasto; deudas_cobro_wpp.py contesta "¿Qué era?"; deudas_preguntas_wpp.py suma la pregunta del final. En la cadena va en 7.44, después de T6a. Si no hay una deuda que corresponda, el mensaje sigue su camino (ninguna frase de la suite ni de los tests anteriores cambia).
@@ -105,6 +106,7 @@ Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, man
 - Descubierto: cuando un mensaje deja en negativo una cuenta que puede tener descubierto y nunca contestó, la respuesta termina con "¿Tu banco te deja quedar en negativo?" (Sí, No, No sé; descubierto.responder). Una sola pregunta por mensaje; si no contesta, no se repite por esa cuenta en 30 días. Las deudas que sacan plata también avisan "{cuenta} quedó en negativo.".
 - ¿Me lo puedo permitir?: linea_peso_cuotas (T4b) también sale por WhatsApp.
 - Textos: REGLAS_TEXTOS_WHATSAPP D24 (los errores de los servicios salen con "cuenta" en lugar de "billetera", deudas_wpp.texto_error). Tests: tests/deudas/test_deudas_whatsapp_acciones.py.
+- Lectura ampliada (tests/deudas/test_deudas_frases.py): suma "quedé debiendo" y "me fió", ignora números pelados seguidos de cosas en plural ("3 birras"), no toma como saldado lo negado ("no le devolví nada") y descarta "este mes", "el mes pasado", "hoy", "ayer" y "todavía" como lugar del préstamo.
 
 ### Pantalla Deudas (T7a)
 - El front muestra Debés, Te deben y Recordatorios en /app/deudas con estos mismos servicios (docs/reglas/pantallas.md del front). Todo número sale del servidor.

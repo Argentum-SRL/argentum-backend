@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from app.core.jerga import MULTIPLICADORES, NO_ES_MONTO, sufijo_multiplicador_rx
+from app.core.jerga import MULTIPLICADORES, NO_ES_MONTO, multiplicador_de, sufijo_multiplicador_rx
 from app.routers.whatsapp.parsers import _parsear_monto_argentino
 
 UNIDADES = {
@@ -93,14 +93,8 @@ def monto_en_palabras(texto: str) -> Decimal | None:
     t = texto.strip().lower()
     if any(p in t for p in NO_ES_MONTO):
         return None
-    if t in ("medio palo",):
+    if t in ("medio palo", "medio millon", "medio millón", "medio melon", "medio melón"):
         return Decimal("500000")
-    if t in ("palo y medio", "un palo y medio"):
-        return Decimal("1500000")
-    if t in ("luca y media", "una luca y media"):
-        return Decimal("1500")
-    if t in ("millon y medio", "un millon y medio"):
-        return Decimal("1500000")
 
     palabras = t.split()
     if not palabras:
@@ -176,16 +170,20 @@ def buscar_monto(texto: str) -> tuple[Decimal | None, str]:
     if not texto:
         return None, ""
 
-    # 1. Buscar monto numérico
+    # 1. Buscar monto numérico (con "y medio/media" solo si hay multiplicador)
     pat_num = re.search(
-        rf"(?:\$|\b)\d+(?:[.,]\d+)*(?:\s*{sufijo_multiplicador_rx()})?\b",
+        rf"(?:\$|\b)\d+(?:[.,]\d+)*"
+        rf"(?:\s*(?P<mult>{sufijo_multiplicador_rx()})(?P<ym>\s+y\s+medi[oa])?)?\b",
         texto,
         re.IGNORECASE,
     )
     if pat_num:
-        cand = pat_num.group(0).strip()
-        val = _parsear_monto_argentino(cand)
+        ym = pat_num.group("ym")
+        fin_base = pat_num.start("ym") if ym else pat_num.end()
+        val = _parsear_monto_argentino(texto[pat_num.start():fin_base].strip())
         if val is not None and val > 0:
+            if ym:
+                val += Decimal(multiplicador_de(pat_num.group("mult"))) / Decimal(2)
             if val % 1 == 0:
                 val = Decimal(int(val))
             sin_monto = texto[:pat_num.start()] + " " + texto[pat_num.end():]
