@@ -879,7 +879,7 @@ def deshacer_pago_resumen(
                 if tx_pago_id not in conjunto:
                     nuevos.add(tx_pago_id)
 
-        # (2) Saldos bajados por el conjunto que están SALDADO: si hay otro ACTIVO del mismo resumen, sumar su origen
+        # (2) Saldos bajados por el conjunto que están SALDADO: si hay otro del mismo resumen que está o volverá a ACTIVO, sumar su origen
         saldos_bajados_ids = [
             row[0]
             for row in db.query(PagoSaldoArrastrado.saldo_arrastrado_id)
@@ -903,7 +903,10 @@ def deshacer_pago_resumen(
                     .filter(
                         SaldoArrastradoTarjeta.tarjeta_id == s_saldado.tarjeta_id,
                         SaldoArrastradoTarjeta.moneda == s_saldado.moneda,
-                        SaldoArrastradoTarjeta.estado == EstadoSaldoArrastrado.ACTIVO,
+                        or_(
+                            SaldoArrastradoTarjeta.estado == EstadoSaldoArrastrado.ACTIVO,
+                            SaldoArrastradoTarjeta.id.in_(saldos_bajados_ids),
+                        ),
                         SaldoArrastradoTarjeta.id != s_saldado.id,
                     )
                     .all()

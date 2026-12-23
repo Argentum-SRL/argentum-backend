@@ -207,6 +207,31 @@ def test_devolucion_que_uso_un_pago_posterior(db: Session, moneda):
     assert caso.deuda(moneda) == D("95000")
 
 
+@MONEDAS
+@pytest.mark.parametrize("accion", ["borrar", "bajar"])
+@pytest.mark.parametrize("cual", range(4), ids=["el_40000", "el_90000", "el_5000", "el_100000"])
+def test_dos_saldos_saldados_del_mismo_resumen(db: Session, cual, accion, moneda):
+    """El resumen 0 dejó dos saldos (una compra se cargó tarde) y los dos se terminaron de pagar después."""
+    caso = Caso(db)
+    for n in range(3):
+        caso.compra(n, "100000", moneda)
+    pagos = [caso.pagar(0, "40000", moneda), caso.pagar(1, "90000", moneda)]
+    caso.compra(0, "20000", moneda)
+    pagos += [caso.pagar(0, "5000", moneda), caso.pagar(2, "100000", moneda)]
+    assert caso.deuda(moneda) == D("85000")
+    monto = D(pagos[cual].monto)
+    if accion == "borrar":
+        caso.borrar(pagos.pop(cual))
+        assert caso.deuda(moneda) == D("85000") + monto
+    else:
+        editar(caso, pagos[cual], monto=monto - 1000)
+        assert caso.deuda(moneda) == D("86000")
+    assert salio(caso, moneda) == D("320000") - caso.deuda(moneda)
+    for pago in pagos:
+        caso.borrar(pago)
+    assert (caso.deuda(moneda), caso.saldos(moneda), salio(caso, moneda)) == (D("320000"), [], 0)
+
+
 @pytest.mark.parametrize("antes_del_pago", [False, True])
 def test_la_devolucion_cuenta_para_saber_cuanto_se_debe(db: Session, antes_del_pago):
     """Compra de 100.000 y devolución de 25.000: el pago puede llegar a 75.000, no más."""
