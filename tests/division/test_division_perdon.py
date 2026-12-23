@@ -30,6 +30,7 @@ from tests.division.ayuda_anotar import (
     numeros,
     post_gasto,
     verificar_invariantes_grupo,
+    sacar_todo,
 )
 from tests.division.ayuda_grupos import crear_grupo_base, ids_personas, mensaje_error
 
@@ -307,7 +308,7 @@ def test_pe9_borrar_grupo_con_perdon_dejar_y_sacar(sdb, monkeypatch):
     esperado = (D("-9000.00"), D("6000.00"), CERO, D("3000.00"), CERO)
     assert numeros(sdb, esc) == esperado
 
-    r_dej = esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1&anotado=dejar")
+    r_dej = esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1")
     assert r_dej.status_code == 204, r_dej.text
     assert numeros(sdb, esc) == esperado
 
@@ -320,12 +321,11 @@ def test_pe9_borrar_grupo_con_perdon_dejar_y_sacar(sdb, monkeypatch):
     )
     assert ROL_COBRADO not in {item["rol"]: item["monto"] for item in lin["lineas"]}
 
-    # Con sacar en un grupo limpio: todo vuelve a 0.
+    # Sacando todo en un grupo limpio: todo vuelve a 0.
     esc2 = armar_escenario(sdb, monkeypatch)
     _cena_9000(esc2)
     _perdon(esc2, "Beto", "Ana")
-    r_sac = esc2["api"].delete(f"/division/grupos/{esc2['gid']}?version=1&anotado=sacar")
-    assert r_sac.status_code == 204, r_sac.text
+    sacar_todo(sdb, esc2)
     assert numeros(sdb, esc2) == (CERO,) * 5
     for modelo in (Transaccion, Deuda, MovimientoDeuda, AnotacionDivision):
         assert (

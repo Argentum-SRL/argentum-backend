@@ -27,10 +27,7 @@ from app.models.division import (
 from app.models.usuario import Moneda
 from app.services.division import avisos, errores
 from app.services.division.acceso import (
-    controlar_edicion_item,
-    gasto_del_grupo,
-    pase_del_grupo,
-    persona_del_grupo,
+    controlar_edicion_item, gasto_del_grupo, pase_del_grupo, persona_del_grupo,
 )
 from app.services.division.anotar_gastos import SIN_CAMBIO, sincronizar_gasto
 from app.services.division.anotar_pases import fecha_de_transaccion_pase, sincronizar_pase
@@ -39,21 +36,12 @@ from app.services.division.borrar import borrar_grupo
 from app.services.division.errores import ErrorDivision
 from app.services.division.estados import aprobar_gasto, objetar_gasto, resolver_gasto
 from app.services.division.gastos import (
-    DatosGasto,
-    cambiar_gasto,
-    categoria_del_gasto,
-    crear_gasto,
-    eliminar_gasto,
-    restaurar_gasto,
+    DatosGasto, cambiar_gasto, categoria_del_gasto, crear_gasto, eliminar_gasto, restaurar_gasto,
 )
 from app.services.division.grupos import archivar_grupo, cambiar_grupo, reabrir_grupo
 from app.services.division.participantes import cambiar_persona, sacar_persona, sumar_persona
 from app.services.division.pases_hechos import (
-    confirmar_pase,
-    crear_pase,
-    eliminar_pase,
-    rechazar_pase,
-    restaurar_pase,
+    confirmar_pase, crear_pase, eliminar_pase, rechazar_pase, restaurar_pase,
 )
 from app.services.division.perdones import crear_perdon
 from app.services.division.reintegros import cargar_reintegro, quitar_reintegro
@@ -72,11 +60,13 @@ def _ctx_gasto(
     pendiente_nuevo: bool = False,
 ) -> dict[str, Any]:
     return {
-        "gasto": gasto,
-        "gasto_desc": gasto.descripcion,
-        "pasaron_falta": pasaron or [],
-        "pendiente_nuevo": pendiente_nuevo,
+        "gasto": gasto, "gasto_desc": gasto.descripcion,
+        "pasaron_falta": pasaron or [], "pendiente_nuevo": pendiente_nuevo,
     }
+
+
+def _paso_a_pend(estado_antes: str, gasto: GastoDivision) -> bool:
+    return estado_antes != GASTO_PENDIENTE and gasto.estado == GASTO_PENDIENTE
 
 
 def accion_editar_grupo(
@@ -108,9 +98,8 @@ def accion_reabrir_grupo(
 
 def accion_borrar_grupo(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, version: int,
-    anotado: Optional[str] = None,
 ) -> None:
-    _con_aviso(db, grupo, yo, lambda: borrar_grupo(db, grupo, yo, version, anotado))
+    _con_aviso(db, grupo, yo, lambda: borrar_grupo(db, grupo, yo, version))
 
 
 def accion_sumar_persona(
@@ -182,8 +171,9 @@ def accion_editar_gasto(
             resto_sin_anotar=resto_sin_anotar, usuario_pago_id=yo.usuario_id,
             categoria_antes=categoria_antes, anotar=anotar,
         )
-    pend_nuevo = estado_antes != GASTO_PENDIENTE and gasto.estado == GASTO_PENDIENTE
-    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, _ctx_gasto(gasto, pasaron, pend_nuevo))
+    avisos.avisar_si_nuevo(
+        db, grupo, yo, ev_antes, _ctx_gasto(gasto, pasaron, _paso_a_pend(estado_antes, gasto))
+    )
     return gasto
 
 
@@ -201,11 +191,14 @@ def accion_eliminar_gasto(
 def accion_restaurar_gasto(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID, version: int
 ) -> GastoDivision:
-    controlar_edicion_item(grupo, yo, gasto_del_grupo(db, grupo.id, gasto_id).cargado_por_id)
+    gasto_prev = gasto_del_grupo(db, grupo.id, gasto_id)
+    controlar_edicion_item(grupo, yo, gasto_prev.cargado_por_id)
+    estado_antes = gasto_prev.estado
     ev_antes = avisos.ultimo_evento_id(db, grupo.id)
     gasto = restaurar_gasto(db, grupo, yo, gasto_id, version)
     pasaron = sincronizar_gasto(db, grupo, gasto, usuario_pago_id=yo.usuario_id, al_restaurar=True)
-    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, _ctx_gasto(gasto, pasaron))
+    ctx = _ctx_gasto(gasto, pasaron, _paso_a_pend(estado_antes, gasto))
+    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, ctx)
     return gasto
 
 
@@ -224,12 +217,14 @@ def accion_resolver_gasto(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID,
     version: int, como: str,
 ) -> GastoDivision:
+    estado_antes = gasto_del_grupo(db, grupo.id, gasto_id).estado
     ev_antes = avisos.ultimo_evento_id(db, grupo.id)
     gasto = resolver_gasto(db, grupo, yo, gasto_id, version, como)
     pasaron = sincronizar_gasto(
         db, grupo, gasto, usuario_pago_id=yo.usuario_id, al_restaurar=(como == "queda")
     )
-    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, _ctx_gasto(gasto, pasaron))
+    ctx = _ctx_gasto(gasto, pasaron, _paso_a_pend(estado_antes, gasto))
+    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, ctx)
     return gasto
 
 
@@ -251,25 +246,27 @@ def accion_cargar_reintegro(
     version: int, monto: Decimal, *, repartido: bool = False, fecha: Optional[date] = None,
     participante_id: Optional[UUID] = None, transaccion_id: Optional[UUID] = None,
 ) -> GastoDivision:
-    controlar_edicion_item(grupo, yo, gasto_del_grupo(db, grupo.id, gasto_id).cargado_por_id)
-    ev_antes = avisos.ultimo_evento_id(db, grupo.id)
-    pasaron: list[ParticipanteDivision] = []
+    gasto_prev = gasto_del_grupo(db, grupo.id, gasto_id)
+    controlar_edicion_item(grupo, yo, gasto_prev.cargado_por_id)
+    estado_antes, ev_antes, pasaron = gasto_prev.estado, avisos.ultimo_evento_id(db, grupo.id), []
     gasto = cargar_reintegro(
         db, grupo, yo, gasto_id, version, monto, repartido=repartido, fecha=fecha,
         participante_id=participante_id, transaccion_id=transaccion_id, falta_pago_out=pasaron,
     )
-    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, _ctx_gasto(gasto, pasaron))
+    ctx = _ctx_gasto(gasto, pasaron, _paso_a_pend(estado_antes, gasto))
+    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, ctx)
     return gasto
 
 
 def accion_quitar_reintegro(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID, version: int
 ) -> GastoDivision:
-    controlar_edicion_item(grupo, yo, gasto_del_grupo(db, grupo.id, gasto_id).cargado_por_id)
-    ev_antes = avisos.ultimo_evento_id(db, grupo.id)
-    pasaron: list[ParticipanteDivision] = []
+    gasto_prev = gasto_del_grupo(db, grupo.id, gasto_id)
+    controlar_edicion_item(grupo, yo, gasto_prev.cargado_por_id)
+    estado_antes, ev_antes, pasaron = gasto_prev.estado, avisos.ultimo_evento_id(db, grupo.id), []
     gasto = quitar_reintegro(db, grupo, yo, gasto_id, version, falta_pago_out=pasaron)
-    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, _ctx_gasto(gasto, pasaron))
+    ctx = _ctx_gasto(gasto, pasaron, _paso_a_pend(estado_antes, gasto))
+    avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, ctx)
     return gasto
 
 

@@ -37,6 +37,7 @@ from tests.division.ayuda_anotar import (
     resumen,
     saldo_cuenta,
     verificar_invariantes_grupo,
+    sacar_todo,
 )
 from tests.division.ayuda_grupos import mensaje_error
 
@@ -406,10 +407,9 @@ def test_az2_borrar_grupos_al_azar(sdb, monkeypatch):
         antes = _todos_los_numeros(sdb, esc)
         detalle = api.get(f"/division/grupos/{esc['gid']}").json()
         dejar = corrida % 2 == 0
-        r = api.delete(
-            f"/division/grupos/{esc['gid']}?version={detalle['version']}"
-            f"&anotado={'dejar' if dejar else 'sacar'}"
-        )
+        if not dejar:
+            sacar_todo(sdb, esc)
+        r = api.delete(f"/division/grupos/{esc['gid']}?version={detalle['version']}")
         assert r.status_code == 204, (corrida, r.text)
         if dejar:
             assert _todos_los_numeros(sdb, esc) == antes, corrida

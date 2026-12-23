@@ -475,17 +475,16 @@ def editar_mi_anotacion_grupo(
 def eliminar_grupo(
     grupo_id: UUID,
     version: int = Query(..., ge=1),
-    anotado: Optional[Literal["dejar", "sacar"]] = Query(None),
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ) -> None:
-    """Borra un grupo, dejando o sacando lo que ya está anotado en mis cuentas."""
+    """Borra un grupo. Lo anotado en las cuentas de cada persona queda."""
 
     def _op():
         grupo, yo = grupo_para_cambiar(
             db, usuario.id, grupo_id, archivado_ok=True, permiso=PERMISO_DUENO
         )
-        acciones.accion_borrar_grupo(db, grupo, yo, version, anotado)
+        acciones.accion_borrar_grupo(db, grupo, yo, version)
 
     _correr(db, _op)
 

@@ -19,15 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.core.politica_notificaciones import aviso_activo
 from app.models.division import (
-    AVISOS_MIOS,
-    AVISOS_NUNCA,
-    PASE_AVISADO,
-    ROL_DUENO,
-    EventoDivision,
-    GrupoDivision,
-    PagadorGastoDivision,
-    ParteGastoDivision,
-    ParticipanteDivision,
+    AVISOS_MIOS, AVISOS_NUNCA, PASE_AVISADO, ROL_DUENO, EventoDivision, GrupoDivision,
+    PagadorGastoDivision, ParteGastoDivision, ParticipanteDivision,
 )
 from app.models.notificacion import NivelNotificacion, Notificacion, TipoNotificacion
 from app.services.evento_service import emitir_evento_actualizacion
@@ -306,13 +299,16 @@ def _avisar_interno(
                 ya_avisados.add(dest.id)
 
     # N25: al dueño, por un gasto pendiente.
-    if evento.tipo in ("gasto_cargado", "gasto_cambiado") and ctx.get("pendiente_nuevo"):
+    eventos_pend = (
+        "gasto_cargado", "gasto_cambiado", "gasto_resuelto",
+        "gasto_restaurado", "reintegro_repartido", "reintegro_quitado",
+    )
+    if evento.tipo in eventos_pend and ctx.get("pendiente_nuevo"):
         if dueno is not None and dueno.avisos != AVISOS_NUNCA:
             crear_notificacion(
                 usuario_id=dueno.usuario_id,
                 mensaje=texto_division_gasto_pendiente(actor, desc_g, grupo.nombre),
-                grupo_agrupacion_override=f"GRUPO_DIVISION_N25_{evento.id}_{dueno.id}",
-                **kw_comun,
+                grupo_agrupacion_override=f"GRUPO_DIVISION_N25_{evento.id}_{dueno.id}", **kw_comun,
             )
             ya_avisados.add(dueno.id)
 

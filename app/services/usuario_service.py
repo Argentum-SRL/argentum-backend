@@ -418,6 +418,11 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
                     logger.warning("Error al eliminar archivo de foto del usuario", exc_info=True)
 
     try:
+        # Bloquear primero los grupos de división donde participa o es dueño para que quien esté
+        # cargando un gasto espere o termine antes de borrar filas de este usuario.
+        from app.services.division import desvincular_usuario
+        desvincular_usuario(db, usuario_id, solo_bloquear=True)
+
         # Reasignar admin_id de importaciones de otros usuarios donde este usuario sea admin para evitar violación de FK
         db.execute(
             update(ImportacionResumen)

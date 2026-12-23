@@ -171,6 +171,9 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
                 assert "duda_por_id" not in {
                     c["name"] for c in inspect(conn).get_columns("gastos_division")
                 }
+                assert "falta_aprobar" not in {
+                    c["name"] for c in inspect(conn).get_columns("gastos_division")
+                }
                 assert "avisos" not in {
                     c["name"] for c in inspect(conn).get_columns("participantes_division")
                 }

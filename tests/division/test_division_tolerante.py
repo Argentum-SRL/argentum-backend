@@ -462,7 +462,9 @@ def test_az5_cuarenta_corridas_entre_ana_y_beto(sdb, monkeypatch):
                     json={"version": info["version"]},
                 )
                 assert r.status_code == 200, (corrida, op_idx, r.text)
-                info["version"] = r.json()["version"]
+                gd = r.json()
+                info["version"] = gd["version"]
+                info["estado"] = gd["estado"]
                 gastos_vivos[gid_g] = info
 
             elif accion == "alta_pase":

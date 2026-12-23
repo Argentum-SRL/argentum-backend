@@ -19,10 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.catalogo_categorias import obtener_categoria, obtener_subcategoria
 from app.core.division import ModoReparto
 from app.models.division import (
-    GASTO_FIRME,
-    GASTO_PENDIENTE,
     ITEM_CONSUMO,
-    ROL_DUENO,
     ConsumoItemDivision,
     GastoDivision,
     GrupoDivision,
@@ -32,7 +29,7 @@ from app.models.division import (
     ParticipanteDivision,
 )
 from app.models.usuario import Moneda
-from app.services.division import ajustes as aj, errores
+from app.services.division import ajustes as aj, aprobacion, errores
 from app.services.division.acceso import gasto_del_grupo
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
@@ -168,11 +165,11 @@ def crear_gasto(
         datos.ajuste, quien.id, reparto.pagadores,
         {pt.participante_id: pt.monto for pt in reparto.partes}, {p.id for p in personas}, turno,
     )
-    estado = GASTO_PENDIENTE if (grupo.aprueba_dueno and quien.rol != ROL_DUENO) else GASTO_FIRME
+    estado, falta_aprobar = aprobacion.al_crear(grupo, quien)
     gasto = GastoDivision(
         grupo_id=grupo.id, descripcion=desc, categoria=cat, subcategoria=sub,
         fecha=fecha_gasto, moneda=moneda, total=total_q, modo=datos.modo.value,
-        turno=turno, estado=estado, cargado_por_id=quien.id,
+        turno=turno, estado=estado, falta_aprobar=falta_aprobar, cargado_por_id=quien.id,
     )
     aj.aplicar_ajuste_a_gasto(gasto, ajuste)
     db.add(gasto)
@@ -230,11 +227,8 @@ def cambiar_gasto(
     gasto.modo = datos.modo.value
     aj.aplicar_ajuste_a_gasto(gasto, ajuste)
     claves_plata = ("total", "moneda", "pagadores", "partes", "ajuste")
-    if (
-        grupo.aprueba_dueno and quien.rol != ROL_DUENO and gasto.estado == GASTO_FIRME
-        and any(antes.get(k) != despues.get(k) for k in claves_plata)
-    ):
-        gasto.estado = GASTO_PENDIENTE
+    if any(antes.get(k) != despues.get(k) for k in claves_plata):
+        aprobacion.al_cambiar_plata(grupo, quien, gasto)
     gasto.version += 1
 
     item_ids = select(ItemGastoDivision.id).where(ItemGastoDivision.gasto_id == gasto.id)
@@ -263,6 +257,7 @@ def eliminar_gasto(
     antes, _ = foto_desde_db(db, gasto, personas_del_grupo(db, grupo.id))
     gasto.borrado_en = datetime.now(timezone.utc)
     gasto.borrado_por_id = quien.id
+    aprobacion.al_eliminar(quien, gasto)
     gasto.version += 1
     db.flush()
     anotar(db, grupo, quien, "gasto_eliminado", "gasto", gasto.id, antes=antes)
@@ -280,6 +275,7 @@ def restaurar_gasto(
         raise ErrorDivision(errores.GASTO_CAMBIO, 409)
     gasto.borrado_en = None
     gasto.borrado_por_id = None
+    aprobacion.al_restaurar(grupo, quien, gasto)
     gasto.version += 1
     db.flush()
     despues, _ = foto_desde_db(db, gasto, personas_del_grupo(db, grupo.id))

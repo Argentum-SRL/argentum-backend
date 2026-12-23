@@ -255,7 +255,7 @@ def test_pa5_guardas_categoria_que_es_plata_cobros_y_whatsapp(sdb, monkeypatch):
     assert transaccion_service.es_de_un_grupo(sdb, sdb.get(Transaccion, parte_tx.id)) is True
 
     # Al borrar el grupo con dejar, las guardas pasan a TEXTO_DEUDA_*.
-    assert esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1&anotado=dejar").status_code == 204
+    assert esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1").status_code == 204
     with pytest.raises(HTTPException) as exc_de:
         transaccion_service.actualizar_transaccion(
             sdb, esc["ana"].id, ing.id, TransaccionUpdate(monto=D("12000")), commit=False
@@ -343,7 +343,7 @@ def test_pa8_eliminar_la_deuda_de_un_grupo_borrado_se_lleva_la_parte(sdb, monkey
     assert r_p.status_code == 201, r_p.text
     antes = numeros(sdb, esc)
     api, gid = esc["api"], esc["gid"]
-    assert api.delete(f"/division/grupos/{gid}?version=1&anotado=dejar").status_code == 204
+    assert api.delete(f"/division/grupos/{gid}?version=1").status_code == 204
     assert numeros(sdb, esc) == antes
     deuda_id = sdb.scalar(select(Deuda.id).where(Deuda.usuario_id == esc["ana"].id))
     assert api.delete(f"/deudas/{deuda_id}").status_code in (200, 204)
@@ -372,7 +372,7 @@ def test_pa9_pago_de_un_grupo_borrado_con_una_parte_de_un_pase(sdb, monkeypatch,
     })
     assert r_cena.status_code == 201, r_cena.text
     version = api.get(f"/division/grupos/{esc['gid']}").json()["version"]
-    url = f"/division/grupos/{esc['gid']}?version={version}&anotado=dejar"
+    url = f"/division/grupos/{esc['gid']}?version={version}"
     assert api.delete(url).status_code == 204
     antes = numeros(sdb, esc)
 

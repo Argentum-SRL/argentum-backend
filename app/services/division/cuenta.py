@@ -92,8 +92,26 @@ def _heredero(db: Session, grupo_id: UUID, usuario_id: UUID) -> Optional[Partici
     ).scalar_one_or_none()
 
 
-def desvincular_usuario(db: Session, usuario_id: UUID) -> None:
+def bloquear_grupos_usuario(db: Session, usuario_id: UUID) -> None:
+    """Bloquea con FOR UPDATE, ordenados por id, los grupos donde participa o es dueño."""
+    participa = select(ParticipanteDivision.grupo_id).where(
+        ParticipanteDivision.usuario_id == usuario_id
+    )
+    db.scalars(
+        select(GrupoDivision.id)
+        .where((GrupoDivision.dueno_id == usuario_id) | (GrupoDivision.id.in_(participa)))
+        .order_by(GrupoDivision.id)
+        .with_for_update()
+    ).all()
+
+
+def desvincular_usuario(
+    db: Session, usuario_id: UUID, *, solo_bloquear: bool = False
+) -> None:
     """Saca a una persona de la división de gastos antes de borrar su cuenta. No hace commit."""
+    bloquear_grupos_usuario(db, usuario_id)
+    if solo_bloquear:
+        return
     db.execute(
         update(Transaccion)
         .where(Transaccion.usuario_id == usuario_id)

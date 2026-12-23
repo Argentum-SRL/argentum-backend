@@ -326,6 +326,10 @@ class GastoDivision(Base):
         nullable=True,
     )
     duda_motivo: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Alguien que no es el dueño cambió la plata y el dueño todavía no aprobó esa versión.
+    falta_aprobar: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora
     )

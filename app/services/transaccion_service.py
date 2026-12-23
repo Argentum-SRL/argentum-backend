@@ -2,7 +2,7 @@ import logging
 from uuid import UUID
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import NoReturn, Optional
 from fastapi import HTTPException
 from sqlalchemy import select, desc, or_, delete, not_, and_, func, cast, String
 from sqlalchemy.orm import Session, joinedload
@@ -42,6 +42,13 @@ TEXTO_GRUPO_EDITAR = "Este movimiento es de un grupo. El monto y la fecha se cam
 TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
 TEXTO_GRUPO_BORRADO = "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
 TEXTO_GRUPO_SALIDO = "Este movimiento viene de un grupo del que saliste. Eliminalo y cargalo de nuevo."
+TEXTO_GRUPO_BORRADO_PARTE = "Es de un grupo borrado. Eliminalo y cargá solo tu parte. El resto sigue en Deudas."
+TEXTO_GRUPO_SALIDO_PARTE = (
+    "Es de un grupo del que saliste. Eliminalo y cargá solo tu parte. El resto sigue en Deudas."
+)
+TEXTO_MENOS_QUE_LO_DE_OTROS = (
+    "El monto no puede ser menor que la parte de los otros más el reintegro."
+)
 TEXTO_DE_UN_REINTEGRO = "Este movimiento viene de un reintegro. Cambialo desde la compra."
 TEXTO_REINTEGRO_DE_GRUPO = "Ese reintegro está repartido en un grupo. Se cambia desde el grupo."
 CAMPOS_DE_PLATA = (
@@ -82,6 +89,106 @@ def _partes_pase_grupo(db: Session, tx: Transaccion) -> list[AnotacionDivision]:
     return list(db.scalars(stmt).all())
 
 
+def frenar_compra_suelta(db: Session, anot: AnotacionDivision) -> NoReturn:
+    """
+    400 que dice qué hacer con una compra de un grupo borrado o del que salí. Si presté parte, al eliminarla ese
+    préstamo sigue en Deudas: hay que cargar solo mi parte para no contarlo dos veces.
+    """
+    presto = db.scalars(
+        select(Transaccion.id).where(
+            Transaccion.anotacion_division_id == anot.id, Transaccion.rol_deuda == ROL_PRESTADO
+        ).limit(1)
+    ).first() is not None
+    if anot.congelada:
+        raise HTTPException(
+            status_code=400, detail=TEXTO_GRUPO_SALIDO_PARTE if presto else TEXTO_GRUPO_SALIDO
+        )
+    raise HTTPException(
+        status_code=400, detail=TEXTO_GRUPO_BORRADO_PARTE if presto else TEXTO_GRUPO_BORRADO
+    )
+
+
+def _compra_corregible(db: Session, tx: Transaccion, cambian: dict) -> bool:
+    """
+    True si es una compra de un grupo ya borrado, pagada desde una cuenta, y solo cambian el monto,
+    la fecha, la cuenta o el método. Los pares de lo prestado suman cero, así que la diferencia de
+    monto es toda mía. Con tarjeta, con sobrantes de reintegro o descuento o con partes de un pase
+    sigue el camino de eliminarla y cargarla de nuevo.
+    """
+    anot = _anotacion_de_grupo(db, tx)
+    if (
+        anot is None
+        or anot.gasto_id is None
+        or anot.congelada
+        or tx.id != anot.transaccion_id
+        or tx.tarjeta_id is not None
+        or tx.grupo_cuotas_id is not None
+        or not de_grupo_borrado(db, anot)
+        or not set(cambian) <= {"monto", "fecha", "billetera_id", "metodo_pago"}
+        or cambian.get("metodo_pago") == MetodoPago.CREDITO
+        or any(valor is None for valor in cambian.values())
+        or _partes_pase_grupo(db, tx)
+    ):
+        return False
+    datos_medios = db.scalars(
+        select(AnotacionDivision.datos_pago).where(
+            AnotacionDivision.gasto_id == anot.gasto_id,
+            AnotacionDivision.participante_id == anot.participante_id,
+            AnotacionDivision.usuario_id == anot.usuario_id,
+        )
+    ).all()
+    if any((d or {}).get("reintegro_de_mas") or (d or {}).get("descuento_de_mas") for d in datos_medios):
+        return False
+    if "monto" in cambian:
+        espejos = db.scalars(select(Transaccion).where(Transaccion.reintegro_de_id == tx.id)).all()
+        minimo = sum((abs(Decimal(str(e.monto))) for e in espejos), Decimal("0"))
+        if Decimal(str(cambian["monto"])) < minimo:
+            raise HTTPException(status_code=400, detail=TEXTO_MENOS_QUE_LO_DE_OTROS)
+    return True
+
+
+def mover_fila_de_par(
+    db: Session, tx: Transaccion, nueva_fecha: date, hoy: date, es_gasto: bool
+) -> None:
+    """Pasa de fecha una fila de un par de grupo, con su saldo y su presupuesto. Sin commit."""
+    debe_aplicar = nueva_fecha <= hoy
+    if tx.fecha == nueva_fecha and tx.saldo_aplicado == debe_aplicar:
+        return
+
+    def _impactar(signo: int) -> None:
+        bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
+        cuenta = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
+        if cuenta is not None:
+            monto = Decimal(str(tx.monto))
+            impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
+            aplicar_impacto_saldo(cuenta, signo * impacto, tx.fecha)
+
+    if tx.saldo_aplicado:
+        if es_gasto:
+            presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=True, commit=False)
+        _impactar(-1)
+        tx.saldo_aplicado = False
+    tx.fecha = nueva_fecha
+    if debe_aplicar:
+        _impactar(1)
+        tx.saldo_aplicado = True
+        if es_gasto:
+            presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=False, commit=False)
+
+
+def _seguir_la_fecha_de_la_compra(db: Session, compra: Transaccion) -> None:
+    """La parte de otros y lo prestado de esa compra pasan a su nueva fecha."""
+    for fila in db.scalars(
+        select(Transaccion).where(
+            Transaccion.anotacion_division_id == compra.anotacion_division_id,
+            Transaccion.id != compra.id,
+        )
+    ).all():
+        es_parte = fila.reintegro_de_id == compra.id and fila.tipo_espejo == "parte"
+        if es_parte or fila.rol_deuda == ROL_PRESTADO:
+            mover_fila_de_par(db, fila, compra.fecha, _hoy_argentina(), es_gasto=es_parte)
+
+
 def frenar_si_es_de_grupo(db: Session, tx: Transaccion, eliminar: bool) -> None:
     """Frena cambiarle la plata o eliminar una fila de grupo (o con partes de un grupo)."""
     anot = _anotacion_de_grupo(db, tx)
@@ -100,7 +207,7 @@ def frenar_si_es_de_grupo(db: Session, tx: Transaccion, eliminar: bool) -> None:
     if not de_grupo_borrado(db, anot):
         raise HTTPException(status_code=400, detail=TEXTO_GRUPO_ELIMINAR if eliminar else TEXTO_GRUPO_EDITAR)
     if es_compra:
-        raise HTTPException(status_code=400, detail=TEXTO_GRUPO_SALIDO if anot.congelada else TEXTO_GRUPO_BORRADO)
+        frenar_compra_suelta(db, anot)
     raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR if eliminar else TEXTO_DEUDA_EDITAR)
 
 
@@ -712,11 +819,13 @@ def actualizar_transaccion(
 ) -> Transaccion:
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
     datos_grupo = data.model_dump(exclude_unset=True)
-    if any(
-        c in datos_grupo and str(datos_grupo[c]) != str(getattr(transaccion, c, None))
+    cambian = {
+        c: datos_grupo[c] for c in CAMPOS_DE_PLATA
+        if c in datos_grupo and str(datos_grupo[c]) != str(getattr(transaccion, c, None))
         and datos_grupo[c] != getattr(transaccion, c, None)
-        for c in CAMPOS_DE_PLATA
-    ):
+    }
+    corrige_compra = bool(cambian) and _compra_corregible(db, transaccion, cambian)
+    if cambian and not corrige_compra:
         frenar_si_es_de_grupo(db, transaccion, eliminar=False)
         _frenar_reintegro_de_grupo(db, transaccion)
     if transaccion.movimiento_deuda_id is not None:
@@ -877,6 +986,9 @@ def actualizar_transaccion(
             
     # Impacto en presupuestos (Aplicar con datos nuevos)
     presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
+
+    if corrige_compra and "fecha" in cambian:
+        _seguir_la_fecha_de_la_compra(db, transaccion)
 
     # División de gastos (7.14 D2): si cambia categoría o subcategoría, sus espejos "parte" marcados la siguen.
     if "categoria_id" in update_data or "subcategoria_id" in update_data:

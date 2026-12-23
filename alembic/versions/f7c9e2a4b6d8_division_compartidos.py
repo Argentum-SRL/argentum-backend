@@ -5,9 +5,10 @@ Qué hace:
 - Crea sesiones_invitado_division (con CHECK rol carga|mira y rol 'carga' pide participante_id,
   índices uq_sesiones_invitado_division_token, grupo_id y participante_id) y
   claves_invitado_division (con índice único (sesion_id, clave)), ambas con RLS en PostgreSQL.
-- Agrega gastos_division.duda_por_id (FK participantes_division) y duda_motivo con CHECK
+- Agrega gastos_division.duda_por_id (FK participantes_division), duda_motivo (con CHECK
   ck_gastos_division_duda: (estado = 'en_duda') = (duda_por_id IS NOT NULL) y sin motivo si no
-  hay duda_por_id. Si hubiera algún gasto en_duda sin persona, completa duda_por_id = cargado_por_id.
+  hay duda_por_id) y falta_aprobar (Boolean NOT NULL, por defecto false). Si hubiera algún gasto
+  en_duda sin persona, completa duda_por_id = cargado_por_id.
 - Agrega participantes_division.avisos ('todos', 'mios' o 'nunca', por defecto 'todos') con CHECK.
 - Agrega grupos_division.editan ('todos' o 'propios', por defecto 'todos') y resuelven ('dueno' o
   'partes', por defecto 'dueno'), con CHECK.
@@ -23,7 +24,7 @@ Invariante de datos:
 
 Cómo se vuelve atrás:
 - Ejecutar `alembic downgrade e6b8d1f3a5c7`: borra notificaciones GRUPO_DIVISION, quita
-  grupos_activo, editan, resuelven, congelada, avisos, duda_por_id y duda_motivo, y elimina claves_invitado_division y
+  grupos_activo, editan, resuelven, congelada, avisos, falta_aprobar, duda_por_id y duda_motivo, y elimina claves_invitado_division y
   sesiones_invitado_division. En PostgreSQL el valor GRUPO_DIVISION queda en el enum sin uso.
 
 Revision ID: f7c9e2a4b6d8
@@ -185,6 +186,12 @@ def upgrade() -> None:
             "gastos_division",
             sa.Column("duda_motivo", sa.String(length=200), nullable=True),
         )
+        op.add_column(
+            "gastos_division",
+            sa.Column(
+                "falta_aprobar", sa.Boolean(), server_default=sa.text("false"), nullable=False
+            ),
+        )
         op.create_foreign_key(
             "fk_gastos_division_duda_por_id",
             "gastos_division",
@@ -223,6 +230,11 @@ def upgrade() -> None:
             )
             batch_op.add_column(
                 sa.Column("duda_motivo", sa.String(length=200), nullable=True)
+            )
+            batch_op.add_column(
+                sa.Column(
+                    "falta_aprobar", sa.Boolean(), server_default=sa.text("false"), nullable=False
+                )
             )
             batch_op.create_foreign_key(
                 "fk_gastos_division_duda_por_id",
@@ -296,6 +308,7 @@ def downgrade() -> None:
         op.drop_constraint(
             "fk_gastos_division_duda_por_id", "gastos_division", type_="foreignkey"
         )
+        op.drop_column("gastos_division", "falta_aprobar")
         op.drop_column("gastos_division", "duda_motivo")
         op.drop_column("gastos_division", "duda_por_id")
     else:
@@ -307,6 +320,7 @@ def downgrade() -> None:
         with op.batch_alter_table("gastos_division") as batch_op:
             batch_op.drop_constraint("ck_gastos_division_duda", type_="check")
             batch_op.drop_constraint("fk_gastos_division_duda_por_id", type_="foreignkey")
+            batch_op.drop_column("falta_aprobar")
             batch_op.drop_column("duda_motivo")
             batch_op.drop_column("duda_por_id")
 

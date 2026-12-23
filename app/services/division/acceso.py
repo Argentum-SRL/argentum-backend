@@ -23,6 +23,7 @@ from app.models.division import (
     GRUPO_BORRADO,
     ROL_CARGA,
     ROL_DUENO,
+    ROL_MIRA,
     GastoDivision,
     GrupoDivision,
     ParticipanteDivision,
@@ -167,6 +168,11 @@ def tiene_acceso(db: Session, persona: ParticipanteDivision) -> bool:
     if persona.usuario_id is not None:
         return True
     return tiene_sesion_viva(db, persona)
+
+
+def puede_confirmar(db: Session, persona: ParticipanteDivision) -> bool:
+    """True si la persona tiene acceso al grupo y rol distinto de mirar."""
+    return persona.rol != ROL_MIRA and tiene_acceso(db, persona)
 
 
 def personas_con_acceso(db: Session, grupo_id: UUID) -> set[UUID]:

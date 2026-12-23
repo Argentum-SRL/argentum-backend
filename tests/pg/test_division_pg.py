@@ -509,7 +509,7 @@ def test_pg6_reintegro_repartido_y_borrar_dejando_en_postgresql(SessionTesting, 
             assert _numeros_pg(s, uid, banco_id, hoy) == an2
 
             g, y = grupo_para_cambiar(s, uid, gid)
-            borrar_grupo(s, g, y, 1, "dejar")
+            borrar_grupo(s, g, y, 1)
             s.commit()
             assert _numeros_pg(s, uid, banco_id, hoy) == an2
             deuda = resumen_deudas(s, uid, hoy=hoy).te_deben[0]
@@ -525,7 +525,7 @@ def test_pg6_reintegro_repartido_y_borrar_dejando_en_postgresql(SessionTesting, 
 
 @pytest.mark.parametrize("vuelta", range(4))
 def test_pg7_borrar_y_cargar_un_gasto_a_la_vez(SessionTesting, monkeypatch, vuelta):
-    """PG7: el gasto entra antes de borrar (y se saca) o da 404; nunca queda anotado."""
+    """PG7: el gasto entra antes de borrar (y queda guardado) o da 404 y no se anota nada."""
     hoy = date(2026, 12, 22)
     fijar_hoy(monkeypatch, hoy)
     uid, gid, pids = _crear_dueno_y_grupo(SessionTesting)
@@ -558,7 +558,7 @@ def test_pg7_borrar_y_cargar_un_gasto_a_la_vez(SessionTesting, monkeypatch, vuel
             try:
                 barrera.wait(timeout=5)
                 g, y = grupo_para_cambiar(ses, uid, gid, archivado_ok=True)
-                borrar_grupo(ses, g, y, 1, "sacar")
+                borrar_grupo(ses, g, y, 1)
                 ses.commit()
                 return "borrado"
             finally:
@@ -572,11 +572,17 @@ def test_pg7_borrar_y_cargar_un_gasto_a_la_vez(SessionTesting, monkeypatch, vuel
         s = SessionTesting()
         try:
             cero = Decimal("0.00")
-            assert _numeros_pg(s, uid, banco_id, hoy) == (cero, cero, cero)
-            for modelo in (Transaccion, Deuda, AnotacionDivision):
-                assert s.scalar(
-                    select(func.count(modelo.id)).where(modelo.usuario_id == uid)
-                ) == 0
+            if carga.result() == "cargado":
+                # Son tres: 1000 míos y 2000 que me deben.
+                quedo = (Decimal("-3000.00"), Decimal("1000.00"), Decimal("2000.00"))
+                assert _numeros_pg(s, uid, banco_id, hoy) == quedo
+                assert s.scalars(select(Deuda.grupo_division_id).where(Deuda.usuario_id == uid)).all() == [None]
+            else:
+                assert _numeros_pg(s, uid, banco_id, hoy) == (cero, cero, cero)
+                for modelo in (Transaccion, Deuda, AnotacionDivision):
+                    assert s.scalar(
+                        select(func.count(modelo.id)).where(modelo.usuario_id == uid)
+                    ) == 0
         finally:
             s.close()
     finally:

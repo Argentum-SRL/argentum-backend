@@ -134,10 +134,9 @@ def apagar_link(
         raise ErrorDivision(errores.NO_EXISTE_LINK, 404)
 
     ahora = datetime.now(timezone.utc)
-    if inv.revocada_en is not None:
-        return _link_dict(inv, ahora)
-
-    inv.revocada_en = ahora
+    ya_apagado = inv.revocada_en is not None
+    if not ya_apagado:
+        inv.revocada_en = ahora
     if cerrar_entradas:
         db.execute(
             update(SesionInvitadoDivision)
@@ -148,8 +147,11 @@ def apagar_link(
             .values(cerrada_en=ahora),
             execution_options={"synchronize_session": False},
         )
-    db.flush()
-    anotar(db, grupo, yo, "link_apagado", "invitacion", inv.id)
+    if not ya_apagado:
+        db.flush()
+        anotar(db, grupo, yo, "link_apagado", "invitacion", inv.id)
+    elif cerrar_entradas:
+        db.flush()
     return _link_dict(inv, ahora)
 
 

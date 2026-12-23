@@ -165,7 +165,7 @@ def test_aj4_descuento_pasa_mi_parte_reintegro_validaciones_y_borrado(sdb, monke
     ).scalar_one()
     desc_ids2 = [UUID(i) for i in anot2.datos_pago["descuento_de_mas"]]
     compra_id2 = g2["mi_anotacion"]["transaccion_id"]
-    assert esc2["api"].delete(f"/division/grupos/{esc2['gid']}?version=1&anotado=dejar").status_code == 204
+    assert esc2["api"].delete(f"/division/grupos/{esc2['gid']}?version=1").status_code == 204
     assert esc2["api"].delete(f"/transacciones/{compra_id2}").status_code in (200, 204)
     sdb.expire_all()
     for tx_id in desc_ids2:

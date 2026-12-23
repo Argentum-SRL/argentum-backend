@@ -59,6 +59,8 @@ _CLAVES_INTERNAS_PAGO = frozenset({
     "resto_sin_anotar",
     "categorias",
     "prepago_id",
+    "cuotas_pagadas",
+    "congelada_hasta",
 })
 _CLAVES_DE_DONDE_SALIO = ("transaccion_id", "tarjeta_id", "cuenta_id")
 

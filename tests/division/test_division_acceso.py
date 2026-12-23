@@ -77,7 +77,7 @@ def _casos_con_grupo(
             {"anotar": "preguntar"},
         ),
         ("DELETE", "/division/grupos/{grupo_id}"): (
-            "/division/grupos/{gid}?version=1&anotado=sacar",
+            "/division/grupos/{gid}?version=1",
             None,
         ),
         ("POST", "/division/grupos/{grupo_id}/archivar"): (

@@ -21,7 +21,7 @@ from app.models.division import (
     GrupoDivision,
     ParticipanteDivision,
 )
-from app.services.division import errores
+from app.services.division import aprobacion, errores
 from app.services.division.acceso import gasto_del_grupo
 from app.services.division.errores import ErrorDivision
 from app.services.division.eventos import anotar
@@ -51,6 +51,7 @@ def objetar_gasto(
     gasto.estado = GASTO_EN_DUDA
     gasto.duda_por_id = yo.id
     gasto.duda_motivo = motivo_limpio
+    aprobacion.al_objetar(yo, gasto)
     gasto.version += 1
     db.flush()
     anotar(
@@ -89,12 +90,13 @@ def resolver_gasto(
     if gasto.version != version:
         raise ErrorDivision(errores.GASTO_CAMBIO, 409)
 
-    gasto.estado = GASTO_FIRME
     gasto.duda_por_id = None
     gasto.duda_motivo = None
     if como == "eliminar":
+        gasto.estado = GASTO_FIRME
         return eliminar_gasto(db, grupo, yo, gasto.id, version)
 
+    aprobacion.al_resolver_queda(grupo, yo, gasto)
     gasto.version += 1
     db.flush()
     anotar(
@@ -127,7 +129,7 @@ def aprobar_gasto(
     if gasto.version != version:
         raise ErrorDivision(errores.GASTO_CAMBIO, 409)
 
-    gasto.estado = GASTO_FIRME
+    aprobacion.al_aprobar(gasto)
     gasto.version += 1
     db.flush()
     anotar(

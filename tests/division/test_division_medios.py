@@ -28,6 +28,7 @@ from tests.division.ayuda_anotar import (
     post_gasto,
     saldo_cuenta,
     verificar_invariantes_grupo,
+    sacar_todo,
 )
 from tests.division.ayuda_grupos import mensaje_error
 
@@ -463,8 +464,8 @@ def test_me8_ciclo_vida_borrado_y_cuotas_con_varios_medios(sdb, monkeypatch):
     assert numeros(sdb, esc) == esperado
     verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"])
 
-    # Borrar con sacar -> todo 0.
-    assert esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1&anotado=sacar").status_code == 204
+    # Sacar todo -> 0.
+    sacar_todo(sdb, esc)
     assert numeros(sdb, esc) == (CERO,) * 5
     assert sdb.scalar(select(func.count(Transaccion.id)).where(Transaccion.usuario_id == esc["ana"].id)) == 0
     assert sdb.scalar(select(func.count(Deuda.id)).where(Deuda.usuario_id == esc["ana"].id)) == 0
@@ -473,7 +474,7 @@ def test_me8_ciclo_vida_borrado_y_cuotas_con_varios_medios(sdb, monkeypatch):
     esc2 = armar_escenario(sdb, monkeypatch)
     g2 = _cena_me1(esc2)
     antes2 = numeros(sdb, esc2)
-    assert esc2["api"].delete(f"/division/grupos/{esc2['gid']}?version=1&anotado=dejar").status_code == 204
+    assert esc2["api"].delete(f"/division/grupos/{esc2['gid']}?version=1").status_code == 204
     assert numeros(sdb, esc2) == antes2
     for pago in g2["mi_anotacion"]["pagos"]:
         assert esc2["api"].delete(f"/transacciones/{pago['transaccion_id']}").status_code in (200, 204)
@@ -603,7 +604,7 @@ def test_me10_grupo_borrado_eliminar_una_compra_rehace_lo_que_sobro(sdb, monkeyp
         })
         assert r.status_code == 200, r.text
         assert numeros(sdb, esc)[1:3] == (CERO, D("1000.00"))
-        url = f"/division/grupos/{esc['gid']}?version=1&anotado=dejar"
+        url = f"/division/grupos/{esc['gid']}?version=1"
         assert esc["api"].delete(url).status_code == 204
         tx_id = pagos[primero]["transaccion_id"]
         assert esc["api"].delete(f"/transacciones/{tx_id}").status_code in (200, 204)
@@ -623,7 +624,7 @@ def test_me11_eliminar_la_deuda_se_lleva_lo_que_sobro_de_otro_medio(sdb, monkeyp
         "version": 1, "monto": "4000", "transaccion_id": visa_tx,
     })
     assert r.status_code == 200, r.text
-    assert api.delete(f"/division/grupos/{gid}?version=1&anotado=dejar").status_code == 204
+    assert api.delete(f"/division/grupos/{gid}?version=1").status_code == 204
     assert api.delete(f"/transacciones/{banco_tx}").status_code in (200, 204)
     assert numeros(sdb, esc)[1:3] == (CERO, D("2000.00"))
     deuda_id = sdb.scalar(select(Deuda.id).where(Deuda.usuario_id == esc["ana"].id))

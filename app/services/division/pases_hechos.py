@@ -30,7 +30,7 @@ from app.services.division.acceso import (
     controlar_en_nombre_de,
     pase_del_grupo,
     persona_del_grupo,
-    tiene_acceso,
+    puede_confirmar,
 )
 from app.services.division.calculo import CENTAVO
 from app.services.division.errores import ErrorDivision
@@ -70,7 +70,9 @@ def crear_pase(
         raise ErrorDivision(errores.FECHA_FUTURA)
 
     moneda_pase = moneda if moneda is not None else grupo.moneda
-    estado = PASE_CONFIRMADO if (a.id == quien.id or not tiene_acceso(db, a)) else PASE_AVISADO
+    estado = (
+        PASE_CONFIRMADO if (a.id == quien.id or not puede_confirmar(db, a)) else PASE_AVISADO
+    )
 
     pase = PaseDivision(
         grupo_id=grupo.id,
@@ -144,7 +146,7 @@ def restaurar_pase(
     pase.borrado_por_id = None
     if pase.tipo != PASE_PERDON:
         pase.estado = (
-            PASE_CONFIRMADO if (a.id == quien.id or not tiene_acceso(db, a)) else PASE_AVISADO
+            PASE_CONFIRMADO if (a.id == quien.id or not puede_confirmar(db, a)) else PASE_AVISADO
         )
     db.flush()
     tipo_ev = "perdon_restaurado" if pase.tipo == PASE_PERDON else "pase_restaurado"
@@ -170,7 +172,7 @@ def _pase_para_confirmar(
         raise ErrorDivision(errores.ES_PERDON, 400)
     de = persona_del_grupo(db, grupo.id, pase.de_id)
     a = persona_del_grupo(db, grupo.id, pase.a_id)
-    puede = quien.id == a.id or (quien.rol == ROL_DUENO and not tiene_acceso(db, a))
+    puede = quien.id == a.id or (quien.rol == ROL_DUENO and not puede_confirmar(db, a))
     if not puede:
         raise ErrorDivision(errores.PASE_LO_CONFIRMA, 403)
     return pase, de, a

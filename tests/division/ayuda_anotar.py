@@ -468,3 +468,11 @@ def verificar_ambos(db: Session, esc: dict[str, Any], hoy: date = HOY) -> None:
     """Verifica invariantes de grupo y cuentas para Ana y Beto."""
     verificar_invariantes_grupo(db, esc["ana"].id, esc["gid"], hoy=hoy)
     verificar_invariantes_grupo(db, esc["beto"].id, esc["gid"], hoy=hoy)
+
+
+def sacar_todo(sdb, esc: dict, gid: str | None = None) -> None:
+    """Deshace lo que el grupo anotó en mis cuentas, como al salir eligiendo sacar."""
+    from app.services.division.anotar_borrado import sacar_lo_anotado
+
+    sacar_lo_anotado(sdb, UUID(gid or esc["gid"]), esc["ana"].id)
+    sdb.commit()

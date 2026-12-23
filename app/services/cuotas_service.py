@@ -22,10 +22,6 @@ _TEXTO_GRUPO_EDITAR = (
     "Este movimiento es de un grupo. El monto y la fecha se cambian en el grupo."
 )
 _TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
-_TEXTO_GRUPO_BORRADO = "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
-_TEXTO_GRUPO_SALIDO = (
-    "Este movimiento viene de un grupo del que saliste. Eliminalo y cargalo de nuevo."
-)
 
 
 def _es_grupo_de_division(db: Session, grupo: GrupoCuotas) -> bool:
@@ -47,20 +43,13 @@ def _frenar_si_es_de_grupo(db: Session, grupo: GrupoCuotas, eliminar: bool) -> N
     from fastapi import HTTPException
     if not _es_grupo_de_division(db, grupo):
         return
-    from sqlalchemy import select
-    from app.models.division import GRUPO_BORRADO, AnotacionDivision, GrupoDivision
+    from app.models.division import AnotacionDivision
+    from app.services.transaccion_service import de_grupo_borrado, frenar_compra_suelta
 
-    fila = db.execute(
-        select(GrupoDivision.estado, AnotacionDivision.congelada)
-        .join(AnotacionDivision, AnotacionDivision.grupo_id == GrupoDivision.id)
-        .join(Transaccion, Transaccion.anotacion_division_id == AnotacionDivision.id)
-        .where(Transaccion.id == grupo.transaccion_padre_id)
-    ).first()
-    estado, congelada = fila if fila is not None else (None, False)
-    if congelada:
-        raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_SALIDO)
-    if estado == GRUPO_BORRADO:
-        raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_BORRADO)
+    compra = db.get(Transaccion, grupo.transaccion_padre_id)
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    if anot is not None and de_grupo_borrado(db, anot):
+        frenar_compra_suelta(db, anot)
     if eliminar:
         raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_ELIMINAR)
     raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_EDITAR)
@@ -92,11 +81,10 @@ def realinear_pares(db: Session, compra: Transaccion | None) -> None:
         return
 
     from sqlalchemy import select
-    from app.models.billetera import Billetera
     from app.models.deuda import ROL_PRESTADO
     from app.models.division import AnotacionDivision
     from app.models.grupo_cuotas import EstadoGrupoCuotas
-    from app.services.saldo_billetera_service import bloquear_billeteras
+    from app.services.transaccion_service import mover_fila_de_par
 
     anot = db.get(AnotacionDivision, compra.anotacion_division_id)
     grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)
@@ -140,36 +128,6 @@ def realinear_pares(db: Session, compra: Transaccion | None) -> None:
     fechas_prepago = dict(datos_pago.get("fechas_prepago") or {})
     es_prepago = grupo.estado == EstadoGrupoCuotas.COMPLETADO
 
-    def _mover_fila(tx: Transaccion, nueva_fecha: date, es_gasto_fila: bool) -> None:
-        debe_aplicar = nueva_fecha <= hoy
-        if tx.fecha == nueva_fecha and tx.saldo_aplicado == debe_aplicar:
-            return
-        if es_gasto_fila and tx.saldo_aplicado:
-            presupuesto_service.registrar_impacto_presupuesto(
-                db, tx, revertir=True, commit=False
-            )
-        if tx.saldo_aplicado:
-            bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
-            b = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
-            if b is not None:
-                monto = Decimal(str(tx.monto))
-                impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
-                aplicar_impacto_saldo(b, -impacto, tx.fecha)
-            tx.saldo_aplicado = False
-        tx.fecha = nueva_fecha
-        if debe_aplicar:
-            bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
-            b = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
-            if b is not None:
-                monto = Decimal(str(tx.monto))
-                impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
-                aplicar_impacto_saldo(b, impacto, tx.fecha)
-            tx.saldo_aplicado = True
-            if es_gasto_fila:
-                presupuesto_service.registrar_impacto_presupuesto(
-                    db, tx, revertir=False, commit=False
-                )
-
     for cuota, espejo, prestado in zip(cuotas, espejos, prestados):
         tx_hija = cuota.transaccion
         fue_prepagada = es_prepago and (
@@ -184,8 +142,8 @@ def realinear_pares(db: Session, compra: Transaccion | None) -> None:
             nueva_fecha = date.fromisoformat(fechas_prepago[clave])
         else:
             nueva_fecha = cuota.fecha_vencimiento
-        _mover_fila(espejo, nueva_fecha, es_gasto_fila=True)
-        _mover_fila(prestado, nueva_fecha, es_gasto_fila=False)
+        mover_fila_de_par(db, espejo, nueva_fecha, hoy, es_gasto=True)
+        mover_fila_de_par(db, prestado, nueva_fecha, hoy, es_gasto=False)
 
     if fechas_prepago:
         datos_pago["fechas_prepago"] = fechas_prepago

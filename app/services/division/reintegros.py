@@ -21,13 +21,15 @@ from sqlalchemy.orm import Session
 from app.core.division import ModoReparto
 from app.models.division import (
     GASTO_FIRME,
+    AnotacionDivision,
     GastoDivision,
     GrupoDivision,
     PagadorGastoDivision,
     ParteGastoDivision,
     ParticipanteDivision,
 )
-from app.services.division import errores
+from app.models.transaccion import Transaccion
+from app.services.division import aprobacion, errores
 from app.services.division.acceso import (
     controlar_en_nombre_de,
     gasto_del_grupo,
@@ -189,6 +191,7 @@ def _sacar_reparto(
         parte.reintegro = CERO
     gasto.reintegro_monto = None
     gasto.reintegro_participante_id = None
+    aprobacion.al_cambiar_plata(grupo, quien, gasto)
     gasto.version += 1
     db.flush()
     anotar(db, grupo, quien, "reintegro_quitado", "gasto", gasto.id, antes=antes)
@@ -226,6 +229,7 @@ def _repartir(
         parte.reintegro = montos[parte.participante_id]
     gasto.reintegro_monto = monto
     gasto.reintegro_participante_id = recibio_id
+    aprobacion.al_cambiar_plata(grupo, quien, gasto)
     gasto.version += 1
     db.flush()
     anotar(
@@ -281,18 +285,21 @@ def cargar_reintegro(
             raise ErrorDivision(errores.REINTEGRO_GRANDE)
     else:
         _anot_el, compra_el = elegir_compra_reintegro(db, pares, monto, None)
-    elegida_id = compra_el.id
-    if gasto.reintegro_monto is not None:
-        _sacar_reparto(db, grupo, yo, gasto, falta_pago_out=falta_pago_out)
-    for _a, c in compras_anotadas(db, gasto.id, yo.id, usuario_id=yo.usuario_id):
+    anot_el_id, elegida_id = _anot_el.id, compra_el.id
+    for _a, c in pares:
         if c.id != elegida_id:
             sacar_reintegro(db, c)
+    if gasto.reintegro_monto is not None:
+        _sacar_reparto(db, grupo, yo, gasto, falta_pago_out=falta_pago_out)
     datos = {"monto": str(monto), "recibido": True, "fecha": dia.isoformat()}
-    destino = next(
-        c for _a, c in compras_anotadas(db, gasto.id, yo.id, usuario_id=yo.usuario_id)
-        if c.id == elegida_id
-    )
-    poner_reintegro(db, destino, datos)
+    destino = db.get(Transaccion, elegida_id)
+    if destino is not None:
+        poner_reintegro(db, destino, datos)
+    else:
+        anot_dest = db.get(AnotacionDivision, anot_el_id)
+        if anot_dest is not None:
+            anot_dest.datos_pago = {**(anot_dest.datos_pago or {}), "reintegro": datos}
+            db.flush()
     return gasto
 
 
@@ -307,7 +314,7 @@ def quitar_reintegro(
 ) -> GastoDivision:
     """Quita el reparto del reintegro y el de mis compras. Sin reintegro, no hace nada."""
     gasto = _gasto_para_reintegro(db, grupo, gasto_id, version)
+    _sacar_reintegros_de(db, gasto.id, yo.id)
     if gasto.reintegro_monto is not None:
         _sacar_reparto(db, grupo, yo, gasto, falta_pago_out=falta_pago_out)
-    _sacar_reintegros_de(db, gasto.id, yo.id)
     return gasto

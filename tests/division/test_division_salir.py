@@ -132,7 +132,7 @@ def test_sa1_salir_con_dejar_congela_y_grupo_da_404(sdb, monkeypatch):
     assert problemas_texto_web(evs["persona_se_fue"]) == []
 
     # Borrar el grupo no cambia lo ya congelado de Beto.
-    assert api.delete(f"/division/grupos/{gid}?version=2&anotado=sacar").status_code == 204
+    assert api.delete(f"/division/grupos/{gid}?version=2").status_code == 204
     sdb.expire_all()
     assert sdb.get(AnotacionDivision, anot_b.id).congelada is True
     assert numeros_usuario(sdb, esc["beto"].id, esc["banco_beto"].id) == (
@@ -313,7 +313,7 @@ def test_sa6_compra_congelada_se_elimina_y_editar_da_texto_salido(sdb, monkeypat
     assert api.post(f"/division/grupos/{gid}/salir", json={"anotado": "dejar"}).status_code == 204
     sdb.expire_all()
     texto_esperado = (
-        "Este movimiento viene de un grupo del que saliste. Eliminalo y cargalo de nuevo."
+        "Es de un grupo del que saliste. Eliminalo y cargá solo tu parte. El resto sigue en Deudas."
     )
 
     # Editar monto en Movimientos -> 400 con el texto nuevo.
@@ -395,10 +395,9 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
             "Beto": (esc["beto"], esc["banco_beto"]),
             "Dani": (dani_d["usuario"], dani_d["banco"]),
         }
-        # Rastreo de estado de cada cuenta y fotos de filas congeladas.
+        # Rastreo de estado de cada cuenta y fotos de filas congeladas mientras estén fuera.
         en_grupo = {"Ana": True, "Beto": True, "Dani": False}
         sacado_por_dueno = {"Ana": False, "Beto": False, "Dani": False}
-        tiene_congelado = {"Ana": False, "Beto": False, "Dani": False}
         fotos_congeladas: dict[UUID, tuple] = {}
         grupo_ver = 1
         gastos_vivos: dict[str, int] = {}
@@ -425,9 +424,16 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                 if a.id not in fotos_congeladas:
                     fotos_congeladas[a.id] = _foto_anot_congelada(a.id)
 
+        def _soltar_descongeladas(uid: UUID, pid: UUID):
+            sdb.expire_all()
+            for aid in list(fotos_congeladas):
+                a = sdb.get(AnotacionDivision, aid)
+                if a is None or (a.usuario_id == uid and a.participante_id == pid):
+                    fotos_congeladas.pop(aid, None)
+
         def _chequear_invariantes():
             sdb.expire_all()
-            # Lo congelado no cambia nunca.
+            # Lo que sigue congelado no cambia nunca.
             for aid, esp in fotos_congeladas.items():
                 assert _foto_anot_congelada(aid) == esp, (corrida, aid)
             # Invariantes de cuentas y deuda de grupo para cada uno de los tres.
@@ -446,7 +452,7 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                         )
                     )
                     assert p is not None
-                    if not tiene_congelado[nom] and p.anotar != ANOTAR_NUNCA:
+                    if p.anotar != ANOTAR_NUNCA:
                         from app.models.usuario import Moneda
                         esp_ars = saldos_motor.get(Moneda.ARS, {}).get(p.id, CERO)
                         real_ars = saldo_deuda_grupo_en_movimientos(sdb, u.id, UUID(gid), Moneda.ARS)
@@ -535,6 +541,7 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                 if r.status_code == 200:
                     en_grupo["Dani"] = True
                     grupo_ver = r.json()["version"]
+                    _soltar_descongeladas(dani_d["usuario"].id, UUID(r.json()["mi_participante_id"]))
                 else:
                     assert r.status_code in (400, 403, 409)
                     sdb.rollback()
@@ -546,8 +553,6 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                 assert r.status_code == 204, (corrida, op, r.text)
                 en_grupo["Beto"] = False
                 sacado_por_dueno["Beto"] = False
-                if modo == "dejar":
-                    tiene_congelado["Beto"] = True
                 grupo_ver += 1
                 _capturar_nuevas_congeladas()
 
@@ -558,7 +563,6 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                 assert r.status_code == 200, (corrida, op, r.text)
                 en_grupo["Beto"] = False
                 sacado_por_dueno["Beto"] = True
-                tiene_congelado["Beto"] = True
                 grupo_ver = r.json()["version"]
                 _capturar_nuevas_congeladas()
 
@@ -575,6 +579,7 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                     grupo_ver = r.json()["version"]
                 en_grupo["Beto"] = True
                 sacado_por_dueno["Beto"] = False
+                _soltar_descongeladas(esc["beto"].id, UUID(pids["Beto"]))
 
             elif accion in ("dani_sale_dejar", "dani_sale_sacar"):
                 modo = "dejar" if accion.endswith("dejar") else "sacar"
@@ -582,8 +587,6 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                 r = api.post(f"/division/grupos/{gid}/salir", json={"anotado": modo})
                 assert r.status_code == 204, (corrida, op, r.text)
                 en_grupo["Dani"] = False
-                if modo == "dejar":
-                    tiene_congelado["Dani"] = True
                 grupo_ver += 1
                 _capturar_nuevas_congeladas()
 
@@ -604,7 +607,6 @@ def test_az6_treinta_corridas_tres_cuentas_entrar_salir_sacar_liberar(sdb, monke
                     )
                     assert r.status_code == 200, (corrida, op, r.text)
                     en_grupo["Dani"] = False
-                    tiene_congelado["Dani"] = True
                     grupo_ver = r.json()["version"]
                     _capturar_nuevas_congeladas()
 

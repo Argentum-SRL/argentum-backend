@@ -1,5 +1,5 @@
 """
-7.14 D2 parte 2 — Borrar un grupo dejando o sacando lo que ya está en mis cuentas (BG1-BG12).
+7.14 D2 parte 2 — Borrar un grupo: lo que ya está en las cuentas queda siempre (BG1-BG16).
 """
 from __future__ import annotations
 
@@ -34,18 +34,18 @@ from tests.division.ayuda_anotar import (
     gasto_total,
     numeros,
     resumen,
+    sacar_todo,
     saldo_cuenta,
 )
 from tests.division.ayuda_grupos import crear_grupo_base, ids_personas, mensaje_error
 
 
-def _borrar(esc: dict, anotado: str | None = None, version: int = 1, gid: str | None = None):
-    extra = f"&anotado={anotado}" if anotado else ""
-    return esc["api"].delete(f"/division/grupos/{gid or esc['gid']}?version={version}{extra}")
+def _borrar(esc: dict, version: int = 1, gid: str | None = None):
+    return esc["api"].delete(f"/division/grupos/{gid or esc['gid']}?version={version}")
 
 
 def _dejar(esc: dict, version: int = 1, gid: str | None = None) -> None:
-    r = _borrar(esc, "dejar", version, gid)
+    r = _borrar(esc, version, gid)
     assert r.status_code == 204, r.text
 
 
@@ -70,8 +70,8 @@ def _cuentas_en_orden(sdb, esc: dict) -> None:
     assert saldo_cuenta(sdb, esc["banco"].id) == total.quantize(D("0.01"))
 
 
-def test_bg1_pregunta_que_hacer_con_lo_anotado(sdb, monkeypatch):
-    """BG1: con algo anotado hace falta elegir; sin nada anotado, no."""
+def test_bg1_borra_sin_preguntar(sdb, monkeypatch):
+    """BG1: con algo anotado o sin nada se borra igual, y lo anotado queda aunque pidan sacar."""
     esc = armar_escenario(sdb, monkeypatch)
     api, gid = esc["api"], esc["gid"]
     vacio = crear_grupo_base(api, nombre="Vacío")
@@ -81,16 +81,10 @@ def test_bg1_pregunta_que_hacer_con_lo_anotado(sdb, monkeypatch):
     assert api.get(f"/division/grupos/{gid}").json()["tiene_anotado"] is True
 
     antes = foto(sdb)
-    for datos, codigo, texto in (
-        ({}, 409, errores.ANOTADO_FALTA),
-        ({"version": 9}, 409, errores.GRUPO_CAMBIO),
-        ({"anotado": "dejar", "version": 9}, 409, errores.GRUPO_CAMBIO),
-    ):
-        r = _borrar(esc, **datos)
-        assert (r.status_code, mensaje_error(r)) == (codigo, texto)
-        sdb.rollback()
-        assert foto(sdb) == antes
-    assert _borrar(esc, "otra").status_code == 422
+    r = _borrar(esc, version=9)
+    assert (r.status_code, mensaje_error(r)) == (409, errores.GRUPO_CAMBIO)
+    sdb.rollback()
+    assert foto(sdb) == antes
 
     assert _borrar(esc, gid=vacio["id"]).status_code == 204
     assert api.get(f"/division/grupos/{vacio['id']}").status_code == 404
@@ -103,6 +97,11 @@ def test_bg1_pregunta_que_hacer_con_lo_anotado(sdb, monkeypatch):
     })
     assert r.status_code == 201, r.text
     assert _borrar(esc, gid=otros["id"]).status_code == 204
+
+    # Un pedido viejo con anotado=sacar tampoco saca nada.
+    con_datos = numeros(sdb, esc)
+    assert api.delete(f"/division/grupos/{gid}?version=1&anotado=sacar").status_code == 204
+    assert numeros(sdb, esc) == con_datos and con_datos != (CERO,) * 5
 
 
 def test_bg2_dejar_no_cambia_ningun_numero(sdb, monkeypatch):
@@ -123,7 +122,7 @@ def test_bg2_dejar_no_cambia_ningun_numero(sdb, monkeypatch):
     for ruta in ("", "/gastos", "/pases", "/historial", f"/gastos/{cena['id']}"):
         assert api.get(f"/division/grupos/{gid}{ruta}").status_code == 404
     assert cargar_pase(esc, "Beto", "Ana", "10").status_code == 404
-    assert _borrar(esc, "dejar", 2).status_code == 404
+    assert _borrar(esc, 2).status_code == 404
     assert api.get("/division/grupos").json() == []
     assert api.get("/division/grupos?estado=archivado").json() == []
     assert api.get("/division/grupos?estado=borrado").status_code == 422
@@ -158,12 +157,13 @@ def test_bg3_dejar_con_saldo_en_contra(sdb, monkeypatch):
 
 
 def test_bg4_sacar_deja_todo_como_estaba(sdb, monkeypatch):
-    """BG4: sacar elimina lo creado y suelta lo enganchado con todas sus columnas como antes."""
+    """BG4: sacar (como al salir) elimina lo creado y suelta lo enganchado con todas sus columnas como antes."""
     esc = armar_escenario(sdb, monkeypatch)
     cargar_cena(esc)
     assert cargar_pase(
         esc, "Caro", "Ana", "5000", cuenta_id=str(esc["banco"].id)).status_code == 201
-    assert _borrar(esc, "sacar").status_code == 204
+    sacar_todo(sdb, esc)
+    assert _borrar(esc).status_code == 204
     assert numeros(sdb, esc) == (CERO,) * 5
     for modelo in (Transaccion, Deuda, MovimientoDeuda, AnotacionDivision):
         assert sdb.scalar(select(func.count(modelo.id))) == 0
@@ -183,7 +183,8 @@ def test_bg4_sacar_deja_todo_como_estaba(sdb, monkeypatch):
     r = esc["api"].delete(
         f"/division/grupos/{grupo['id']}/gastos/{gasto['id']}/reintegro?version=2")
     assert r.status_code == 200, r.text
-    assert _borrar(esc, "sacar", gid=grupo["id"]).status_code == 204
+    sacar_todo(sdb, esc, grupo["id"])
+    assert _borrar(esc, gid=grupo["id"]).status_code == 204
     assert foto(sdb, Transaccion, Deuda, MovimientoDeuda) == antes
     assert saldo_cuenta(sdb, esc["banco"].id) == saldo
     assert sdb.scalar(select(func.count(AnotacionDivision.id))) == 0
@@ -242,8 +243,6 @@ def test_bg7_guardas_con_el_grupo_borrado(sdb, monkeypatch):
     uid = esc["ana"].id
     cargar_nafta(esc)
     cargar_cena(esc)
-    otra_cuenta = crear_cuenta(sdb, esc["ana"], "Otra")
-    sdb.commit()
     _dejar(esc)
     compra, mi_gasto = _una(sdb, "Cena"), _una(sdb, "Pagó otro")
     pedido = _una(sdb, "Te cubrieron")
@@ -253,12 +252,14 @@ def test_bg7_guardas_con_el_grupo_borrado(sdb, monkeypatch):
     assert transaccion_service.TEXTO_GRUPO_BORRADO == (
         "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
     )
-    assert problemas_texto_web(transaccion_service.TEXTO_GRUPO_BORRADO) == []
+    for texto in (
+        transaccion_service.TEXTO_GRUPO_BORRADO, transaccion_service.TEXTO_GRUPO_BORRADO_PARTE,
+        transaccion_service.TEXTO_GRUPO_SALIDO_PARTE, transaccion_service.TEXTO_MENOS_QUE_LO_DE_OTROS,
+    ):
+        assert problemas_texto_web(texto) == []
     casos = [
-        ("patch", compra, cambio, transaccion_service.TEXTO_GRUPO_BORRADO)
-        for cambio in (
-            {"monto": "1"}, {"fecha": "2026-12-20"}, {"billetera_id": str(otra_cuenta.id)},
-        )
+        ("patch", compra, {"monto": "1"}, transaccion_service.TEXTO_MENOS_QUE_LO_DE_OTROS),
+        ("patch", compra, {"monto": "9000", "tipo": "ingreso"}, transaccion_service.TEXTO_GRUPO_BORRADO_PARTE),
     ]
     for fila in (espejo, prestado, mi_gasto, pedido):
         casos.append(("patch", fila, {"monto": "1"}, transaccion_service.TEXTO_DEUDA_EDITAR))
@@ -309,7 +310,7 @@ def test_bg7b_compra_en_cuotas_con_el_grupo_borrado(sdb, monkeypatch):
         with pytest.raises(HTTPException) as exc:
             operar()
         assert (exc.value.status_code, exc.value.detail) == (
-            400, transaccion_service.TEXTO_GRUPO_BORRADO
+            400, transaccion_service.TEXTO_GRUPO_BORRADO_PARTE
         )
         sdb.rollback()
         assert foto(sdb) == antes
@@ -419,7 +420,8 @@ def test_bg9_borrar_la_cuenta_despues(sdb, monkeypatch):
     grupo = crear_grupo_base(esc["api"], nombre="Asado")
     otro = esc | {"gid": grupo["id"], "pids": ids_personas(grupo)}
     cargar_cena(otro)
-    assert _borrar(otro, "sacar").status_code == 204
+    sacar_todo(sdb, otro)
+    assert _borrar(otro).status_code == 204
 
     sdb.execute(text("PRAGMA foreign_keys = ON"))
     usuario_service.eliminar_usuario(sdb, esc["ana"], commit=True)
@@ -442,7 +444,8 @@ def test_bg10_un_grupo_nuevo_con_el_mismo_nombre(sdb, monkeypatch):
     assert len(deudas) == 2 and deudas[vieja.id].saldo == D("6666.66")
     nueva = next(d for d in deudas.values() if d.id != vieja.id)
     assert (nueva.saldo, str(nueva.grupo_id)) == (D("2000.00"), grupo["id"])
-    assert _borrar(otro, "sacar").status_code == 204
+    sacar_todo(sdb, otro)
+    assert _borrar(otro).status_code == 204
     assert [d.id for d in resumen(sdb, esc["ana"].id).te_deben] == [vieja.id]
 
 
@@ -458,7 +461,7 @@ def test_bg11_un_grupo_archivado_tambien_se_borra(sdb, monkeypatch):
 def test_bg12_una_nota_en_una_deuda_vacia(sdb, monkeypatch):
     """La deuda que quedó viva solo por una nota: sacar la borra y dejar la da por saldada."""
     esc = armar_escenario(sdb, monkeypatch)
-    for nombre, anotado in (("Uno", "sacar"), ("Dos", None)):
+    for nombre, sacar in (("Uno", True), ("Dos", False)):
         grupo = crear_grupo_base(esc["api"], nombre=nombre)
         otro = esc | {"gid": grupo["id"], "pids": ids_personas(grupo)}
         gasto = cargar_cena(otro)
@@ -467,7 +470,80 @@ def test_bg12_una_nota_en_una_deuda_vacia(sdb, monkeypatch):
         assert r.status_code == 200, r.text
         r = esc["api"].delete(f"/division/grupos/{grupo['id']}/gastos/{gasto['id']}?version=1")
         assert r.status_code == 200, r.text
-        assert _borrar(otro, anotado).status_code == 204
+        if sacar:
+            sacar_todo(sdb, otro)
+        assert _borrar(otro).status_code == 204
         sdb.expire_all()
         activas = sdb.scalars(select(Deuda).where(Deuda.estado == EstadoDeuda.ACTIVA)).all()
         assert activas == []
+
+
+def test_bg13_corregir_el_monto_de_una_compra(sdb, monkeypatch):
+    """BG13: Cena de 10000 que era 10500: la diferencia es mía y nada queda contado dos veces."""
+    esc = armar_escenario(sdb, monkeypatch)
+    cena = cargar_cena(esc)
+    _dejar(esc)
+    url = f"/transacciones/{cena['mi_anotacion']['transaccion_id']}"
+    assert numeros(sdb, esc) == (D("-10000.00"), D("3333.34"), CERO, D("6666.66"), CERO)
+    assert esc["api"].patch(url, json={"monto": "10500"}).status_code == 200
+    assert numeros(sdb, esc) == (D("-10500.00"), D("3833.34"), CERO, D("6666.66"), CERO)
+    # Hasta la parte de los otros se puede; menos no.
+    r = esc["api"].patch(url, json={"monto": "6666.65"})
+    assert (r.status_code, mensaje_error(r)) == (400, transaccion_service.TEXTO_MENOS_QUE_LO_DE_OTROS)
+    sdb.rollback()
+    assert esc["api"].patch(url, json={"monto": "6666.66"}).status_code == 200
+    assert numeros(sdb, esc) == (D("-6666.66"), CERO, CERO, D("6666.66"), CERO)
+    _cuentas_en_orden(sdb, esc)
+    # Y después se elimina todo sin que quede nada.
+    deuda = resumen(sdb, esc["ana"].id).te_deben[0]
+    assert esc["api"].delete(f"/deudas/{deuda.id}").status_code == 204
+    assert esc["api"].delete(url).status_code in (200, 204)
+    assert numeros(sdb, esc) == (CERO,) * 5 and _txs(sdb) == []
+
+
+def test_bg14_corregir_la_fecha_y_la_cuenta(sdb, monkeypatch):
+    """BG14: la parte de otros va a la fecha nueva; al cambiar de cuenta se mueven los 10000."""
+    esc = armar_escenario(sdb, monkeypatch)
+    otra = crear_cuenta(sdb, esc["ana"], "Otra")
+    sdb.commit()
+    cena = cargar_cena(esc)
+    _dejar(esc)
+    antes = numeros(sdb, esc)
+    url = f"/transacciones/{cena['mi_anotacion']['transaccion_id']}"
+    assert esc["api"].patch(url, json={"fecha": "2026-12-10"}).status_code == 200
+    assert numeros(sdb, esc) == antes
+    assert {t.fecha for t in _txs(sdb)} == {date(2026, 12, 10)} and len(_txs(sdb)) == 3
+    _cuentas_en_orden(sdb, esc)
+    # Con fecha que todavía no llegó, ninguna fila mueve la cuenta; al volver, todas.
+    assert esc["api"].patch(url, json={"fecha": "2027-01-10"}).status_code == 200
+    assert saldo_cuenta(sdb, esc["banco"].id) == CERO
+    assert not any(t.saldo_aplicado for t in _txs(sdb))
+    assert esc["api"].patch(url, json={"fecha": "2026-12-20"}).status_code == 200
+    assert numeros(sdb, esc) == antes
+    assert esc["api"].patch(url, json={"billetera_id": str(otra.id)}).status_code == 200
+    assert saldo_cuenta(sdb, esc["banco"].id) == CERO
+    assert saldo_cuenta(sdb, otra.id) == D("-10000.00")
+    assert numeros(sdb, esc)[1:] == antes[1:]
+
+
+def test_bg15_eliminar_y_cargar_solo_mi_parte(sdb, monkeypatch):
+    """BG15: lo que dice el texto de una compra con tarjeta: eliminarla y cargar mi parte da igual."""
+    esc = armar_escenario(sdb, monkeypatch)
+    cena = cargar_cena(esc)
+    _dejar(esc)
+    antes = numeros(sdb, esc)
+    r = esc["api"].delete(f"/transacciones/{cena['mi_anotacion']['transaccion_id']}")
+    assert r.status_code in (200, 204)
+    crear_gasto_suelto(sdb, esc["ana"], esc["banco"], esc["cats"], "3333.34")
+    assert numeros(sdb, esc) == antes
+
+
+def test_bg16_con_el_grupo_vivo_no_se_corrige_a_mano(sdb, monkeypatch):
+    """BG16: mientras el grupo sigue, el monto, la fecha y la cuenta se cambian en el grupo."""
+    esc = armar_escenario(sdb, monkeypatch)
+    cena = cargar_cena(esc)
+    url = f"/transacciones/{cena['mi_anotacion']['transaccion_id']}"
+    for cambio in ({"monto": "10500"}, {"fecha": "2026-12-20"}):
+        r = esc["api"].patch(url, json=cambio)
+        assert (r.status_code, mensaje_error(r)) == (400, transaccion_service.TEXTO_GRUPO_EDITAR)
+        sdb.rollback()

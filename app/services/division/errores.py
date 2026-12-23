@@ -126,6 +126,12 @@ NOMBRE_EN_USO = (
     "Ese nombre ya está en uso. Si sos vos, pedile a quien creó el grupo que lo libere."
 )
 
+# Correcciones de revisión (D3 parte 4)
+PAGO_EN_RESUMEN = (
+    "Ese gasto ya está en un resumen pagado. No podés cambiar con qué lo pagaste."
+)
+YA_ESTUVISTE = "Ya estuviste en este grupo con tu cuenta. Entrá con el link para volver."
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -210,4 +216,6 @@ TODOS = (
     DEMASIADAS_ENTRADAS,
     YA_ESTAS,
     NOMBRE_EN_USO,
+    PAGO_EN_RESUMEN,
+    YA_ESTUVISTE,
 )

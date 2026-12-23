@@ -65,12 +65,14 @@ def ver_link(db: Session, usuario: Usuario, token: str) -> dict[str, Any]:
         )
     )
     ya_estoy = yo_activo is not None
-    ocupados = personas_con_acceso(db, grupo.id)
-    libres = [
-        {"id": p.id, "nombre": p.nombre}
-        for p in personas_del_grupo(db, grupo.id)
-        if p.activo and not p.es_pozo and p.id not in ocupados
-    ]
+    libres: list[dict[str, Any]] = []
+    if inv.rol == ROL_CARGA:
+        ocupados = personas_con_acceso(db, grupo.id)
+        libres = [
+            {"id": p.id, "nombre": p.nombre}
+            for p in personas_del_grupo(db, grupo.id)
+            if p.activo and not p.es_pozo and p.id not in ocupados
+        ]
     return {
         "nombre_grupo": grupo.nombre,
         "rol": inv.rol,
@@ -179,6 +181,7 @@ def unirse_por_link(
                 if tiene_sesion_viva(db, persona):
                     raise ErrorDivision(errores.NOMBRE_EN_USO, 409)
                 persona.usuario_id = usuario.id
+                persona.alias_cobro = None
                 persona.anotar = anotar_final
             else:
                 limpio, clave = limpiar_nombre(nombre or "")
@@ -196,6 +199,7 @@ def unirse_por_link(
                     existente.activo = True
                     existente.nombre = limpio
                     existente.usuario_id = usuario.id
+                    existente.alias_cobro = None
                     existente.anotar = anotar_final
                     persona = existente
                 else:

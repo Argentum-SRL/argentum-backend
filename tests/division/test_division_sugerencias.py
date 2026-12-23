@@ -120,7 +120,7 @@ def test_su4_lo_que_no_se_sugiere_y_no_escribe(sdb, monkeypatch):
     assert _pedir(esc, plata) == []
     api.post(f"/division/grupos/{gid}/reabrir", json={"version": 2})
     assert len(_pedir(esc, plata)) == 1
-    assert api.delete(f"/division/grupos/{gid}?version=3&anotado=dejar").status_code == 204
+    assert api.delete(f"/division/grupos/{gid}?version=3").status_code == 204
     assert _pedir(esc, plata) == []
 
 

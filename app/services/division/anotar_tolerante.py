@@ -27,7 +27,12 @@ from app.models.division import (
     GrupoDivision,
     ParticipanteDivision,
 )
-from app.services.division import anotar_cuentas as ac, anotar_medios as am, errores
+from app.services.division import (
+    anotar_cuentas as ac,
+    anotar_medios as am,
+    anotar_pagadas as ap,
+    errores,
+)
 from app.services.division.anotar_formas import _validar_enganchada
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
@@ -132,49 +137,57 @@ def guardar_eleccion_pendiente(
             else:
                 ac.resolver_forma_pago(db, p.usuario_id, d, gasto.moneda)
 
+    pagadas_prev = ap.recolectar_cuotas_pagadas_anots(db, anots) if anots else {}
+    if lista:
+        ap.controlar_cambio_pago_resumen(
+            pagadas_prev, lista, es_otro=False,
+            pagos_entrada=pagos_entrada, sin_cambio=sin_cambio,
+        )
+
     if anots:
         deshacer_todas(db, anots, {}, al_eliminar=True, categoria_antes=categoria_antes)
 
     por_medio = {a.medio: a for a in anots}
     if lista:
+        vivas: list[AnotacionDivision] = []
         for i, datos_i in enumerate(lista):
             anot = por_medio.get(i)
             if anot is None:
-                db.add(
-                    AnotacionDivision(
-                        grupo_id=grupo.id,
-                        participante_id=p.id,
-                        usuario_id=p.usuario_id,
-                        gasto_id=gasto.id,
-                        medio=i,
-                        estado=ANOTACION_NO_ANOTADO,
-                        anotar=True,
-                        datos_pago=dict(datos_i),
-                    )
-                )
-            else:
-                anot.estado = ANOTACION_NO_ANOTADO
-                anot.anotar = True
-                anot.datos_pago = dict(datos_i)
-        for a in anots:
-            if a.medio >= len(lista):
-                db.delete(a)
-        db.flush()
-        return
-
-    if anotar_val is False or anotar_pedido is True:
-        if anot0 is None:
-            db.add(
-                AnotacionDivision(
+                anot = AnotacionDivision(
                     grupo_id=grupo.id,
                     participante_id=p.id,
                     usuario_id=p.usuario_id,
                     gasto_id=gasto.id,
-                    medio=0,
+                    medio=i,
                     estado=ANOTACION_NO_ANOTADO,
-                    anotar=anotar_val,
+                    anotar=True,
+                    datos_pago=dict(datos_i),
                 )
+                db.add(anot)
+            else:
+                anot.estado = ANOTACION_NO_ANOTADO
+                anot.anotar = True
+                anot.datos_pago = dict(datos_i)
+            vivas.append(anot)
+        for a in anots:
+            if a.medio >= len(lista):
+                db.delete(a)
+        db.flush()
+        ap.conservar_pagadas_en_pendiente(db, vivas, pagadas_prev)
+        return
+
+    if anotar_val is False or anotar_pedido is True:
+        if anot0 is None:
+            anot0 = AnotacionDivision(
+                grupo_id=grupo.id,
+                participante_id=p.id,
+                usuario_id=p.usuario_id,
+                gasto_id=gasto.id,
+                medio=0,
+                estado=ANOTACION_NO_ANOTADO,
+                anotar=anotar_val,
             )
+            db.add(anot0)
         else:
             anot0.estado = ANOTACION_NO_ANOTADO
             anot0.anotar = anotar_val
@@ -185,14 +198,35 @@ def guardar_eleccion_pendiente(
                 if a.medio > 0:
                     db.delete(a)
         db.flush()
+        ap.conservar_pagadas_en_pendiente(db, [anot0], pagadas_prev)
         return
 
+    vivas_rest: list[AnotacionDivision] = []
     for a in anots:
-        if pagos_entrada is not sin_cambio or (a.datos_pago is None and a.anotar is not False):
+        borrar = pagos_entrada is not sin_cambio or (a.datos_pago is None and a.anotar is not False)
+        if borrar and (a.medio > 0 or not pagadas_prev):
             db.delete(a)
         else:
             a.estado = ANOTACION_NO_ANOTADO
+            if pagos_entrada is not sin_cambio:
+                a.datos_pago = None
+            vivas_rest.append(a)
     db.flush()
+    if pagadas_prev:
+        if not vivas_rest:
+            anot0 = AnotacionDivision(
+                grupo_id=grupo.id,
+                participante_id=p.id,
+                usuario_id=p.usuario_id,
+                gasto_id=gasto.id,
+                medio=0,
+                estado=ANOTACION_NO_ANOTADO,
+                anotar=anotar_val,
+            )
+            db.add(anot0)
+            db.flush()
+            vivas_rest = [anot0]
+        ap.conservar_pagadas_en_pendiente(db, vivas_rest, pagadas_prev)
 
 
 def sincronizar_gasto_participante(

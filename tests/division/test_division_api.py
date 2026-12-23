@@ -110,7 +110,7 @@ def test_ap3_solo_con_sesion(sdb, monkeypatch):
 
 def test_ap4_los_textos_cumplen_las_reglas():
     """AP4: todos los textos de error de la división pasan problemas_texto_web."""
-    assert len(set(errores.TODOS)) == len(errores.TODOS) == 83
+    assert len(set(errores.TODOS)) == len(errores.TODOS) == 85
     propios = {v for k, v in vars(errores).items() if k.isupper() and isinstance(v, str)}
     assert propios == set(errores.TODOS)
     assert {t: problemas_texto_web(t) for t in errores.TODOS if problemas_texto_web(t)} == {}

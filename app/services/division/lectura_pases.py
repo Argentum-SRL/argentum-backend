@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.models.division import (
     PASE_AVISADO,
     PASE_RECHAZADO,
+    ROL_DUENO,
     ROL_MIRA,
     AnotacionDivision,
     EventoDivision,
@@ -23,6 +24,7 @@ from app.models.division import (
     PaseDivision,
 )
 from app.services.division import anotar_lectura as al
+from app.services.division.acceso import personas_con_acceso, puede_confirmar
 from app.services.division.calculo import CENTAVO
 from app.services.division.participantes import personas_del_grupo
 from app.services.division.textos import texto_evento
@@ -43,6 +45,7 @@ def _pase_dict(
     yo_id: UUID | None = None,
     *,
     puede_cargar: bool = True,
+    dueno_suple: bool = False,
 ) -> dict[str, Any]:
     return {
         "id": pase.id,
@@ -60,9 +63,10 @@ def _pase_dict(
         "puedo_confirmar": (
             pase.estado == PASE_AVISADO
             and pase.borrado_en is None
-            and yo_id is not None
-            and pase.a_id == yo_id
-            and puede_cargar
+            and (
+                (yo_id is not None and pase.a_id == yo_id and puede_cargar)
+                or dueno_suple
+            )
         ),
         "mi_anotacion": al.anotacion_dict(
             anot, pase.borrado_en is not None or pase.estado == PASE_RECHAZADO
@@ -88,15 +92,28 @@ def detalle_pase(
     rol_efectivo: Optional[str] = None,
 ) -> dict[str, Any]:
     """Un pase con los nombres actuales de quienes participan."""
-    nombres = _nombres(db, grupo.id)
+    personas = personas_del_grupo(db, grupo.id)
+    nombres = {p.id: p.nombre for p in personas}
     anot = (
         al.anotaciones_por_pases(db, [pase.id], yo.id, yo.usuario_id).get(pase.id)
         if yo is not None and yo.usuario_id is not None
         else None
     )
+    rol_ef = rol_efectivo if rol_efectivo is not None else (yo.rol if yo is not None else None)
+    dueno_suple = False
+    if (
+        yo is not None
+        and rol_ef == ROL_DUENO
+        and pase.estado == PASE_AVISADO
+        and pase.borrado_en is None
+        and pase.a_id != yo.id
+    ):
+        receptor = next((p for p in personas if p.id == pase.a_id), None)
+        dueno_suple = receptor is None or not puede_confirmar(db, receptor)
     return _pase_dict(
         pase, nombres, anot, yo.id if yo is not None else None,
         puede_cargar=_puede_cargar(yo, rol_efectivo),
+        dueno_suple=dueno_suple,
     )
 
 
@@ -123,7 +140,8 @@ def listar_pases(
     )
     if not pases:
         return []
-    nombres = _nombres(db, grupo.id)
+    personas = personas_del_grupo(db, grupo.id)
+    nombres = {p.id: p.nombre for p in personas}
     anots = (
         al.anotaciones_por_pases(db, [p.id for p in pases], yo.id, yo.usuario_id)
         if yo is not None and yo.usuario_id is not None
@@ -131,7 +149,19 @@ def listar_pases(
     )
     yo_id = yo.id if yo is not None else None
     pc = _puede_cargar(yo, rol_efectivo)
-    return [_pase_dict(ps, nombres, anots.get(ps.id), yo_id, puede_cargar=pc) for ps in pases]
+    rol_ef = rol_efectivo if rol_efectivo is not None else (yo.rol if yo is not None else None)
+    pueden_conf: set[UUID] = set()
+    es_dueno = yo is not None and rol_ef == ROL_DUENO
+    if es_dueno and any(ps.estado == PASE_AVISADO and ps.borrado_en is None for ps in pases):
+        con_acceso = personas_con_acceso(db, grupo.id)
+        pueden_conf = {p.id for p in personas if p.rol != ROL_MIRA and p.id in con_acceso}
+    return [
+        _pase_dict(
+            ps, nombres, anots.get(ps.id), yo_id, puede_cargar=pc,
+            dueno_suple=es_dueno and ps.a_id != yo_id and ps.a_id not in pueden_conf,
+        )
+        for ps in pases
+    ]
 
 
 def novedades_grupo(db: Session, grupo: GrupoDivision) -> dict[str, Any]:

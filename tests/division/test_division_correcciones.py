@@ -361,7 +361,7 @@ def test_co2_eliminar_restaurar_y_borrar_el_grupo(sdb, monkeypatch):
     r = esc["api"].post(_ruta(esc, gasto, "/restaurar"), json={"version": 2})
     assert r.status_code == 200 and numeros(sdb, esc) == ME_LO_QUEDO
     compra = _compra(sdb, r.json())
-    r = esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1&anotado=dejar")
+    r = esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1")
     assert r.status_code == 204 and numeros(sdb, esc) == ME_LO_QUEDO
     # Quitar el reintegro con el grupo borrado se lleva también lo de más.
     fila = _que_empieza(sdb, "Te quedó del reintegro")

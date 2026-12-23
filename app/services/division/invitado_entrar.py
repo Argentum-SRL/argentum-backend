@@ -99,6 +99,7 @@ def _resolver_participante_carga(
             raise ErrorDivision(errores.NOMBRE_OCUPADO, 409)
         if tiene_sesion_viva(db, persona):
             raise ErrorDivision(errores.NOMBRE_EN_USO, 409)
+        persona.alias_cobro = None
         return persona
 
     limpio, clave = limpiar_nombre(nombre or "")
@@ -115,6 +116,7 @@ def _resolver_participante_carga(
             raise ErrorDivision(errores.NOMBRE_EN_USO, 409)
         existente.activo = True
         existente.nombre = limpio
+        existente.alias_cobro = None
         return existente
 
     nueva = ParticipanteDivision(
@@ -232,8 +234,12 @@ def entrar_invitado(
 
 
 def salir_invitado(db: Session, sesion: SesionInvitadoDivision) -> None:
-    """Cierra la sesión de invitado; la persona sigue en el grupo con su nombre libre."""
+    """Cierra la sesión de invitado y borra el alias; la persona sigue con su nombre libre."""
     sesion.cerrada_en = datetime.now(timezone.utc)
+    if sesion.participante_id is not None:
+        persona = db.get(ParticipanteDivision, sesion.participante_id)
+        if persona is not None:
+            persona.alias_cobro = None
     db.flush()
 
 
@@ -253,8 +259,10 @@ def pasar_a_mi_cuenta(
         )
     )
     if ya is not None:
-        if not ya.activo and _me_saco_el_dueno(db, grupo.id, ya.id):
-            raise ErrorDivision(errores.TE_SACARON, 403)
+        if not ya.activo:
+            if _me_saco_el_dueno(db, grupo.id, ya.id):
+                raise ErrorDivision(errores.TE_SACARON, 403)
+            raise ErrorDivision(errores.YA_ESTUVISTE, 409)
         raise ErrorDivision(errores.YA_ESTAS, 409)
 
     yo.usuario_id = usuario.id

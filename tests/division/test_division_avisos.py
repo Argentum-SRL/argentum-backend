@@ -249,7 +249,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     # N30: Beto (nuevo dueño) borra el grupo -> Ana recibe N30; Caro (inactiva) no.
     usar_usuario(monkeypatch, beto)
     ver = api.get(f"/division/grupos/{gid}").json()["version"]
-    assert api.delete(f"/division/grupos/{gid}?version={ver}&anotado=sacar").status_code == 204
+    assert api.delete(f"/division/grupos/{gid}?version={ver}").status_code == 204
     assert [n.mensaje for n in _notifs(sdb, ana.id)] == [
         "Beto borró Viaje. Lo que tenías anotado en tus cuentas queda igual."
     ]

@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 
 from app.models.deuda import ROL_PEDIDO
 from app.models.division import (
-    ANOTACION_ANOTADO,
     ANOTACION_NO_ANOTADO,
     ANOTACION_POR_DECIDIR,
     ANOTACION_SOLO_DEUDA,
@@ -35,11 +34,8 @@ from app.models.transaccion import TipoTransaccion, Transaccion
 from app.services import reintegro_service, transaccion_service
 from app.services.deudas import deudas_de_grupo
 from app.services.division import (
-    anotar_categorias as cg,
-    anotar_cuentas as ac,
-    anotar_medios as am,
-    anotar_tolerante as at,
-    errores,
+    anotar_categorias as cg, anotar_cuentas as ac, anotar_medios as am,
+    anotar_pagadas as ap, anotar_tolerante as at, errores,
 )
 from app.services.division.anotar_formas import seguir_a_las_compras
 from app.services.division.anotar_pares import crear_descuento_de_mas, crear_pares_prestado
@@ -108,6 +104,7 @@ def _deshacer_anotacion(
         transaccion_service.quitar_fila_marcada(db, tx)
 
     if compra_creada is not None:
+        ap.registrar_cuotas_pagadas(db, anot, compra_creada)
         compra_creada.anotacion_division_id = None
         anot.transaccion_id = None
         anot.transaccion_creada = False
@@ -211,13 +208,7 @@ def _sincronizar_participante(
                 a.medio: ac.prepago_vivo(db, dict(a.datos_pago or {})) for a in anots
             }
             _deshacer_todas(db, anots, {})
-            for a in anots:
-                if prepagos_v.get(a.medio) is None:
-                    db.delete(a)
-                else:
-                    a.datos_pago = {"prepago_id": prepagos_v[a.medio]}
-                    a.estado = ANOTACION_ANOTADO
-            db.flush()
+            ap.cerrar_anotaciones_sin_parte(db, anots, prepagos_v)
         return
 
     anotar_val = _decidir_anotar(p.anotar, anot0, anotar_pedido, pagos_entrada)
@@ -269,9 +260,14 @@ def _sincronizar_participante(
     )
     if fallo_forma:
         lista, conservar, formas = [], {}, {}
-    fechas_por_medio = {
-        a.medio: (a.datos_pago or {}).get("fechas_prepago") for a in anots
-    }
+    pagadas_por_medio = ap.recolectar_cuotas_pagadas(
+        db, anots, info["cuotas_pagadas"], conservar
+    )
+    ap.controlar_cambio_pago_resumen(
+        pagadas_por_medio, lista, es_otro=es_otro,
+        pagos_entrada=pagos_entrada, sin_cambio=SIN_CAMBIO,
+    )
+    fechas_por_medio = {a.medio: (a.datos_pago or {}).get("fechas_prepago") for a in anots}
     _deshacer_todas(db, anots, conservar)
     activas = am.preparar_anotaciones_activas(
         db, grupo, gasto, p, anots, lista, conservar, info["prepagos"], fechas_por_medio
@@ -290,6 +286,7 @@ def _sincronizar_participante(
                 db, grupo, gasto, usuario_id, monto_p, lista, activas, conservar, formas,
                 info["categorias"], cat_default, restaurando=restaurando,
             )
+    ap.restaurar_y_conservar_pagadas(db, compras, activas, conservar, pagadas_por_medio)
 
     reint_idx, r_repartido = aplicar_reintegros_medios(
         db, gasto, p, compras, activas, guardados, info["recibe_idx"], restaurando=restaurando

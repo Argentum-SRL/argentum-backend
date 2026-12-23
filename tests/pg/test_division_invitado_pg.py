@@ -8,15 +8,25 @@ from datetime import date
 from decimal import Decimal
 import threading
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import func, select
 
-from app.models.division import ClaveInvitadoDivision, GastoDivision, SesionInvitadoDivision
-from app.services import turnstile_service
-from app.services.division import errores
-from app.services.division.acceso import grupo_para_cambiar
+from app.models.billetera import Billetera, TipoCuenta
+from app.models.deuda import Deuda, MovimientoDeuda
+from app.models.division import (
+    AnotacionDivision,
+    ClaveInvitadoDivision,
+    GastoDivision,
+    ParticipanteDivision,
+    SesionInvitadoDivision,
+)
+from app.models.transaccion import Transaccion
+from app.models.usuario import AuthProvider, Moneda, Usuario
+from app.services import turnstile_service, usuario_service
+from app.services.division import acciones, errores
+from app.services.division.acceso import PERMISO_CARGAR, grupo_para_cambiar
 from app.services.division.errores import ErrorDivision
 from app.services.division.gastos import DatosGasto, crear_gasto
 from app.services.division.invitaciones import crear_link
@@ -179,3 +189,75 @@ def test_pg10_liberar_mientras_carga(SessionTesting, grupo_pg, vuelta):
         assert (exc.value.codigo, exc.value.mensaje) == (404, errores.LINK_NO_SIRVE)
     finally:
         s.close()
+
+
+@pytest.mark.parametrize("vuelta", range(4))
+def test_me1_borrar_cuenta_mientras_otro_carga(SessionTesting, grupo_pg, vuelta):
+    """ME1: borrar la cuenta de Beto mientras Ana carga un gasto -> 201 y ninguna fila de Beto."""
+    g = grupo_pg
+    beto_id = uuid4()
+    s = SessionTesting()
+    try:
+        beto = Usuario(
+            id=beto_id,
+            email=f"beto_me1_{beto_id.hex[:8]}@argentum.com",
+            nombre="Beto",
+            apellido="Test",
+            auth_provider=AuthProvider.EMAIL,
+            moneda_principal=Moneda.ARS,
+        )
+        s.add(beto)
+        s.flush()
+        s.add(
+            Billetera(
+                id=uuid4(),
+                usuario_id=beto_id,
+                nombre="Banco Beto",
+                moneda=Moneda.ARS,
+                saldo_inicial=Decimal("0"),
+                saldo_actual=Decimal("0"),
+                tipo_cuenta=TipoCuenta.DIA_A_DIA,
+            )
+        )
+        p_beto = s.get(ParticipanteDivision, g.pids["Beto"])
+        assert p_beto is not None
+        p_beto.usuario_id = beto_id
+        s.commit()
+    finally:
+        s.close()
+
+    def _cargar_ana(ses) -> str:
+        grupo, yo = grupo_para_cambiar(ses, g.uid, g.gid, permiso=PERMISO_CARGAR)
+        acciones.accion_crear_gasto(
+            ses,
+            grupo,
+            yo,
+            DatosGasto(
+                descripcion=f"Cena_{vuelta}",
+                total=Decimal("3000"),
+                pagadores=(PagadorEntrada(yo.id),),
+            ),
+        )
+        ses.commit()
+        return "201"
+
+    def _borrar_beto(ses) -> str:
+        u = ses.get(Usuario, beto_id)
+        assert u is not None
+        usuario_service.eliminar_usuario(ses, u, commit=True)
+        return "borrado"
+
+    res_ana, res_beto = _a_la_vez(SessionTesting, _cargar_ana, _borrar_beto)
+    assert res_ana == "201" and res_beto == "borrado"
+    assert _contar(SessionTesting, GastoDivision.id, GastoDivision.grupo_id == g.gid) == 1
+    assert _contar(SessionTesting, Usuario.id, Usuario.id == beto_id) == 0
+    assert _contar(SessionTesting, Billetera.id, Billetera.usuario_id == beto_id) == 0
+    assert _contar(SessionTesting, Transaccion.id, Transaccion.usuario_id == beto_id) == 0
+    assert _contar(SessionTesting, Deuda.id, Deuda.usuario_id == beto_id) == 0
+    assert _contar(SessionTesting, MovimientoDeuda.id, MovimientoDeuda.usuario_id == beto_id) == 0
+    assert _contar(
+        SessionTesting, AnotacionDivision.id, AnotacionDivision.usuario_id == beto_id
+    ) == 0
+    assert _contar(
+        SessionTesting, ParticipanteDivision.id, ParticipanteDivision.usuario_id == beto_id
+    ) == 0

@@ -152,6 +152,7 @@ def extraer_previos(
     guardados: dict[int, Optional[dict[str, Any]]] = {}
     prepagadas: dict[int, bool] = {}
     prepagos: dict[int, Optional[str]] = {}
+    cuotas_pagadas: dict[int, list[dict[str, Any]]] = {}
     elegidas = {a.medio: cg.categorias_elegidas(db, a, gasto, categoria_antes) for a in anots}
     recibe_idx: Optional[int] = None
     for a in anots:
@@ -162,6 +163,9 @@ def extraer_previos(
         guardados[a.medio] = p.pop("reintegro", None)
         prepagadas[a.medio] = bool(p.pop("prepagada", False))
         prepagos[a.medio] = ac.prepago_vivo(db, p)
+        cp = p.pop("cuotas_pagadas", None)
+        if cp:
+            cuotas_pagadas[a.medio] = list(cp)
         if p.get("recibe_reintegro"):
             recibe_idx = a.medio
         previos[a.medio] = p
@@ -170,6 +174,7 @@ def extraer_previos(
         "guardados": guardados,
         "prepagadas": prepagadas,
         "prepagos": prepagos,
+        "cuotas_pagadas": cuotas_pagadas,
         "elegidas": elegidas,
         "categorias": {i: cg.categoria_de_compra(db, e, gasto) for i, e in elegidas.items()},
         "recibe_idx": recibe_idx,

@@ -9,6 +9,7 @@ Este módulo no importa nada de app.services.division.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Optional
@@ -243,6 +244,122 @@ def pasar_a_comunes(
         else:
             deuda.nombre = _nombre_libre(db, deuda)
         deuda.clave_persona = clave_de_persona(deuda.nombre)
+        db.flush()
+
+
+def volver_de_comunes(
+    db: Session,
+    usuario_id: UUID,
+    grupo_id: UUID,
+    nombre_grupo: str,
+    mov_ids: Sequence[UUID],
+    hoy: date,
+) -> None:
+    """
+    Devuelve a la deuda del grupo los movimientos que habían pasado a comunes al salir con
+    'dejar'. Conserva el saldo neto total (te deben menos debés) y no mueve ninguna cuenta.
+    """
+    ids = list(dict.fromkeys(mov_ids))
+    if not ids:
+        return
+    movs = list(
+        db.scalars(
+            select(MovimientoDeuda).where(
+                MovimientoDeuda.id.in_(ids),
+                MovimientoDeuda.usuario_id == usuario_id,
+            )
+        ).all()
+    )
+    if not movs:
+        return
+
+    por_deuda: dict[UUID, list[MovimientoDeuda]] = {}
+    for mov in movs:
+        por_deuda.setdefault(mov.deuda_id, []).append(mov)
+
+    for deuda_id in sorted(por_deuda):
+        deuda = db.get(Deuda, deuda_id)
+        if deuda is None or deuda.grupo_division_id is not None:
+            continue
+        todos = list(
+            db.scalars(
+                select(MovimientoDeuda).where(MovimientoDeuda.deuda_id == deuda.id)
+            ).all()
+        )
+        grupo_ids = {m.id for m in por_deuda[deuda_id]}
+        del_grupo = [m for m in todos if m.id in grupo_ids]
+        agregados = [m for m in todos if m.id not in grupo_ids]
+        existente = buscar_deuda_de_grupo(db, usuario_id, grupo_id, deuda.moneda)
+        era_debes = deuda.sentido == SentidoDeuda.DEBES
+
+        if not agregados and existente is None:
+            if era_debes:
+                for mov in del_grupo:
+                    mov.tipo = (
+                        TipoMovimientoDeuda.PAGO
+                        if mov.tipo == TipoMovimientoDeuda.ALTA
+                        else TipoMovimientoDeuda.ALTA
+                    )
+            deuda.grupo_division_id = grupo_id
+            deuda.sentido = SentidoDeuda.TE_DEBEN
+            deuda.estado = EstadoDeuda.ACTIVA
+            deuda.fecha_cierre = None
+            deuda.clave_persona = None
+            deuda.nombre = _nombre_deuda(nombre_grupo)
+            db.flush()
+            continue
+
+        fecha_min = min(m.fecha for m in del_grupo)
+        destino = deuda_de_grupo(
+            db, usuario_id, grupo_id, nombre_grupo, deuda.moneda, fecha_min
+        )
+        for mov in del_grupo:
+            if era_debes:
+                mov.tipo = (
+                    TipoMovimientoDeuda.PAGO
+                    if mov.tipo == TipoMovimientoDeuda.ALTA
+                    else TipoMovimientoDeuda.ALTA
+                )
+            mov.deuda_id = destino.id
+            if mov.fecha < destino.fecha_inicio:
+                destino.fecha_inicio = mov.fecha
+        db.flush()
+        db.expire(deuda, ["movimientos"])
+        db.expire(destino, ["movimientos"])
+
+        if not agregados:
+            db.delete(deuda)
+            db.flush()
+            continue
+
+        saldo = CERO
+        for mov in agregados:
+            capital = Decimal(str(mov.monto_capital))
+            saldo += capital if mov.tipo == TipoMovimientoDeuda.ALTA else -capital
+        if saldo < CERO:
+            if any(Decimal(str(m.monto_costo or 0)) != CERO for m in agregados):
+                continue
+            deuda.sentido = SentidoDeuda.TE_DEBEN if era_debes else SentidoDeuda.DEBES
+            for mov in agregados:
+                mov.tipo = (
+                    TipoMovimientoDeuda.PAGO
+                    if mov.tipo == TipoMovimientoDeuda.ALTA
+                    else TipoMovimientoDeuda.ALTA
+                )
+            deuda.estado = EstadoDeuda.ACTIVA
+            deuda.fecha_cierre = None
+            with db.no_autoflush:
+                deuda.nombre = _nombre_libre(db, deuda)
+            deuda.clave_persona = clave_de_persona(deuda.nombre)
+        elif saldo == CERO:
+            deuda.estado = EstadoDeuda.SALDADA
+            deuda.fecha_cierre = hoy
+        else:
+            deuda.estado = EstadoDeuda.ACTIVA
+            deuda.fecha_cierre = None
+            with db.no_autoflush:
+                deuda.nombre = _nombre_libre(db, deuda)
+            deuda.clave_persona = clave_de_persona(deuda.nombre)
         db.flush()
 
 
