@@ -137,6 +137,16 @@ class Deuda(Base):
             postgresql_where=text("tipo = 'descubierto' AND estado = 'activa'"),
             sqlite_where=text("tipo = 'descubierto' AND estado = 'activa'"),
         ),
+        # Una sola deuda por grupo de división y moneda para cada persona (7.14 D2).
+        Index(
+            "uq_deudas_grupo_division",
+            "usuario_id",
+            "grupo_division_id",
+            "moneda",
+            unique=True,
+            postgresql_where=text("grupo_division_id IS NOT NULL"),
+            sqlite_where=text("grupo_division_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -163,6 +173,12 @@ class Deuda(Base):
     # Cuenta donde entró la plata y de donde sale la cuota (puede no haber).
     billetera_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("billeteras.id", ondelete="SET NULL"), nullable=True
+    )
+    # Grupo de división de gastos al que pertenece este saldo (7.14 D2).
+    grupo_division_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("grupos_division.id", ondelete="SET NULL", name="fk_deudas_grupo_division_id"),
+        nullable=True,
     )
     # Préstamo y adelanto: lo recibido, la cantidad de cuotas y la tasa (TNA en %).
     capital: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)

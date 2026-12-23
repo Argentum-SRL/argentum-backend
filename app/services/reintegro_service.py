@@ -40,11 +40,13 @@ from app.services.notificacion_service import crear_notificacion
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_reintegro_pendiente
 from app.services.transaccion_service import (
+    TEXTO_REINTEGRO_DE_GRUPO,
     _afecta_saldo,
     _queda_pendiente_por_fecha,
     _validar_moneda_coincide,
     eliminar_transaccion,
     obtener_transaccion,
+    reintegro_repartido,
 )
 from app.utils.fecha import hoy_argentina
 
@@ -112,12 +114,15 @@ def registrar_o_actualizar_reintegro(
     recibido: bool,
     fecha_recibido: Optional[date] = None,
     commit: bool = True,
+    desde_grupo: bool = False,  # lo pasa la división de gastos, que cambia también el reparto
 ) -> Transaccion:
     """
     Registra o actualiza el reintegro de una transacción de gasto.
     Si recibido es True, crea el espejo correspondiente; si es False, borra espejos existentes.
     """
     compra = obtener_transaccion(db, usuario_id, transaccion_id)
+    if not desde_grupo and reintegro_repartido(db, compra):
+        raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
     _validar_compra_para_reintegro(compra, monto)
 
     # 1. Borrar espejo anterior si ya existía (solo espejos tipo 'reintegro')
@@ -128,7 +133,9 @@ def registrar_o_actualizar_reintegro(
         )
     ).scalars().all()
     for esp_id in espejos_existentes:
-        eliminar_transaccion(db, usuario_id, esp_id, commit=False)
+        # Con tarjeta son dos filas y eliminar una se lleva la otra.
+        if db.get(Transaccion, esp_id) is not None:
+            eliminar_transaccion(db, usuario_id, esp_id, commit=False, desde_reintegro=True)
 
     # 2. Guardar reintegro esperado
     compra.reintegro_esperado = monto
@@ -276,6 +283,7 @@ def eliminar_reintegro(
     usuario_id: UUID,
     transaccion_id: UUID,
     commit: bool = True,
+    desde_grupo: bool = False,  # lo pasa la división de gastos, que cambia también el reparto
 ) -> Transaccion:
     """
     Quita el reintegro de una compra: elimina los espejos generados y limpia reintegro_esperado.
@@ -290,6 +298,8 @@ def eliminar_reintegro(
         or compra.rol_deuda is not None
     ):
         raise HTTPException(status_code=400, detail="Solo un gasto puede tener reintegro.")
+    if not desde_grupo and reintegro_repartido(db, compra):
+        raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
 
     espejos_existentes = db.execute(
         select(Transaccion.id).where(
@@ -298,7 +308,9 @@ def eliminar_reintegro(
         )
     ).scalars().all()
     for esp_id in espejos_existentes:
-        eliminar_transaccion(db, usuario_id, esp_id, commit=False)
+        # Con tarjeta son dos filas y eliminar una se lleva la otra.
+        if db.get(Transaccion, esp_id) is not None:
+            eliminar_transaccion(db, usuario_id, esp_id, commit=False, desde_reintegro=True)
 
     compra.reintegro_esperado = None
     _archivar_notificacion_reintegro(db, usuario_id, compra.id)

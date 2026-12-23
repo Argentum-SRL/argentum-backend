@@ -26,6 +26,7 @@ from app.services.deudas import errores
 from app.services.deudas.altas import nota_limpia, validar_fecha_cobro
 from app.services.deudas.calculo import tna_desde_cuota
 from app.services.deudas.descubierto import frenar_si_es_descubierto
+from app.services.deudas.deudas_de_grupo import frenar_si_es_de_grupo
 from app.services.deudas.nombres import clave_de_persona
 from app.services.deudas.pagos import NOTA_CANCELACION
 from app.services.deudas.programa import reprogramar
@@ -78,6 +79,8 @@ def _cambiar_cuenta(db: Session, deuda: Deuda, billetera_id, hoy: date) -> None:
         else None
     )
     deuda.billetera_id = billetera.id if billetera else None
+    if deuda.grupo_division_id is not None:
+        return
     if deuda.tipo in (TipoDeuda.PRESTAMO, TipoDeuda.ADELANTO_SUELDO):
         reprogramar(db, deuda, billetera, hoy)
         return
@@ -107,6 +110,8 @@ def editar_deuda(
 ) -> Deuda:
     """Aplica los cambios que vinieron (solo las claves presentes)."""
     hoy = hoy or hoy_argentina()
+    if set(cambios) - {"nota", "fecha_acordada", "billetera_id"}:
+        frenar_si_es_de_grupo(deuda)
     if set(cambios) - {"nombre", "nota"}:
         frenar_si_es_descubierto(deuda)
     if deuda.estado != EstadoDeuda.ACTIVA and set(cambios) - {"nombre", "nota"}:
@@ -137,6 +142,7 @@ def informar_cuota_real(db: Session, deuda: Deuda, cuota, hoy: Optional[date] = 
     plan nuevo (se mueve la diferencia de saldo).
     """
     hoy = hoy or hoy_argentina()
+    frenar_si_es_de_grupo(deuda)
     if deuda.tipo != TipoDeuda.PRESTAMO:
         raise errores.ErrorDeuda(errores.SOLO_PRESTAMO)
     if deuda.estado != EstadoDeuda.ACTIVA:
@@ -156,6 +162,7 @@ def informar_cuota_real(db: Session, deuda: Deuda, cuota, hoy: Optional[date] = 
 
 def borrar_deuda(db: Session, deuda: Deuda) -> None:
     """Borra la deuda con todo lo anotado, devolviendo el saldo que movió en las cuentas."""
+    frenar_si_es_de_grupo(deuda)
     frenar_si_es_descubierto(deuda)
     for mov in list(deuda.movimientos):
         borrar_movimiento(db, mov)

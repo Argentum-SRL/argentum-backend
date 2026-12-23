@@ -37,6 +37,7 @@ from app.models.deuda import (
 from app.services.deudas import errores
 from app.services.deudas.calculo import plan_de_deuda, separar_pago
 from app.services.deudas.descubierto import frenar_si_es_descubierto
+from app.services.deudas.deudas_de_grupo import frenar_si_es_de_grupo
 from app.services.deudas.programa import anotar_pago_de_cuota, es_automatico, programar_cuotas
 from app.services.deudas.vinculos import (
     CERO,
@@ -146,6 +147,7 @@ def registrar_pago(
     `numero_cuota` (o de la primera que no tiene pago); sin monto, el del plan.
     """
     hoy = hoy or hoy_argentina()
+    frenar_si_es_de_grupo(deuda)
     frenar_si_es_descubierto(deuda)
     _activa(deuda)
     fecha = _fecha_pago(fecha, hoy)
@@ -206,6 +208,7 @@ def borrar_movimiento_de_deuda(
     anotan otra vez las cuotas que faltan vencer (las vencidas quedan atrasadas).
     """
     hoy = hoy or hoy_argentina()
+    frenar_si_es_de_grupo(deuda)
     frenar_si_es_descubierto(deuda)
     mov = obtener_movimiento(deuda, movimiento_id)
     if mov.tipo == TipoMovimientoDeuda.ALTA:
@@ -226,6 +229,7 @@ def marcar_no_pagada(db: Session, deuda: Deuda, numero: int, hoy: Optional[date]
     Solo cuotas que ya vencieron.
     """
     hoy = hoy or hoy_argentina()
+    frenar_si_es_de_grupo(deuda)
     frenar_si_es_descubierto(deuda)
     _activa(deuda)
     if not any(c.numero == numero for c in plan_de_deuda(deuda)):
@@ -261,6 +265,7 @@ def cancelar_antes(
     lo que falta. Si no falta nada, solo se cierra.
     """
     hoy = hoy or hoy_argentina()
+    frenar_si_es_de_grupo(deuda)
     frenar_si_es_descubierto(deuda)
     _activa(deuda)
     fecha = _fecha_pago(fecha, hoy)

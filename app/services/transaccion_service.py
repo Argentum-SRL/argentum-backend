@@ -12,6 +12,8 @@ from dateutil.relativedelta import relativedelta
 from app.models.transaccion import Transaccion, TipoTransaccion, OrigenTransaccion, EstadoVerificacionTransaccion, MetodoPago
 from app.models.usuario import Moneda
 from app.models.billetera import Billetera
+from app.models.deuda import ROL_PRESTADO
+from app.models.division import GRUPO_BORRADO, AnotacionDivision, GastoDivision, GrupoDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.cuota import Cuota
 from app.models.tarjeta_credito import TarjetaCredito
@@ -35,6 +37,108 @@ logger = logging.getLogger(__name__)
 # deuda y la cuenta no queden distintas. Acá solo se cambian la descripción y la categoría.
 TEXTO_DEUDA_EDITAR = "Este movimiento es de una deuda. El monto, la fecha y la billetera se cambian en Deudas."
 TEXTO_DEUDA_ELIMINAR = "Este movimiento es de una deuda. Se elimina desde Deudas."
+# División de gastos (7.14 D2): un movimiento de un grupo se cambia o elimina desde el grupo.
+TEXTO_GRUPO_EDITAR = "Este movimiento es de un grupo. El monto y la fecha se cambian en el grupo."
+TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
+TEXTO_GRUPO_BORRADO = "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
+TEXTO_REINTEGRO_DE_GRUPO = "Ese reintegro está repartido en un grupo. Se cambia desde el grupo."
+CAMPOS_DE_PLATA = (
+    "monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion",
+)
+
+
+def _anotacion_de_grupo(db: Session, tx: Transaccion) -> Optional[AnotacionDivision]:
+    """La anotación de grupo de la fila o, si es una cuota, la de su compra."""
+    anot_id = tx.anotacion_division_id
+    if anot_id is None and tx.es_cuota_hija and tx.grupo_cuotas_id is not None:
+        anot_id = db.execute(
+            select(Transaccion.anotacion_division_id)
+            .join(GrupoCuotas, GrupoCuotas.transaccion_padre_id == Transaccion.id)
+            .where(GrupoCuotas.id == tx.grupo_cuotas_id)
+        ).scalar_one_or_none()
+    return db.get(AnotacionDivision, anot_id) if anot_id is not None else None
+
+
+def de_grupo_borrado(db: Session, anot: AnotacionDivision) -> bool:
+    """True si el grupo de esa anotación se borró dejando lo anotado."""
+    grupo = db.get(GrupoDivision, anot.grupo_id)
+    return grupo is not None and grupo.estado == GRUPO_BORRADO
+
+
+def frenar_si_es_de_grupo(db: Session, tx: Transaccion, eliminar: bool) -> None:
+    """
+    Frena cambiarle la plata (o eliminar) a una fila de un grupo. Con el grupo borrado la compra
+    se elimina como cualquiera; lo demás va con la deuda.
+    """
+    anot = _anotacion_de_grupo(db, tx)
+    if anot is None:
+        return
+    if not de_grupo_borrado(db, anot):
+        if eliminar:
+            raise HTTPException(status_code=400, detail=TEXTO_GRUPO_ELIMINAR)
+        raise HTTPException(status_code=400, detail=TEXTO_GRUPO_EDITAR)
+    es_compra = anot.gasto_id is not None and (tx.id == anot.transaccion_id or tx.es_cuota_hija)
+    if es_compra and eliminar:
+        return
+    if es_compra:
+        raise HTTPException(status_code=400, detail=TEXTO_GRUPO_BORRADO)
+    if eliminar:
+        raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
+    raise HTTPException(status_code=400, detail=TEXTO_DEUDA_EDITAR)
+
+
+def reintegro_repartido(db: Session, compra: Transaccion) -> bool:
+    """True si el reintegro de esa compra está repartido en un grupo que sigue."""
+    if compra.anotacion_division_id is None:
+        return False
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    if anot is None or anot.gasto_id is None or de_grupo_borrado(db, anot):
+        return False
+    gasto = db.get(GastoDivision, anot.gasto_id)
+    return gasto is not None and gasto.reintegro_participante_id == anot.participante_id
+
+
+def quitar_fila_marcada(db: Session, tx: Transaccion) -> None:
+    """Elimina una fila que creó un grupo, devolviendo saldo y presupuesto si corresponde."""
+    if tx.rol_deuda is None:
+        presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=True, commit=False)
+    if tx.saldo_aplicado:
+        bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
+        cuenta = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
+        if cuenta is not None:
+            monto = Decimal(str(tx.monto))
+            impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
+            aplicar_impacto_saldo(cuenta, -impacto, tx.fecha)
+    padre = db.get(Transaccion, tx.reintegro_de_id) if tx.reintegro_de_id is not None else None
+    if padre is not None and tx in padre.__dict__.get("espejos_reintegro", ()):
+        padre.espejos_reintegro.remove(tx)
+    db.delete(tx)
+    db.flush()
+
+
+def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
+    """
+    Antes de eliminar la compra de un grupo ya borrado: sus partes de otros se van con ella y lo
+    prestado queda como un movimiento más de la deuda (sin marca, a la vista). Si además otro me
+    cubrió, "Pagó otro" y "Te cubrieron" siguen marcados: se van juntos con la deuda.
+    """
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    filas = db.execute(
+        select(Transaccion).where(
+            Transaccion.anotacion_division_id == compra.anotacion_division_id,
+            Transaccion.id != compra.id,
+        )
+    ).scalars().all()
+    for fila in filas:
+        if fila.reintegro_de_id == compra.id:
+            quitar_fila_marcada(db, fila)
+        elif fila.rol_deuda == ROL_PRESTADO:
+            fila.anotacion_division_id = None
+    compra.anotacion_division_id = None
+    if anot is not None:
+        anot.transaccion_id = None
+        anot.transaccion_creada = False
+    db.flush()
 
 # Helper de normalización a nivel módulo para búsqueda insensible a mayúsculas/acentos y escape de LIKE
 _normalizar_texto_busqueda = lambda texto: (
@@ -562,6 +666,13 @@ def actualizar_transaccion(
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
 ) -> Transaccion:
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
+    datos_grupo = data.model_dump(exclude_unset=True)
+    if any(
+        c in datos_grupo and str(datos_grupo[c]) != str(getattr(transaccion, c, None))
+        and datos_grupo[c] != getattr(transaccion, c, None)
+        for c in CAMPOS_DE_PLATA
+    ):
+        frenar_si_es_de_grupo(db, transaccion, eliminar=False)
     if transaccion.movimiento_deuda_id is not None:
         datos_deuda = data.model_dump(exclude_unset=True)
         if any(
@@ -721,6 +832,24 @@ def actualizar_transaccion(
     # Impacto en presupuestos (Aplicar con datos nuevos)
     presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
 
+    # División de gastos (7.14 D2): si cambia categoría o subcategoría de la compra, sus espejos
+    # "parte" marcados la siguen.
+    if transaccion.anotacion_division_id is not None and (
+        "categoria_id" in update_data or "subcategoria_id" in update_data
+    ):
+        espejos_grupo = db.execute(
+            select(Transaccion).where(
+                Transaccion.reintegro_de_id == transaccion.id,
+                Transaccion.tipo_espejo == "parte",
+                Transaccion.anotacion_division_id.is_not(None),
+            )
+        ).scalars().all()
+        for esp in espejos_grupo:
+            presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=True, commit=False)
+            esp.categoria_id = transaccion.categoria_id
+            esp.subcategoria_id = transaccion.subcategoria_id
+            presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=False, commit=False)
+
     if commit:
         db.commit()
         db.refresh(transaccion)
@@ -735,9 +864,24 @@ def eliminar_transaccion(
     usuario_id: UUID,
     transaccion_id: UUID,
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
+    desde_reintegro: bool = False,  # lo pasa reintegro_service, que ya hizo su control
 ):
     from app.services import factura_service
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
+    frenar_si_es_de_grupo(db, transaccion, eliminar=True)
+    if not desde_reintegro and transaccion.reintegro_de_id is not None:
+        compra_del_reintegro = db.get(Transaccion, transaccion.reintegro_de_id)
+        if compra_del_reintegro is not None and reintegro_repartido(db, compra_del_reintegro):
+            raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
+    if _anotacion_de_grupo(db, transaccion) is not None:
+        # Compra de un grupo borrado (una cuota lleva a su compra entera, como siempre).
+        if transaccion.es_cuota_hija:
+            transaccion = db.execute(
+                select(Transaccion)
+                .join(GrupoCuotas, GrupoCuotas.transaccion_padre_id == Transaccion.id)
+                .where(GrupoCuotas.id == transaccion.grupo_cuotas_id)
+            ).scalar_one()
+        _soltar_compra_de_grupo(db, transaccion)
     if transaccion.movimiento_deuda_id is not None:
         raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
     
@@ -757,7 +901,7 @@ def eliminar_transaccion(
     ).scalars().all()
     for esp_id in espejos_ids:
         if db.get(Transaccion, esp_id) is not None:
-            eliminar_transaccion(db, usuario_id, esp_id, commit=False)
+            eliminar_transaccion(db, usuario_id, esp_id, commit=False, desde_reintegro=True)
 
     from app.services import que_es_plata_service
     espejos_parte = db.execute(

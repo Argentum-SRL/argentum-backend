@@ -85,6 +85,9 @@ DESCUBIERTO_SOLO_CUENTA = (
     "El descubierto sigue al saldo de la billetera. Se cambia desde la billetera."
 )
 
+# División de gastos (7.14 D2)
+DE_GRUPO = "Ese saldo es de un grupo. Se cambia desde el grupo."
+
 TODOS = (
     NO_EXISTE_DEUDA,
     NO_EXISTE_CUENTA,
@@ -139,4 +142,5 @@ TODOS = (
     FALTA_RESPUESTA,
     SOLO_BANCO_DESCUBIERTO,
     DESCUBIERTO_SOLO_CUENTA,
+    DE_GRUPO,
 )

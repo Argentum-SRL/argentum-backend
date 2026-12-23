@@ -22,10 +22,10 @@ from app.models.transaccion import MetodoPago, Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
-    Naturaleza,
     condicion_gasto,
     condicion_ingreso,
-    naturaleza,
+    cond_sin_espejo_de_cuotas,
+    es_cuota_o_espejo_de_varias_cuotas,
 )
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.fin_de_mes_service import rango_fin_de_mes
@@ -151,10 +151,7 @@ def movimientos_dolares_en_pesos(
     )
     gastos_variables = [
         t for t in gastos
-        if not (
-            naturaleza(t) is Naturaleza.CUOTA_HIJA
-            and t.grupo_cuotas_id in grupos_varias_cuotas
-        )
+        if not es_cuota_o_espejo_de_varias_cuotas(t, grupos_varias_cuotas)
         and t.suscripcion_id is None
         and t.id not in excluidos
     ]
@@ -218,6 +215,7 @@ def finales_de_quien_cobra_en_dolares(
             or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
             Transaccion.suscripcion_id.is_(None),
             Transaccion.es_cuota_hija.is_(False),
+            cond_sin_espejo_de_cuotas(),
         )
         .group_by(Transaccion.fecha)
     ).all()

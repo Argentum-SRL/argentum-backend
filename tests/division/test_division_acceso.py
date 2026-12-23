@@ -42,6 +42,10 @@ def _casos_con_grupo(pid: str, gasto_id: str, pase_id: str) -> dict[tuple[str, s
             "/division/grupos/{gid}",
             {"version": 1, "nombre": "Intruso"},
         ),
+        ("DELETE", "/division/grupos/{grupo_id}"): (
+            "/division/grupos/{gid}?version=1&anotado=sacar",
+            None,
+        ),
         ("POST", "/division/grupos/{grupo_id}/archivar"): (
             "/division/grupos/{gid}/archivar",
             {"version": 1},
@@ -87,6 +91,14 @@ def _casos_con_grupo(pid: str, gasto_id: str, pase_id: str) -> dict[tuple[str, s
         ("POST", "/division/grupos/{grupo_id}/gastos/{gasto_id}/restaurar"): (
             f"/division/grupos/{{gid}}/gastos/{gasto_id}/restaurar",
             {"version": 1},
+        ),
+        ("POST", "/division/grupos/{grupo_id}/gastos/{gasto_id}/reintegro"): (
+            f"/division/grupos/{{gid}}/gastos/{gasto_id}/reintegro",
+            {"version": 1, "monto": "10", "repartir": True},
+        ),
+        ("DELETE", "/division/grupos/{grupo_id}/gastos/{gasto_id}/reintegro"): (
+            f"/division/grupos/{{gid}}/gastos/{gasto_id}/reintegro?version=1",
+            None,
         ),
         ("POST", "/division/grupos/{grupo_id}/pases"): (
             "/division/grupos/{gid}/pases",
@@ -217,6 +229,18 @@ def test_ac2_entidades_de_otro_grupo_del_mismo_dueno(sdb, monkeypatch):
             errores.NO_EXISTE_GASTO,
         ),
         (
+            "post",
+            f"/division/grupos/{gid_a}/gastos/{gasto_b}/reintegro",
+            {"version": 1, "monto": "10", "repartir": True},
+            errores.NO_EXISTE_GASTO,
+        ),
+        (
+            "delete",
+            f"/division/grupos/{gid_a}/gastos/{gasto_b}/reintegro?version=1",
+            None,
+            errores.NO_EXISTE_GASTO,
+        ),
+        (
             "delete",
             f"/division/grupos/{gid_a}/pases/{pase_b}",
             None,
@@ -248,6 +272,7 @@ def test_ac3_sin_sesion_da_401_en_todas_las_rutas(sdb, monkeypatch):
             .replace("{persona_id}", ficticio)
             .replace("{gasto_id}", ficticio)
             .replace("{pase_id}", ficticio)
+            .replace("{transaccion_id}", ficticio)
         )
         r = cliente.request(metodo, url, json={} if metodo in ("POST", "PUT", "PATCH") else None)
         assert r.status_code == 401, (metodo, path, r.status_code)

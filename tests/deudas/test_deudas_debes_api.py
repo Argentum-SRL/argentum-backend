@@ -131,5 +131,5 @@ def test_api5_textos_cumplen_las_reglas_de_la_web():
         transaccion_service.TEXTO_DEUDA_EDITAR,
         transaccion_service.TEXTO_DEUDA_ELIMINAR,
     ]
-    assert len(set(errores.TODOS)) == len(errores.TODOS) == 53
+    assert len(set(errores.TODOS)) == len(errores.TODOS) == 54
     assert {t: problemas_texto_web(t) for t in textos if problemas_texto_web(t)} == {}

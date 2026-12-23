@@ -23,7 +23,10 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import MetodoPago, Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import Naturaleza, condicion_gasto, naturaleza
+from app.services.definiciones_service import (
+    condicion_gasto,
+    es_cuota_o_espejo_de_varias_cuotas,
+)
 
 # Subcategorías del catálogo que se pueden sugerir para recortar (nombre exacto).
 RECORTABLES: tuple[str, ...] = (
@@ -129,10 +132,7 @@ def medianas_recortables(
         for tx, nombre in filas:
             if not (inicio <= tx.fecha <= fin):
                 continue
-            if (
-                naturaleza(tx) is Naturaleza.CUOTA_HIJA
-                and tx.grupo_cuotas_id in grupos_varias_cuotas
-            ):
+            if es_cuota_o_espejo_de_varias_cuotas(tx, grupos_varias_cuotas):
                 continue
             if tx.suscripcion_id is not None or tx.id in excluidos:
                 continue

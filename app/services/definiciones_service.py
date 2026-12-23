@@ -164,6 +164,28 @@ def es_devolucion_parte(tx: Any) -> bool:
     return es_espejo(tx) and hasattr(tx, "tipo_espejo") and tx.tipo_espejo == "parte"
 
 
+def cond_espejo_de(transaccion_id: UUID) -> BinaryExpression:
+    """Los espejos (reintegros y partes devueltas) de una compra."""
+    return Transaccion.reintegro_de_id == transaccion_id
+
+
+def cond_parte_de(transaccion_id: UUID) -> BooleanClauseList:
+    """Las partes devueltas de una compra (sin sus cuotas hijas)."""
+    return and_(
+        Transaccion.reintegro_de_id == transaccion_id,
+        Transaccion.tipo_espejo == "parte",
+        Transaccion.es_cuota_hija.is_(False),
+    )
+
+
+def cond_reintegro_de(transaccion_id: UUID) -> BooleanClauseList:
+    """El reintegro de una compra (los espejos viejos no tienen tipo)."""
+    return and_(
+        Transaccion.reintegro_de_id == transaccion_id,
+        or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+    )
+
+
 # ------------------------------------------------------------------------------
 # Tabla de reglas de cuentas (fase_vc2a_plata_para_gastar):
 #   - MOVIMIENTOS (es gasto o ingreso)       -> operativa
@@ -275,6 +297,19 @@ def cond_sin_cuota_hija() -> BinaryExpression:
 def cond_sin_padre_cuotas() -> BinaryExpression:
     """Condición SQLAlchemy para movimientos que no son el padre de una compra en cuotas (VG)."""
     return Transaccion.es_padre_cuotas.is_(False)
+
+
+def cond_sin_espejo_de_cuotas() -> BooleanClauseList:
+    """Deja afuera la parte de otros de una compra con tarjeta (7.14 D2): la compra tampoco está."""
+    return or_(Transaccion.reintegro_de_id.is_(None), Transaccion.grupo_cuotas_id.is_(None))
+
+
+def es_cuota_o_espejo_de_varias_cuotas(tx: Any, grupos_varias_cuotas: Set[UUID]) -> bool:
+    """True si la fila es cuota hija o espejo perteneciente a una compra en 2 o más cuotas."""
+    gid = getattr(tx, "grupo_cuotas_id", None)
+    if gid not in grupos_varias_cuotas:
+        return False
+    return naturaleza(tx) is Naturaleza.CUOTA_HIJA or es_espejo(tx)
 
 
 def ids_billeteras_inversion(db: Session, usuario_id: UUID) -> set[UUID]:
@@ -721,6 +756,13 @@ def visible_en_historial(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if (
         getattr(tx, "rol_deuda", None) in (ROL_COBRADO, ROL_DEVUELTO)
         and getattr(tx, "movimiento_deuda_id", None) in ctx.movimientos_perdon_ids
+    ):
+        return False
+
+    # División de gastos (7.14 D2): en el historial general no se ven prestado ni pedido del grupo.
+    if (
+        getattr(tx, "anotacion_division_id", None) is not None
+        and getattr(tx, "rol_deuda", None) in (ROL_PRESTADO, ROL_PEDIDO)
     ):
         return False
 

@@ -40,7 +40,7 @@ def test_mg1_alembic_head_unico_e0f1a2b3c4d5():
     alembic_cfg.set_main_option("script_location", str(RAIZ / "alembic"))
     script = ScriptDirectory.from_config(alembic_cfg)
     heads = script.get_heads()
-    assert heads == ["a9c1e3f5b7d2"]
+    assert heads == ["b4d6f8a1c3e5"]
 
 
 def test_mg2_migracion_sin_umbral_1_activo_upgrade_y_downgrade():

@@ -71,6 +71,11 @@ def cond_movimientos_de_deudas(
             Transaccion.movimiento_deuda_id.is_(None),
             Transaccion.movimiento_deuda_id.not_in(cierre_perdon),
         ),
+        # División de gastos (7.14 D2): "Te cubrieron" (pedido marcado) no entró plata real.
+        or_(
+            Transaccion.anotacion_division_id.is_(None),
+            Transaccion.rol_deuda != ROL_PEDIDO,
+        ),
     ]
     if billetera_id is not None:
         conds.append(Transaccion.billetera_id == billetera_id)

@@ -44,9 +44,8 @@ from app.models.usuario import Moneda, Usuario
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
     ContextoDefiniciones,
-    Naturaleza,
     condicion_gasto,
-    naturaleza,
+    es_cuota_o_espejo_de_varias_cuotas,
 )
 from app.services.deudas import resumen_deudas
 from app.services.suscripcion_service import calcular_costo_mensual
@@ -562,10 +561,7 @@ def gastos_variables_por_ciclo(
         suma_c = Decimal("0")
         for t in txs_gastos:
             if c_ini <= t.fecha <= c_fin:
-                if (
-                    naturaleza(t) is Naturaleza.CUOTA_HIJA
-                    and t.grupo_cuotas_id in grupos_varias_cuotas
-                ):
+                if es_cuota_o_espejo_de_varias_cuotas(t, grupos_varias_cuotas):
                     continue
                 if t.suscripcion_id is not None:
                     continue
@@ -654,10 +650,7 @@ def calcular_gasto_variable_tipico(
 
     suma_variables = Decimal("0")
     for t in txs_gastos:
-        if (
-            naturaleza(t) is Naturaleza.CUOTA_HIJA
-            and t.grupo_cuotas_id in grupos_varias_cuotas
-        ):
+        if es_cuota_o_espejo_de_varias_cuotas(t, grupos_varias_cuotas):
             continue
         if t.suscripcion_id is not None:
             continue

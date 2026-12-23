@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.division import FormaExtra, ModoReparto, TipoExtra
+from app.models.transaccion import MetodoPago
 from app.models.usuario import Moneda
 from app.schemas.division import (
     CONSUMOS_MAXIMOS,
@@ -91,6 +92,37 @@ class ExtraGastoIn(_EntradaBase):
     descripcion: Optional[Descripcion] = None
 
 
+class MiPagoIn(_EntradaBase):
+    """Cómo pagué mi parte en un gasto: un movimiento ya cargado, o una cuenta/tarjeta."""
+
+    transaccion_id: Optional[UUID] = None
+    cuenta_id: Optional[UUID] = None
+    metodo_pago: Optional[MetodoPago] = None
+    tarjeta_id: Optional[UUID] = None
+    cuotas: Optional[int] = Field(default=None, ge=1, le=120)
+
+    @model_validator(mode="after")
+    def _validar_forma(self) -> MiPagoIn:
+        otros = (self.cuenta_id, self.metodo_pago, self.tarjeta_id, self.cuotas)
+        if self.transaccion_id is not None:
+            if any(v is not None for v in otros):
+                raise ValueError("Elegí un movimiento ya cargado o una cuenta, no los dos.")
+            return self
+        if self.cuenta_id is None and self.tarjeta_id is None:
+            raise ValueError("Elegí un movimiento ya cargado, una cuenta o una tarjeta.")
+        if self.cuotas is not None and self.tarjeta_id is None:
+            raise ValueError("Las cuotas aplican solo con tarjeta.")
+        if self.metodo_pago == MetodoPago.CREDITO and self.tarjeta_id is None:
+            raise ValueError("Para crédito elegí una tarjeta.")
+        if (
+            self.tarjeta_id is not None
+            and self.metodo_pago is not None
+            and self.metodo_pago != MetodoPago.CREDITO
+        ):
+            raise ValueError("Con tarjeta el medio de pago tiene que ser crédito.")
+        return self
+
+
 class GastoCreateIn(_EntradaBase):
     descripcion: Descripcion
     categoria: Optional[str] = Field(default=None, max_length=100)
@@ -103,6 +135,7 @@ class GastoCreateIn(_EntradaBase):
     partes: list[ParteGastoIn] = Field(default_factory=list, max_length=PERSONAS_MAXIMAS)
     consumos: list[ConsumoGastoIn] = Field(default_factory=list, max_length=CONSUMOS_MAXIMOS)
     extras: list[ExtraGastoIn] = Field(default_factory=list, max_length=EXTRAS_MAXIMOS)
+    mi_pago: Optional[MiPagoIn] = None
 
     @model_validator(mode="after")
     def _consumos_solo_en_items(self) -> GastoCreateIn:
@@ -115,12 +148,30 @@ class GastoUpdateIn(GastoCreateIn):
     version: Version
 
 
+class ReintegroIn(_EntradaBase):
+    """Reintegro del banco: de quien pagó (repartir=false) o repartido entre todos."""
+
+    version: Version
+    monto: Monto
+    repartir: bool = False
+    fecha: Optional[date] = None
+    participante_id: Optional[UUID] = None
+
+
 class PaseCreateIn(_EntradaBase):
     de_id: UUID
     a_id: UUID
     monto: Monto
     moneda: Optional[Moneda] = None
     fecha: Optional[date] = None
+    cuenta_id: Optional[UUID] = None
+    transaccion_id: Optional[UUID] = None
+
+    @model_validator(mode="after")
+    def _cuenta_o_transaccion(self) -> PaseCreateIn:
+        if self.cuenta_id is not None and self.transaccion_id is not None:
+            raise ValueError("Elegí una cuenta o un movimiento ya cargado, no los dos.")
+        return self
 
 
 # ---- Salidas ----
@@ -177,6 +228,7 @@ class GrupoDetalleRead(BaseModel):
     estado: str
     version: int
     mi_participante_id: UUID
+    tiene_anotado: bool
     personas: list[PersonaGrupoRead]
     monedas: list[MonedaGrupoRead]
 
@@ -185,6 +237,12 @@ class PagadorGastoRead(BaseModel):
     participante_id: UUID
     nombre: str
     monto: Decimal
+
+
+class MiAnotacionRead(BaseModel):
+    estado: str
+    transaccion_id: Optional[UUID] = None
+    cuenta_id: Optional[UUID] = None
 
 
 class GastoListaItemRead(BaseModel):
@@ -200,6 +258,7 @@ class GastoListaItemRead(BaseModel):
     version: int
     pagadores: list[PagadorGastoRead]
     mi_parte: Decimal
+    mi_anotacion: Optional[MiAnotacionRead] = None
     eliminado_en: Optional[datetime]
     eliminado_por: Optional[str]
 
@@ -246,11 +305,25 @@ class EventoDivisionRead(BaseModel):
     despues: Optional[dict[str, Any]]
 
 
+class ParteReintegroRead(BaseModel):
+    participante_id: UUID
+    monto: Decimal
+
+
+class ReintegroRead(BaseModel):
+    monto: Decimal
+    participante_id: UUID
+    nombre: str
+    repartido: bool
+    partes: list[ParteReintegroRead]
+
+
 class GastoDetalleRead(GastoListaItemRead):
     turno: int
     cargado_por: str
     diferencia: Decimal
     partes: list[ParteGastoRead]
+    reintegro: Optional[ReintegroRead] = None
     items: list[ItemGastoRead]
     historial: list[EventoDivisionRead]
 
@@ -265,8 +338,21 @@ class PaseRead(BaseModel):
     moneda: Moneda
     fecha: date
     estado: str
+    mi_anotacion: Optional[MiAnotacionRead] = None
     eliminado_en: Optional[datetime]
     eliminado_por: Optional[str]
+
+
+class SugerenciaCobroRead(BaseModel):
+    grupo_id: UUID
+    grupo: str
+    persona_id: UUID
+    persona: str
+    de_id: UUID
+    a_id: UUID
+    pendiente: Decimal
+    monto_igual: bool
+    texto: str
 
 
 class HistorialRead(BaseModel):

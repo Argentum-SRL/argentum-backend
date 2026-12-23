@@ -15,9 +15,11 @@ from uuid import UUID
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from app.models.deuda import Deuda
 from app.models.division import (
     ROL_CARGA,
     ROL_DUENO,
+    AnotacionDivision,
     ConsumoItemDivision,
     EventoDivision,
     GastoDivision,
@@ -29,13 +31,28 @@ from app.models.division import (
     ParticipanteDivision,
     PaseDivision,
 )
+from app.models.transaccion import Transaccion
 
 
 def borrar_grupos(db: Session, grupos: Sequence[UUID]) -> None:
     """Borra grupos con todo lo suyo, de los hijos a los padres. No hace commit."""
+    anotaciones = select(AnotacionDivision.id).where(AnotacionDivision.grupo_id.in_(grupos))
+    db.execute(
+        update(Transaccion)
+        .where(Transaccion.anotacion_division_id.in_(anotaciones))
+        .values(anotacion_division_id=None),
+        execution_options={"synchronize_session": False},
+    )
+    db.execute(
+        update(Deuda)
+        .where(Deuda.grupo_division_id.in_(grupos))
+        .values(grupo_division_id=None),
+        execution_options={"synchronize_session": False},
+    )
     gastos = select(GastoDivision.id).where(GastoDivision.grupo_id.in_(grupos))
     items = select(ItemGastoDivision.id).where(ItemGastoDivision.gasto_id.in_(gastos))
     borrados = (
+        (AnotacionDivision, AnotacionDivision.grupo_id.in_(grupos)),
         (ConsumoItemDivision, ConsumoItemDivision.item_id.in_(items)),
         (ItemGastoDivision, ItemGastoDivision.gasto_id.in_(gastos)),
         (ParteGastoDivision, ParteGastoDivision.gasto_id.in_(gastos)),
@@ -70,6 +87,16 @@ def _heredero(db: Session, grupo_id: UUID, usuario_id: UUID) -> Optional[Partici
 
 def desvincular_usuario(db: Session, usuario_id: UUID) -> None:
     """Saca a una persona de la división de gastos antes de borrar su cuenta. No hace commit."""
+    db.execute(
+        update(Transaccion)
+        .where(Transaccion.usuario_id == usuario_id)
+        .values(anotacion_division_id=None),
+        execution_options={"synchronize_session": False},
+    )
+    db.execute(
+        delete(AnotacionDivision).where(AnotacionDivision.usuario_id == usuario_id),
+        execution_options={"synchronize_session": False},
+    )
     propios = db.execute(
         select(GrupoDivision).where(GrupoDivision.dueno_id == usuario_id)
     ).scalars().all()

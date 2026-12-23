@@ -49,6 +49,7 @@ from app.models.contenedor import Contenedor
 from app.models.meta_cuenta import MetaCuenta
 from app.models.deuda import Deuda, MovimientoDeuda
 from app.models.division import (
+    AnotacionDivision,
     ConsumoItemDivision,
     EventoDivision,
     GastoDivision,
@@ -65,6 +66,7 @@ __all__ = [
     "AccionAdmin",
     "Deuda",
     "MovimientoDeuda",
+    "AnotacionDivision",
     "ConsumoItemDivision",
     "EventoDivision",
     "GastoDivision",

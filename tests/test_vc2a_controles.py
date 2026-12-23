@@ -130,6 +130,8 @@ def test_t2_llamadas_exactas_a_reglas_de_cuentas():
     }
     esperado_auto_sql = {
         "app/services/cuentas_service.py": 1,
+        # 7.14 D2: la cuenta donde se anota lo que otro pagó por mí en un grupo.
+        "app/services/division/anotar_cuentas.py": 1,
         "app/services/pago_resumen_service.py": 1,
     }
     esperado_plata_mem = {

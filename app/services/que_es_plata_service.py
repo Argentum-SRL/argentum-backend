@@ -28,7 +28,7 @@ from app.services.definiciones_service import (
     cond_billetera_operativa,
     es_billetera_de_inversion,
 )
-from app.services.transaccion_service import obtener_transaccion
+from app.services.transaccion_service import frenar_si_es_de_grupo, obtener_transaccion
 
 
 OPCIONES = ("me_pagaron", "parte_de_gasto", "paso_por_mi_cuenta")
@@ -81,6 +81,7 @@ def gastos_para_vincular(
             Transaccion.pago_resumen_vencimiento.is_(None),
             Transaccion.movimiento_meta_id.is_(None),
             Transaccion.movimiento_deuda_id.is_(None),
+            Transaccion.anotacion_division_id.is_(None),
             cond_billetera_operativa(),
             or_(
                 Transaccion.estado_verificacion.is_(None),
@@ -179,6 +180,7 @@ def responder(
     Opciones: me_pagaron, parte_de_gasto, paso_por_mi_cuenta.
     """
     tx = obtener_transaccion(db, usuario_id, transaccion_id)
+    frenar_si_es_de_grupo(db, tx, eliminar=False)
     if tx.movimiento_deuda_id is not None:
         raise HTTPException(status_code=400, detail=TEXTO_PLATA_DE_DEUDA)
 
@@ -283,6 +285,7 @@ def responder(
             or gasto.pago_resumen_vencimiento is not None
             or gasto.movimiento_meta_id is not None
             or gasto.movimiento_deuda_id is not None
+            or gasto.anotacion_division_id is not None
             or es_gasto_inv
             or estado_val not in (None, "confirmada")
             or es_cat_ahorro

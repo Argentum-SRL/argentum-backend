@@ -18,6 +18,159 @@ from app.core.constants import IVA_INTERESES
 
 logger = logging.getLogger(__name__)
 
+_TEXTO_GRUPO_EDITAR = (
+    "Este movimiento es de un grupo. El monto y la fecha se cambian en el grupo."
+)
+_TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
+_TEXTO_GRUPO_BORRADO = "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
+
+
+def _es_grupo_de_division(db: Session, grupo: GrupoCuotas) -> bool:
+    """True si la compra padre de este grupo de cuotas está marcada por un grupo de división."""
+    from sqlalchemy import select
+
+    if grupo.transaccion_padre_id is None:
+        return False
+    anot_id = db.execute(
+        select(Transaccion.anotacion_division_id).where(
+            Transaccion.id == grupo.transaccion_padre_id
+        )
+    ).scalar_one_or_none()
+    return anot_id is not None
+
+
+def _frenar_si_es_de_grupo(db: Session, grupo: GrupoCuotas, eliminar: bool) -> None:
+    """Las cuotas de una compra de un grupo no se cambian sueltas, tampoco si el grupo se borró."""
+    from fastapi import HTTPException
+    if not _es_grupo_de_division(db, grupo):
+        return
+    from sqlalchemy import select
+    from app.models.division import GRUPO_BORRADO, AnotacionDivision, GrupoDivision
+
+    estado = db.execute(
+        select(GrupoDivision.estado)
+        .join(AnotacionDivision, AnotacionDivision.grupo_id == GrupoDivision.id)
+        .join(Transaccion, Transaccion.anotacion_division_id == AnotacionDivision.id)
+        .where(Transaccion.id == grupo.transaccion_padre_id)
+    ).scalar_one_or_none()
+    if estado == GRUPO_BORRADO:
+        raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_BORRADO)
+    if eliminar:
+        raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_ELIMINAR)
+    raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_EDITAR)
+
+
+def realinear_pares(db: Session, compra: Transaccion | None) -> None:
+    """
+    Acomoda las fechas de los pares (espejo + prestado) de una compra en cuotas marcada al
+    adelantar o prepagar: cada par toma la fecha de su cuota y, en el prepago, los de cuotas
+    prepagadas pasan a hoy moviendo saldo (neto cero) y guardando esa fecha en datos_pago.
+    """
+    if (
+        compra is None
+        or compra.anotacion_division_id is None
+        or compra.grupo_cuotas_id is None
+    ):
+        return
+
+    from sqlalchemy import select
+    from app.models.billetera import Billetera
+    from app.models.deuda import ROL_PRESTADO
+    from app.models.division import AnotacionDivision
+    from app.models.grupo_cuotas import EstadoGrupoCuotas
+    from app.services.saldo_billetera_service import bloquear_billeteras
+
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)
+    if anot is None or grupo is None:
+        return
+
+    cuotas = list(
+        db.scalars(
+            select(Cuota).where(Cuota.grupo_id == grupo.id).order_by(Cuota.numero_cuota)
+        ).all()
+    )
+    espejos = list(
+        db.scalars(
+            select(Transaccion)
+            .where(
+                Transaccion.anotacion_division_id == anot.id,
+                Transaccion.reintegro_de_id == compra.id,
+                Transaccion.tipo_espejo == "parte",
+            )
+            .order_by(Transaccion.fecha_creacion, Transaccion.id)
+        ).all()
+    )
+    prestados = list(
+        db.scalars(
+            select(Transaccion)
+            .where(
+                Transaccion.anotacion_division_id == anot.id,
+                Transaccion.rol_deuda == ROL_PRESTADO,
+            )
+            .order_by(Transaccion.fecha_creacion, Transaccion.id)
+        ).all()
+    )
+    if not cuotas or len(espejos) != len(cuotas) or len(prestados) != len(cuotas):
+        return
+
+    hoy = hoy_argentina()
+    datos_pago = dict(anot.datos_pago or {})
+    fechas_prepago = dict(datos_pago.get("fechas_prepago") or {})
+    es_prepago = grupo.estado == EstadoGrupoCuotas.COMPLETADO
+
+    def _mover_fila(tx: Transaccion, nueva_fecha: date, es_gasto_fila: bool) -> None:
+        debe_aplicar = nueva_fecha <= hoy
+        if tx.fecha == nueva_fecha and tx.saldo_aplicado == debe_aplicar:
+            return
+        if es_gasto_fila and tx.saldo_aplicado:
+            presupuesto_service.registrar_impacto_presupuesto(
+                db, tx, revertir=True, commit=False
+            )
+        if tx.saldo_aplicado:
+            bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
+            b = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
+            if b is not None:
+                monto = Decimal(str(tx.monto))
+                impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
+                aplicar_impacto_saldo(b, -impacto, tx.fecha)
+            tx.saldo_aplicado = False
+        tx.fecha = nueva_fecha
+        if debe_aplicar:
+            bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
+            b = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
+            if b is not None:
+                monto = Decimal(str(tx.monto))
+                impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
+                aplicar_impacto_saldo(b, impacto, tx.fecha)
+            tx.saldo_aplicado = True
+            if es_gasto_fila:
+                presupuesto_service.registrar_impacto_presupuesto(
+                    db, tx, revertir=False, commit=False
+                )
+
+    for cuota, espejo, prestado in zip(cuotas, espejos, prestados):
+        tx_hija = cuota.transaccion
+        fue_prepagada = es_prepago and (
+            (tx_hija is not None and "(Prepagada)" in (tx_hija.descripcion or ""))
+            or cuota.fecha_vencimiento > hoy
+        )
+        clave = str(cuota.numero_cuota)
+        if fue_prepagada:
+            nueva_fecha = hoy
+            fechas_prepago[clave] = hoy.isoformat()
+        elif clave in fechas_prepago:
+            nueva_fecha = date.fromisoformat(fechas_prepago[clave])
+        else:
+            nueva_fecha = cuota.fecha_vencimiento
+        _mover_fila(espejo, nueva_fecha, es_gasto_fila=True)
+        _mover_fila(prestado, nueva_fecha, es_gasto_fila=False)
+
+    if fechas_prepago:
+        datos_pago["fechas_prepago"] = fechas_prepago
+        anot.datos_pago = datos_pago
+    db.flush()
+
 
 from app.utils.tasas import tna_a_mensual
 
@@ -267,6 +420,8 @@ def cancelar_grupo(
     if not grupo:
         raise HTTPException(status_code=404, detail="No se encontró esa compra en cuotas.")
 
+    _frenar_si_es_de_grupo(db, grupo, eliminar=True)
+
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
 
@@ -439,6 +594,10 @@ def prepagar_grupo(
 
     # 10. db.add(nueva_transaccion)
     db.add(nueva_transaccion)
+    db.flush()
+
+    if _es_grupo_de_division(db, grupo):
+        realinear_pares(db, grupo.transaccion_padre)
 
     # 11. db.commit() o flush
     if commit:
@@ -524,6 +683,8 @@ def eliminar_cuota_individual(
     if not grupo:
         raise HTTPException(status_code=404, detail="No se encontró esa compra en cuotas.")
 
+    _frenar_si_es_de_grupo(db, grupo, eliminar=True)
+
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
 
@@ -566,6 +727,14 @@ def actualizar_grupo(
 
     hoy = hoy_argentina()
     usuario_id = grupo.usuario_id
+
+    if (
+        data.monto_total_nuevo is not None
+        or data.tarjeta_id is not None
+        or data.billetera_id is not None
+        or data.fecha_referencia is not None
+    ):
+        _frenar_si_es_de_grupo(db, grupo, eliminar=False)
 
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
@@ -721,6 +890,23 @@ def actualizar_grupo(
         if grupo.transaccion_padre:
             grupo.transaccion_padre.categoria_id = data.categoria_id
             grupo.transaccion_padre.subcategoria_id = data.subcategoria_id
+            if grupo.transaccion_padre.anotacion_division_id is not None:
+                espejos_grupo = db.execute(
+                    select(Transaccion).where(
+                        Transaccion.reintegro_de_id == grupo.transaccion_padre.id,
+                        Transaccion.tipo_espejo == "parte",
+                        Transaccion.anotacion_division_id.is_not(None),
+                    )
+                ).scalars().all()
+                for esp in espejos_grupo:
+                    presupuesto_service.registrar_impacto_presupuesto(
+                        db, esp, revertir=True, commit=False
+                    )
+                    esp.categoria_id = data.categoria_id
+                    esp.subcategoria_id = data.subcategoria_id
+                    presupuesto_service.registrar_impacto_presupuesto(
+                        db, esp, revertir=False, commit=False
+                    )
 
         for c in grupo.cuotas:
             if not c.pagada and c.transaccion:
@@ -854,6 +1040,10 @@ def adelantar_grupo(
         tx_hija = cuota.transaccion or (db.get(Transaccion, cuota.transaccion_id) if cuota.transaccion_id else None)
         if tx_hija:
             tx_hija.fecha = vencimiento_destino
+
+    db.flush()
+    if _es_grupo_de_division(db, grupo):
+        realinear_pares(db, grupo.transaccion_padre)
 
     if commit:
         db.commit()

@@ -9,7 +9,7 @@ hace este router. Las altas aceptan Idempotency-Key con idempotencia_service.eje
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -33,6 +33,8 @@ from app.schemas.division_grupos import (
     PaseRead,
     PersonaNuevaIn,
     PersonaUpdateIn,
+    ReintegroIn,
+    SugerenciaCobroRead,
     VersionIn,
 )
 from app.services import idempotencia_service
@@ -41,6 +43,9 @@ from app.services.division.acceso import (
     grupo_para_cambiar,
     grupo_para_ver,
 )
+from app.services.division.anotar_gastos import SIN_CAMBIO, sincronizar_gasto
+from app.services.division.anotar_pases import fecha_de_transaccion_pase, sincronizar_pase
+from app.services.division.borrar import borrar_grupo
 from app.services.division.calculadora import (
     ConsumoIn,
     CuentaIn,
@@ -81,6 +86,7 @@ from app.services.division.pases_hechos import (
     eliminar_pase,
     restaurar_pase,
 )
+from app.services.division.reintegros import cargar_reintegro, quitar_reintegro
 from app.services.division.reparto_gasto import (
     ConsumoEntrada,
     ConsumoPersonaEntrada,
@@ -88,6 +94,7 @@ from app.services.division.reparto_gasto import (
     PagadorEntrada,
     ParteEntrada,
 )
+from app.services.division.sugerencias import sugerencias_de_cobro
 
 router = APIRouter(prefix="/division", tags=["division"])
 
@@ -144,9 +151,9 @@ def _json_gasto(db: Session, terna: tuple) -> dict[str, Any]:
     )
 
 
-def _json_pase(db: Session, par: tuple) -> dict[str, Any]:
-    grupo, pase = par
-    return PaseRead.model_validate(detalle_pase(db, grupo, pase)).model_dump(mode="json")
+def _json_pase(db: Session, terna: tuple) -> dict[str, Any]:
+    grupo, yo, pase = terna
+    return PaseRead.model_validate(detalle_pase(db, grupo, pase, yo)).model_dump(mode="json")
 
 
 def _datos_gasto(data: GastoCreateIn) -> DatosGasto:
@@ -224,6 +231,16 @@ def ver_grupos(
     return listar_grupos(db, usuario.id, estado=estado)
 
 
+@router.get("/cobros/{transaccion_id}/sugerencias", response_model=list[SugerenciaCobroRead])
+def ver_sugerencias_de_cobro(
+    transaccion_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """De qué pase pendiente puede ser una plata que entró o salió. No anota nada."""
+    return _hacer(lambda: sugerencias_de_cobro(db, usuario.id, transaccion_id))
+
+
 # ---- Rutas de un grupo ----
 
 
@@ -254,6 +271,23 @@ def editar_grupo(
 
     grupo, yo = _correr(db, _op)
     return detalle_grupo(db, grupo, yo)
+
+
+@router.delete("/grupos/{grupo_id}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_grupo(
+    grupo_id: UUID,
+    version: int = Query(..., ge=1),
+    anotado: Optional[Literal["dejar", "sacar"]] = Query(None),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> None:
+    """Borra un grupo, dejando o sacando lo que ya está anotado en mis cuentas."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, archivado_ok=True)
+        borrar_grupo(db, grupo, yo, version, anotado)
+
+    _correr(db, _op)
 
 
 @router.post("/grupos/{grupo_id}/archivar", response_model=GrupoDetalleRead)
@@ -382,6 +416,8 @@ def alta_gasto(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         gasto = crear_gasto(db, grupo, yo, _datos_gasto(data))
+        mi_pago = data.mi_pago if data.mi_pago is not None else None
+        sincronizar_gasto(db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id)
         return grupo, yo, gasto
 
     return _alta(
@@ -438,7 +474,12 @@ def editar_gasto(
 
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        version_antes = data.version
         gasto = cambiar_gasto(db, grupo, yo, gasto_id, data.version, _datos_gasto(data))
+        mi_pago_vino = "mi_pago" in data.model_fields_set
+        if gasto.version != version_antes or mi_pago_vino:
+            mi_pago = data.mi_pago if mi_pago_vino else SIN_CAMBIO
+            sincronizar_gasto(db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id)
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)
@@ -458,6 +499,7 @@ def borrar_gasto(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         gasto = eliminar_gasto(db, grupo, yo, gasto_id, version)
+        sincronizar_gasto(db, grupo, gasto, usuario_pago_id=usuario.id)
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)
@@ -477,7 +519,48 @@ def post_restaurar_gasto(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         gasto = restaurar_gasto(db, grupo, yo, gasto_id, data.version)
+        sincronizar_gasto(db, grupo, gasto, usuario_pago_id=usuario.id, al_restaurar=True)
         return grupo, yo, gasto
+
+    grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto)
+
+
+@router.post("/grupos/{grupo_id}/gastos/{gasto_id}/reintegro", response_model=GastoDetalleRead)
+def post_reintegro(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    data: ReintegroIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Carga el reintegro de un gasto (reemplaza el anterior), repartido o de quien pagó."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        gasto = cargar_reintegro(
+            db, grupo, yo, gasto_id, data.version, data.monto, repartido=data.repartir,
+            fecha=data.fecha, participante_id=data.participante_id,
+        )
+        return grupo, yo, gasto
+
+    grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto)
+
+
+@router.delete("/grupos/{grupo_id}/gastos/{gasto_id}/reintegro", response_model=GastoDetalleRead)
+def borrar_reintegro(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    version: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Quita el reintegro de un gasto."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        return grupo, yo, quitar_reintegro(db, grupo, yo, gasto_id, version)
 
     grupo, yo, gasto = _correr(db, _op)
     return detalle_gasto(db, grupo, yo, gasto)
@@ -502,10 +585,21 @@ def alta_pase(
 
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        fecha_pase = data.fecha
+        if fecha_pase is None and data.transaccion_id is not None:
+            fecha_pase = fecha_de_transaccion_pase(db, usuario.id, data.transaccion_id)
         pase = crear_pase(
-            db, grupo, yo, data.de_id, data.a_id, data.monto, data.moneda, data.fecha
+            db, grupo, yo, data.de_id, data.a_id, data.monto, data.moneda, fecha_pase
         )
-        return grupo, pase
+        sincronizar_pase(
+            db,
+            grupo,
+            pase,
+            cuenta_id=data.cuenta_id,
+            transaccion_id=data.transaccion_id,
+            usuario_pago_id=usuario.id,
+        )
+        return grupo, yo, pase
 
     return _alta(
         db,
@@ -513,7 +607,7 @@ def alta_pase(
         usuario,
         data.model_dump(mode="json"),
         _op,
-        lambda par: _json_pase(db, par),
+        lambda terna: _json_pase(db, terna),
     )
 
 
@@ -525,8 +619,8 @@ def ver_pases(
     usuario: Usuario = Depends(get_current_user),
 ):
     """Lista los pases hechos del grupo, lo más nuevo primero."""
-    grupo, _yo = _hacer(lambda: grupo_para_ver(db, usuario.id, grupo_id))
-    return listar_pases(db, grupo, eliminados=eliminados)
+    grupo, yo = _hacer(lambda: grupo_para_ver(db, usuario.id, grupo_id))
+    return listar_pases(db, grupo, yo, eliminados=eliminados)
 
 
 @router.delete("/grupos/{grupo_id}/pases/{pase_id}", response_model=PaseRead)
@@ -541,10 +635,11 @@ def borrar_pase(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         pase = eliminar_pase(db, grupo, yo, pase_id)
-        return grupo, pase
+        sincronizar_pase(db, grupo, pase, usuario_pago_id=usuario.id, conservar_datos=True)
+        return grupo, yo, pase
 
-    grupo, pase = _correr(db, _op)
-    return detalle_pase(db, grupo, pase)
+    grupo, yo, pase = _correr(db, _op)
+    return detalle_pase(db, grupo, pase, yo)
 
 
 @router.post("/grupos/{grupo_id}/pases/{pase_id}/restaurar", response_model=PaseRead)
@@ -559,10 +654,13 @@ def post_restaurar_pase(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         pase = restaurar_pase(db, grupo, yo, pase_id)
-        return grupo, pase
+        sincronizar_pase(
+            db, grupo, pase, usuario_pago_id=usuario.id, conservar_datos=True, al_restaurar=True
+        )
+        return grupo, yo, pase
 
-    grupo, pase = _correr(db, _op)
-    return detalle_pase(db, grupo, pase)
+    grupo, yo, pase = _correr(db, _op)
+    return detalle_pase(db, grupo, pase, yo)
 
 
 # ---- Historial ----

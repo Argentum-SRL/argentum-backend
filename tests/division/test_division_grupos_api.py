@@ -11,6 +11,7 @@ from app.core.reglas_texto_web import problemas_texto_web
 from app.models.division import ParticipanteDivision
 from app.services.division import desvincular_usuario, errores
 from tests.division.ayuda_division import filas_por_tabla
+from app.services.division.textos import texto_evento
 from tests.division.ayuda_grupos import (
     crear_cliente,
     crear_grupo_base,
@@ -33,6 +34,7 @@ def test_gr1_crear_ver_y_listar(sdb, monkeypatch):
         "estado": "activo",
         "version": 1,
         "mi_participante_id": pids["Ana"],
+        "tiene_anotado": False,
         "personas": [
             {"id": pids["Ana"], "nombre": "Ana", "peso": "1.00", "rol": "dueno", "activo": True},
             {"id": pids["Beto"], "nombre": "Beto", "peso": "1.00", "rol": "carga", "activo": True},
@@ -330,8 +332,8 @@ def test_gr6_peso_dos_y_cambio_posterior(sdb, monkeypatch):
     }
 
 
-def test_gr7_historial_15_eventos_paginado_y_recorte(sdb, monkeypatch):
-    """GR7: los 15 tipos de evento con texto exacto, orden, paginado, recorte <=90 y reglas web."""
+def test_gr7_historial_18_eventos_paginado_y_recorte(sdb, monkeypatch):
+    """GR7: los 18 tipos de evento con texto exacto, orden, paginado, recorte <=90 y reglas web."""
     api, _ = crear_cliente(sdb, monkeypatch)
     grupo = crear_grupo_base(api)
     gid = grupo["id"]
@@ -388,13 +390,24 @@ def test_gr7_historial_15_eventos_paginado_y_recorte(sdb, monkeypatch):
     api.post(f"/division/grupos/{gid}/archivar", json={"version": 6})
     # 15. grupo_reabierto
     api.post(f"/division/grupos/{gid}/reabrir", json={"version": 7})
+    # 16. reintegro_repartido
+    ruta = f"/division/grupos/{gid}/gastos/{g1['id']}/reintegro"
+    api.post(ruta, json={"version": 4, "monto": "3000", "repartir": True})
+    # 17. reintegro_quitado
+    api.delete(ruta + "?version=5")
+    # 18. grupo_borrado no se ve por la API (el grupo ya no existe): lo prueba BG2.
+    assert texto_evento("grupo_borrado", "Ana", {"nombre": "Viaje"}, None) == (
+        "Ana borró el grupo Viaje."
+    )
 
     hist = api.get(f"/division/grupos/{gid}/historial").json()
-    assert hist["total"] == 15
+    assert hist["total"] == 17
     eventos = hist["eventos"]
-    assert len(eventos) == 15
+    assert len(eventos) == 17
 
     esperados_en_orden_inverso = [
+        ("reintegro_quitado", "Ana quitó el reintegro repartido de Cena centro."),
+        ("reintegro_repartido", "Ana repartió un reintegro de $3.000 por Cena centro."),
         ("grupo_reabierto", "Ana reabrió el grupo."),
         ("grupo_archivado", "Ana archivó el grupo."),
         ("pase_restaurado", "Ana restauró el pase de Beto a Ana."),

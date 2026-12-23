@@ -439,6 +439,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
                 tipo_espejo=None,
                 movimiento_deuda_id=None,
                 rol_deuda=None,
+                anotacion_division_id=None,
             )
         )
         db.flush()

@@ -65,6 +65,12 @@ def _nombre_pase(datos: dict[str, Any], clave: str) -> str:
     return str(parte or "")
 
 
+def texto_sugerencia(entra: bool, persona: str, grupo: str) -> str:
+    """La pregunta con la que se propone de quién (o para quién) es una plata."""
+    plantilla = "¿Es lo de {persona} por {grupo}?" if entra else "¿Es para {persona} por {grupo}?"
+    return _armar(plantilla, {}, {"persona": persona, "grupo": grupo})
+
+
 def texto_evento(
     tipo: str,
     quien: Optional[str],
@@ -88,6 +94,12 @@ def texto_evento(
         return _armar("{quien} archivó el grupo.", {}, {"quien": actor})
     if tipo == "grupo_reabierto":
         return _armar("{quien} reabrió el grupo.", {}, {"quien": actor})
+    if tipo == "grupo_borrado":
+        return _armar(
+            "{quien} borró el grupo {nombre}.",
+            {},
+            {"quien": actor, "nombre": str(a.get("nombre", ""))},
+        )
     if tipo in ("persona_sumada", "persona_vuelta"):
         return _armar(
             "{quien} sumó a {nombre}.",
@@ -129,6 +141,18 @@ def texto_evento(
             "{quien} restauró {desc}.",
             {},
             {"quien": actor, "desc": str(d.get("descripcion", ""))},
+        )
+    if tipo == "reintegro_repartido":
+        return _armar(
+            "{quien} repartió un reintegro de {monto} por {desc}.",
+            {"monto": _monto(d)},
+            {"quien": actor, "desc": str(d.get("descripcion", ""))},
+        )
+    if tipo == "reintegro_quitado":
+        return _armar(
+            "{quien} quitó el reintegro repartido de {desc}.",
+            {},
+            {"quien": actor, "desc": str(a.get("descripcion", ""))},
         )
     if tipo == "pase_cargado":
         return _armar(

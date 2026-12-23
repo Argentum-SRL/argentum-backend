@@ -58,6 +58,27 @@ GRUPO_LLENO = "El grupo ya tiene 50 personas. Sacá una para sumar otra."
 PASE_MISMA_PERSONA = "Elegí dos personas distintas."
 GASTO_ELIMINADO = "Este gasto está eliminado. Restauralo para cambiarlo."
 
+# Anotar en mis cuentas (D2 parte 1)
+PAGO_NO_EXISTE = "No se encontró ese movimiento."
+PAGO_NO_SIRVE = "Elegí un gasto tuyo, ya confirmado, que no sea de otro grupo ni de una deuda."
+PAGO_OTRA_MONEDA = "El gasto y el pago tienen que ser en la misma moneda."
+PAGO_CHICO = "Ese movimiento es por menos de lo que pusiste. Elegí otro."
+PAGO_SIN_PONER = "No figurás entre quienes pagaron. Cambiá quién pagó o sacá el pago."
+PAGO_CON_REINTEGRO = "Primero quitá el reintegro de ese gasto."
+CUENTA_NO_EXISTE = "No se encontró esa cuenta."
+CUENTA_OTRA_MONEDA = "Elegí una cuenta en la misma moneda."
+CUENTA_NO_MUEVE = "Esa cuenta no puede mover plata. Elegí otra."
+PASE_AJENO = "Ese pase es entre otras dos personas. No sale ni entra en tus cuentas."
+PLATA_NO_SIRVE = "Elegí un movimiento por ese mismo monto y moneda que no sea de otra cosa."
+
+# Reintegro repartido y borrar un grupo (D2 parte 2)
+ANOTADO_FALTA = "Elegí qué hacer con lo que ya está anotado en tus cuentas."
+REINTEGRO_SIN_PAGO = "Primero elegí con qué pagaste ese gasto."
+REINTEGRO_DE_OTRO = "El reintegro es de quien pagó. Elegí a una de esas personas."
+REINTEGRO_GRANDE = "El reintegro no puede ser más de lo que puso esa persona."
+REINTEGRO_YA_USADO = "Las partes ya devueltas y el reintegro superan ese gasto. Revisá los montos."
+REINTEGRO_ELIMINADO = "Este gasto está eliminado. Restauralo para cargar el reintegro."
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -92,4 +113,21 @@ TODOS = (
     GRUPO_LLENO,
     PASE_MISMA_PERSONA,
     GASTO_ELIMINADO,
+    PAGO_NO_EXISTE,
+    PAGO_NO_SIRVE,
+    PAGO_OTRA_MONEDA,
+    PAGO_CHICO,
+    PAGO_SIN_PONER,
+    PAGO_CON_REINTEGRO,
+    CUENTA_NO_EXISTE,
+    CUENTA_OTRA_MONEDA,
+    CUENTA_NO_MUEVE,
+    PASE_AJENO,
+    PLATA_NO_SIRVE,
+    ANOTADO_FALTA,
+    REINTEGRO_SIN_PAGO,
+    REINTEGRO_DE_OTRO,
+    REINTEGRO_GRANDE,
+    REINTEGRO_YA_USADO,
+    REINTEGRO_ELIMINADO,
 )

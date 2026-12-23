@@ -50,7 +50,8 @@ from app.models.usuario import Moneda
 # Valores que se guardan como texto (con su CHECK).
 GRUPO_ACTIVO = "activo"
 GRUPO_ARCHIVADO = "archivado"
-ESTADOS_GRUPO = (GRUPO_ACTIVO, GRUPO_ARCHIVADO)
+GRUPO_BORRADO = "borrado"
+ESTADOS_GRUPO = (GRUPO_ACTIVO, GRUPO_ARCHIVADO, GRUPO_BORRADO)
 
 ROL_DUENO = "dueno"
 ROL_CARGA = "carga"
@@ -73,6 +74,17 @@ PASE_AVISADO = "avisado"
 PASE_CONFIRMADO = "confirmado"
 PASE_RECHAZADO = "rechazado"
 ESTADOS_PASE = (PASE_AVISADO, PASE_CONFIRMADO, PASE_RECHAZADO)
+
+ANOTACION_ANOTADO = "anotado"
+ANOTACION_FALTA_PAGO = "falta_pago"
+ANOTACION_SIN_CUENTA = "sin_cuenta"
+ANOTACION_SOLO_DEUDA = "solo_deuda"
+ESTADOS_ANOTACION = (
+    ANOTACION_ANOTADO,
+    ANOTACION_FALTA_PAGO,
+    ANOTACION_SIN_CUENTA,
+    ANOTACION_SOLO_DEUDA,
+)
 
 
 def _en(columna: str, valores: tuple[str, ...]) -> str:
@@ -116,6 +128,9 @@ class GrupoDivision(Base):
     # Sube con cada cambio: quien guarda sobre una versión vieja se entera.
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     fecha_archivado: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    fecha_borrado: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     fecha_creacion: Mapped[datetime] = mapped_column(
@@ -190,6 +205,12 @@ class GastoDivision(Base):
         CheckConstraint(_en("estado", ESTADOS_GASTO), name="ck_gastos_division_estado"),
         CheckConstraint("turno >= 0", name="ck_gastos_division_turno"),
         CheckConstraint("version > 0", name="ck_gastos_division_version"),
+        CheckConstraint(
+            "(reintegro_monto IS NULL AND reintegro_participante_id IS NULL) OR "
+            "(reintegro_monto IS NOT NULL AND reintegro_participante_id IS NOT NULL "
+            "AND reintegro_monto > 0 AND reintegro_monto <= total)",
+            name="ck_gastos_division_reintegro",
+        ),
         Index("ix_gastos_division_grupo_fecha", "grupo_id", "fecha"),
     )
 
@@ -219,6 +240,15 @@ class GastoDivision(Base):
     borrado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     borrado_por_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), _fk("participantes_division.id"), nullable=True
+    )
+    # Reintegro repartido entre todos y quién lo recibió (7.14 D2).
+    reintegro_monto: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    reintegro_participante_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "participantes_division.id", name="fk_gastos_division_reintegro_participante_id"
+        ),
+        nullable=True,
     )
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora
@@ -287,6 +317,9 @@ class ParteGastoDivision(Base):
     __tablename__ = "partes_gasto_division"
     __table_args__ = (
         CheckConstraint("monto >= 0", name="ck_partes_gasto_division_monto"),
+        CheckConstraint(
+            "reintegro >= 0 AND reintegro <= monto", name="ck_partes_gasto_division_reintegro"
+        ),
         Index("ix_partes_gasto_division_participante_id", "participante_id"),
     )
 
@@ -308,6 +341,10 @@ class ParteGastoDivision(Base):
     )
     # Lo que le toca, calculado por el motor. La suma da el total del gasto.
     monto: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    # Lo que le toca de un reintegro repartido (7.14 D2): se resta de monto en los saldos.
+    reintegro: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=Decimal("0"), server_default="0"
+    )
 
 
 class PaseDivision(Base):
@@ -395,6 +432,78 @@ class EventoDivision(Base):
     entidad_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     antes: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     despues: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    fecha_creacion: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_ahora
+    )
+
+
+class AnotacionDivision(Base):
+    """Vínculo entre un gasto o pase del grupo y lo anotado en las finanzas de una persona."""
+
+    __tablename__ = "anotaciones_division"
+    __table_args__ = (
+        CheckConstraint(
+            "(gasto_id IS NOT NULL AND pase_id IS NULL) OR "
+            "(gasto_id IS NULL AND pase_id IS NOT NULL)",
+            name="ck_anotaciones_division_origen",
+        ),
+        CheckConstraint(_en("estado", ESTADOS_ANOTACION), name="ck_anotaciones_division_estado"),
+        Index(
+            "uq_anotaciones_division_gasto_participante",
+            "gasto_id",
+            "participante_id",
+            unique=True,
+            postgresql_where=text("gasto_id IS NOT NULL"),
+            sqlite_where=text("gasto_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_anotaciones_division_pase_participante",
+            "pase_id",
+            "participante_id",
+            unique=True,
+            postgresql_where=text("pase_id IS NOT NULL"),
+            sqlite_where=text("pase_id IS NOT NULL"),
+        ),
+        Index("ix_anotaciones_division_grupo_id", "grupo_id"),
+        Index("ix_anotaciones_division_usuario_id", "usuario_id"),
+        Index(
+            "ix_anotaciones_division_transaccion_id",
+            "transaccion_id",
+            postgresql_where=text("transaccion_id IS NOT NULL"),
+            sqlite_where=text("transaccion_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    grupo_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), _fk("grupos_division.id", "CASCADE"), nullable=False
+    )
+    participante_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), _fk("participantes_division.id"), nullable=False
+    )
+    usuario_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), _fk("usuarios.id"), nullable=False
+    )
+    gasto_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), _fk("gastos_division.id", "CASCADE"), nullable=True
+    )
+    pase_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), _fk("pases_division.id", "CASCADE"), nullable=True
+    )
+    transaccion_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), _fk("transacciones.id", "SET NULL"), nullable=True
+    )
+    transaccion_creada: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    movimiento_deuda_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), _fk("movimientos_deuda.id", "SET NULL"), nullable=True
+    )
+    cuenta_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), _fk("billeteras.id", "SET NULL"), nullable=True
+    )
+    estado: Mapped[str] = mapped_column(String(12), nullable=False)
+    datos_pago: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora
     )

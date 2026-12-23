@@ -73,6 +73,7 @@ class PagoPendiente:
     # T4: la cuenta de la que sale o a la que entra (None si la deuda no tiene cuenta).
     billetera_id: Optional[UUID] = None
     billetera_nombre: Optional[str] = None
+    grupo_id: Optional[UUID] = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,7 @@ class DeudaResumen:
     pendientes: tuple[PagoPendiente, ...] = field(default_factory=tuple)
     # Descubierto (T3): costo estimado de un mes con lo usado hoy (None en las demás o sin tasa).
     costo_mensual: Optional[Decimal] = None
+    grupo_id: Optional[UUID] = None
 
 
 @dataclass(frozen=True)
@@ -146,8 +148,23 @@ def _plan(deuda: Deuda) -> list[CuotaPlan]:
     return plan_de_deuda(deuda)
 
 
+def _lado_y_saldo(deuda: Deuda, saldo_raw: Decimal) -> tuple[str, Decimal]:
+    """Decide el lado y el saldo visible: en un grupo, negativo va a debes con valor absoluto."""
+    if deuda.grupo_division_id is None:
+        return _valor(deuda.sentido), saldo_raw
+    if saldo_raw < CERO:
+        return SentidoDeuda.DEBES.value, -saldo_raw
+    return SentidoDeuda.TE_DEBEN.value, saldo_raw
+
+
 def _pendiente(
-    deuda: Deuda, numero: Optional[int], fecha: date, monto: Decimal, estimado: bool, hoy: date
+    deuda: Deuda,
+    numero: Optional[int],
+    fecha: date,
+    monto: Decimal,
+    estimado: bool,
+    hoy: date,
+    sentido: Optional[str] = None,
 ) -> PagoPendiente:
     """Arma un pago pendiente con su atraso (vencido = fecha anterior a hoy)."""
     atraso = max((hoy - fecha).days, 0)
@@ -155,7 +172,7 @@ def _pendiente(
     return PagoPendiente(
         deuda_id=deuda.id,
         nombre=deuda.nombre,
-        sentido=_valor(deuda.sentido),
+        sentido=sentido if sentido is not None else _valor(deuda.sentido),
         tipo=_valor(deuda.tipo),
         moneda=_valor(deuda.moneda),
         numero_cuota=numero,
@@ -166,6 +183,7 @@ def _pendiente(
         dias_atraso=atraso,
         billetera_id=cuenta.id if cuenta is not None else None,
         billetera_nombre=cuenta.nombre_visible if cuenta is not None else None,
+        grupo_id=deuda.grupo_division_id,
     )
 
 
@@ -174,7 +192,7 @@ def _resumir(deuda: Deuda, hoy: date) -> DeudaResumen:
     if deuda.tipo == TipoDeuda.DESCUBIERTO:
         return _resumir_descubierto(deuda)
     movimientos = list(deuda.movimientos)
-    saldo = _saldo(movimientos, hoy)
+    sentido, saldo = _lado_y_saldo(deuda, _saldo(movimientos, hoy))
     plan = _plan(deuda)
     estimado = deuda.origen_tasa in (None, OrigenTasaDeuda.ESTIMADA) and bool(plan)
     pendientes: list[PagoPendiente] = []
@@ -185,17 +203,22 @@ def _resumir(deuda: Deuda, hoy: date) -> DeudaResumen:
             if cuota.numero in pagas or cuota.fecha_vencimiento is None:
                 continue
             pendientes.append(
-                _pendiente(deuda, cuota.numero, cuota.fecha_vencimiento, cuota.total, estimado, hoy)
+                _pendiente(
+                    deuda, cuota.numero, cuota.fecha_vencimiento, cuota.total, estimado, hoy,
+                    sentido=sentido,
+                )
             )
     elif not plan and deuda.fecha_acordada is not None and saldo > CERO:
-        pendientes.append(_pendiente(deuda, None, deuda.fecha_acordada, saldo, False, hoy))
+        pendientes.append(
+            _pendiente(deuda, None, deuda.fecha_acordada, saldo, False, hoy, sentido=sentido)
+        )
 
     atrasadas = [p for p in pendientes if p.atrasado]
     dias_atraso = max((p.dias_atraso for p in atrasadas), default=0)
-    con_entidad = deuda.sentido == SentidoDeuda.DEBES and deuda.tipo in _TIPOS_CON_ENTIDAD
+    con_entidad = sentido == SentidoDeuda.DEBES.value and deuda.tipo in _TIPOS_CON_ENTIDAD
     return DeudaResumen(
         id=deuda.id,
-        sentido=_valor(deuda.sentido),
+        sentido=sentido,
         tipo=_valor(deuda.tipo),
         nombre=deuda.nombre,
         moneda=_valor(deuda.moneda),
@@ -210,6 +233,7 @@ def _resumir(deuda: Deuda, hoy: date) -> DeudaResumen:
         es_estimado=estimado,
         tna=deuda.tna,
         pendientes=tuple(pendientes),
+        grupo_id=deuda.grupo_division_id,
     )
 
 
@@ -245,8 +269,10 @@ def terminada(res: DeudaResumen) -> bool:
     """
     Un préstamo o adelanto con todas las cuotas pagas y nada por devolver ya terminó (T1): no
     aparece en Debés aunque su estado siga activo. Una persona nunca termina sola (P1). Un
-    descubierto sin nada usado tampoco aparece (T3).
+    descubierto sin nada usado tampoco aparece (T3), ni un grupo con saldo en cero (7.14 D2).
     """
+    if res.grupo_id is not None:
+        return res.saldo == CERO
     if res.tipo == TipoDeuda.DESCUBIERTO.value:
         return res.saldo <= CERO
     return (
@@ -286,7 +312,7 @@ def resumen_deudas(
         res = _resumir(deuda, ref_hoy)
         if terminada(res):
             continue
-        if deuda.sentido == SentidoDeuda.DEBES:
+        if res.sentido == SentidoDeuda.DEBES.value:
             debes.append(res)
             total_debes[res.moneda] += max(res.saldo, CERO)
         else:

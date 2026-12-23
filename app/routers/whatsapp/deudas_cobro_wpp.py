@@ -103,7 +103,7 @@ def _elegir(ctx: ContextoMensaje, tx: Transaccion, conv: Optional[ConversacionWp
     moneda = getattr(tx.moneda, "value", str(tx.moneda))
     quienes = [
         r for r in resumen_deudas(ctx.db, ctx.usuario.id, hoy=hoy).te_deben
-        if r.tipo == TipoDeuda.PERSONA.value and r.moneda == moneda and r.saldo > CERO
+        if r.grupo_id is None and r.tipo == TipoDeuda.PERSONA.value and r.moneda == moneda and r.saldo > CERO
     ][:OPCIONES_MAXIMAS]
     if not quienes:
         ejemplo = ejemplo_wpp("era lo que me debía Juan")

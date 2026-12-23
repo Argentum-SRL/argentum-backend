@@ -201,8 +201,10 @@ def confirmada(tx: Transaccion) -> bool:
 def gasto_repartible(db: Session, tx: Transaccion) -> None:
     """
     Un gasto común pagado desde una billetera: naturaleza egreso (no cuotas, resumen, meta,
-    suscripción ni espejo), sin deuda, confirmado y sin reintegros.
+    suscripción ni espejo), sin deuda, sin grupo, confirmado y sin reintegros.
     """
+    if tx.anotacion_division_id is not None:
+        raise errores.ErrorDeuda(errores.NO_SE_REPARTE)
     if tx.tarjeta_id is not None:
         raise errores.ErrorDeuda(errores.GASTO_CON_TARJETA)
     billetera = db.get(Billetera, tx.billetera_id)

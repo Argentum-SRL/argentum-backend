@@ -2,7 +2,7 @@
 Puerta única de acceso a grupos de división de gastos (7.14 D1).
 
 Toda ruta con grupo_id pasa por grupo_para_ver o grupo_para_cambiar. En D1 entra solo el dueño;
-si el grupo no existe o es de otro, la respuesta es idéntica (404 NO_EXISTE_GRUPO).
+si el grupo no existe, es de otro o se borró, la respuesta es idéntica (404 NO_EXISTE_GRUPO).
 grupo_para_cambiar bloquea la fila del grupo con SELECT ... FOR UPDATE antes de leer nada más,
 para que dos escrituras simultáneas vayan de a una.
 """
@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.models.division import (
     GRUPO_ARCHIVADO,
+    GRUPO_BORRADO,
     GastoDivision,
     GrupoDivision,
     ParticipanteDivision,
@@ -47,6 +48,7 @@ def grupo_para_ver(
         select(GrupoDivision).where(
             GrupoDivision.id == grupo_id,
             GrupoDivision.dueno_id == usuario_id,
+            GrupoDivision.estado != GRUPO_BORRADO,
         )
     )
     if grupo is None:
@@ -66,6 +68,7 @@ def grupo_para_cambiar(
         .where(
             GrupoDivision.id == grupo_id,
             GrupoDivision.dueno_id == usuario_id,
+            GrupoDivision.estado != GRUPO_BORRADO,
         )
         .with_for_update()
         .execution_options(populate_existing=True)

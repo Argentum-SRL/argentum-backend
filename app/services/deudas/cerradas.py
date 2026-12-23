@@ -59,7 +59,11 @@ def deudas_cerradas(
     ref_hoy = hoy or hoy_argentina()
     deudas = db.execute(
         select(Deuda)
-        .where(Deuda.usuario_id == usuario_id, Deuda.tipo != TipoDeuda.DESCUBIERTO)
+        .where(
+            Deuda.usuario_id == usuario_id,
+            Deuda.tipo != TipoDeuda.DESCUBIERTO,
+            Deuda.grupo_division_id.is_(None),
+        )
         .options(selectinload(Deuda.movimientos), selectinload(Deuda.billetera))
     ).scalars().all()
     cerradas = [

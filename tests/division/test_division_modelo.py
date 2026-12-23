@@ -55,8 +55,10 @@ def test_md1_valores_por_defecto(sdb, grupo):
     )
     assert (gasto.estado, gasto.version, gasto.turno, gasto.borrado_en) == ("firme", 1, 0, None)
     assert sdb.scalar(select(PaseDivision.estado)) == "avisado"
-    assert set(filas_por_tabla(sdb).values()) == {1, 2}
-    assert len(TABLAS) == 10
+    filas = filas_por_tabla(sdb)
+    assert filas.pop("anotaciones_division") == 0  # la escribe D2 al anotar en mis cuentas
+    assert set(filas.values()) == {1, 2}
+    assert len(TABLAS) == 11
 
 
 def _malas(g, ana, beto, gasto):

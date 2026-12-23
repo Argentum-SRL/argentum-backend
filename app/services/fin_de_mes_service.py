@@ -30,6 +30,7 @@ from app.services.contrato_numero_service import ContratoNumero, cobertura_usuar
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
     cond_plata_para_gastar,
+    cond_sin_espejo_de_cuotas,
     condicion_gasto,
 )
 from app.services.frescura_service import Frescura, calcular_frescura
@@ -460,6 +461,8 @@ def calcular_fin_de_mes(
                 or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
                 Transaccion.suscripcion_id.is_(None),
                 Transaccion.es_cuota_hija.is_(False),
+                # 7.14 D2: espejo de una compra en tarjeta/cuotas no baja el gasto cotidiano.
+                cond_sin_espejo_de_cuotas(),
                 # 7.1 T4: el costo de una cuota ya está en lo que vence (pagos de deudas) y el
                 # perdón no mueve plata: ninguno es gasto del día a día.
                 Transaccion.rol_deuda.is_(None),

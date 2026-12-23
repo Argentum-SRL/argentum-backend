@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria, TipoCategoria
 from app.models.deuda import ROL_COBRADO, ROL_COSTO, ROL_PEDIDO, ROL_PERDON, Deuda, MovimientoDeuda
+from app.models.division import AnotacionDivision
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import (
     EstadoVerificacionTransaccion,
@@ -36,6 +37,7 @@ from app.services.deudas import errores
 from app.services.plazo_fijo_service import es_plazo_fijo
 from app.services.presupuesto_service import registrar_impacto_presupuesto
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
+from app.services.transaccion_service import quitar_fila_marcada
 
 CERO = Decimal("0.00")
 _ROLES_QUE_ENTRAN = (ROL_PEDIDO, ROL_COBRADO)
@@ -190,10 +192,32 @@ def quitar_transaccion(db: Session, tx: Transaccion) -> None:
     db.delete(tx)
 
 
+def _quitar_relleno_de_grupo(db: Session, marcas: set[UUID]) -> None:
+    """
+    Lo que un grupo ya borrado había sumado al lado de la deuda (partes de otros, mi gasto) se va
+    con ella: así la cuenta queda bien (7.14 D2). La compra nunca se toca.
+    """
+    for anot in db.execute(
+        select(AnotacionDivision).where(AnotacionDivision.id.in_(marcas))
+    ).scalars().all():
+        for tx in db.execute(
+            select(Transaccion).where(Transaccion.anotacion_division_id == anot.id)
+        ).scalars().all():
+            if tx.id != anot.transaccion_id:
+                quitar_fila_marcada(db, tx)
+        anot.movimiento_deuda_id = None
+
+
 def borrar_movimiento(db: Session, mov: MovimientoDeuda) -> None:
     """Borra un movimiento de deuda con sus transacciones (devolviendo el saldo que movieron)."""
+    marcas: set[UUID] = set()
     for tx in transacciones_de(db, mov):
+        if tx.anotacion_division_id is not None:
+            marcas.add(tx.anotacion_division_id)
         quitar_transaccion(db, tx)
+    db.flush()
+    if marcas:
+        _quitar_relleno_de_grupo(db, marcas)
     db.flush()
     deuda = mov.deuda
     if deuda is not None and mov in deuda.movimientos:

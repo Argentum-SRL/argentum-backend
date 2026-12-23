@@ -101,6 +101,13 @@ class Transaccion(Base):
             "rol_deuda IS NULL OR rol_deuda = 'perdon' OR (rol_deuda IN ('pedido', 'cobrado') AND tipo = 'ingreso') OR (rol_deuda IN ('devuelto', 'prestado', 'costo') AND tipo = 'egreso')",
             name="ck_transacciones_rol_deuda_tipo",
         ),
+        # División de gastos (7.14 D2): vínculo a la anotación que creó o enganchó esta fila.
+        Index(
+            "ix_transacciones_anotacion_division_id",
+            "anotacion_division_id",
+            postgresql_where=text("anotacion_division_id IS NOT NULL"),
+            sqlite_where=text("anotacion_division_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -182,6 +189,18 @@ class Transaccion(Base):
         PGUUID(as_uuid=True), ForeignKey("movimientos_deuda.id"), nullable=True
     )
     rol_deuda: Mapped[str | None] = mapped_column(String(12), nullable=True)
+
+    # Vínculo a la anotación de un grupo de división de gastos (7.14 D2).
+    anotacion_division_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "anotaciones_division.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_transacciones_anotacion_division_id",
+        ),
+        nullable=True,
+    )
 
     # Campos de reintegro de compras (Fase 5C y Fase F1)
     reintegro_esperado: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)

@@ -35,6 +35,7 @@ from app.services.definiciones_service import (
     naturaleza,
 )
 from app.services.deudas import errores
+from app.services.deudas.deudas_de_grupo import frenar_si_es_de_grupo
 from app.services.deudas.pagos import actualizar_estado, obtener_deuda
 from app.services.deudas.te_deben import (
     CENTAVO,
@@ -89,6 +90,7 @@ def cobrar_con_transaccion(
     monto = Decimal(str(tx.monto)).quantize(CENTAVO)
     if deuda_id is not None:
         deuda = obtener_deuda(db, usuario.id, deuda_id)
+        frenar_si_es_de_grupo(deuda)
         if deuda.sentido != SentidoDeuda.TE_DEBEN or deuda.tipo != TipoDeuda.PERSONA:
             raise errores.ErrorDeuda(errores.SOLO_TE_DEBEN)
         if deuda.estado != EstadoDeuda.ACTIVA:
@@ -137,6 +139,7 @@ def deshacer_cobro(
         raise errores.ErrorDeuda(errores.NO_ES_COBRO)
     mov = db.get(MovimientoDeuda, tx.movimiento_deuda_id)
     deuda = mov.deuda
+    frenar_si_es_de_grupo(deuda)
     tx.movimiento_deuda_id = None
     tx.rol_deuda = None
     revertir_parte(db, tx)

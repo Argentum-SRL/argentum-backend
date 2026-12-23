@@ -32,6 +32,7 @@ from app.models.deuda import (
     TipoMovimientoDeuda,
 )
 from app.services.deudas import errores
+from app.services.deudas.deudas_de_grupo import frenar_si_es_de_grupo
 from app.services.deudas.pagos import saldo_a
 from app.services.deudas.vinculos import CERO, agregar_transaccion, categoria_otros
 from app.utils.fecha import hoy_argentina
@@ -49,6 +50,7 @@ def perdonar(
 ) -> MovimientoDeuda:
     """Perdona lo que falta (a esa fecha) de una deuda activa con una persona."""
     hoy = hoy or hoy_argentina()
+    frenar_si_es_de_grupo(deuda)
     if deuda.tipo != TipoDeuda.PERSONA:
         raise errores.ErrorDeuda(errores.SOLO_PERSONA_PERDON)
     if deuda.estado != EstadoDeuda.ACTIVA:

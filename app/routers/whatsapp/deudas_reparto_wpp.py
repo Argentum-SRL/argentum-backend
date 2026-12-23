@@ -280,6 +280,7 @@ def preguntar_reparto(ctx: ContextoMensaje, desde: datetime) -> tuple[Optional[s
             Transaccion.origen == OrigenTransaccion.IA_WPP,
             Transaccion.tipo == TipoTransaccion.EGRESO,
             Transaccion.movimiento_deuda_id.is_(None),
+            Transaccion.anotacion_division_id.is_(None),
             cond_sin_cuota_hija(),
             Transaccion.fecha_creacion >= desde,
         )

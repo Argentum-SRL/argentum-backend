@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models.division import (
@@ -65,12 +65,20 @@ def liquidar_grupos(
         return {}
 
     cond_gastos = _filtro_gastos_cuentan(grupo_ids)
+    # Un reintegro repartido (7.14 D2) baja lo que puso quien lo recibió y lo que le toca a cada uno.
+    reintegro_de_quien_pago = case(
+        (
+            GastoDivision.reintegro_participante_id == PagadorGastoDivision.participante_id,
+            GastoDivision.reintegro_monto,
+        ),
+        else_=0,
+    )
     filas_pagos = db.execute(
         select(
             GastoDivision.grupo_id,
             GastoDivision.moneda,
             PagadorGastoDivision.participante_id,
-            func.sum(PagadorGastoDivision.monto),
+            func.sum(PagadorGastoDivision.monto - reintegro_de_quien_pago),
         )
         .join(GastoDivision, PagadorGastoDivision.gasto_id == GastoDivision.id)
         .where(*cond_gastos)
@@ -84,7 +92,7 @@ def liquidar_grupos(
             GastoDivision.grupo_id,
             GastoDivision.moneda,
             ParteGastoDivision.participante_id,
-            func.sum(ParteGastoDivision.monto),
+            func.sum(ParteGastoDivision.monto - ParteGastoDivision.reintegro),
         )
         .join(GastoDivision, ParteGastoDivision.gasto_id == GastoDivision.id)
         .where(*cond_gastos)

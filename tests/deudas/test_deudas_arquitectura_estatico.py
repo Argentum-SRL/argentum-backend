@@ -105,11 +105,15 @@ def test_a3_el_resto_de_la_app_usa_solo_la_puerta_publica():
         rel = _rel(ruta)
         if rel.startswith("app/services/deudas/") or rel in ROUTERS_PROPIOS:
             continue
+        es_anotar_division = rel.startswith("app/services/division/anotar_") and rel.endswith(".py")
         for linea, mod, nombres, _nivel in _imports(ruta):
             if mod.startswith("app.services.deudas."):
+                if es_anotar_division and mod == "app.services.deudas.deudas_de_grupo":
+                    continue
                 hallazgos.append(f"{rel}:{linea} {mod}")
             elif mod == "app.services.deudas":
-                fuera = [n for n in nombres if n not in publicos]
+                permitidos = publicos | ({"deudas_de_grupo"} if es_anotar_division else set())
+                fuera = [n for n in nombres if n not in permitidos]
                 if fuera or not nombres:
                     hallazgos.append(f"{rel}:{linea} {mod} {fuera}")
             elif mod == "app.services" and "deudas" in nombres:

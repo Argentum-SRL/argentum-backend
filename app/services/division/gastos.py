@@ -33,10 +33,11 @@ from app.models.division import (
 from app.models.usuario import Moneda
 from app.services.division import errores
 from app.services.division.acceso import gasto_del_grupo
-from app.services.division.calculo import CENTAVO
+from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
 from app.services.division.eventos import anotar
 from app.services.division.participantes import personas_del_grupo
+from app.services.division.reintegros import reintegro_con_partes_nuevas
 from app.services.division.reparto_gasto import (
     ConsumoEntrada,
     ExtraEntrada,
@@ -212,7 +213,11 @@ def _foto_desde_db(
     return foto, ids_usados
 
 
-def _guardar_hijos(db: Session, gasto_id: UUID, rep: RepartoArmado) -> None:
+def _guardar_hijos(
+    db: Session, gasto_id: UUID, rep: RepartoArmado,
+    reintegros: Optional[dict[UUID, Decimal]] = None,
+) -> None:
+    de_cada_uno = reintegros or {}
     db.add_all([
         PagadorGastoDivision(gasto_id=gasto_id, participante_id=pid, monto=monto)
         for pid, monto in rep.pagadores.items()
@@ -221,6 +226,7 @@ def _guardar_hijos(db: Session, gasto_id: UUID, rep: RepartoArmado) -> None:
         ParteGastoDivision(
             gasto_id=gasto_id, participante_id=pt.participante_id, peso=pt.peso,
             valor=pt.valor, no_paga=pt.no_paga, monto=pt.monto,
+            reintegro=de_cada_uno.get(pt.participante_id, CERO),
         )
         for pt in rep.partes
     ])
@@ -310,6 +316,9 @@ def cambiar_gasto(
     )
     if despues == antes:
         return gasto
+    reintegros = reintegro_con_partes_nuevas(
+        gasto, reparto.pagadores, {pt.participante_id: pt.monto for pt in reparto.partes}
+    )
 
     gasto.descripcion, gasto.categoria, gasto.subcategoria = desc, cat, sub
     gasto.fecha, gasto.moneda, gasto.total = fecha_gasto, moneda, total_q
@@ -325,7 +334,7 @@ def cambiar_gasto(
     ):
         db.execute(delete(modelo).where(cond), execution_options={"synchronize_session": False})
     db.flush()
-    _guardar_hijos(db, gasto.id, reparto)
+    _guardar_hijos(db, gasto.id, reparto, reintegros)
     anotar(db, grupo, quien, "gasto_cambiado", "gasto", gasto.id, antes=antes, despues=despues)
     return gasto
 

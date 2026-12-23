@@ -769,7 +769,7 @@ def test_ga10_estados_gastos_y_pases_en_saldos(sdb, monkeypatch):
 
 
 def test_ga11_no_crea_transacciones_deudas_ni_notificaciones(sdb, monkeypatch):
-    """GA11: D1 no toca transacciones, deudas ni notificaciones."""
+    """GA11: sin pagos ni cuentas no crea transacciones ni notificaciones (la deuda del grupo sí)."""
     api, _ = crear_cliente(sdb, monkeypatch)
     grupo = crear_grupo_base(api)
     gid = grupo["id"]
@@ -780,7 +780,7 @@ def test_ga11_no_crea_transacciones_deudas_ni_notificaciones(sdb, monkeypatch):
         json={"de_id": pids["Caro"], "a_id": pids["Ana"], "monto": "1000"},
     )
     assert sdb.scalar(select(func.count(Transaccion.id))) == 0
-    assert sdb.scalar(select(func.count(Deuda.id))) == 0
+    assert sdb.scalar(select(func.count(Deuda.id)).where(Deuda.grupo_division_id == UUID(gid))) == 1
     assert sdb.scalar(select(func.count(Notificacion.id))) == 0
 
 

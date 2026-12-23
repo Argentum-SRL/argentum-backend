@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.models.division import (
     ROL_CARGA,
     ROL_DUENO,
+    AnotacionDivision,
     ConsumoItemDivision,
     EventoDivision,
     GastoDivision,
@@ -32,6 +33,7 @@ from app.utils.nombres import clave_de_persona
 TABLAS = (
     GrupoDivision, ParticipanteDivision, GastoDivision, PagadorGastoDivision, ItemGastoDivision,
     ConsumoItemDivision, ParteGastoDivision, PaseDivision, InvitacionDivision, EventoDivision,
+    AnotacionDivision,
 )
 
 

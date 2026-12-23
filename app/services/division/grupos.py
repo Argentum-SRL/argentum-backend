@@ -23,6 +23,7 @@ from app.models.division import (
 )
 from app.models.usuario import Moneda, Usuario
 from app.services.division import errores
+from app.services.division.anotar_cuentas import renombrar_grupo_en_finanzas
 from app.services.division.calculo import CENTAVO
 from app.services.division.errores import ErrorDivision
 from app.services.division.eventos import anotar
@@ -127,6 +128,8 @@ def cambiar_grupo(
 
     grupo.version += 1
     db.flush()
+    if "nombre" in despues:
+        renombrar_grupo_en_finanzas(db, grupo.id, antes["nombre"], despues["nombre"])
     anotar(
         db,
         grupo,

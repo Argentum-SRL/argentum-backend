@@ -255,7 +255,7 @@ def _saldar_sin_nombre(ctx: ContextoMensaje, pedido: PedidoAccion, hoy: date) ->
     lado = SentidoDeuda.TE_DEBEN.value if pedido.accion == YA_COBRE else SentidoDeuda.DEBES.value
     pend = [
         p for p in res.pagos_proximos
-        if p.sentido == lado and p.monto > CERO
+        if p.grupo_id is None and p.sentido == lado and p.monto > CERO
         and (pedido.accion != YA_DEVOLVI or p.tipo == TipoDeuda.PERSONA.value)
     ]
     vistos = [p for p in pend if _fue_recordado(p, recordados)]
@@ -277,7 +277,10 @@ def _de_persona(lista: list[DeudaResumen], persona: str) -> list[DeudaResumen]:
     clave = clave_de_persona(persona)
     return [
         r for r in lista
-        if r.tipo == TipoDeuda.PERSONA.value and r.saldo > CERO and clave_de_persona(r.nombre) == clave
+        if r.grupo_id is None
+        and r.tipo == TipoDeuda.PERSONA.value
+        and r.saldo > CERO
+        and clave_de_persona(r.nombre) == clave
     ]
 
 
