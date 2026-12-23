@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera
@@ -45,7 +45,7 @@ def sirve_para_parte(db: Session, tx: Transaccion, sale: bool) -> bool:
             select(Transaccion.id).where(
                 cond_espejo_de(tx.id),
                 or_(
-                    Transaccion.tipo_espejo != "parte",
+                    not_(cond_parte_de(tx.id)),
                     Transaccion.anotacion_division_id.is_(None),
                 ),
             )

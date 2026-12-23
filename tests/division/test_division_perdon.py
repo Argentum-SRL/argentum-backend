@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from app.core.reglas_texto_web import problemas_texto_web
 from app.models.billetera import EstadoBilletera
 from app.models.deuda import ROL_COBRADO, ROL_DEVUELTO, ROL_PERDON, Deuda, MovimientoDeuda
-from app.models.division import AnotacionDivision, EventoDivision, PaseDivision
+from app.models.division import AnotacionDivision, PaseDivision
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import Transaccion
 from app.services import analisis_deudas, historial_service
@@ -25,7 +25,6 @@ from tests.division.ayuda_anotar import (
     HOY,
     armar_escenario,
     cargar_cena,
-    cargar_nafta,
     cargar_pase,
     foto,
     numeros,

@@ -37,6 +37,7 @@ from app.models.usuario import Moneda, Usuario
 from app.schemas.transaccion import TransaccionUpdate
 from app.services.definiciones_service import (
     Naturaleza,
+    cond_espejo_de,
     es_billetera_de_inversion,
     naturaleza,
 )
@@ -211,7 +212,7 @@ def gasto_repartible(db: Session, tx: Transaccion) -> None:
     tiene_espejo = (
         bool(tx.espejos_reintegro)
         or db.execute(
-            select(Transaccion.id).where(Transaccion.reintegro_de_id == tx.id).limit(1)
+            select(Transaccion.id).where(cond_espejo_de(tx.id)).limit(1)
         ).first()
         is not None
     )

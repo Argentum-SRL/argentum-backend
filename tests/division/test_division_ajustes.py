@@ -6,9 +6,8 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from app.models.deuda import ROL_PRESTADO, Deuda
 from app.models.division import AnotacionDivision, EventoDivision
 from app.models.transaccion import TipoTransaccion, Transaccion
 from app.services import cuotas_service

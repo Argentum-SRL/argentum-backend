@@ -31,6 +31,7 @@ from app.models.transaccion import Transaccion
 from app.models.usuario import Usuario
 from app.services.definiciones_service import (
     Naturaleza,
+    cond_parte_de,
     es_billetera_de_inversion,
     es_devolucion_parte,
     naturaleza,
@@ -59,8 +60,7 @@ def _ingreso_cobrable(db: Session, tx: Transaccion) -> None:
     if tx.anotacion_division_id is not None or db.execute(
         select(Transaccion.id)
         .where(
-            Transaccion.reintegro_de_id == tx.id,
-            Transaccion.tipo_espejo == "parte",
+            cond_parte_de(tx.id),
             Transaccion.anotacion_division_id.is_not(None),
         )
         .limit(1)
