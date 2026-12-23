@@ -381,3 +381,12 @@ def test_av4_interruptor_general_apaga_todos_los_grupos_menos_el_tiempo_real(sdb
         {"descripcion": "Pan", "total": "600", "pagadores": [{"participante_id": pids["Beto"]}]},
     )
     assert [n.mensaje for n in _notifs(sdb, ana.id)] == ["Hay 1 novedad en Viaje."]
+
+    # Apagado con un aviso sin leer: ese aviso queda como estaba, no sigue contando.
+    obtener_configuracion(sdb, ana.id).grupos_activo = False
+    sdb.commit()
+    post_gasto(
+        api, gid,
+        {"descripcion": "Sal", "total": "300", "pagadores": [{"participante_id": pids["Beto"]}]},
+    )
+    assert [n.mensaje for n in _notifs(sdb, ana.id)] == ["Hay 1 novedad en Viaje."]

@@ -5,7 +5,6 @@ y las funciones de validación para entrega.
 """
 from __future__ import annotations
 
-from collections.abc import Collection
 from datetime import timedelta
 from typing import Any
 
@@ -81,24 +80,6 @@ def aviso_activo(db: Session, usuario_id: Any, tipo: TipoNotificacion) -> bool:
     if fila is None:
         return True
     return True if fila[0] is None else bool(fila[0])
-
-
-def usuarios_con_aviso_apagado(
-    db: Session, usuario_ids: Collection[Any], tipo: TipoNotificacion
-) -> set[Any]:
-    """De esas personas, las que apagaron ese aviso (una sola consulta; seguridad, nadie)."""
-    columna = None if tipo in SEGURIDAD else MAPA_INTERRUPTOR.get(tipo)
-    if columna is None or not usuario_ids:
-        return set()
-    filas = (
-        db.query(ConfiguracionNotificacion.usuario_id)
-        .filter(
-            ConfiguracionNotificacion.usuario_id.in_(usuario_ids),
-            getattr(ConfiguracionNotificacion, columna).is_(False),
-        )
-        .all()
-    )
-    return {fila[0] for fila in filas}
 
 
 def consejos_activos(db: Session, usuario_id: Any) -> bool:
