@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from app.models.presupuesto import Presupuesto, PeriodoPresupuestoTipo, RenovacionPresupuesto, EstadoPresupuesto
 from app.models.presupuesto_categoria import PresupuestoCategoria
 from app.models.periodo_presupuesto import PeriodoPresupuesto
+from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificacionTransaccion
 from app.models.categoria import Categoria, TipoCategoria
 from app.models.subcategoria import Subcategoria
@@ -323,13 +324,18 @@ def contar_compras_en_periodo(
 
 
 def condicion_fijo():
-    """Expresión SQLAlchemy que identifica gastos fijos (cuotas, suscripciones, subcategorías fijas)."""
+    """Expresión SQLAlchemy que identifica gastos fijos (cuotas > 1, suscripciones, subcategorías fijas)."""
     cond_subcats = or_(*[
         and_(Categoria.nombre == cat, Subcategoria.nombre == sub)
         for cat, sub in SUBCATEGORIAS_FIJAS
     ])
+    cant_cuotas_sq = (
+        select(GrupoCuotas.cantidad_cuotas)
+        .where(GrupoCuotas.id == Transaccion.grupo_cuotas_id)
+        .scalar_subquery()
+    )
     return or_(
-        Transaccion.es_cuota_hija.is_(True),
+        and_(Transaccion.es_cuota_hija.is_(True), cant_cuotas_sq > 1),
         Transaccion.suscripcion_id.is_not(None),
         Transaccion.subcategoria_id.in_(
             select(Subcategoria.id)

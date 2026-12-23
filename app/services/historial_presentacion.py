@@ -140,8 +140,19 @@ def titulo_movimiento(tx: Any, ctx_titulos: Any = None) -> str:
             padres_map = _obtener_mapa(ctx_titulos, "padres_desc_map")
             grupo_id = getattr(tx, "grupo_cuotas_id", None)
             padre_desc = padres_map.get(grupo_id) if grupo_id is not None else None
-            base = padre_desc.strip() if (padre_desc and padre_desc.strip()) else _extraer_titulo_base_tx(tx)
-            return f"{base} {n}/{m}"
+            if padre_desc and padre_desc.strip():
+                base = padre_desc.strip()
+            elif m <= 1:
+                desc_raw = getattr(tx, "descripcion", None)
+                desc_limpia = (
+                    None
+                    if (desc_raw and str(desc_raw).strip().lower() == "cuota 1/1")
+                    else desc_raw
+                )
+                base = titulo_base(desc_limpia, _extraer_subcat_nom(tx), _extraer_cat_nom(tx))
+            else:
+                base = _extraer_titulo_base_tx(tx)
+            return base if m <= 1 else f"{base} {n}/{m}"
 
     if nat is Naturaleza.PAGO_RESUMEN:
         tarjeta_id = getattr(tx, "tarjeta_id", None)

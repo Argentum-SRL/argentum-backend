@@ -407,13 +407,21 @@ def test_tf3_devolucion_credito_cuotas(db: Session, usuario: Usuario, billetera_
     total_gasto = sum(t.monto for t in db.execute(stmt_gasto_total).scalars().all())
     assert total_gasto == Decimal("0.00")
 
-    # Gasto del 01/11 al 30/11 con hoy 30/11: -20000.00
+    # Gasto del 01/11 al 30/11 con hoy 30/11: 10000.00 (cuota 1 vence 04/11; el espejo entra en 04/12)
     stmt_gasto_nov = select(Transaccion).where(
         condicion_gasto(usuario.id, desde=date(2026, 11, 1), hasta=date(2026, 11, 30), hoy=date(2026, 11, 30)),
         Transaccion.categoria_id == categorias["hogar"].id,
     )
     gasto_nov = sum(t.monto for t in db.execute(stmt_gasto_nov).scalars().all())
-    assert gasto_nov == Decimal("-20000.00")
+    assert gasto_nov == Decimal("10000.00")
+
+    # Gasto del 01/12 al 31/12 con hoy 31/12: -20000.00 (cuota 2 +10k y espejo -30k en resumen 04/12)
+    stmt_gasto_dic = select(Transaccion).where(
+        condicion_gasto(usuario.id, desde=date(2026, 12, 1), hasta=date(2026, 12, 31), hoy=date(2026, 12, 31)),
+        Transaccion.categoria_id == categorias["hogar"].id,
+    )
+    gasto_dic = sum(t.monto for t in db.execute(stmt_gasto_dic).scalars().all())
+    assert gasto_dic == Decimal("-20000.00")
 
     # El saldo de la billetera no cambia
     db.refresh(billetera_ars)

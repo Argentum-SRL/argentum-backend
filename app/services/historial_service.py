@@ -138,15 +138,17 @@ def listar_movimientos(
     # Billetera específica si estamos en modo billetera
     billetera_actual: Optional[Billetera] = billeteras_map.get(billetera_id) if billetera_id else None
 
-    # Mapeo de padres de cuotas para títulos de cuotas hijas
-    padres_rows = db.execute(
-        select(Transaccion.grupo_cuotas_id, Transaccion.descripcion).where(
+    # Mapeo de padres de cuotas para títulos y reintegros de cuotas hijas
+    padres_tx = db.execute(
+        select(Transaccion).where(
             Transaccion.usuario_id == usuario_id,
             Transaccion.es_padre_cuotas.is_(True),
         )
-    ).all()
+    ).scalars().all()
     padres_desc_map: Dict[UUID, str] = {
-        r[0]: r[1] for r in padres_rows if r[0] is not None
+        p.grupo_cuotas_id: p.descripcion
+        for p in padres_tx
+        if p.grupo_cuotas_id is not None
     }
 
     # Mapeo de número de cuota y cantidad total
@@ -307,8 +309,13 @@ def listar_movimientos(
     )
     tx_list = db.execute(stmt_tx).scalars().all()
     precargar_espejos_reintegro(
-        db, usuario_id, list(tx_list), todos_usuario=True
+        db, usuario_id, list(tx_list) + list(padres_tx), todos_usuario=True
     )
+    padres_reintegro_map: Dict[UUID, dict] = {
+        p.grupo_cuotas_id: p.reintegro
+        for p in padres_tx
+        if p.grupo_cuotas_id is not None and p.reintegro is not None
+    }
 
     if modo == "general":
         # 7.1 T4b: el cierre de un perdón no se ve (lo perdonado sí)
@@ -319,21 +326,31 @@ def listar_movimientos(
 
         etiqueta, cuenta_como, aclaracion = etiqueta_movimiento(tx, ctx)
 
+        es_espejo_tx = es_espejo(tx)
+
         # Descripción y cuota texto
         cuota_texto = None
         descripcion = tx.descripcion or "Transacción"
-        if naturaleza(tx) is Naturaleza.CUOTA_HIJA:
-            c_info = cuotas_info_map.get(tx.id)
-            if c_info:
-                n, m = c_info
-                cuota_texto = f"{n}/{m}"
+        c_info_tx = cuotas_info_map.get(tx.id) if naturaleza(tx) is Naturaleza.CUOTA_HIJA else None
+        if naturaleza(tx) is Naturaleza.CUOTA_HIJA and not es_espejo_tx:
+            if c_info_tx:
+                n, m = c_info_tx
                 p_desc = padres_desc_map.get(tx.grupo_cuotas_id) if tx.grupo_cuotas_id else None
-                base_desc = p_desc or tx.descripcion or "Compra"
-                descripcion = f"{base_desc} {cuota_texto}"
+                if m <= 1:
+                    cuota_texto = None
+                    if p_desc and p_desc.strip():
+                        descripcion = p_desc.strip()
+                    elif descripcion.strip().lower() == "cuota 1/1":
+                        sub_nom = tx.subcategoria.nombre if tx.subcategoria else None
+                        cat_nom = tx.categoria.nombre if tx.categoria else None
+                        descripcion = sub_nom or cat_nom or "Compra"
+                else:
+                    cuota_texto = f"{n}/{m}"
+                    base_desc = p_desc or tx.descripcion or "Compra"
+                    descripcion = f"{base_desc} {cuota_texto}"
             else:
                 cuota_texto = None
 
-        es_espejo_tx = es_espejo(tx)
         monto_dec = abs(Decimal(str(tx.monto)))
         moneda_str = tx.moneda.value if hasattr(tx.moneda, "value") else str(tx.moneda)
         tipo_str = tx.tipo.value if hasattr(tx.tipo, "value") else str(tx.tipo)
@@ -357,8 +374,15 @@ def listar_movimientos(
         cuenta_en_saldo = aplicado and not es_credito and not ant
 
         reintegro_info = None
-        if not es_espejo_tx and getattr(tx, "reintegro", None):
-            reintegro_info = tx.reintegro
+        if not es_espejo_tx:
+            if getattr(tx, "reintegro", None):
+                reintegro_info = tx.reintegro
+            elif (
+                c_info_tx is not None
+                and c_info_tx[1] <= 1
+                and tx.grupo_cuotas_id is not None
+            ):
+                reintegro_info = padres_reintegro_map.get(tx.grupo_cuotas_id)
 
         raw_movimientos.append({
             "id": f"transaccion:{tx.id}",

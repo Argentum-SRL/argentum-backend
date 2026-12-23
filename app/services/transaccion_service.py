@@ -432,7 +432,7 @@ def crear_transaccion(
         db.flush()
 
         # Generar cuotas usando el nuevo servicio
-        cuotas_service.crear_cuotas(
+        cuotas_creadas = cuotas_service.crear_cuotas(
             db=db,
             transaccion_padre=nueva_transaccion,
             grupo=grupo,
@@ -446,8 +446,13 @@ def crear_transaccion(
         # Actualizar la transaccion padre con el link al grupo (opcional pero util)
         nueva_transaccion.grupo_cuotas_id = grupo.id
 
-        # Aviso de presupuesto también para compras con crédito o en cuotas (fase_ea_presupuestos, decisión 3)
-        presupuesto_service.registrar_impacto_presupuesto(db, nueva_transaccion, revertir=False, commit=False)
+        # Aviso de presupuesto sobre las cuotas hijas que ya vencieron o vencen hoy
+        for c_creada in cuotas_creadas:
+            tx_hija = db.get(Transaccion, c_creada.transaccion_id)
+            if tx_hija is not None:
+                presupuesto_service.registrar_impacto_presupuesto(
+                    db, tx_hija, revertir=False, commit=False
+                )
 
         # Marcar factura específica si vino en cuotas
         if factura_a_marcar:
@@ -1045,11 +1050,9 @@ def confirmar_transaccion_ia(
             fecha_hija = getattr(tx_hija, "fecha", None)
             if isinstance(fecha_hija, date) and isinstance(transaccion.fecha, date) and fecha_hija > transaccion.fecha:
                 tx_hija.fecha = transaccion.fecha
-                cant_cuotas = c.grupo.cantidad_cuotas if c.grupo else 1
-                if isinstance(cant_cuotas, int) and cant_cuotas > 1:
-                    presupuesto_service.registrar_impacto_presupuesto(
-                        db, tx_hija, revertir=False, commit=False
-                    )
+                presupuesto_service.registrar_impacto_presupuesto(
+                    db, tx_hija, revertir=False, commit=False
+                )
 
         # 2. Cancelar cualquier saldo arrastrado activo para esta tarjeta hasta este vencimiento (Tarea 6.2)
         if _tabla_saldo_arrastrado_existe(db):

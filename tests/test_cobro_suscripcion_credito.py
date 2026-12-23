@@ -232,20 +232,37 @@ def test_cobro_tarjeta_crea_padre_confirmada_y_condicion_gasto(
     assert tx_padre.monto == monto_susc
     assert tx_padre.metodo_pago == MetodoPago.CREDITO
 
-    # 2. Verificar que condicion_gasto lo cuenta en octubre de 2026
-    desde_oct = date(2026, 10, 1)
-    hasta_oct = date(2026, 10, 31)
-    cond = condicion_gasto(usuario_demo.id, desde=desde_oct, hasta=hasta_oct, hoy=hoy_sim, moneda=Moneda.ARS)
+    # 2. Verificar que condicion_gasto NO cuenta el padre en octubre sino la cuota hija en su vencimiento
+    tx_hija = db.execute(
+        select(Transaccion).where(
+            Transaccion.grupo_cuotas_id == tx_padre.grupo_cuotas_id,
+            Transaccion.es_cuota_hija.is_(True),
+        )
+    ).scalar_one()
 
-    txs_gasto = db.execute(select(Transaccion).where(cond)).scalars().all()
+    cond_oct = condicion_gasto(
+        usuario_demo.id, desde=date(2026, 10, 1), hasta=date(2026, 10, 31), hoy=hoy_sim, moneda=Moneda.ARS
+    )
+    assert db.execute(select(Transaccion).where(cond_oct)).scalars().all() == []
+
+    vto = tx_hija.fecha
+    cond_vto = condicion_gasto(
+        usuario_demo.id,
+        desde=vto.replace(day=1),
+        hasta=vto,
+        hoy=vto,
+        moneda=Moneda.ARS,
+    )
+    txs_gasto = db.execute(select(Transaccion).where(cond_vto)).scalars().all()
     gastos_ids = [t.id for t in txs_gasto]
-    assert tx_padre.id in gastos_ids
+    assert tx_hija.id in gastos_ids
+    assert tx_padre.id not in gastos_ids
     total_gasto = sum(t.monto for t in txs_gasto)
     assert total_gasto == monto_susc
 
-    # 3. Verificar etiqueta_movimiento
-    ctx = cargar_contexto(db, usuario_demo.id, hoy=hoy_sim)
-    etiqueta, cuenta_como, aclaracion = etiqueta_movimiento(tx_padre, ctx)
+    # 3. Verificar etiqueta_movimiento sobre la cuota hija al vencer
+    ctx = cargar_contexto(db, usuario_demo.id, hoy=vto)
+    etiqueta, cuenta_como, aclaracion = etiqueta_movimiento(tx_hija, ctx)
     assert etiqueta == "Gasto"
     assert cuenta_como == "gasto"
     assert aclaracion is None

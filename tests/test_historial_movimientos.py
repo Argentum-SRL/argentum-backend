@@ -607,8 +607,8 @@ def test_caso_a_modo_general_sin_filtros(db_session: Session, fixtures_historial
         hoy=hoy,
     )
 
-    assert res.total_items == 10
-    assert len(res.items) == 10
+    assert res.total_items == 9
+    assert len(res.items) == 9
 
     # Fechas no crecientes y primer ítem Kiosco
     assert res.items[0].descripcion == "Kiosco"
@@ -664,30 +664,27 @@ def test_caso_a_modo_general_sin_filtros(db_session: Session, fixtures_historial
     assert items_map["Zapatillas 1/3"].aclaracion is None
     assert items_map["Zapatillas 1/3"].cuota_texto == "1/3"
 
-    assert items_map["Farmacia"].etiqueta == "Gasto"
-    assert items_map["Farmacia"].cuenta_como == "gasto"
-    assert items_map["Farmacia"].aclaracion is None
-
     assert items_map["Súper"].etiqueta == "Gasto"
     assert items_map["Súper"].cuenta_como == "gasto"
     assert items_map["Súper"].aclaracion is None
 
-    # No aparecen el padre de Zapatillas ni la hija de Farmacia
+    # No aparecen el padre de Zapatillas ni el padre de Farmacia (Farmacia vence el 04/11)
     descs = [it.descripcion for it in res.items]
     assert "Zapatillas" not in descs
+    assert "Farmacia" not in descs
     assert "Farmacia 1/1" not in descs
 
-    # Totales ARS y USD
-    assert res.totales["ARS"].gastos == Decimal("60000.00")
+    # Totales ARS y USD (Súper 20k + Zapatillas 1/3 10k = 30k; Farmacia entra en noviembre)
+    assert res.totales["ARS"].gastos == Decimal("30000.00")
     assert res.totales["ARS"].ingresos == Decimal("200000.00")
-    assert res.totales["ARS"].balance == Decimal("140000.00")
+    assert res.totales["ARS"].balance == Decimal("170000.00")
     assert res.totales["USD"].gastos == Decimal("0.00")
     assert res.totales["USD"].ingresos == Decimal("0.00")
     assert res.totales["USD"].balance == Decimal("0.00")
 
 
 def test_caso_b_paginado(db_session: Session, fixtures_historial):
-    """b) Mismo pedido con skip 0 y limit 4: 4 ítems, hay_mas True, total_items 11 y los mismos totales."""
+    """b) Mismo pedido con skip 0 y limit 4: 4 ítems, hay_mas True, total_items 9 y los mismos totales."""
     usuario = fixtures_historial["usuario"]
     hoy = date(2026, 10, 15)
 
@@ -704,14 +701,14 @@ def test_caso_b_paginado(db_session: Session, fixtures_historial):
 
     assert len(res.items) == 4
     assert res.hay_mas is True
-    assert res.total_items == 10
-    assert res.totales["ARS"].gastos == Decimal("60000.00")
+    assert res.total_items == 9
+    assert res.totales["ARS"].gastos == Decimal("30000.00")
     assert res.totales["ARS"].ingresos == Decimal("200000.00")
-    assert res.totales["ARS"].balance == Decimal("140000.00")
+    assert res.totales["ARS"].balance == Decimal("170000.00")
 
 
 def test_caso_c_filtro_tipo_egreso(db_session: Session, fixtures_historial):
-    """c) tipo=egreso: 7 ítems, ninguno de clase distinta de "transaccion"."""
+    """c) tipo=egreso: 5 ítems, ninguno de clase distinta de "transaccion"."""
     usuario = fixtures_historial["usuario"]
     hoy = date(2026, 10, 15)
 
@@ -725,8 +722,8 @@ def test_caso_c_filtro_tipo_egreso(db_session: Session, fixtures_historial):
         hoy=hoy,
     )
 
-    assert res.total_items == 6
-    assert len(res.items) == 6
+    assert res.total_items == 5
+    assert len(res.items) == 5
     assert res.proximos_total == 1
     assert all(it.clase == "transaccion" for it in res.items)
 
@@ -987,7 +984,9 @@ def test_caso_i_get_dashboard_resumen(db_session: Session, fixtures_historial):
     assert len(ultimos) <= 6
     descs = [m["descripcion"] for m in ultimos]
 
-    assert "Farmacia" in descs
+    assert "Súper" in descs
+    assert "Zapatillas 1/3" in descs
+    assert "Farmacia" not in descs  # vence el 04/11 (futuro respecto de hoy 15/10)
     assert "Gimnasio" not in descs
     assert all("etiqueta" in m and m["etiqueta"] for m in ultimos)
 
@@ -1010,11 +1009,11 @@ def test_caso_j_endpoint_movimientos(db_session: Session, fixtures_historial, mo
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["total_items"] == 10
+        assert data["total_items"] == 9
         assert data["proximos_total"] == 1
-        assert data["totales"]["ARS"]["gastos"] == 60000.00
+        assert data["totales"]["ARS"]["gastos"] == 30000.00
         assert data["totales"]["ARS"]["ingresos"] == 200000.00
-        assert data["totales"]["ARS"]["balance"] == 140000.00
+        assert data["totales"]["ARS"]["balance"] == 170000.00
         assert data["totales"]["USD"]["gastos"] == 0.00
         assert data["totales"]["USD"]["ingresos"] == 0.00
         assert data["totales"]["USD"]["balance"] == 0.00

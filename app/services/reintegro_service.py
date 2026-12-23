@@ -224,6 +224,11 @@ def registrar_o_actualizar_reintegro(
             db.add(cuota_reg)
             db.flush()
 
+            from app.services import presupuesto_service
+            presupuesto_service.registrar_impacto_presupuesto(
+                db, hija, revertir=False, commit=False
+            )
+
         else:
             # D4. Sin crédito: débito, efectivo, transferencia, etc.
             espejo = Transaccion(

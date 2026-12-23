@@ -592,11 +592,9 @@ def pagar_resumen_tarjeta(
                 fecha_hija = getattr(tx_hija, "fecha", None)
                 if isinstance(fecha_hija, date) and fecha_hija > fecha_transaccion:
                     tx_hija.fecha = fecha_transaccion
-                    cant_cuotas = cuota.grupo.cantidad_cuotas if cuota.grupo else 1
-                    if isinstance(cant_cuotas, int) and cant_cuotas > 1:
-                        presupuesto_service.registrar_impacto_presupuesto(
-                            db, tx_hija, revertir=False, commit=False
-                        )
+                    presupuesto_service.registrar_impacto_presupuesto(
+                        db, tx_hija, revertir=False, commit=False
+                    )
 
             # Tarea 3.8 y 3.9: Si el pago no cubrió el total a pagar, lo que queda impago se registra
             # como saldo arrastrado conservando la moneda del resumen (un saldo en dólares se arrastra en dólares).

@@ -314,14 +314,15 @@ def condicion_gasto(
        - Su categoría no es 'Ahorro' (resuelto dinámicamente por ID del catálogo).
        - Su subcategoría no es 'Tarjeta de crédito' de la categoría 'Banco' ni 'Pasó por mi cuenta'.
     6. Tarjeta y cuotas:
-       - Padre de cuotas (es_padre_cuotas): cuenta solo si cantidad_cuotas == 1.
-       - Cuota hija (es_cuota_hija): cuenta solo si cantidad_cuotas > 1.
+       - Padre de cuotas (es_padre_cuotas): nunca cuenta (ni siquiera en 1 cuota).
+       - Cuota hija (es_cuota_hija): cuenta siempre que pertenezca a un grupo válido (cantidad_cuotas >= 1),
+         en la fecha de su resumen (o en la fecha del pago adelantado si se pagó antes).
        - Transacciones normales (no padre ni hija): cuentan siempre.
     7. Estado de verificación:
        - Si es cuota hija: cuenta siempre (incluso pendiente).
        - Si no es cuota hija: estado nulo o 'confirmada'.
     8. Fecha:
-       - Cuenta en la fecha registrada en la fila (vencimiento de la cuota o compra del padre).
+       - Cuenta en la fecha registrada en la fila (vencimiento de la cuota o fecha de la transacción).
     9. Fecha devengada:
        - Solo cuenta si fecha <= hoy en Argentina (no transacciones futuras).
     10. Deudas (7.1 T0): no es la parte de una deuda (devolver o prestar). El costo de una
@@ -377,8 +378,7 @@ def condicion_gasto(
                 Transaccion.es_padre_cuotas.is_(False),
                 Transaccion.es_cuota_hija.is_(False),
             ),
-            and_(Transaccion.es_padre_cuotas.is_(True), cant_cuotas_sq == 1),
-            and_(Transaccion.es_cuota_hija.is_(True), cant_cuotas_sq > 1),
+            and_(Transaccion.es_cuota_hija.is_(True), cant_cuotas_sq >= 1),
         ),
         or_(
             Transaccion.es_cuota_hija.is_(True),
@@ -626,10 +626,9 @@ def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
     cant_cuotas = ctx.grupos_cuotas_cantidades.get(gid) if gid else None
 
     if es_padre:
-        if cant_cuotas != 1:
-            return False
+        return False
     elif es_hija:
-        if cant_cuotas is None or cant_cuotas <= 1:
+        if cant_cuotas is None or cant_cuotas < 1:
             return False
 
     # 7. Estado de verificación
@@ -711,10 +710,10 @@ def visible_en_historial(tx: Any, ctx: ContextoDefiniciones) -> bool:
     """
     Determina si una transacción es visible en el historial (modo general).
     Aplica exactamente la regla 6 de condicion_gasto:
-    - No se ven los padres de cuotas con cantidad_cuotas distinta de 1.
-    - No se ven las hijas de grupos con cantidad_cuotas 1 o sin grupo.
-    - Se ve todo lo demás (transacciones normales, compras en 1 cuota el día de la compra,
-      hijas con más de una cuota en su respectivo vencimiento).
+    - No se ven los padres de cuotas (ni en 1 cuota ni en varias).
+    - No se ven las hijas huérfanas sin grupo de cuotas válido.
+    - Se ve todo lo demás (transacciones normales y cuotas hijas —de 1 o más cuotas— en su
+      respectivo vencimiento o fecha de pago adelantado).
     - Deudas (7.1 T4b): el perdón anota dos transacciones del mismo monto que no mueven plata
       (lo perdonado y el cierre de la deuda); se ve solo lo perdonado, para no verlo doble.
     """
@@ -730,10 +729,9 @@ def visible_en_historial(tx: Any, ctx: ContextoDefiniciones) -> bool:
     cant_cuotas = ctx.grupos_cuotas_cantidades.get(gid) if gid else None
 
     if es_padre:
-        if cant_cuotas != 1:
-            return False
+        return False
     elif es_hija:
-        if cant_cuotas is None or cant_cuotas <= 1:
+        if cant_cuotas is None or cant_cuotas < 1:
             return False
 
     return True

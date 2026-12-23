@@ -597,19 +597,29 @@ def test_p7_credito(
     db.refresh(periodo)
 
     from app.services.presupuesto_service import uso_actual
-    assert uso_actual(db, presupuesto_supermercado, hoy=hoy)[1].mostrado == Decimal("75000.00")
+    from app.models.cuota import Cuota
 
-    # 2. En cálculo dinámico (gasto en período del mes actual)
+    # La cuota hija de la compra y la del reintegro caen en el próximo resumen (fecha > hoy):
+    # antes de vencer, el presupuesto del mes actual no suma nada todavía.
+    cuota_compra = db.execute(
+        select(Cuota).where(Cuota.grupo_id == compra.grupo_cuotas_id)
+    ).scalar_one()
+    vto = cuota_compra.fecha_vencimiento
+    assert vto > hoy
+    assert uso_actual(db, presupuesto_supermercado, hoy=hoy)[1].mostrado == Decimal("0.00")
+
+    # Cuando llega el vencimiento del resumen (vto), el gasto neto calculado en ese período es 75.000 (100k - 25k)
     presu_cat = presupuesto_supermercado.categorias[0]
     gasto_calculado = calcular_gasto_en_periodo(
         db,
         usuario.id,
         [presu_cat],
-        periodo.fecha_inicio,
-        periodo.fecha_fin,
+        vto.replace(day=1),
+        vto,
         Moneda.ARS,
+        hoy=vto,
     )
-    assert gasto_calculado == Decimal("75000.00"), "El gasto calculado neto en el período debe ser 75.000 (100k - 25k)"
+    assert gasto_calculado == Decimal("75000.00"), "El gasto calculado neto en el período del vencimiento debe ser 75.000 (100k - 25k)"
 
 
 # ==============================================================================

@@ -347,12 +347,19 @@ def test_caso_c_credito_reintegro_mismo_resumen(db: Session, usuario: Usuario, b
     assert resumen.total_comprometido_resumen_actual == Decimal("75000.00")
     assert resumen.total_a_pagar_resumen_actual == Decimal("75000.00")
 
-    # Gasto devengado = 75.000
-    stmt_gasto = select(Transaccion).where(
+    # Antes del vencimiento del resumen (21/10): compra y reintegro todavía no vencieron (gasto 0)
+    stmt_gasto_oct = select(Transaccion).where(
         condicion_gasto(usuario.id, desde=date(2026, 10, 1), hasta=date(2026, 10, 31), hoy=date(2026, 10, 21)),
         Transaccion.categoria_id == categoria_supermercado.id,
     )
-    txs_gasto = db.execute(stmt_gasto).scalars().all()
+    assert sum(t.monto for t in db.execute(stmt_gasto_oct).scalars().all()) == Decimal("0.00")
+
+    # Al vencer el resumen (04/11): gasto neto = 75.000 (100.000 - 25.000)
+    stmt_gasto_nov = select(Transaccion).where(
+        condicion_gasto(usuario.id, desde=date(2026, 11, 1), hasta=date(2026, 11, 30), hoy=date(2026, 11, 4)),
+        Transaccion.categoria_id == categoria_supermercado.id,
+    )
+    txs_gasto = db.execute(stmt_gasto_nov).scalars().all()
     total_gasto = sum(t.monto for t in txs_gasto)
     assert total_gasto == Decimal("75000.00")
 

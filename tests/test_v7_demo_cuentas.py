@@ -365,7 +365,7 @@ def test_dv11_avisos_de_cuenta_en_la_demo(db: Session):
         )
     c = {b.id: k for k, b in _cuentas(db, u).items()}
     assert [(c[a.billetera_id], a.tipo, a.monto) for a in avisos] == [
-        ("Galicia", "no_rinde", Decimal("936017.47"))
+        ("Galicia", "no_rinde", Decimal("971705.07"))
     ]
 
 
