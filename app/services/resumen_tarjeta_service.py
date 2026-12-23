@@ -152,6 +152,36 @@ def filtrar_por_resumen_hasta(
     return resultado
 
 
+def es_del_mismo_resumen(
+    tarjeta: TarjetaCredito,
+    fecha: date,
+    vencimiento: date,
+) -> bool:
+    """
+    Indica si fecha pertenece al mismo resumen que vencimiento según el
+    calendario real de la tarjeta.
+
+    Distingue dos resúmenes que vencen en el mismo mes (p.ej. 02/04 y 30/04)
+    y también reconoce el mismo resumen cuando se cambió el día de vencimiento
+    de la tarjeta (p.ej. saldo del 11/12 y resumen del 18/12).
+    """
+    if fecha == vencimiento:
+        return True
+    if fecha.year != vencimiento.year or fecha.month != vencimiento.month:
+        return False
+
+    inicio_mes = date(vencimiento.year, vencimiento.month, 1)
+    desde_cal = inicio_mes - relativedelta(months=2)
+    hasta_cal = inicio_mes + relativedelta(months=2)
+    lista_resumenes = calendario_tarjeta_service.resumenes(tarjeta, desde_cal, hasta_cal)
+    if not lista_resumenes:
+        return True
+
+    return _asignar_indice_resumen(fecha, lista_resumenes) == _asignar_indice_resumen(
+        vencimiento, lista_resumenes
+    )
+
+
 def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preloaded: list[Cuota] = None) -> ResumenTarjeta:
     hoy = hoy_argentina()
 

@@ -34,6 +34,7 @@ from app.schemas.tarjeta_credito import (
 from app.services.resumen_tarjeta_service import (
     _tabla_saldo_arrastrado_existe,
     calcular_resumen_actual,
+    es_del_mismo_resumen,
     filtrar_por_resumen_hasta,
 )
 from app.services.tarjeta_service import (
@@ -197,11 +198,7 @@ def pagar_resumen_tarjeta(
         (
             s
             for s in saldos_activos
-            if s.fecha_vencimiento_resumen == limite_vencimiento
-            or (
-                s.fecha_vencimiento_resumen.year == limite_vencimiento.year
-                and s.fecha_vencimiento_resumen.month == limite_vencimiento.month
-            )
+            if es_del_mismo_resumen(tarjeta, s.fecha_vencimiento_resumen, limite_vencimiento)
         ),
         None,
     )
@@ -541,6 +538,8 @@ def pagar_resumen_tarjeta(
 
         # 8. Aplicación del pago sobre cuotas y saldos de la moneda pagada (en monto_pago original)
         monto_disponible = monto_pago
+        if not saldo_actual_activo and monto_cuotas < Decimal("0"):
+            monto_disponible += -monto_cuotas
 
         # 8.1 Orden bancario: El saldo arrastrado anterior de esta moneda se cancela primero
         for s_ant in saldos_anteriores_activos:
@@ -598,21 +597,23 @@ def pagar_resumen_tarjeta(
                             db, tx_hija, revertir=False, commit=False
                         )
 
-            # Tarea 3.8 y 3.9: Si el pago no cubrió el total a pagar, lo que queda impago se registra
-            # como saldo arrastrado conservando la moneda del resumen (un saldo en dólares se arrastra en dólares).
+            # Si el pago no cubrió el total, el saldo nuevo es solo lo impago de las compras
+            # de este resumen (conservando su moneda); los saldos anteriores guardan lo que les falta.
             if monto_pago < total_a_pagar:
-                saldo_generado = total_a_pagar - monto_pago
-                saldo_restante_final = saldo_generado
-                nuevo_saldo = SaldoArrastradoTarjeta(
-                    tarjeta_id=tarjeta.id,
-                    fecha_vencimiento_resumen=limite_vencimiento,
-                    monto_inicial=saldo_generado,
-                    monto_restante=saldo_generado,
-                    moneda=moneda_a_pagar,
-                    estado=EstadoSaldoArrastrado.ACTIVO,
-                    transaccion_origen_id=tx.id
-                )
-                db.add(nuevo_saldo)
+                saldo_restante_final = total_a_pagar - monto_pago
+                impago_resumen = max(monto_cuotas, Decimal("0")) - monto_disponible
+                if impago_resumen > Decimal("0"):
+                    saldo_generado = impago_resumen
+                    nuevo_saldo = SaldoArrastradoTarjeta(
+                        tarjeta_id=tarjeta.id,
+                        fecha_vencimiento_resumen=limite_vencimiento,
+                        monto_inicial=saldo_generado,
+                        monto_restante=saldo_generado,
+                        moneda=moneda_a_pagar,
+                        estado=EstadoSaldoArrastrado.ACTIVO,
+                        transaccion_origen_id=tx.id
+                    )
+                    db.add(nuevo_saldo)
 
         # Archivar notificaciones RESUMEN_IMPAGO de este resumen
         from app.models.notificacion import Notificacion, TipoNotificacion
