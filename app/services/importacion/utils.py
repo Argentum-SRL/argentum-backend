@@ -85,11 +85,16 @@ _RE_INICIO_FECHA = re.compile(
     re.IGNORECASE,
 )
 _RE_IMPORTE_AR = re.compile(r"^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}-?$")
-_ETIQUETAS_DOLARES = frozenset({"DOLARES", "DÓLARES", "U$S", "USD"})
+_ETIQUETAS_PESOS = frozenset({"PESOS", "$"})
+_ETIQUETAS_DOLARES = frozenset({"DOLARES", "DÓLARES", "U$S", "US$", "USD"})
+# El título de la tabla de consumos trae alguna de estas; un cuadro de totales, no
+_ETIQUETAS_TABLA = frozenset({
+    "FECHA", "DETALLE", "DESCRIPCION", "DESCRIPCIÓN", "REFERENCIA", "CONCEPTO", "COMPROBANTE",
+})
 
 
 def _buscar_encabezado_moneda(palabras) -> tuple[float, float] | None:
-    """Busca un renglón con columnas de PESOS y dólares y devuelve sus bordes derechos (x1)."""
+    """Busca el título de la tabla de consumos con columnas de pesos y dólares; devuelve sus x1."""
     if not palabras:
         return None
     lista_palabras = list(palabras)
@@ -108,13 +113,15 @@ def _buscar_encabezado_moneda(palabras) -> tuple[float, float] | None:
     for fila in filas:
         x1_pesos: float | None = None
         x1_dolares: float | None = None
+        es_tabla = False
         for palabra in fila:
             token = re.sub(r"^[^\w$]+|[^\w$]+$", "", str(palabra["text"]).strip().upper())
-            if token == "PESOS":
+            es_tabla = es_tabla or token in _ETIQUETAS_TABLA
+            if token in _ETIQUETAS_PESOS:
                 x1_pesos = float(palabra["x1"])
             elif token in _ETIQUETAS_DOLARES:
                 x1_dolares = float(palabra["x1"])
-        if x1_pesos is not None and x1_dolares is not None:
+        if es_tabla and x1_pesos is not None and x1_dolares is not None:
             return x1_pesos, x1_dolares
 
     return None
@@ -140,7 +147,8 @@ def _debe_marcar_usd(
         return False
 
     linea_upper = linea_limpia.upper()
-    if "USD" in linea_upper or "U$S" in linea_upper:
+    # Un renglón que ya dice su moneda ($ o dólares) no se toca
+    if "$" in linea_upper or "USD" in linea_upper:
         return False
 
     return abs(linea_x1 - x1_dolares) < abs(linea_x1 - x1_pesos)

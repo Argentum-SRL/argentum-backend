@@ -103,8 +103,9 @@ def test_esquema_extraccion_nuevas_claves_y_orden():
     ]
     claves = list(props.keys())
     idx_tipo = claves.index("documento_tipo")
-    assert claves[idx_tipo + 1 : idx_tipo + 7] == [
+    assert claves[idx_tipo + 1 : idx_tipo + 8] == [
         "pais",
+        "moneda_escrita",
         "total_visible",
         "total_a_pagar",
         "saldo_anterior",
@@ -767,3 +768,35 @@ def test_estado_de_la_operacion(estado, motivo):
     from app.routers.whatsapp.extraccion_documento import motivo_omision
 
     assert motivo_omision("Juan", "Transferencia", None, estado) == motivo
+
+
+def test_manda_la_moneda_escrita_y_la_inicial_del_medio_no_es_el_usuario():
+    """La moneda escrita le gana al país; "$" a secas y euros siguen el país. "Juan P Gomez" no es Juan Perez."""
+    from app.routers.whatsapp.extraccion_documento import nombre_es_usuario, resolver_moneda_por_pais
+
+    for moneda, pais, escrito, esperado in (
+        ("ARS", "US", "Total: ARS$ 8.499,00", "ARS"),
+        ("ARS", "CL", "185.400 pesos argentinos", "ARS"),
+        ("USD", "NL", "US$ 320,00", "USD"),
+        ("USD", "ES", "Total 50 €", "OTRA"),
+        ("ARS", "US", "$ 20.00", "USD"),
+        ("ARS", "MX", "$ 200.00", "OTRA"),
+    ):
+        assert resolver_moneda_por_pais(moneda, pais, escrito) == esperado, (moneda, pais, escrito)
+    assert nombre_es_usuario("Juan P Gomez", "Juan Perez") is False
+    assert nombre_es_usuario("Juan Carlos P", "Juan Perez") is True
+
+
+def test_cuadro_de_totales_no_es_titulo_de_la_tabla():
+    """Un cuadro PESOS / DOLARES sin fecha ni detalle no define columnas; un renglón con $ no se marca."""
+    from app.services.importacion.utils import _buscar_encabezado_moneda, _debe_marcar_usd
+
+    def fila(top, *palabras):
+        return [{"text": t, "x0": x - 20, "x1": x, "top": top} for t, x in palabras]
+
+    cuadro = fila(10, ("PESOS", 100), ("DOLARES", 200))
+    tabla = fila(50, ("FECHA", 40), ("DETALLE", 120), ("IMPORTE", 380), ("$", 400), ("IMPORTE", 480), ("U$S", 500))
+    assert _buscar_encabezado_moneda(cuadro) is None
+    assert _buscar_encabezado_moneda(cuadro + tabla) == (400.0, 500.0)
+    assert _debe_marcar_usd("10/12/26 COTO 1.500,00", 500, 400, 500) is True
+    assert _debe_marcar_usd("10/12/26 COTO $ 1.500,00", 500, 400, 500) is False

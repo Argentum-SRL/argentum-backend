@@ -107,6 +107,10 @@ ESQUEMA_EXTRACCION: dict[str, Any] = {
                     "type": ["string", "null"],
                     "description": "País donde se emitió, en dos letras (AR, ES, MX, US...). Miralo en la dirección, el teléfono, el identificador fiscal (CUIT es AR; NIF o CIF es ES; RFC es MX) y el impuesto. Si no hay ningún dato, null.",
                 },
+                "moneda_escrita": {
+                    "type": ["string", "null"],
+                    "description": "Cómo está impresa la moneda del total, copiada tal cual (ARS, pesos argentinos, USD, US$, U$S, dólares, EUR, €, $). Si solo hay un signo $, es $. Si no hay nada, null. No la deduzcas del país.",
+                },
                 "total_visible": {
                     "type": "boolean",
                     "description": "True si el importe total del documento está impreso y se lee. False si el total quedó cortado, tapado o no figura, aunque se lean los precios de los artículos.",
@@ -236,6 +240,7 @@ ESQUEMA_EXTRACCION: dict[str, Any] = {
                 "legible",
                 "documento_tipo",
                 "pais",
+                "moneda_escrita",
                 "total_visible",
                 "total_a_pagar",
                 "saldo_anterior",
@@ -423,7 +428,8 @@ def nombre_es_usuario(
     Determina si un nombre del documento corresponde al usuario comparando solo letras normalizadas.
     Devuelve None si el usuario tiene menos de dos palabras o el documento no trae nombre.
     True si la primera palabra del usuario aparece en el documento y además aparece su última palabra
-    entera o una palabra de una sola letra que coincide con su inicial; False en otro caso.
+    entera, o el nombre del documento empieza con esa primera palabra y termina en la inicial de la última
+    ("Juan P."). Una inicial del medio no alcanza: "Juan P Gomez" es otra persona. False en otro caso.
     """
     palabras_usuario = re.findall(r"[a-z]+", normalizar_texto(nombre_usuario))
     palabras_doc = re.findall(r"[a-z]+", normalizar_texto(nombre_documento))
@@ -432,9 +438,9 @@ def nombre_es_usuario(
 
     primera = palabras_usuario[0]
     ultima = palabras_usuario[-1]
-    inicial = ultima[0]
-    conjunto_doc = set(palabras_doc)
-    return primera in conjunto_doc and (ultima in conjunto_doc or inicial in conjunto_doc)
+    if primera in palabras_doc and ultima in palabras_doc:
+        return True
+    return palabras_doc[0] == primera and len(palabras_doc) > 1 and palabras_doc[-1] == ultima[0]
 
 
 def corregir_miles_monto(monto: Decimal | None) -> Decimal | None:
@@ -447,9 +453,23 @@ def corregir_miles_monto(monto: Decimal | None) -> Decimal | None:
     return monto
 
 
-def resolver_moneda_por_pais(moneda: str | None, pais: str | None) -> str:
-    """Ajusta la moneda de un movimiento según el país de emisión del documento."""
+_RX_MONEDA_ESCRITA = {
+    "ARS": re.compile(r"(?<![a-z])ars(?![a-z])|\bpesos? argentinos?\b", re.IGNORECASE),
+    "USD": re.compile(r"(?<![a-z])usd(?![a-z])|u\$s|us\$|\bd[oó]lar(?:es)?\b", re.IGNORECASE),
+}
+
+
+def resolver_moneda_por_pais(
+    moneda: str | None, pais: str | None, escrito: str | None = None
+) -> str:
+    """
+    Ajusta la moneda de un movimiento según el país de emisión del documento.
+    Si esa moneda figura escrita en el documento (escrito), manda y el país no la cambia.
+    """
     mon = (moneda or "ARS").strip().upper()
+    rx = _RX_MONEDA_ESCRITA.get(mon)
+    if rx is not None and escrito and rx.search(escrito):
+        return mon
     pais_norm = (pais or "").strip().upper()
     if not pais_norm or pais_norm == "AR":
         return mon
@@ -552,7 +572,7 @@ def _construir_prompt_sistema_extraccion(
         "- Billetera o banco: SOLO en capturas de actividad, extraer en 'billetera_texto' el nombre de la app o banco cuya actividad se muestra. En tickets, facturas y comprobantes de transferencia devolver null.\n"
         "- No limites la cantidad de movimientos: devolvé todos los que veas.\n"
         "- Si no se puede leer ningún monto o la imagen no corresponde a un comprobante financiero, responder legible=false y movimientos=[].\n"
-        "- Moneda: fijate primero en el país. El signo $ solo no alcanza: en un documento de otro país es la moneda de ese país, no pesos argentinos.\n"
+        "- Moneda: si está escrita (ARS, pesos argentinos, USD, US$, U$S, dólares, €), manda esa aunque la empresa sea de otro país. Si solo hay un signo $, fijate en el país: en un documento de otro país es la moneda de ese país, no pesos argentinos.\n"
         "- Miles sin decimales: en pesos, un punto seguido de tres cifras separa miles ($ 1.662 es 1662; $ 40.000 es 40000). Algunos tickets usan punto decimal (2690.00 es 2690).\n"
         "- Tickets: devolvé UN solo movimiento con el total final pagado, después de descuentos y promociones. Nunca un movimiento por artículo, ni el subtotal, ni el efectivo entregado, ni el vuelto, ni la propina sugerida. Si se pagó en cuotas, el monto es el total de la compra, no el de cada cuota.\n"
         "- Total que no se ve: si el total está cortado, tapado o no figura, total_visible es false. No lo calcules sumando artículos ni lo adivines.\n"
@@ -582,6 +602,7 @@ def _procesar_y_validar_respuesta_extraccion(
     categorias_usuario: list[str] | None,
     hoy: date,
     nombre_usuario: str = "",
+    texto_documento: str = "",
 ) -> tuple[ResultadoExtraccion | None, str | None]:
     """
     Procesa y valida la respuesta estructurada de OpenAI para imagen o PDF.
@@ -609,6 +630,7 @@ def _procesar_y_validar_respuesta_extraccion(
         return None, "SIN_TOTAL"
 
     pais_doc = data.get("pais")
+    escrito_doc = f"{data.get('moneda_escrita') or ''}\n{texto_documento}"
     transferencia_doc = data.get("transferencia")
 
     cat_map_norm: dict[str, str] = {}
@@ -635,7 +657,7 @@ def _procesar_y_validar_respuesta_extraccion(
             )
         fecha_obj = fecha_norm
         sentido_raw = m.get("sentido")
-        moneda_str = resolver_moneda_por_pais(m.get("moneda"), pais_doc)
+        moneda_str = resolver_moneda_por_pais(m.get("moneda"), pais_doc, escrito_doc)
         desc_str = str(m.get("descripcion") or "").strip()
         tipo_op = m.get("tipo_operacion")
         medio_p = m.get("medio_pago")
@@ -985,7 +1007,7 @@ def extraer_movimientos_de_texto_pdf(
         data = json.loads(content)
         hoy = hoy_argentina()
         resultado, err = _procesar_y_validar_respuesta_extraccion(
-            data, categorias_usuario, hoy, nombre_usuario=nombre_usuario
+            data, categorias_usuario, hoy, nombre_usuario=nombre_usuario, texto_documento=texto
         )
         if resultado is not None:
             if resultado.vencimiento is not None and fecha_solo_fiscal(resultado.vencimiento, texto):
