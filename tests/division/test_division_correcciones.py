@@ -22,7 +22,7 @@ from app.models.division import AnotacionDivision
 from app.models.notificacion import Notificacion, TipoNotificacion
 from app.models.transaccion import OrigenTransaccion, Transaccion
 from app.routers.whatsapp import enriquecedores, handlers_deshacer
-from app.schemas.transaccion import TransaccionUpdate
+from app.schemas.transaccion import InfoCuotas, TransaccionCreate, TransaccionUpdate
 from app.services import (
     cuotas_service,
     que_es_plata_service,
@@ -156,6 +156,92 @@ def test_co1_eliminar_restaurar_y_elegir_el_prepago(sdb, monkeypatch):
     verificar_invariantes_grupo(sdb, uid, esc["gid"])
 
 
+def _restaurar_prepagada(sdb, esc: dict) -> tuple[dict, Transaccion]:
+    gasto = _tele(esc)
+    _prepagar(sdb, esc, gasto)
+    assert esc["api"].delete(_ruta(esc, gasto) + "?version=1").status_code == 200
+    assert esc["api"].post(_ruta(esc, gasto, "/restaurar"), json={"version": 2}).status_code == 200
+    return gasto, _que_empieza(sdb, "Prepago de 3")
+
+
+@pytest.mark.parametrize("pago", ["tarjeta", "cuenta"])
+def test_co1_restaurada_no_se_paga_de_nuevo_mientras_exista_el_prepago(sdb, monkeypatch, pago):
+    """Tarjeta o cuenta frenan, también después de elegir el prepago; si se lo elimina, se puede."""
+    esc = armar_escenario(sdb, monkeypatch)
+    gasto, prepago = _restaurar_prepagada(sdb, esc)
+    uid, prepago_id = esc["ana"].id, prepago.id
+    mi_pago = (
+        {"tarjeta_id": str(esc["visa"].id), "cuotas": 3} if pago == "tarjeta"
+        else {"cuenta_id": str(esc["banco"].id)}
+    )
+
+    def _no_deja(version: int) -> None:
+        antes = foto(sdb)
+        r = _put(esc, gasto, version, mi_pago=mi_pago)
+        assert (r.status_code, mensaje_error(r)) == (400, errores.PAGO_YA_PREPAGADO)
+        sdb.rollback()
+        assert foto(sdb) == antes
+
+    def _version(r) -> int:
+        assert r.status_code == 200, r.text
+        return r.json()["version"]
+
+    _no_deja(3)
+    # Cambiar el nombre, o eliminar y restaurar otra vez, no hace olvidar el prepago.
+    v = _version(_put(esc, gasto, 3, descripcion="Tele nueva"))
+    _no_deja(v)
+    v = _version(esc["api"].delete(_ruta(esc, gasto) + f"?version={v}"))
+    v = _version(esc["api"].post(_ruta(esc, gasto, "/restaurar"), json={"version": v}))
+    _no_deja(v)
+    v = _version(_put(esc, gasto, v, mi_pago={"transaccion_id": str(prepago_id)}))
+    assert gasto_total(sdb, uid, hoy=FIN) == D("10000.00")
+    _no_deja(v)
+    v = _version(_put(esc, gasto, v, mi_pago=None))
+    transaccion_service.eliminar_transaccion(sdb, uid, prepago_id)
+    _version(_put(esc, gasto, v, mi_pago=mi_pago))
+    assert gasto_total(sdb, uid, hoy=FIN) == D("10000.00")
+    verificar_invariantes_grupo(sdb, uid, esc["gid"])
+
+
+def test_co1_salir_y_volver_a_entrar_no_olvida_el_prepago(sdb, monkeypatch):
+    """Si dejo de estar en el gasto y después vuelvo como quien pagó, sigue frenando."""
+    esc = armar_escenario(sdb, monkeypatch)
+    gasto, _ = _restaurar_prepagada(sdb, esc)
+    pids = esc["pids"]
+    r = _put(
+        esc, gasto, 3, pagadores=[{"participante_id": pids["Beto"]}],
+        partes=[{"participante_id": pids[n]} for n in ("Beto", "Caro")],
+    )
+    assert r.status_code == 200, r.text
+    assert gasto_total(sdb, esc["ana"].id, hoy=FIN) == D("30000.00")
+    r = _put(esc, gasto, 4, mi_pago={"cuenta_id": str(esc["banco"].id)})
+    assert (r.status_code, mensaje_error(r)) == (400, errores.PAGO_YA_PREPAGADO)
+    sdb.rollback()
+    verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"])
+
+
+def test_co1_una_compra_enganchada_y_prepagada_se_puede_cambiar(sdb, monkeypatch):
+    """La compra ya era mía: al soltarla queda como estaba y el gasto se paga con otra cosa."""
+    esc = armar_escenario(sdb, monkeypatch)
+    uid = esc["ana"].id
+    tx = transaccion_service.crear_transaccion(sdb, uid, TransaccionCreate(
+        tipo="egreso", monto=D("30000"), moneda="ARS", fecha=HOY, descripcion="Tele",
+        metodo_pago="credito", categoria_id=esc["cats"]["comida"]["categoria"].id,
+        billetera_id=esc["banco"].id, tarjeta_id=esc["visa"].id, es_padre_cuotas=True,
+        info_cuotas=InfoCuotas(
+            cantidad_cuotas=3, cuota_inicial=1, tiene_interes=False, tasa_interes=None,
+            monto_total=D("30000"), proximo_resumen=False,
+        ),
+    ))
+    gasto = cargar_cena(esc, total="30000", mi_pago={"transaccion_id": str(tx.id)})
+    _prepagar(sdb, esc, gasto)
+    r = _put(esc, gasto, 1, mi_pago={"cuenta_id": str(esc["banco"].id)})
+    assert r.status_code == 200, r.text
+    # Son dos compras distintas: la mía entera y mi parte de la del grupo.
+    assert gasto_total(sdb, uid, hoy=FIN) == D("40000.00")
+    verificar_invariantes_grupo(sdb, uid, esc["gid"])
+
+
 # --- CO2
 
 
@@ -225,7 +311,7 @@ def test_co2_enganchada_con_reintegro_y_otra_parte_devuelta(sdb, monkeypatch):
 
 @pytest.mark.parametrize("cuotas", [1, 3])
 def test_co2_con_tarjeta(sdb, monkeypatch, cuotas):
-    """Con tarjeta el reintegro llega en el resumen: ahí el gasto queda en 0 y lo de más es ingreso."""
+    """Con tarjeta, lo de más va el día del reintegro y no en el resumen, que es solo cuándo se cobra."""
     esc = armar_escenario(sdb, monkeypatch)
     uid = esc["ana"].id
     gasto = cargar_cena(esc, mi_pago={"tarjeta_id": str(esc["visa"].id), "cuotas": cuotas})
@@ -233,11 +319,12 @@ def test_co2_con_tarjeta(sdb, monkeypatch, cuotas):
     for _ in range(2):  # La segunda vez, el mismo reintegro cargado de nuevo.
         assert gasto_total(sdb, uid, hoy=FIN) == CERO
         assert ingreso_total(sdb, uid, hoy=FIN) == D("1666.66")
-        en_el_resumen = max(sdb.scalars(select(Transaccion.fecha).where(
-            Transaccion.tipo_espejo == "reintegro"
-        )).all())
-        assert _que_empieza(sdb, "Reintegro de más").fecha == en_el_resumen > HOY
-        assert _que_empieza(sdb, "Te quedó del reintegro").fecha == en_el_resumen
+        assert _que_empieza(sdb, "Reintegro de más").fecha == HOY
+        assert _que_empieza(sdb, "Te quedó del reintegro").fecha == HOY
+        assert ingreso_total(sdb, uid, hoy=HOY) == D("1666.66")
+        if cuotas == 1:  # Compra y reintegro cuentan el mismo día: ningún mes queda en negativo.
+            assert gasto_total(sdb, uid, hoy=HOY) == CERO
+        assert saldo_cuenta(sdb, esc["banco"].id) == CERO
         verificar_invariantes_grupo(sdb, uid, esc["gid"])
         _reintegro(esc, gasto, "4999")
         _reintegro(esc, gasto, "5000")

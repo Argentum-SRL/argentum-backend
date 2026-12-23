@@ -224,19 +224,23 @@ def _sincronizar_participante(
                 db.flush()
         return
 
+    previo = dict(anot.datos_pago) if anot is not None and anot.datos_pago else {}
+    previo.pop("reintegro_de_mas", None)
+    guardado, prepagada = previo.pop("reintegro", None), previo.pop("prepagada", False)
+    prepago = ac.prepago_vivo(db, previo)
     monto_a, monto_q, delta = _montos_participante(db, gasto, p.id)
     if mi_pago is not SIN_CAMBIO and mi_pago is not None and monto_a == CERO:
         raise ErrorDivision(errores.PAGO_SIN_PONER, 400)
     if monto_a == CERO and monto_q == CERO:
         if anot is not None:
             _deshacer_anotacion(db, anot)
-            db.delete(anot)
+            if prepago is None:
+                db.delete(anot)
+            else:  # Si vuelve a entrar, hay que saber que ya lo prepagó.
+                anot.datos_pago, anot.estado = {"prepago_id": prepago}, ANOTACION_ANOTADO
             db.flush()
         return
 
-    previo = dict(anot.datos_pago) if anot is not None and anot.datos_pago else {}
-    previo.pop("reintegro_de_mas", None)
-    guardado, prepagada = previo.pop("reintegro", None), previo.pop("prepagada", False)
     if mi_pago is SIN_CAMBIO:
         # Lo prepagado ya salió de la cuenta: al restaurar no se vuelve a crear la compra.
         datos_pago = previo if previo and monto_a > CERO and not prepagada else None
@@ -249,6 +253,12 @@ def _sincronizar_participante(
     ):
         # El reintegro repartido está en esa compra: no se cambia por otra sin quitarlo antes.
         raise ErrorDivision(errores.PAGO_CON_REINTEGRO, 400)
+    if (
+        prepago is not None and not anot.transaccion_creada
+        and datos_pago is not None and not datos_pago.get("transaccion_id")
+    ):
+        # Lo prepagado ya cuenta como gasto: otra compra contaría esa plata dos veces.
+        raise ErrorDivision(errores.PAGO_YA_PREPAGADO, 400)
     cat_id, subcat_id = ac.categoria_que_va(db, anot, gasto, categoria_antes)
 
     conservar_compra: Optional[Transaccion] = None
@@ -284,7 +294,9 @@ def _sincronizar_participante(
         _deshacer_anotacion(db, anot, conservar_compra_id=conservar_compra.id if conservar_compra else None)
         if conservar_compra is not None and anot.datos_pago and "fechas_prepago" in anot.datos_pago:
             datos_pago = {**(datos_pago or {}), "fechas_prepago": anot.datos_pago["fechas_prepago"]}
-        anot.datos_pago = datos_pago
+        anot.datos_pago = (
+            datos_pago if prepago is None else {**(datos_pago or {}), "prepago_id": prepago}
+        )
 
     compra, falta_pago = conservar_compra, False
     if monto_a > CERO:

@@ -66,6 +66,7 @@ PAGO_CHICO = "Ese movimiento es por menos de lo que pusiste. Elegí otro."
 PAGO_SIN_PONER = "No figurás entre quienes pagaron. Cambiá quién pagó o sacá el pago."
 PAGO_CON_REINTEGRO = "Primero quitá el reintegro de ese gasto."
 PAGO_PREPAGADO = "Esa compra tiene cuotas prepagadas. Solo podés cambiar nombre, categoría o reparto."
+PAGO_YA_PREPAGADO = "Ya prepagaste esa compra. Elegí ese prepago o eliminalo antes."
 CUENTA_NO_EXISTE = "No se encontró esa cuenta."
 CUENTA_OTRA_MONEDA = "Elegí una cuenta en la misma moneda."
 CUENTA_NO_MUEVE = "Esa cuenta no puede mover plata. Elegí otra."
@@ -121,6 +122,7 @@ TODOS = (
     PAGO_SIN_PONER,
     PAGO_CON_REINTEGRO,
     PAGO_PREPAGADO,
+    PAGO_YA_PREPAGADO,
     CUENTA_NO_EXISTE,
     CUENTA_OTRA_MONEDA,
     CUENTA_NO_MUEVE,

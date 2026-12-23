@@ -152,8 +152,8 @@ def ajustar_reintegro_de_mas(db: Session, compra: Transaccion) -> None:
     recibido = sum((abs(e.monto) for e in reintegros if not e.es_cuota_hija), Decimal("0"))
     de_mas = recibido - mio
     if de_mas > 0 and del_grupo:
-        # Con tarjeta el reintegro cuenta en el resumen, que es la fila más nueva.
-        fecha = max(e.fecha for e in reintegros)
+        # El día del reintegro: es cuando baja el gasto, también con tarjeta (no el del resumen).
+        fecha = next(e.fecha for e in reintegros if not e.es_cuota_hija)
         cuenta = db.get(Billetera, del_grupo[0].billetera_id)
         ahora = datetime.now(timezone.utc)
         comunes = {

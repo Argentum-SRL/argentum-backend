@@ -271,6 +271,13 @@ def esta_prepagada(db: Session, compra: Transaccion) -> bool:
     )
 
 
+def prepago_vivo(db: Session, datos_pago: dict[str, Any]) -> Optional[str]:
+    """Saca de datos_pago el movimiento que prepagó la compra; None si no hay o ya se eliminó."""
+    prepago_id = datos_pago.pop("prepago_id", None)
+    existe = prepago_id is not None and db.get(Transaccion, UUID(prepago_id)) is not None
+    return prepago_id if existe else None
+
+
 def _categoria_ya_puesta(
     db: Session, anot: Optional[AnotacionDivision]
 ) -> Optional[tuple[UUID, Optional[UUID]]]:

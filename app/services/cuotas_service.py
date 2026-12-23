@@ -60,6 +60,18 @@ def _frenar_si_es_de_grupo(db: Session, grupo: GrupoCuotas, eliminar: bool) -> N
     raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_EDITAR)
 
 
+def _recordar_prepago(db: Session, compra: Transaccion, prepago: Transaccion) -> None:
+    """
+    Guarda en la anotación qué movimiento prepagó una compra creada por un grupo: mientras exista,
+    esa compra no se vuelve a crear (contaría dos veces).
+    """
+    from app.models.division import AnotacionDivision
+
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    if anot is not None and anot.transaccion_creada:
+        anot.datos_pago = {**(anot.datos_pago or {}), "prepago_id": str(prepago.id)}
+
+
 def realinear_pares(db: Session, compra: Transaccion | None) -> None:
     """
     Acomoda las fechas de los pares (espejo + prestado) de una compra en cuotas marcada al
@@ -598,6 +610,7 @@ def prepagar_grupo(
 
     if _es_grupo_de_division(db, grupo):
         realinear_pares(db, grupo.transaccion_padre)
+        _recordar_prepago(db, grupo.transaccion_padre, nueva_transaccion)
 
     # 11. db.commit() o flush
     if commit:
