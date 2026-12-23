@@ -311,10 +311,10 @@ def _error_supera_deuda(pedido: Decimal, extra: Decimal, moneda: Moneda) -> HTTP
     """Arma el error 400 cuando los dólares editados superan la deuda del resumen."""
     pedido_txt = formatear_monto(pedido, moneda)
     maximo_txt = formatear_monto(pedido - extra, moneda)
-    detalle = f"El pago ({pedido_txt}) no puede ser más que el total del resumen ({maximo_txt})."
-    if len(detalle) > 90:
-        detalle = f"El pago ({pedido_txt}) no puede ser más que lo que se debe ({maximo_txt})."
-    return HTTPException(status_code=400, detail=detalle)
+    return HTTPException(
+        status_code=400,
+        detail=f"El pago ({pedido_txt}) no puede ser más que el total del resumen ({maximo_txt}).",
+    )
 
 
 def aplicar_edicion_moneda_original(
