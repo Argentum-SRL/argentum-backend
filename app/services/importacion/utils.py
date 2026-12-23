@@ -191,6 +191,81 @@ def extraer_texto_con_moneda(pdf) -> str:
     return "".join(partes_paginas)
 
 
+_PALABRA_NOMBRE = r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.]+"
+_NOMBRE_TITULAR = rf"(?P<nombre>{_PALABRA_NOMBRE},?(?:\s+{_PALABRA_NOMBRE}){{1,5}})"
+_RE_ABRE_TITULAR = re.compile(
+    rf"^\s*(?:consumos|compras|movimientos)\s+(?:de|del)\s+(?:(?:titular|adicional)\s*:?\s+)?{_NOMBRE_TITULAR}\s*:?\s*$",
+    re.IGNORECASE,
+)
+_RE_CIERRA_TITULAR = re.compile(
+    r"^\s*(?:sub)?total\s+(?:de\s+)?(?:(?:consumos|compras)(?:\s+(?:titular|adicional))?|titular|adicional)"
+    rf"\s*:?\s+(?:de\s+|del\s+)?{_NOMBRE_TITULAR}(?:\s+(?:U\$S|US\$|USD|\$)?\s*-?[\d.,]+-?)*(?:\s+USD)?\s*$",
+    re.IGNORECASE,
+)
+# "Consumos del mes en pesos" o "Total consumos en el exterior" no nombran a nadie
+_NO_ES_TITULAR = frozenset({
+    "mes", "periodo", "período", "pesos", "dolares", "dólares", "cuotas", "tarjeta", "tarjetas",
+    "resumen", "saldo", "visa", "mastercard", "exterior", "pais", "país", "en", "actual", "anterior",
+    "credito", "crédito", "debito", "débito", "impuestos", "cargos", "pagos", "fecha", "hasta",
+    "internacionales", "nacionales", "realizados", "realizadas", "con", "sin", "por", "total",
+})
+
+
+def _nombre_en(patron: re.Pattern, linea: str) -> str | None:
+    m = patron.match(linea)
+    if not m:
+        return None
+    nombre = " ".join(m.group("nombre").split())
+    if any(p.strip(".,").lower() in _NO_ES_TITULAR for p in nombre.split()):
+        return None
+    return nombre
+
+
+def titulares_por_renglon(texto: str) -> list[str | None]:
+    """
+    De quién es cada renglón de un resumen con adicionales: lo dice el título de arriba
+    ("Consumos de NOMBRE") o, si no hay, el total de abajo ("TOTAL ADICIONAL NOMBRE").
+    None donde el resumen no lo dice.
+    """
+    lineas = texto.split("\n")
+    duenos: list[str | None] = [None] * len(lineas)
+    abierto: str | None = None
+    desde = 0  # primer renglón que todavía no tiene título ni total
+    for i, linea in enumerate(lineas):
+        abre = _nombre_en(_RE_ABRE_TITULAR, linea)
+        if abre is not None:
+            abierto = abre
+            duenos[i] = abierto
+            continue
+        cierra = _nombre_en(_RE_CIERRA_TITULAR, linea)
+        if cierra is not None:
+            if abierto is None:
+                duenos[desde:i + 1] = [cierra] * (i + 1 - desde)
+            else:
+                duenos[i] = abierto
+            abierto = None
+            desde = i + 1
+            continue
+        duenos[i] = abierto
+        if abierto is not None:
+            desde = i + 1
+    return duenos
+
+
+def anotar_titulares(lineas: list[str], duenos: list[str | None]) -> str:
+    """Arma el texto de una parte con un renglón "Consumos de NOMBRE" donde cambia el titular."""
+    salida: list[str] = []
+    vigente: str | None = None
+    for linea, dueno in zip(lineas, duenos):
+        if _nombre_en(_RE_ABRE_TITULAR, linea) is not None:
+            vigente = dueno
+        elif dueno is not None and dueno != vigente and _RE_INICIO_FECHA.match(linea):
+            salida.append(f"Consumos de {dueno}")
+            vigente = dueno
+        salida.append(linea)
+    return "\n".join(salida)
+
+
 def partir_texto(texto: str, max_caracteres: int = 2500) -> list[str]:
     """
     Parte un texto en bloques de hasta max_caracteres cortando solo entre renglones.

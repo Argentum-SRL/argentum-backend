@@ -9,7 +9,7 @@ import logging
 from typing import Any
 
 from app.core.config import settings
-from app.services.importacion.utils import partir_texto
+from app.services.importacion.utils import anotar_titulares, partir_texto, titulares_por_renglon
 from app.services.modelos_ia import parametros_chat
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,10 @@ MAX_CARACTERES_PARTE = 2500
 MAX_HILOS_IA = 4
 CARACTERES_ENCABEZADO = 600
 NOTA_MONEDA = "Un renglón que termina en USD está en dólares. Si no dice USD, está en pesos."
+NOTA_TITULAR = (
+    "Un renglón \"Consumos de NOMBRE\" dice de quién son los consumos que siguen, "
+    "hasta el próximo renglón igual."
+)
 
 
 def _armar_mensaje_usuario(
@@ -38,14 +42,14 @@ def _armar_mensaje_usuario(
             "Extraé solo los movimientos de esta parte.\n\n"
             "Encabezado del resumen, solo como contexto (no extraigas movimientos de acá):\n"
             f"{encabezado}\n\n"
-            f"{NOTA_MONEDA}\n\n"
+            f"{NOTA_MONEDA} {NOTA_TITULAR}\n\n"
             f"Texto de la parte:\n\n{parte}"
         )
 
     return (
         f"Es la parte {indice} de {total} de un mismo resumen. "
         "Extraé solo los movimientos de esta parte.\n\n"
-        f"{NOTA_MONEDA}\n\n"
+        f"{NOTA_MONEDA} {NOTA_TITULAR}\n\n"
         f"Texto de la parte:\n\n{parte}"
     )
 
@@ -108,6 +112,7 @@ def _llamar_ia_bloque(
 
 def _procesar_parte(
     parte: str,
+    duenos: list[str | None],
     indice: int,
     total: int,
     encabezado: str,
@@ -119,7 +124,7 @@ def _procesar_parte(
     """Procesa una parte y, si falla o se corta, la reintenta una sola vez partida en dos."""
     respuestas: list[Any] = []
     mensaje = _armar_mensaje_usuario(
-        parte=parte,
+        parte=parte if total == 1 else anotar_titulares(parte.split("\n"), duenos),
         indice=indice,
         total=total,
         encabezado=encabezado,
@@ -144,8 +149,8 @@ def _procesar_parte(
         return None, respuestas
 
     mitad = len(lineas) // 2
-    subparte_1 = "\n".join(lineas[:mitad])
-    subparte_2 = "\n".join(lineas[mitad:])
+    subparte_1 = anotar_titulares(lineas[:mitad], duenos[:mitad])
+    subparte_2 = anotar_titulares(lineas[mitad:], duenos[mitad:])
 
     total_sub = 2 if total == 1 else total
     indice_1 = 1 if total == 1 else indice
@@ -203,11 +208,20 @@ def leer_transacciones_por_partes(
     total = len(partes)
     encabezado = texto[:CARACTERES_ENCABEZADO]
     modelo_chat = settings.OPENAI_MODEL
+    # partir_texto corta entre renglones: los de cada parte son los que siguen del texto
+    titulares = titulares_por_renglon(texto)
+    duenos_por_parte: list[list[str | None]] = []
+    inicio = 0
+    for parte in partes:
+        fin = inicio + parte.count("\n") + 1
+        duenos_por_parte.append(titulares[inicio:fin])
+        inicio = fin
 
     if total == 1:
         resultados = [
             _procesar_parte(
                 parte=partes[0],
+                duenos=duenos_por_parte[0],
                 indice=1,
                 total=1,
                 encabezado=encabezado,
@@ -223,6 +237,7 @@ def leer_transacciones_por_partes(
                 executor.submit(
                     _procesar_parte,
                     parte,
+                    duenos_por_parte[indice - 1],
                     indice,
                     total,
                     encabezado,

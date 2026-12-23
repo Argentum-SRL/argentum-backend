@@ -106,7 +106,7 @@ Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, man
 - Descubierto: cuando un mensaje deja en negativo una cuenta que puede tener descubierto y nunca contestó, la respuesta termina con "¿Tu banco te deja quedar en negativo?" (Sí, No, No sé; descubierto.responder). Una sola pregunta por mensaje; si no contesta, no se repite por esa cuenta en 30 días. Las deudas que sacan plata también avisan "{cuenta} quedó en negativo.".
 - ¿Me lo puedo permitir?: linea_peso_cuotas (T4b) también sale por WhatsApp.
 - Textos: REGLAS_TEXTOS_WHATSAPP D24 (los errores de los servicios salen con "cuenta" en lugar de "billetera", deudas_wpp.texto_error). Tests: tests/deudas/test_deudas_whatsapp_acciones.py.
-- Lectura ampliada (tests/deudas/test_deudas_frases.py): suma "quedé debiendo" y "me fió", ignora números pelados seguidos de cosas en plural ("3 birras"), no toma como saldado lo negado ("no le devolví nada") y descarta "este mes", "el mes pasado", "hoy", "ayer" y "todavía" como lugar del préstamo.
+- Lectura ampliada (tests/deudas/test_deudas_frases.py): suma "quedé debiendo" y "me fió", ignora números pelados seguidos de cosas en plural ("3 birras"), no toma como saldado lo negado ("no le devolví nada") y descarta "este mes", "el mes pasado", "hoy", "ayer" y "todavía" como lugar del préstamo. "para ..." y "por ..." antes del monto se tapan solo hasta el monto; "por el Galicia" se usa si nombra una cuenta; "que me había prestado" es devolver; bancos, tarjetas y financieras no son personas al devolver.
 
 ### Pantalla Deudas (T7a)
 - El front muestra Debés, Te deben y Recordatorios en /app/deudas con estos mismos servicios (docs/reglas/pantallas.md del front). Todo número sale del servidor.

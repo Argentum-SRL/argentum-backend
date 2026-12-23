@@ -331,3 +331,44 @@ def test_nombres_con_de_y_lo_que_no_se_saldo():
     p = leer_pedido("me prestó 100 mil el Banco Galicia en 12 cuotas", HOY)
     assert (p.accion, p.lugar, p.cuotas) == ("prestamo", "Banco Galicia", 12)
     assert leer_pedido("me devolvió 5000 el local de ropa", HOY) is None
+
+
+def _resumen(frase):
+    p = leer_pedido(frase, HOY)
+    return p and (p.accion, int(p.monto), p.persona)
+
+
+def test_para_y_por_en_el_medio_no_borran_el_monto():
+    """"para ..." o "por ..." antes del monto se tapa solo hasta el monto."""
+    assert _resumen("le presté a Juan para la nafta 5000") == ("te_deben", 5000, "Juan")
+    assert _resumen("le presté para 2 pizzas 5000 a Ana") == ("te_deben", 5000, "Ana")
+    assert _resumen("le presté a Ana hasta el 15/1 20 mil") == ("te_deben", 20000, "Ana")
+    assert leer_pedido("le presté a Ana hasta el 15/1 20 mil", HOY).fecha is None
+    p = leer_pedido("saqué un préstamo para el auto de 100 mil en 12 cuotas en el Galicia", HOY)
+    assert (p.accion, int(p.monto), p.cuotas, p.lugar) == ("prestamo", 100000, 12, "Galicia")
+    p = leer_pedido("saqué un préstamo para 2 motos de 3 millones en 24 cuotas", HOY)
+    assert (int(p.monto), p.cuotas) == (3000000, 24)
+
+
+def test_cuenta_escrita_con_por_o_desde_el():
+    """"por el Galicia" queda aparte para buscar la cuenta; "desde el" no se pega al nombre."""
+    p = leer_pedido("le devolví 5000 a Ana por el Galicia", HOY)
+    assert (p.persona, p.palabras_cola) == ("Ana", ["por", "el", "Galicia"])
+    p = leer_pedido("saqué un préstamo de 500000 por el Galicia en 6 cuotas", HOY)
+    assert p.palabras_cola == ["por", "el", "Galicia"]
+    es_galicia = lambda t: t == "Galicia"  # noqa: E731
+    assert separar_cuenta(["a", "Ana", "desde", "el", "Galicia"], es_galicia) == ("Ana", "Galicia")
+    assert separar_cuenta(["por", "la", "nafta"], es_galicia)[1] is None
+
+
+def test_devolver_no_se_da_vuelta_ni_toma_al_banco_como_persona():
+    """Pagarle a quien me había prestado es devolver; un banco no es una persona; nombre limpio."""
+    assert _resumen("le dejé 5000 al mozo que me había prestado") == ("devolver", 5000, "mozo")
+    assert _resumen("le di a Juan los 5000 que me había prestado") == ("devolver", 5000, "Juan")
+    assert _resumen("le dejé a Juan 5000 que me pidió prestados") == ("te_deben", 5000, "Juan")
+    assert _resumen("le devolví 5000 a mi amigo del banco") == ("devolver", 5000, "mi amigo del banco")
+    for frase in ("le pagué 50 mil al banco de la deuda", "le pagué 5000 de la deuda de la tarjeta",
+                  "le devolví 5000 a la financiera"):
+        assert leer_pedido(frase, HOY) is None, frase
+    assert _resumen("mi jefe me dio 50000 de lo que me debe del sueldo") == ("cobrar", 50000, "mi jefe")
+    assert leer_accion("me fió 2 mil y pico el chino", HOY).persona == "chino"

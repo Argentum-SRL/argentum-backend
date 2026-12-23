@@ -50,6 +50,8 @@ _RX_VERBOS = (
     ("devolver", r"\b(?:(?:le|les) )?devolvi\b"),
     ("devolver", r"\b(?:le|les) pague\b(?=.*\b(?:lo que le debia|que le debia|"
                  r"lo que me presto|de la deuda)\b)"),
+    ("devolver", r"\b(?:le|les) (?:deje|di|pase|pague|transferi)\b"
+                 r"(?=.*\bque me (?:habia|habian) prestado\b)"),
     ("cobrar", r"\bme devolvio\b"),
     ("cobrar", r"\bme (?:pago|dio|paso|transfirio)\b"
                r"(?=.*\b(?:(?:de )?lo que me (?:debe|debia)|que me (?:debe|debia)|"
@@ -112,8 +114,16 @@ _RX_COLA_FINAL = (
     r"\bpara\b(?!\s+pagar\b).*$|"
     r"\bpor (?:el|la|los|las|un|una)\b.*$"
 )
+_RX_Y_PICO = r"\by (?:pico|algo|monedas|chirolas)\b"
+# A quien no se le devuelve como a una persona ("le pagué 50 mil al banco de la deuda")
+_RX_NO_ES_ACREEDOR = (
+    r"^(?:(?:el|la|los|las|un|una|mi|mis) )?(?:bancos?|tarjetas?|financieras?|visa|master|mastercard|"
+    r"amex|prestamos?|creditos?)\b"
+)
 _RX_COLA_DEUDA = (
     rf"\bde (?:los|las) (?:{_RX_MONTO})\s+que (?:me|le) (?:debia|debe|debo|presto|preste)\b|"
+    r"\b(?:de )?lo que me (?:debe|debia) (?:del|de la|de los|de las) .*$|"
+    r"\bque (?:me|le) (?:habia|habian) prestado\b|\bque me pidio\b|"
     r"\b(?:de )?(?:todo )?lo que (?:me|le) (?:presto|preste|debia|debe|debo|habia prestado)\b|"
     r"\bque (?:me|le) (?:debia|debe|debo|presto|preste)\b|"
     r"\bya no (?:me|le|les) (?:debe|deben|debo)(?: nada)?\b|"
@@ -177,6 +187,8 @@ class PedidoDeuda:
     lugar: Optional[str] = None
     fecha: Optional[date] = None
     palabras_resto: list[str] = field(default_factory=list)
+    # Lo escrito en "por el ..." o "para ... desde el ...": se usa solo si nombra una cuenta
+    palabras_cola: list[str] = field(default_factory=list)
 
 
 def _alineado(texto: str) -> tuple[str, str]:
@@ -274,11 +286,54 @@ def _persona_aceptable(persona: Optional[str]) -> bool:
     )
 
 
+def _tapar_todo(rx: str, texto: str) -> str:
+    return re.sub(rx, lambda x: " " * len(x.group(0)), texto)
+
+
+def _tapar_colas(trabajo: str) -> tuple[str, list[tuple[int, int]]]:
+    """
+    Tapa "para el alquiler", "por la nafta", "hasta el viernes": hasta el final si el monto ya
+    se dijo, o solo hasta el monto si viene después ("para el auto de 100 mil"). Devuelve el
+    texto tapado y los tramos que se taparon.
+    """
+    tramos: list[tuple[int, int]] = []
+    desde = 0
+    while True:
+        m = re.compile(_RX_COLA_FINAL).search(trabajo, desde)
+        if not m:
+            return trabajo, tramos
+        sin_fechas = _tapar_todo(_RX_FECHA, trabajo)
+        fin = m.end()
+        if not re.search(_RX_MONTO, sin_fechas[:m.start()]):
+            for mm in re.finditer(_RX_MONTO, sin_fechas[m.start():]):
+                # "para 2 motos de 100 mil": un número chico y pelado no es el monto
+                if not re.fullmatch(r"\d{1,2}", mm.group(0).strip()):
+                    fin = m.start() + mm.start()
+                    break
+        tramos.append((m.start(), fin))
+        trabajo = _tapar(trabajo, m.start(), fin)
+        desde = fin
+
+
+def _palabras_de_cuenta(original: str, trabajo: str, tramos: list[tuple[int, int]]) -> list[str]:
+    """De lo tapado, lo que puede nombrar la cuenta: "por el Galicia", "para la nafta desde Ualá"."""
+    for inicio, fin in tramos:
+        m = re.search(r"\b(?:por|desde|con)\s", trabajo[inicio:fin])
+        if m:
+            desde = inicio + m.start()
+            return [
+                original[desde + p.start():desde + p.end()].strip(" ,.")
+                for p in re.finditer(r"\S+", trabajo[desde:fin])
+            ]
+    return []
+
+
 def leer_pedido(texto: str, hoy: date) -> Optional[PedidoDeuda]:
     """Interpreta el mensaje; None si no es un pedido de deudas."""
     original, norm = _alineado(texto)
     if not norm or len(norm) > 160:
         return None
+    norm = _tapar_todo(_RX_Y_PICO, norm)
     consulta = _consulta(norm, original)
     if consulta is not None:
         return consulta
@@ -324,7 +379,9 @@ def leer_pedido(texto: str, hoy: date) -> Optional[PedidoDeuda]:
                 return None
 
     # Tapar colas finales antes de buscar fecha y persona (la fecha en la cola no es del préstamo)
-    trabajo = re.sub(_RX_COLA_FINAL, lambda x: " " * len(x.group(0)), trabajo)
+    antes_de_tapar = trabajo
+    trabajo, tramos = _tapar_colas(trabajo)
+    pedido.palabras_cola = _palabras_de_cuenta(original, antes_de_tapar, tramos)
 
     m_fecha = re.search(_RX_FECHA, trabajo)
     if m_fecha:
@@ -374,6 +431,8 @@ def leer_pedido(texto: str, hoy: date) -> Optional[PedidoDeuda]:
             return pedido
     if not _persona_aceptable(pedido.persona):
         return None
+    if accion == "devolver" and re.search(_RX_NO_ES_ACREEDOR, _plano(pedido.persona)):
+        return None
     if accion == "cobrar":
         sin_art = re.sub(r"^(?:el|la|los|las|un|una|mi)\s+", "", _plano(pedido.persona))
         if re.split(r" (?:de|del) ", sin_art)[0] in _COMERCIOS_REINTEGRO:
@@ -399,7 +458,10 @@ def separar_cuenta(palabras: list[str], es_cuenta) -> tuple[str, Optional[str]]:
         if _plano(palabras[i - 1]) in _PREPOSICIONES_CUENTA:
             cola = " ".join(palabras[i:])
             if es_cuenta(cola):
-                return _limpiar_persona(" ".join(palabras[:i - 1])), cola
+                antes = palabras[:i - 1]
+                while len(antes) > 1 and _plano(antes[-1]) in _PREPOSICIONES_CUENTA:
+                    antes = antes[:-1]  # "a Ana desde el Galicia": el nombre es "Ana"
+                return _limpiar_persona(" ".join(antes)), cola
     return _limpiar_persona(" ".join(palabras)), None
 
 

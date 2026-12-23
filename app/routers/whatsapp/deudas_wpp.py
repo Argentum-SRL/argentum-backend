@@ -406,6 +406,12 @@ def proponer_pedido(ctx: ContextoMensaje, pedido: PedidoDeuda, hoy: date) -> boo
         pedido.persona = persona
         cuenta = _resolver(escrita, cuentas)
 
+    if cuenta is None and pedido.palabras_cola:  # "por el Galicia", "por la app del Galicia"
+        _, escrita = separar_cuenta(
+            pedido.palabras_cola, lambda t: _resolver(t, cuentas) is not None
+        )
+        cuenta = _resolver(escrita, cuentas)
+
     estado = {
         "intent_origen": INTENT_DEUDA,
         "accion": pedido.accion,

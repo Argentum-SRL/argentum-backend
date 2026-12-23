@@ -800,3 +800,21 @@ def test_cuadro_de_totales_no_es_titulo_de_la_tabla():
     assert _buscar_encabezado_moneda(cuadro + tabla) == (400.0, 500.0)
     assert _debe_marcar_usd("10/12/26 COTO 1.500,00", 500, 400, 500) is True
     assert _debe_marcar_usd("10/12/26 COTO $ 1.500,00", 500, 400, 500) is False
+
+def test_titulares_en_resumen_partido():
+    """Cada parte dice de quién son sus consumos, con el título arriba o con el total abajo."""
+    from app.services.importacion.utils import anotar_titulares, titulares_por_renglon
+
+    arriba = "Consumos de ANA PRUEBA\n01/10/26 A 1,00\nTotal consumos de ANA PRUEBA 1,00\n" \
+             "Consumos de BRUNO EJEMPLO\n02/10/26 B 2,00\n03/10/26 C 3,00"
+    ana, bruno = "ANA PRUEBA", "BRUNO EJEMPLO"
+    assert titulares_por_renglon(arriba) == [ana, ana, ana, bruno, bruno, bruno]
+    abajo = "ANA PRUEBA\n01-Oct-26 A 1,00\nTOTAL TITULAR ANA PRUEBA 1.093,86 30,00\n" \
+            "02-Oct-26 B 2,00\n03-Oct-26 C 3,00\nTOTAL ADICIONAL BRUNO EJEMPLO 5,00\nIMPUESTO 1,00"
+    assert titulares_por_renglon(abajo) == [ana, ana, ana, bruno, bruno, bruno, None]
+    lineas, duenos = abajo.split("\n"), titulares_por_renglon(abajo)
+    assert anotar_titulares(lineas[4:5], duenos[4:5]) == "Consumos de BRUNO EJEMPLO\n03-Oct-26 C 3,00"
+    assert anotar_titulares(lineas[1:4], duenos[1:4]).split("\n")[3] == "Consumos de BRUNO EJEMPLO"
+    nadie = "Consumos del mes en pesos\n01/10/26 A 1,00\nTotal consumos en el exterior 1,00\nTOTAL EN PESOS 2,00"
+    assert titulares_por_renglon(nadie) == [None] * 4
+    assert anotar_titulares(nadie.split("\n"), [None] * 4) == nadie

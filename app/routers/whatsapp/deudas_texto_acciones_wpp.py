@@ -31,6 +31,7 @@ from app.routers.whatsapp.deudas_texto_wpp import (
     _RX_DOLARES_SUELTO,
     _RX_FECHA,
     _RX_MONTO,
+    _RX_Y_PICO,
     _alineado,
     _limpiar_persona,
     _monto_y_moneda,
@@ -445,7 +446,7 @@ def leer_accion(texto: str, hoy: date) -> Optional[PedidoAccion]:
     """Interpreta el mensaje; None si no es una de estas acciones."""
     original, norm = _alineado(texto)
     original = original.rstrip(" .!")
-    norm = norm[:len(original)]
+    norm = _vaciar(_RX_Y_PICO, norm[:len(original)])
     if not norm or len(norm) > LARGO_MAXIMO or "?" in norm:
         return None
     dividir = leer_dividir(original, norm)

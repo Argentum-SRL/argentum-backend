@@ -114,7 +114,7 @@ Plan vigente (único): Project de Claude.ai, claude/PLAN_VIGENTE_12-11.md (versi
 - **Control de pendientes**: devuelve `{"filas", "pendientes"}`; frena con aplicar=True si > 0.
 
 ### Importación de resúmenes (fase_lectura_resumenes)
-- La importación de resúmenes marca dólares por columna, lee resúmenes largos por partes y nunca devuelve resultados a medias.
+- La importación de resúmenes marca dólares por columna, lee resúmenes largos por partes y nunca devuelve resultados a medias. Las columnas salen solo del título de la tabla de consumos (con FECHA, DETALLE...), y al partir el texto cada parte dice de quién son sus consumos ("Consumos de NOMBRE").
 
 ### Lo que solo decía AGENTS.md (hasta el 15/12/2026)
 Antes de cambiar código, leé CLAUDE.md: sus reglas valen para cualquier herramienta.
