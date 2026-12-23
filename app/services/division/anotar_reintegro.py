@@ -26,8 +26,12 @@ from app.services.division.errores import ErrorDivision
 
 
 def disponible_de(db: Session, compra: Transaccion) -> Decimal:
-    """Lo que queda de una compra sin las partes que ya devolvieron otras personas."""
-    partes = db.scalars(select(Transaccion.monto).where(cond_parte_de(compra.id))).all()
+    """Lo que queda de una compra sin lo que ya devolvieron otros por fuera del grupo."""
+    partes = db.scalars(
+        select(Transaccion.monto).where(
+            cond_parte_de(compra.id), Transaccion.anotacion_division_id.is_(None)
+        )
+    ).all()
     return Decimal(str(compra.monto)).quantize(CENTAVO) - sum(
         (abs(Decimal(str(m))) for m in partes), CERO
     )

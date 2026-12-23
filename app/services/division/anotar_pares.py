@@ -22,6 +22,7 @@ from app.models.transaccion import TipoTransaccion, Transaccion
 from app.services.deudas import deudas_de_grupo
 from app.services.division import anotar_cuentas as ac
 from app.services.division.calculo import CENTAVO, CERO
+from app.services.fila_manual_service import crear_fila_manual
 from app.utils.cuotas import monto_efectivo_cuota
 
 
@@ -89,7 +90,7 @@ def crear_pares_prestado(
     for idx, (fecha_par, parte) in enumerate(items_par):
         if parte <= CERO:
             continue
-        ac.crear_fila_manual(
+        crear_fila_manual(
             db, usuario_id, billetera_par, tipo=TipoTransaccion.EGRESO, monto=-parte,
             moneda=gasto.moneda, fecha=fecha_par, descripcion=f"Parte de otros: {gasto.descripcion}",
             categoria_id=compra.categoria_id, subcategoria_id=compra.subcategoria_id,

@@ -4,6 +4,7 @@ Lectura de lo que cada persona anotó en sus cuentas por un gasto o un pase (7.1
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.division import AnotacionDivision, GastoDivision, ParteGastoDivision
 from app.models.transaccion import Transaccion
 from app.services.division.anotar_reintegro import reintegro_de_compra
+from app.services.division.calculo import CENTAVO, CERO
 
 
 def anotacion_dict(anot: Optional[AnotacionDivision], borrado: bool) -> Optional[dict[str, Any]]:
@@ -20,6 +22,13 @@ def anotacion_dict(anot: Optional[AnotacionDivision], borrado: bool) -> Optional
     if anot is None or borrado:
         return None
     return {"estado": anot.estado, "transaccion_id": anot.transaccion_id, "cuenta_id": anot.cuenta_id}
+
+
+def _de_mas(db: Session, anot: AnotacionDivision) -> Decimal:
+    """Lo que el reintegro pasa mi parte del gasto: quedó como ingreso."""
+    ids = (anot.datos_pago or {}).get("reintegro_de_mas", [])
+    fila = db.get(Transaccion, UUID(ids[0])) if ids else None
+    return Decimal(str(fila.monto if fila is not None else CERO)).quantize(CENTAVO)
 
 
 def reintegro_dict(
@@ -31,7 +40,7 @@ def reintegro_dict(
         quien = gasto.reintegro_participante_id
         return {
             "monto": gasto.reintegro_monto, "participante_id": quien, "nombre": nombres[quien],
-            "repartido": True,
+            "repartido": True, "de_mas": CERO.quantize(CENTAVO),
             "partes": [
                 {"participante_id": pt.participante_id, "monto": pt.reintegro} for pt in partes
             ],
@@ -42,7 +51,7 @@ def reintegro_dict(
         return None
     return {
         "monto": propio["monto"], "participante_id": yo_id, "nombre": nombres[yo_id],
-        "repartido": False, "partes": [],
+        "repartido": False, "de_mas": _de_mas(db, anot), "partes": [],
     }
 
 

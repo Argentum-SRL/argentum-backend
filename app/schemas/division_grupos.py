@@ -315,6 +315,8 @@ class ReintegroRead(BaseModel):
     participante_id: UUID
     nombre: str
     repartido: bool
+    # Sin repartir, lo que pasa mi parte del gasto y quedó como ingreso.
+    de_mas: Decimal
     partes: list[ParteReintegroRead]
 
 

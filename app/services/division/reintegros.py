@@ -1,8 +1,9 @@
 """
 Reintegro del banco por un gasto del grupo (7.14 D2, decisión 3A).
 
-Queda para quien pagó, salvo que elija repartirlo. Sin repartir es el reintegro de siempre en su
-compra: el grupo no cambia. Repartido, baja lo que le toca a cada persona en proporción a su
+Se elige cada vez y se puede cambiar: queda para quien pagó o se reparte; si no elige, queda para
+quien pagó. Sin repartir es el reintegro de siempre en su compra, hasta el total, y el grupo no
+cambia; lo que pasa su parte es un ingreso (reintegro_service.ajustar_reintegro_de_mas). Repartido, baja lo que le toca a cada persona en proporción a su
 parte; los montos guardados de quienes pagaron y de las partes no cambian (los resta
 liquidacion.py). Repetirlo reemplaza el anterior.
 """
@@ -191,13 +192,19 @@ def cargar_reintegro(
     if not repartido and recibio_id != yo.id:
         raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
     monto = Decimal(monto).quantize(CENTAVO)
-    controlar_quien_recibio(monto, recibio_id, _pagadores(db, gasto.id))
+    pagadores = _pagadores(db, gasto.id)
     if repartido:
+        controlar_quien_recibio(monto, recibio_id, pagadores)
         _repartir(db, grupo, yo, gasto, recibio_id, monto, dia)
         return gasto
 
-    if compra_anotada(db, gasto.id, yo.id) is None:
+    if yo.id not in pagadores:
+        raise ErrorDivision(errores.REINTEGRO_DE_OTRO)
+    compra = compra_anotada(db, gasto.id, yo.id)
+    if compra is None:
         raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
+    if monto > compra.monto:
+        raise ErrorDivision(errores.REINTEGRO_GRANDE)
     if gasto.reintegro_monto is not None:
         _sacar_reparto(db, grupo, yo, gasto)
     datos = {"monto": str(monto), "recibido": True, "fecha": dia.isoformat()}

@@ -1,13 +1,12 @@
 """
 Ayudas comunes para anotar gastos y pases de división en las finanzas de cada persona (7.14 D2).
 
-Maneja cuentas, tarjetas, categorías de egreso por nombre, filas manuales con marca de grupo,
-lectura de anotaciones y renombrado de descripciones al cambiar el nombre del grupo. Todo hace
-flush y nunca commit; el saldo se mueve siempre por aplicar_impacto_saldo con cuentas bloqueadas.
+Maneja cuentas, tarjetas, categorías de egreso, la compra creada por el grupo y el renombrado de
+descripciones al cambiar el nombre del grupo. Todo hace flush y nunca commit.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
@@ -19,7 +18,7 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.cuota import Cuota
 from app.models.deuda import Deuda, MovimientoDeuda
-from app.models.division import AnotacionDivision
+from app.models.division import AnotacionDivision, GastoDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito
@@ -32,16 +31,18 @@ from app.models.transaccion import (
 )
 from app.models.usuario import Moneda
 from app.schemas.transaccion import InfoCuotas, TransaccionCreate
-from app.services import presupuesto_service, transaccion_service
+from app.services import transaccion_service
 from app.services.definiciones_service import (
     cond_cuenta_automatica,
+    cond_reintegro_de,
     es_billetera_de_inversion,
+    es_espejo,
 )
 from app.services.deudas import deudas_de_grupo
 from app.services.division import errores
 from app.services.division.errores import ErrorDivision
 from app.services.plazo_fijo_service import es_plazo_fijo
-from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
+from app.utils.cuotas import monto_efectivo_cuota
 
 _TEXTO_TARJETA_NO_EXISTE = "No se encontró esa tarjeta."
 
@@ -226,55 +227,6 @@ def categoria_egreso_por_nombre(
     return cat.id, (sub.id if sub is not None else None)
 
 
-def crear_fila_manual(
-    db: Session,
-    usuario_id: UUID,
-    billetera: Billetera,
-    *,
-    tipo: TipoTransaccion,
-    monto: Decimal,
-    moneda: Moneda,
-    fecha: date,
-    descripcion: str,
-    categoria_id: Optional[UUID],
-    subcategoria_id: Optional[UUID],
-    hoy: date,
-    anotacion_id: UUID,
-    reintegro_de_id: Optional[UUID] = None,
-    tipo_espejo: Optional[str] = None,
-    grupo_cuotas_id: Optional[UUID] = None,
-    cuenta_como_gasto: bool = True,
-    fecha_creacion: Optional[datetime] = None,
-) -> Transaccion:
-    """Crea una transacción manual confirmada y marcada; mueve saldo y presupuesto si <= hoy."""
-    bloqueadas = bloquear_billeteras(db, [billetera.id], usuario_id)
-    cuenta = bloqueadas.get(billetera.id) or billetera
-    if cuenta.es_efectivo:
-        metodo = MetodoPago.EFECTIVO
-    else:
-        metodo = MetodoPago.TRANSFERENCIA if tipo == TipoTransaccion.INGRESO else MetodoPago.DEBITO
-
-    tx = Transaccion(
-        usuario_id=usuario_id, tipo=tipo, monto=monto, moneda=moneda, fecha=fecha,
-        descripcion=descripcion[:300], categoria_id=categoria_id, subcategoria_id=subcategoria_id,
-        metodo_pago=metodo, billetera_id=cuenta.id, tarjeta_id=None, es_padre_cuotas=False,
-        es_cuota_hija=False, grupo_cuotas_id=grupo_cuotas_id, origen=OrigenTransaccion.MANUAL,
-        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA, saldo_aplicado=False,
-        reintegro_de_id=reintegro_de_id, tipo_espejo=tipo_espejo,
-        anotacion_division_id=anotacion_id,
-        fecha_creacion=fecha_creacion or datetime.now(timezone.utc),
-    )
-    db.add(tx)
-    if fecha <= hoy:
-        impacto = monto if tipo == TipoTransaccion.INGRESO else -monto
-        aplicar_impacto_saldo(cuenta, impacto, fecha)
-        tx.saldo_aplicado = True
-    db.flush()
-    if cuenta_como_gasto and fecha <= hoy:
-        presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=False, commit=False)
-    return tx
-
-
 def quitar_movimiento_de_anotacion(db: Session, anot: AnotacionDivision) -> None:
     """Quita el movimiento de deuda ligado a la anotación (y la deuda si quedó vacía)."""
     if anot.movimiento_deuda_id is None:
@@ -301,6 +253,70 @@ def actualizar_descripcion_compra(db: Session, compra: Transaccion, descripcion:
                     c.transaccion.descripcion = (
                         f"{nueva} (Cuota {c.numero_cuota}/{gc.cantidad_cuotas})"
                     )[:300]
+    db.flush()
+
+
+def _cuotas_de(db: Session, compra: Transaccion) -> list[Cuota]:
+    if compra.grupo_cuotas_id is None:
+        return []
+    return list(db.scalars(select(Cuota).where(Cuota.grupo_id == compra.grupo_cuotas_id)).all())
+
+
+def esta_prepagada(db: Session, compra: Transaccion) -> bool:
+    """True si se prepagaron cuotas: quedaron en 0 y la plata salió en otro movimiento."""
+    return any(
+        c.pagada and c.transaccion is not None and c.transaccion.monto == 0
+        and monto_efectivo_cuota(c) > 0
+        for c in _cuotas_de(db, compra)
+    )
+
+
+def _categoria_ya_puesta(
+    db: Session, anot: Optional[AnotacionDivision]
+) -> Optional[tuple[UUID, Optional[UUID]]]:
+    """La categoría que tiene hoy lo anotado."""
+    if anot is None:
+        return None
+    if anot.transaccion_creada and anot.transaccion_id is not None:
+        filas = [db.get(Transaccion, anot.transaccion_id)]
+    else:
+        de_mas = (anot.datos_pago or {}).get("reintegro_de_mas", [])
+        filas = [
+            tx
+            for tx in db.scalars(
+                select(Transaccion).where(
+                    Transaccion.anotacion_division_id == anot.id,
+                    Transaccion.tipo == TipoTransaccion.EGRESO,
+                    Transaccion.rol_deuda.is_(None),
+                )
+            ).all()
+            if tx.id != anot.transaccion_id and not es_espejo(tx) and str(tx.id) not in de_mas
+        ]
+    tx = next((f for f in filas if f is not None and f.categoria_id is not None), None)
+    return (tx.categoria_id, tx.subcategoria_id) if tx is not None else None
+
+
+def categoria_que_va(
+    db: Session, anot: Optional[AnotacionDivision], gasto: GastoDivision,
+    antes: Optional[tuple[Optional[str], Optional[str]]],
+) -> tuple[Optional[UUID], Optional[UUID]]:
+    """La categoría del gasto, salvo que esa persona haya elegido otra para lo suyo."""
+    del_gasto = categoria_egreso_por_nombre(db, gasto.categoria, gasto.subcategoria)
+    puesta = _categoria_ya_puesta(db, anot)
+    if puesta is None:
+        return del_gasto
+    la_de_antes = categoria_egreso_por_nombre(db, *antes) if antes is not None else del_gasto
+    return del_gasto if puesta == la_de_antes else puesta
+
+
+def cambiar_categoria_compra(
+    db: Session, compra: Transaccion, cat_id: Optional[UUID], subcat_id: Optional[UUID]
+) -> None:
+    """Cambia la categoría de una compra creada, con sus cuotas y su reintegro, sin rehacerla."""
+    reintegros = db.scalars(select(Transaccion).where(cond_reintegro_de(compra.id))).all()
+    hijas = [c.transaccion for c in _cuotas_de(db, compra) if c.transaccion is not None]
+    for tx in (compra, *hijas, *reintegros):
+        tx.categoria_id, tx.subcategoria_id = cat_id, subcat_id
     db.flush()
 
 

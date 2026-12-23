@@ -13,18 +13,20 @@ D10. Aviso a los 30 días para compras pendientes de reintegro.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.politica_notificaciones import aviso_activo
 from app.models.billetera import Billetera
+from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.cuota import Cuota
+from app.models.division import AnotacionDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.notificacion import NivelNotificacion, Notificacion, TipoNotificacion
 from app.models.tarjeta_credito import TarjetaCredito
@@ -36,6 +38,7 @@ from app.models.transaccion import (
     Transaccion,
 )
 from app.services import calendario_tarjeta_service
+from app.services.fila_manual_service import crear_fila_manual
 from app.services.notificacion_service import crear_notificacion
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_reintegro_pendiente
@@ -46,6 +49,7 @@ from app.services.transaccion_service import (
     _validar_moneda_coincide,
     eliminar_transaccion,
     obtener_transaccion,
+    quitar_fila_marcada,
     reintegro_repartido,
 )
 from app.utils.fecha import hoy_argentina
@@ -99,11 +103,79 @@ def _validar_compra_para_reintegro(transaccion: Transaccion, monto: Decimal) -> 
     suma_partes = Decimal("0")
     if getattr(transaccion, "espejos_reintegro", None):
         for e in transaccion.espejos_reintegro:
+            # Las partes de un grupo no bajan el tope: lo que pasa mi parte es un ingreso.
+            if getattr(e, "anotacion_division_id", None) is not None:
+                continue
             if getattr(e, "tipo_espejo", None) == "parte" and not getattr(e, "es_cuota_hija", False):
                 suma_partes += abs(Decimal(str(e.monto)))
     monto_disponible = transaccion.monto - suma_partes
     if monto > monto_disponible:
         raise HTTPException(status_code=400, detail="El reintegro no puede ser mayor que la compra.")
+
+
+def _categoria_otros_ingreso(db: Session) -> Optional[UUID]:
+    return db.scalars(
+        select(Categoria.id).where(
+            func.lower(Categoria.nombre) == "otros",
+            Categoria.tipo == TipoCategoria.INGRESO,
+            Categoria.estado == EstadoCategoria.ACTIVA,
+        )
+    ).first()
+
+
+def ajustar_reintegro_de_mas(db: Session, compra: Transaccion) -> None:
+    """
+    Un gasto de un grupo nunca queda negativo (7.14 D2, decisión del 23/12): si el reintegro que
+    me quedo pasa mi parte, el gasto queda en 0 y lo de más es un ingreso. Son dos filas de neto
+    cero (un gasto y un ingreso), con sus ids en datos_pago. Se rehacen cada vez.
+    """
+    if compra.anotacion_division_id is None:
+        return
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    if anot is None:
+        return
+    datos = dict(anot.datos_pago or {})
+    viejas = datos.pop("reintegro_de_mas", [])
+    for fila_id in viejas:
+        fila = db.get(Transaccion, UUID(fila_id))
+        if fila is not None:
+            quitar_fila_marcada(db, fila)
+    db.flush()
+
+    espejos = db.scalars(
+        select(Transaccion).where(Transaccion.reintegro_de_id == compra.id)
+    ).all()
+    partes = [e for e in espejos if e.tipo_espejo == "parte"]
+    reintegros = [e for e in espejos if e.tipo_espejo != "parte"]
+    del_grupo = [e for e in partes if e.anotacion_division_id is not None]
+    mio = compra.monto - sum((abs(e.monto) for e in partes), Decimal("0"))
+    recibido = sum((abs(e.monto) for e in reintegros if not e.es_cuota_hija), Decimal("0"))
+    de_mas = recibido - mio
+    if de_mas > 0 and del_grupo:
+        # Con tarjeta el reintegro cuenta en el resumen, que es la fila más nueva.
+        fecha = max(e.fecha for e in reintegros)
+        cuenta = db.get(Billetera, del_grupo[0].billetera_id)
+        ahora = datetime.now(timezone.utc)
+        comunes = {
+            "monto": de_mas, "moneda": compra.moneda, "fecha": fecha, "hoy": hoy_argentina(),
+            "anotacion_id": anot.id,
+        }
+        gasto = crear_fila_manual(
+            db, compra.usuario_id, cuenta, tipo=TipoTransaccion.EGRESO,
+            descripcion=f"Reintegro de más: {compra.descripcion}",
+            categoria_id=reintegros[0].categoria_id, subcategoria_id=reintegros[0].subcategoria_id,
+            fecha_creacion=ahora, **comunes,
+        )
+        ingreso = crear_fila_manual(
+            db, compra.usuario_id, cuenta, tipo=TipoTransaccion.INGRESO,
+            descripcion=f"Te quedó del reintegro: {compra.descripcion}",
+            categoria_id=_categoria_otros_ingreso(db), subcategoria_id=None,
+            cuenta_como_gasto=False, fecha_creacion=ahora + timedelta(microseconds=1), **comunes,
+        )
+        datos["reintegro_de_mas"] = [str(gasto.id), str(ingreso.id)]
+    if viejas or "reintegro_de_mas" in datos:
+        anot.datos_pago = datos or None
+        db.flush()
 
 
 def registrar_o_actualizar_reintegro(
@@ -269,6 +341,7 @@ def registrar_o_actualizar_reintegro(
         # Si pasa a recibido, archivar notificación previa si existía
         _archivar_notificacion_reintegro(db, usuario_id, compra.id)
 
+    ajustar_reintegro_de_mas(db, compra)
     if commit:
         db.commit()
         db.refresh(compra)
@@ -314,6 +387,7 @@ def eliminar_reintegro(
 
     compra.reintegro_esperado = None
     _archivar_notificacion_reintegro(db, usuario_id, compra.id)
+    ajustar_reintegro_de_mas(db, compra)
 
     if commit:
         db.commit()

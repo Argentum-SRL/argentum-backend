@@ -57,6 +57,7 @@ from app.services.division.errores import ErrorDivision
 from app.services.division.gastos import (
     DatosGasto,
     cambiar_gasto,
+    categoria_del_gasto,
     crear_gasto,
     eliminar_gasto,
     restaurar_gasto,
@@ -475,11 +476,15 @@ def editar_gasto(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         version_antes = data.version
+        categoria_antes = categoria_del_gasto(db, grupo, gasto_id)
         gasto = cambiar_gasto(db, grupo, yo, gasto_id, data.version, _datos_gasto(data))
         mi_pago_vino = "mi_pago" in data.model_fields_set
         if gasto.version != version_antes or mi_pago_vino:
             mi_pago = data.mi_pago if mi_pago_vino else SIN_CAMBIO
-            sincronizar_gasto(db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id)
+            sincronizar_gasto(
+                db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id,
+                categoria_antes=categoria_antes,
+            )
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)

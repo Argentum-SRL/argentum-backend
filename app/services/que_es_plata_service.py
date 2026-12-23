@@ -139,10 +139,16 @@ def revertir_parte(db: Session, tx: Transaccion) -> Transaccion:
     Revierte una fila espejo «parte» a un ingreso normal en Otros > Cobros de personas.
     No toca el saldo de la billetera.
     """
+    compra = db.get(Transaccion, tx.reintegro_de_id) if tx.reintegro_de_id is not None else None
     tx.tipo = TipoTransaccion.INGRESO
     tx.monto = abs(Decimal(str(tx.monto)))
     tx.reintegro_de_id = None
     tx.tipo_espejo = None
+    if compra is not None and compra.anotacion_division_id is not None:
+        # Con menos partes devueltas puede sobrar menos del reintegro (7.14 D2).
+        from app.services import reintegro_service
+        db.flush()
+        reintegro_service.ajustar_reintegro_de_mas(db, compra)
 
     cat_otros = db.execute(
         select(Categoria).where(

@@ -247,6 +247,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Vuelve exactamente al esquema de a9c1e3f5b7d2."""
     es_pg = op.get_bind().dialect.name == "postgresql"
+    # El esquema viejo no conoce los grupos borrados: quedan archivados.
+    op.execute("UPDATE grupos_division SET estado = 'archivado' WHERE estado = 'borrado'")
 
     if es_pg:
         op.drop_constraint("ck_grupos_division_estado", "grupos_division", type_="check")

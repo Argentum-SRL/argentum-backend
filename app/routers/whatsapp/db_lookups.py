@@ -37,6 +37,7 @@ from app.services.definiciones_service import (
     naturaleza,
 )
 from app.services.rate_limit_service import verificar_rate_limit
+from app.services.transaccion_service import es_de_un_grupo
 from app.utils.fecha import hoy_argentina
 from app.utils.telefono import normalizar_telefono_ar
 from app.utils.texto import normalizar_texto
@@ -536,6 +537,18 @@ def _buscar_propuesta_transferencia_pendiente(usuario_id: UUID, db: Session) -> 
     ).scalars().first()
 
 def _buscar_ultimo_movimiento_whatsapp(usuario_id: UUID, db: Session) -> tuple[Transaccion | None, str | None]:
+    """
+    El último movimiento por WhatsApp que se puede borrar o cambiar por acá, o el motivo por el
+    que no. Lo de un grupo se cambia en la web, como lo de una deuda.
+    """
+    ultimo, motivo = _ultimo_movimiento_whatsapp(usuario_id, db)
+    varios = ultimo if isinstance(ultimo, (list, tuple)) else [ultimo]
+    if any(isinstance(tx, Transaccion) and es_de_un_grupo(db, tx) for tx in varios):
+        return None, "ES_GRUPO"
+    return ultimo, motivo
+
+
+def _ultimo_movimiento_whatsapp(usuario_id: UUID, db: Session) -> tuple[Transaccion | None, str | None]:
     """
     Identifica el último movimiento registrado por WhatsApp por el usuario dentro del plazo permitido.
     Retorna (transaccion, motivo_error_o_none).

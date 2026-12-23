@@ -73,7 +73,7 @@ def test_re1_sin_repartir_es_de_quien_pago(sdb, monkeypatch):
     assert r.json()["version"] == 1
     assert r.json()["reintegro"] == {
         "monto": "3000.00", "participante_id": esc["pids"]["Ana"], "nombre": "Ana",
-        "repartido": False, "partes": [],
+        "repartido": False, "de_mas": "0.00", "partes": [],
     }
     assert numeros(sdb, esc) == RE1
     assert _eventos(sdb) == eventos
@@ -218,7 +218,6 @@ def test_re6_errores_sin_cambiar_nada(sdb, monkeypatch):
         (nafta, "500", 1, {"repartir": True}, 400, errores.REINTEGRO_DE_OTRO),
         (cena, "10000.01", 1, {}, 400, errores.REINTEGRO_GRANDE),
         (cena, "10000.01", 1, {"repartir": True}, 400, errores.REINTEGRO_GRANDE),
-        (cena, "3333.35", 1, {}, 400, errores.REINTEGRO_YA_USADO),
         (borrado, "500", 2, {"repartir": True}, 409, errores.REINTEGRO_ELIMINADO),
     ]
     antes = foto(sdb)
@@ -238,11 +237,12 @@ def test_re6_errores_sin_cambiar_nada(sdb, monkeypatch):
         esc, descripcion="Asado", total="6000", mi_pago={"transaccion_id": str(suelta.id)}
     )
     antes = foto(sdb)
-    r = _reintegro(esc, engan, "2000.01")
+    r = _reintegro(esc, engan, "6000.01")
     assert (r.status_code, mensaje_error(r)) == (400, errores.REINTEGRO_YA_USADO)
     sdb.rollback()
     assert foto(sdb) == antes
     assert _reintegro(esc, engan, "2000").status_code == 200
+    assert _reintegro(esc, engan, "6000").json()["reintegro"]["de_mas"] == "4000.00"
 
     # Repartido, desde Transacciones no se toca; editar el gasto controla que siga entrando.
     assert _reintegro(esc, cena, "3000", repartir=True).status_code == 200

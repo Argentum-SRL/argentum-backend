@@ -36,7 +36,7 @@ from app.models.transaccion import (
     TipoTransaccion,
     Transaccion,
 )
-from app.services import transaccion_service
+from app.services import reintegro_service, transaccion_service
 from app.services.definiciones_service import (
     Naturaleza,
     es_billetera_de_inversion,
@@ -55,6 +55,7 @@ from app.services.division.anotar_reintegro import (
 )
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
+from app.services.fila_manual_service import crear_fila_manual
 from app.utils.fecha import hoy_argentina
 
 SIN_CAMBIO = object()
@@ -75,21 +76,29 @@ def _buscar_anotacion(db: Session, gasto_id: UUID, pid: UUID) -> Optional[Anotac
     ).scalar_one_or_none()
 
 
-def _puede_conservar_compra(
-    db: Session, compra: Optional[Transaccion], monto_a: Decimal, gasto: GastoDivision,
-    cat_id: Optional[UUID], subcat_id: Optional[UUID],
-    forma: tuple[UUID, Optional[UUID], MetodoPago, int],
+def _misma_plata(compra: Optional[Transaccion], monto_a: Decimal, gasto: GastoDivision) -> bool:
+    return (
+        compra is not None
+        and Decimal(str(compra.monto)).quantize(CENTAVO) == monto_a
+        and ac.valor_enum(compra.moneda) == ac.valor_enum(gasto.moneda)
+        and compra.fecha == gasto.fecha
+    )
+
+
+def _mismo_pago(nuevo: Optional[dict[str, Any]], previo: dict[str, Any]) -> bool:
+    """True si se eligió la misma forma de pago que ya tenía."""
+    sin_fechas = [
+        {k: v for k, v in (d or {}).items() if k != "fechas_prepago"} for d in (nuevo, previo)
+    ]
+    return sin_fechas[0] == sin_fechas[1]
+
+
+def _misma_forma(
+    db: Session, compra: Transaccion, forma: tuple[UUID, Optional[UUID], MetodoPago, int]
 ) -> bool:
-    if compra is None:
-        return False
     billetera_id, tarjeta_id, metodo, cuotas = forma
     if (
-        Decimal(str(compra.monto)).quantize(CENTAVO) != monto_a
-        or ac.valor_enum(compra.moneda) != ac.valor_enum(gasto.moneda)
-        or compra.fecha != gasto.fecha
-        or compra.categoria_id != cat_id
-        or compra.subcategoria_id != subcat_id
-        or compra.billetera_id != billetera_id
+        compra.billetera_id != billetera_id
         or compra.tarjeta_id != tarjeta_id
         or compra.metodo_pago != metodo
     ):
@@ -100,20 +109,26 @@ def _puede_conservar_compra(
 
 def _deshacer_anotacion(
     db: Session, anot: AnotacionDivision, *, conservar_compra_id: Optional[UUID] = None,
-    guardar_reintegro: bool = False,
+    al_eliminar: bool = False,
 ) -> None:
     """
-    Quita las filas creadas y suelta la enganchada. Al quitar una compra con reintegro, frena; con
-    guardar_reintegro (se elimina el gasto), lo anota en datos_pago para rehacerlo al restaurar.
+    Quita las filas creadas y suelta la enganchada. Quitar una compra con reintegro o con cuotas
+    prepagadas frena, salvo al eliminar el gasto: ahí se anota en datos_pago para el restaurar.
     """
     compra_creada: Optional[Transaccion] = None
     if anot.transaccion_creada and anot.transaccion_id and anot.transaccion_id != conservar_compra_id:
         compra_creada = db.get(Transaccion, anot.transaccion_id)
         reintegro = reintegro_de_compra(db, compra_creada) if compra_creada is not None else None
+        prepagada = compra_creada is not None and ac.esta_prepagada(db, compra_creada)
+        if not al_eliminar and prepagada:
+            # El prepago es otro movimiento: rehacer la compra contaría esa plata dos veces.
+            raise ErrorDivision(errores.PAGO_PREPAGADO, 400)
+        if not al_eliminar and reintegro is not None:
+            raise ErrorDivision(errores.PAGO_CON_REINTEGRO, 400)
         if reintegro is not None:
-            if not guardar_reintegro:
-                raise ErrorDivision(errores.PAGO_CON_REINTEGRO, 400)
             anot.datos_pago = {**(anot.datos_pago or {}), "reintegro": reintegro}
+        if prepagada:
+            anot.datos_pago = {**(anot.datos_pago or {}), "prepagada": True}
 
     for tx in db.scalars(
         select(Transaccion).where(Transaccion.anotacion_division_id == anot.id)
@@ -173,7 +188,7 @@ def _validar_enganchada(
 
 def quitar_anotacion(db: Session, anot: AnotacionDivision) -> None:
     """Deshace lo anotado por un gasto y borra la anotación (al borrar el grupo)."""
-    _deshacer_anotacion(db, anot, guardar_reintegro=True)
+    _deshacer_anotacion(db, anot, al_eliminar=True)
     db.delete(anot)
     db.flush()
 
@@ -197,12 +212,13 @@ def _montos_participante(
 def _sincronizar_participante(
     db: Session, grupo: GrupoDivision, gasto: GastoDivision, p: ParticipanteDivision,
     mi_pago: Any, hoy: date, *, al_restaurar: bool,
+    categoria_antes: Optional[tuple[Optional[str], Optional[str]]],
 ) -> None:
     usuario_id = p.usuario_id
     anot = _buscar_anotacion(db, gasto.id, p.id)
     if gasto.estado != GASTO_FIRME or gasto.borrado_en is not None:
         if anot is not None:
-            _deshacer_anotacion(db, anot, guardar_reintegro=True)
+            _deshacer_anotacion(db, anot, al_eliminar=True)
             if gasto.borrado_en is None and anot.datos_pago is None:
                 db.delete(anot)
                 db.flush()
@@ -218,10 +234,14 @@ def _sincronizar_participante(
             db.flush()
         return
 
-    datos_pago = (
-        dict(anot.datos_pago) if (anot and anot.datos_pago and monto_a > CERO) else None
-    ) if mi_pago is SIN_CAMBIO else ac.normalizar_pago(mi_pago)
-    guardado = datos_pago.pop("reintegro", None) if datos_pago else None
+    previo = dict(anot.datos_pago) if anot is not None and anot.datos_pago else {}
+    previo.pop("reintegro_de_mas", None)
+    guardado, prepagada = previo.pop("reintegro", None), previo.pop("prepagada", False)
+    if mi_pago is SIN_CAMBIO:
+        # Lo prepagado ya salió de la cuenta: al restaurar no se vuelve a crear la compra.
+        datos_pago = previo if previo and monto_a > CERO and not prepagada else None
+    else:
+        datos_pago, guardado = ac.normalizar_pago(mi_pago), None
     if (
         anot is not None and anot.transaccion_id is not None and not anot.transaccion_creada
         and es_repartido_de(gasto, p.id)
@@ -229,21 +249,29 @@ def _sincronizar_participante(
     ):
         # El reintegro repartido está en esa compra: no se cambia por otra sin quitarlo antes.
         raise ErrorDivision(errores.PAGO_CON_REINTEGRO, 400)
-    cat_id, subcat_id = ac.categoria_egreso_por_nombre(db, gasto.categoria, gasto.subcategoria)
+    cat_id, subcat_id = ac.categoria_que_va(db, anot, gasto, categoria_antes)
 
     conservar_compra: Optional[Transaccion] = None
     forma: Optional[tuple[UUID, Optional[UUID], MetodoPago, int]] = None
-    if monto_a > CERO and datos_pago is not None and not datos_pago.get("transaccion_id"):
+    cand = (
+        db.get(Transaccion, anot.transaccion_id)
+        if anot is not None and anot.transaccion_creada and anot.transaccion_id else None
+    )
+    if not _misma_plata(cand, monto_a, gasto):
+        cand = None
+    con_forma = datos_pago is not None and not datos_pago.get("transaccion_id")
+    if con_forma and cand is not None and _mismo_pago(datos_pago, previo):
+        # No cambió la plata: la compra sigue como está, aunque la cuenta ya no se use.
+        conservar_compra = cand
+    elif con_forma and monto_a > CERO:
         try:
             forma = ac.resolver_forma_pago(db, usuario_id, datos_pago, gasto.moneda)
         except ErrorDivision:
             if not al_restaurar:
                 raise
             datos_pago = None
-        if forma is not None and anot and anot.transaccion_creada and anot.transaccion_id:
-            cand = db.get(Transaccion, anot.transaccion_id)
-            if _puede_conservar_compra(db, cand, monto_a, gasto, cat_id, subcat_id, forma):
-                conservar_compra = cand
+        if forma is not None and cand is not None and _misma_forma(db, cand, forma):
+            conservar_compra = cand
 
     if anot is None:
         anot = AnotacionDivision(
@@ -281,6 +309,8 @@ def _sincronizar_participante(
                 )
             else:
                 ac.actualizar_descripcion_compra(db, compra, desc_compra)
+                if (compra.categoria_id, compra.subcategoria_id) != (cat_id, subcat_id):
+                    ac.cambiar_categoria_compra(db, compra, cat_id, subcat_id)
             anot.transaccion_id, anot.transaccion_creada, anot.cuenta_id = compra.id, True, compra.billetera_id
 
     reintegro = reintegro_que_va(db, gasto, p.id, guardado) if compra is not None else None
@@ -302,7 +332,7 @@ def _sincronizar_participante(
             sin_cuenta = True
         else:
             abs_d = -delta
-            ac.crear_fila_manual(
+            crear_fila_manual(
                 db, usuario_id, b_auto, tipo=TipoTransaccion.EGRESO, monto=abs_d,
                 moneda=gasto.moneda, fecha=gasto.fecha, descripcion=f"Pagó otro: {gasto.descripcion}",
                 categoria_id=cat_id, subcategoria_id=subcat_id, hoy=hoy, anotacion_id=anot.id,
@@ -317,6 +347,8 @@ def _sincronizar_participante(
             if anot.cuenta_id is None:
                 anot.cuenta_id = b_auto.id
 
+    if compra is not None:
+        reintegro_service.ajustar_reintegro_de_mas(db, compra)
     anot.estado = (
         ANOTACION_FALTA_PAGO if falta_pago else (ANOTACION_SIN_CUENTA if sin_cuenta else ANOTACION_ANOTADO)
     )
@@ -325,9 +357,15 @@ def _sincronizar_participante(
 
 def sincronizar_gasto(
     db: Session, grupo: GrupoDivision, gasto: GastoDivision, mi_pago: Any = SIN_CAMBIO,
-    *, usuario_pago_id: Optional[UUID] = None, al_restaurar: bool = False, hoy: Optional[date] = None,
+    *, usuario_pago_id: Optional[UUID] = None, al_restaurar: bool = False,
+    categoria_antes: Optional[tuple[Optional[str], Optional[str]]] = None,
+    hoy: Optional[date] = None,
 ) -> None:
-    """Sincroniza el gasto en las finanzas de todo participante con cuenta de Argentum."""
+    """
+    Sincroniza el gasto en las finanzas de todo participante con cuenta de Argentum. La
+    categoría que alguien cambió a mano en lo suyo no se pisa; categoria_antes es la del gasto
+    antes de editarlo.
+    """
     ref_hoy = hoy or hoy_argentina()
     quien_pago = usuario_pago_id if usuario_pago_id is not None else grupo.dueno_id
     participantes = db.scalars(
@@ -338,4 +376,7 @@ def sincronizar_gasto(
     ).all()
     for p in participantes:
         pago_p = mi_pago if p.usuario_id == quien_pago else SIN_CAMBIO
-        _sincronizar_participante(db, grupo, gasto, p, pago_p, ref_hoy, al_restaurar=al_restaurar)
+        _sincronizar_participante(
+            db, grupo, gasto, p, pago_p, ref_hoy, al_restaurar=al_restaurar,
+            categoria_antes=categoria_antes,
+        )

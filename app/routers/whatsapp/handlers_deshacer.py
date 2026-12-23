@@ -50,6 +50,8 @@ def manejar_deshacer(
             msg_undo_resp = "Los aportes a metas no se borran por acá. Hacelo en miargentum.com"
         elif motivo_err == "ES_DEUDA":
             msg_undo_resp = "Las deudas no se borran por acá. Hacelo en miargentum.com"
+        elif motivo_err == "ES_GRUPO":
+            msg_undo_resp = "Lo de un grupo no se borra por acá. Hacelo en miargentum.com"
         elif motivo_err == "ES_SUSCRIPCION":
             msg_undo_resp = "Los cobros de suscripciones se cambian en miargentum.com"
         else:
@@ -255,6 +257,8 @@ def manejar_corregir(
                 msg_resp = "Las cuotas de tarjeta no se cambian por acá. Cambiala en miargentum.com"
             elif motivo_corr == "ES_DEUDA":
                 msg_resp = "Las deudas no se cambian por acá. Hacelo en miargentum.com"
+            elif motivo_corr == "ES_GRUPO":
+                msg_resp = "Lo de un grupo no se cambia por acá. Hacelo en miargentum.com"
             else:
                 msg_resp = (
                     "No anotaste nada por acá en los últimos 30 minutos. "

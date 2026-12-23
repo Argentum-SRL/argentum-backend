@@ -15,7 +15,7 @@ from decimal import Decimal
 import random
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
 from app.models.deuda import Deuda
@@ -44,7 +44,7 @@ FRENOS_AL_EDITAR = {
     errores.REINTEGRO_DE_OTRO, errores.REINTEGRO_GRANDE, errores.PAGO_CON_REINTEGRO,
     errores.REINTEGRO_YA_USADO,
 }
-FRENOS_SIN_REPARTIR = {errores.REINTEGRO_SIN_PAGO, errores.REINTEGRO_YA_USADO}
+FRENOS_SIN_REPARTIR = {errores.REINTEGRO_SIN_PAGO}
 CORRIDAS = 40
 OPS_POR_CORRIDA = 30
 HOY_FUTURO = date(2028, 12, 31)
@@ -106,14 +106,20 @@ def _suma_q_activos(db, grupo_id: UUID, ana_pid: UUID, moneda: Moneda) -> Decima
     return Decimal(str(val or 0)).quantize(CENTAVO)
 
 
-def _reintegros_mios(db, grupo_id: UUID, ana_pid: UUID, moneda: Moneda) -> Decimal:
-    """Lo que me reintegraron sin repartirlo: baja mi gasto, no lo que le toca a cada uno."""
+def _reintegros_mios(
+    db, grupo_id: UUID, ana_pid: UUID, moneda: Moneda
+) -> tuple[Decimal, Decimal]:
+    """Lo que me quedé de reintegros: (baja mi gasto, hasta mi parte; lo de más es ingreso)."""
     compra = aliased(Transaccion)
-    val = db.scalar(
-        select(func.coalesce(func.sum(Transaccion.monto), 0))
+    filas = db.execute(
+        select(Transaccion.monto, func.coalesce(ParteGastoDivision.monto - ParteGastoDivision.reintegro, 0))
         .join(compra, Transaccion.reintegro_de_id == compra.id)
         .join(AnotacionDivision, compra.anotacion_division_id == AnotacionDivision.id)
         .join(GastoDivision, AnotacionDivision.gasto_id == GastoDivision.id)
+        .outerjoin(ParteGastoDivision, and_(
+            ParteGastoDivision.gasto_id == GastoDivision.id,
+            ParteGastoDivision.participante_id == ana_pid,
+        ))
         .where(
             AnotacionDivision.grupo_id == grupo_id,
             Transaccion.tipo_espejo == "reintegro",
@@ -121,8 +127,11 @@ def _reintegros_mios(db, grupo_id: UUID, ana_pid: UUID, moneda: Moneda) -> Decim
             Transaccion.moneda == moneda,
             GastoDivision.reintegro_participante_id.is_distinct_from(ana_pid),
         )
-    )
-    return -Decimal(str(val or 0)).quantize(CENTAVO)
+    ).all()
+    pares = [(-Decimal(str(m)), Decimal(str(q))) for m, q in filas]
+    baja = sum((min(m, q) for m, q in pares), CERO)
+    de_mas = sum((max(m - q, CERO) for m, q in pares), CERO)
+    return baja.quantize(CENTAVO), de_mas.quantize(CENTAVO)
 
 
 def _operar_al_azar(
@@ -325,9 +334,9 @@ def test_az1_cuarenta_corridas_de_treinta_operaciones(sdb, monkeypatch):
         verificar_invariantes_grupo(sdb, ana.id, gid)
         for moneda in (Moneda.ARS, Moneda.USD):
             gasto_hoy_mas_futuro = gasto_total(sdb, ana.id, moneda=moneda, hoy=HOY_FUTURO)
-            suma_q = _suma_q_activos(sdb, UUID(gid), ana_pid, moneda) - _reintegros_mios(
-                sdb, UUID(gid), ana_pid, moneda
-            )
+            baja, de_mas = _reintegros_mios(sdb, UUID(gid), ana_pid, moneda)
+            suma_q = _suma_q_activos(sdb, UUID(gid), ana_pid, moneda) - baja
+            assert ingreso_total(sdb, ana.id, moneda=moneda, hoy=HOY_FUTURO) == de_mas, corrida
             assert gasto_hoy_mas_futuro == suma_q, (
                 f"Corrida {corrida} {moneda.value}: gasto={gasto_hoy_mas_futuro} != Q={suma_q}"
             )

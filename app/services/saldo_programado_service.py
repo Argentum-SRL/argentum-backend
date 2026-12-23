@@ -66,7 +66,9 @@ def aplicar_movimientos_con_fecha_llegada(db: Session) -> int:
         impacto = tx.monto if tx.tipo == TipoTransaccion.INGRESO else -tx.monto
         aplicar_impacto_saldo(billetera, impacto, tx.fecha)
 
-        if tx.tipo != TipoTransaccion.INGRESO and billetera.saldo_actual <= 0:
+        # Las filas con fecha futura que marca un grupo son pares de neto cero: no dejan sin saldo.
+        es_relleno = tx.anotacion_division_id is not None
+        if tx.tipo != TipoTransaccion.INGRESO and not es_relleno and billetera.saldo_actual <= 0:
                 try:
                     config = obtener_configuracion(db, tx.usuario_id, commit=False)
                     canales = resolver_canales_notificacion(config, TipoNotificacion.SALDO_CERO)

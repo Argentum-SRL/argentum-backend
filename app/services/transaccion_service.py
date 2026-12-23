@@ -41,6 +41,7 @@ TEXTO_DEUDA_ELIMINAR = "Este movimiento es de una deuda. Se elimina desde Deudas
 TEXTO_GRUPO_EDITAR = "Este movimiento es de un grupo. El monto y la fecha se cambian en el grupo."
 TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
 TEXTO_GRUPO_BORRADO = "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
+TEXTO_DE_UN_REINTEGRO = "Este movimiento viene de un reintegro. Cambialo desde la compra."
 TEXTO_REINTEGRO_DE_GRUPO = "Ese reintegro está repartido en un grupo. Se cambia desde el grupo."
 CAMPOS_DE_PLATA = (
     "monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion",
@@ -73,6 +74,8 @@ def frenar_si_es_de_grupo(db: Session, tx: Transaccion, eliminar: bool) -> None:
     anot = _anotacion_de_grupo(db, tx)
     if anot is None:
         return
+    if str(tx.id) in (anot.datos_pago or {}).get("reintegro_de_mas", []):
+        raise HTTPException(status_code=400, detail=TEXTO_DE_UN_REINTEGRO)
     if not de_grupo_borrado(db, anot):
         if eliminar:
             raise HTTPException(status_code=400, detail=TEXTO_GRUPO_ELIMINAR)
@@ -98,6 +101,32 @@ def reintegro_repartido(db: Session, compra: Transaccion) -> bool:
     return gasto is not None and gasto.reintegro_participante_id == anot.participante_id
 
 
+def _compra_de_grupo_de(db: Session, espejo: Transaccion) -> Optional[Transaccion]:
+    """La compra de ese espejo si la anotó un grupo; None si no."""
+    if espejo.reintegro_de_id is None:
+        return None
+    compra = db.get(Transaccion, espejo.reintegro_de_id)
+    return compra if compra is not None and compra.anotacion_division_id is not None else None
+
+
+def es_de_un_grupo(db: Session, tx: Transaccion) -> bool:
+    """True si la anotó un grupo o es un reintegro repartido en un grupo: por WhatsApp no se toca."""
+    compra = _compra_de_grupo_de(db, tx)
+    return tx.anotacion_division_id is not None or (
+        compra is not None and reintegro_repartido(db, compra)
+    )
+
+
+def _frenar_reintegro_de_grupo(db: Session, tx: Transaccion) -> None:
+    """El monto y la fecha del reintegro de un gasto de un grupo no se cambian en su fila."""
+    compra = _compra_de_grupo_de(db, tx) if tx.tipo_espejo != "parte" else None
+    if compra is None:
+        return
+    if reintegro_repartido(db, compra):
+        raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
+    raise HTTPException(status_code=400, detail=TEXTO_DE_UN_REINTEGRO)
+
+
 def quitar_fila_marcada(db: Session, tx: Transaccion) -> None:
     """Elimina una fila que creó un grupo, devolviendo saldo y presupuesto si corresponde."""
     if tx.rol_deuda is None:
@@ -118,8 +147,8 @@ def quitar_fila_marcada(db: Session, tx: Transaccion) -> None:
 
 def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
     """
-    Antes de eliminar la compra de un grupo ya borrado: sus partes de otros se van con ella y lo
-    prestado queda como un movimiento más de la deuda (sin marca, a la vista). Si además otro me
+    Antes de eliminar la compra de un grupo ya borrado: sus partes de otros y lo que sobró de su
+    reintegro se van con ella y lo prestado queda como un movimiento más de la deuda (sin marca, a la vista). Si además otro me
     cubrió, "Pagó otro" y "Te cubrieron" siguen marcados: se van juntos con la deuda.
     """
     anot = db.get(AnotacionDivision, compra.anotacion_division_id)
@@ -129,8 +158,9 @@ def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
             Transaccion.id != compra.id,
         )
     ).scalars().all()
+    de_mas = (anot.datos_pago or {}).get("reintegro_de_mas", []) if anot is not None else []
     for fila in filas:
-        if fila.reintegro_de_id == compra.id:
+        if fila.reintegro_de_id == compra.id or str(fila.id) in de_mas:
             quitar_fila_marcada(db, fila)
         elif fila.rol_deuda == ROL_PRESTADO:
             fila.anotacion_division_id = None
@@ -673,6 +703,7 @@ def actualizar_transaccion(
         for c in CAMPOS_DE_PLATA
     ):
         frenar_si_es_de_grupo(db, transaccion, eliminar=False)
+        _frenar_reintegro_de_grupo(db, transaccion)
     if transaccion.movimiento_deuda_id is not None:
         datos_deuda = data.model_dump(exclude_unset=True)
         if any(
@@ -869,10 +900,18 @@ def eliminar_transaccion(
     from app.services import factura_service
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
     frenar_si_es_de_grupo(db, transaccion, eliminar=True)
-    if not desde_reintegro and transaccion.reintegro_de_id is not None:
-        compra_del_reintegro = db.get(Transaccion, transaccion.reintegro_de_id)
-        if compra_del_reintegro is not None and reintegro_repartido(db, compra_del_reintegro):
+    compra_de_grupo = None if desde_reintegro else _compra_de_grupo_de(db, transaccion)
+    if compra_de_grupo is not None:
+        if reintegro_repartido(db, compra_de_grupo):
             raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
+        from app.services import reintegro_service
+        resultado = eliminar_transaccion(
+            db, usuario_id, transaccion_id, commit=False, desde_reintegro=True
+        )
+        reintegro_service.ajustar_reintegro_de_mas(db, compra_de_grupo)
+        if commit:
+            db.commit()
+        return resultado
     if _anotacion_de_grupo(db, transaccion) is not None:
         # Compra de un grupo borrado (una cuota lleva a su compra entera, como siempre).
         if transaccion.es_cuota_hija:

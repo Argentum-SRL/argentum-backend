@@ -76,9 +76,16 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
             assert "grupo_division_id" in {c["name"] for c in insp.get_columns("deudas")}
             assert conn.execute(text("SELECT anotacion_division_id FROM transacciones")).scalar_one() is None
             assert conn.execute(text("SELECT grupo_division_id FROM deudas")).scalar_one() is None
+            conn.execute(text(
+                "INSERT INTO grupos_division (id, dueno_id, nombre, moneda, estado, aprueba_dueno, "
+                "version, fecha_creacion) VALUES ('g1', 'a', 'Viaje', 'ARS', 'borrado', 0, 1, "
+                "'2026-12-23')"
+            ))
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
                 rev_d2.module.downgrade()
+                # Un grupo borrado no frena la bajada: queda archivado.
+                assert conn.execute(text("SELECT estado FROM grupos_division")).scalar_one() == "archivado"
                 rev_d0.module.downgrade()
             insp = inspect(conn)
             assert set(insp.get_table_names()) == base_tablas

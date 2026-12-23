@@ -291,6 +291,13 @@ def crear_gasto(
     return gasto
 
 
+def categoria_del_gasto(
+    db: Session, grupo: GrupoDivision, gasto_id: UUID
+) -> tuple[Optional[str], Optional[str]]:
+    gasto = gasto_del_grupo(db, grupo.id, gasto_id)
+    return gasto.categoria, gasto.subcategoria
+
+
 def cambiar_gasto(
     db: Session, grupo: GrupoDivision, quien: ParticipanteDivision,
     gasto_id: UUID, version: int, datos: DatosGasto,
