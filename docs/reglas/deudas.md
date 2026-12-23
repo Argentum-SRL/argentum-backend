@@ -7,7 +7,7 @@ Se lee solo cuando el paso toca deudas. Si algo de acá choca con CLAUDE.md, man
 
 ### Datos (T0, migración d7b3e9f1a5c8)
 - deudas: una deuda que la persona debe (sentido debes) o que le deben (te_deben), con una persona (tipo persona) o una entidad (prestamo, adelanto_sueldo, descubierto). Te deben solo con personas. Puede no tener cuenta (billetera_id nulo). Préstamo y adelanto guardan lo recibido (capital), la cantidad de cuotas, la TNA (estimada, deducida o sin_costo en origen_tasa), la cuota real si se conoce (cuota_informada) y el primer vencimiento. Una persona puede tener fecha_acordada para devolver.
-- Un solo saldo por persona: una sola deuda activa por persona, lado y moneda (índice único uq_deudas_persona_activa sobre clave_persona; la clave sale de app/services/deudas/nombres.clave_de_persona).
+- Un solo saldo por persona: una sola deuda activa por persona, lado y moneda (índice único uq_deudas_persona_activa sobre clave_persona; la clave sale de app/utils/nombres.clave_de_persona, la misma que usa la división de gastos).
 - movimientos_deuda: alta (nace o crece), pago (baja; con su costo si tiene) y perdon. monto_capital y monto_costo siempre positivos; el costo solo en pagos.
 - billeteras.descubierto (T3, migración c3e5a7b9d1f4): la respuesta a "¿Tu banco te deja quedar en negativo?" ('si', 'no' o 'no_se'; vacía si no contestó; CHECK ck_billeteras_descubierto). Un solo descubierto activo por billetera (índice único uq_deudas_descubierto_activo).
 - transacciones.movimiento_deuda_id y transacciones.rol_deuda van juntos (CHECK). Roles: pedido y cobrado son ingreso; devuelto, prestado y costo son egreso; perdon puede ser cualquiera de los dos (CHECK).

@@ -48,11 +48,33 @@ from app.models.accion_admin import AccionAdmin
 from app.models.contenedor import Contenedor
 from app.models.meta_cuenta import MetaCuenta
 from app.models.deuda import Deuda, MovimientoDeuda
+from app.models.division import (
+    ConsumoItemDivision,
+    EventoDivision,
+    GastoDivision,
+    GrupoDivision,
+    InvitacionDivision,
+    ItemGastoDivision,
+    PagadorGastoDivision,
+    ParteGastoDivision,
+    ParticipanteDivision,
+    PaseDivision,
+)
 
 __all__ = [
     "AccionAdmin",
     "Deuda",
     "MovimientoDeuda",
+    "ConsumoItemDivision",
+    "EventoDivision",
+    "GastoDivision",
+    "GrupoDivision",
+    "InvitacionDivision",
+    "ItemGastoDivision",
+    "PagadorGastoDivision",
+    "ParteGastoDivision",
+    "ParticipanteDivision",
+    "PaseDivision",
     "Contenedor",
     "MetaCuenta",
     "ConsejoEmitido",

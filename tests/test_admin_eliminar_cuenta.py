@@ -12,6 +12,8 @@ Verifica con PRAGMA foreign_keys=ON que eliminar una cuenta vía DELETE /v1/admi
    con solo teléfono, un teléfono que no coincide no borra nada.
 5. (7.1 T0, 16/12/2026) Borra las deudas, sus movimientos y las transacciones vinculadas a
    ellas, sin tocar las de otra persona.
+6. (7.14 D0, 22/12/2026) Borra sus grupos de gastos si no hay nadie más con cuenta (si hay, pasan
+   a esa persona) y en los grupos de otros deja solo su nombre.
 """
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -663,3 +665,56 @@ def test_admin_elimina_cuenta_con_deudas_sin_tocar_las_de_otro(db_session, clien
     assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
     assert _quedan_deudas(db_session, del_target) == (False, False, False)
     assert _quedan_deudas(db_session, del_admin) == (True, True, True)
+
+
+def test_admin_elimina_cuenta_con_grupos_de_gastos(db_session, client, monkeypatch):
+    """7.14 D0: su grupo sin nadie más con cuenta se borra; en el de otra persona queda el nombre."""
+    from app.models.division import GrupoDivision, ParticipanteDivision
+    from tests.division.ayuda_division import (
+        crear_gasto_completo,
+        crear_grupo,
+        crear_participante,
+        filas_por_tabla,
+    )
+
+    admin = _admin("admin_division@argentum.app")
+    target = Usuario(
+        id=uuid4(),
+        email="division@argentum.app",
+        nombre="Dafne",
+        apellido="División",
+        password_hash=get_password_hash("UserPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, target])
+    db_session.flush()
+    target_id = target.id
+    for dueno, otro in ((target_id, None), (admin.id, target_id)):
+        grupo = crear_grupo(db_session, dueno)
+        crear_gasto_completo(
+            db_session,
+            grupo,
+            crear_participante(db_session, grupo, "Quien pone", dueno),
+            crear_participante(db_session, grupo, "Dafne", otro),
+        )
+    db_session.commit()
+    antes = filas_por_tabla(db_session)
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{target_id}",
+        json={"email_confirmacion": "division@argentum.app", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 200, res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
+    assert filas_por_tabla(db_session) == {tabla: n // 2 for tabla, n in antes.items()}
+    assert db_session.scalars(select(GrupoDivision.dueno_id)).all() == [admin.id]
+    dafne = db_session.scalar(
+        select(ParticipanteDivision).where(ParticipanteDivision.nombre == "Dafne")
+    )
+    assert dafne is not None and dafne.usuario_id is None

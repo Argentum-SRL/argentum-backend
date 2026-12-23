@@ -49,7 +49,9 @@ MANEJADORES_MAIN = {
 # (msg en detail y en message).
 # 11 desde 7.1 T1 (17/12/2026): app/routers/deudas.py pasa ErrorDeuda a la respuesta
 # (detail=e.mensaje); sus textos los revisa tests/deudas/test_deudas_debes_api.py (API5).
-DINAMICOS_ESPERADOS = 11
+# 12 desde 7.14 D0 (22/12/2026): app/routers/division.py pasa ErrorDivision igual; sus textos
+# los revisa tests/division/test_division_api.py (AP4).
+DINAMICOS_ESPERADOS = 12
 
 # Lista fija de textos que pueden llegar a str(e) / variables dinámicas (Tarea A).
 TEXTOS_EXCEPCIONES_TAREA_A: list[tuple[str, str]] = [

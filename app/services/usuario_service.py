@@ -580,6 +580,11 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             .values(admin_id=None)
         )
 
+        # 2b. División de gastos (7.14): los grupos de otros quedan con su nombre; los propios
+        # pasan a otra persona con cuenta o se borran.
+        from app.services.division import desvincular_usuario
+        desvincular_usuario(db, usuario_id)
+
         # 3. Modelos con usuario_id directo (respetando orden de FKs: hijos antes que padres)
         from app.models.memoria_comercio import MemoriaComercio
         from app.models.factura import Factura

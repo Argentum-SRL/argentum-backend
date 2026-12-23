@@ -1146,6 +1146,7 @@ from app.routers import auth, onboarding, usuarios, billeteras, transacciones, t
 from app.routers import contenedores
 from app.routers import avisos_cuentas, plazos_fijos
 from app.routers import deudas
+from app.routers import division
 
 app.include_router(salud.router)
 app.include_router(auth.router)
@@ -1181,6 +1182,7 @@ app.include_router(consejos.router)
 app.include_router(plazos_fijos.router)
 app.include_router(avisos_cuentas.router)
 app.include_router(deudas.router)
+app.include_router(division.router)
 
 # Servir archivos estáticos de media (Ignorado por git)
 os.makedirs("media/fotos", exist_ok=True)
