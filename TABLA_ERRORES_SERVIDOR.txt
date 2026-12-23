@@ -390,6 +390,10 @@ VIEJO: Elegí una opción válida.
 NUEVO: Elegí una de las opciones.
 DÓNDE: app/services/que_es_plata_service.py:195
 
+VIEJO: (nuevo, 23/12/2026)
+NUEVO: Ese reintegro no estaba en un resumen pagado.
+DÓNDE: app/services/reintegro_service.py:270
+
 VIEJO: El monto del rendimiento debe ser mayor a 0.
 NUEVO: Ingresá un rendimiento mayor a 0.
 DÓNDE: app/services/rendimiento_billetera_service.py:169

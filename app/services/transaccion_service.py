@@ -780,6 +780,11 @@ def eliminar_transaccion(
             grupo = db.get(GrupoCuotas, transaccion.grupo_cuotas_id)
         
         if grupo:
+            # Si el grupo es un reintegro con tarjeta, recordar si ya entró en un resumen pagado
+            if transaccion.reintegro_de_id is not None and transaccion.tipo_espejo != "parte":
+                from app.services import reintegro_service
+                reintegro_service.recordar_resumen_pagado(db, transaccion)
+
             # 2. Revertir saldo: solo las hijas que movieron el saldo (_afecta_saldo y saldo_aplicado)
             cuotas = db.execute(
                 select(Cuota).options(joinedload(Cuota.transaccion)).where(Cuota.grupo_id == grupo.id)
@@ -895,6 +900,19 @@ def eliminar_transaccion(
         tx_hija = getattr(c, "transaccion", None)
         if tx_hija is not None and isinstance(c.fecha_vencimiento, date) and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento:
             tx_hija.fecha = c.fecha_vencimiento
+
+    # Si se elimina un pago de resumen, limpiar el vínculo recordado en las compras que lo tenían
+    if transaccion.pago_resumen_vencimiento is not None:
+        from sqlalchemy import update
+        db.execute(
+            update(Transaccion)
+            .where(Transaccion.reintegro_pago_id == transaccion.id)
+            .values(
+                reintegro_pago_id=None,
+                reintegro_resumen=None,
+                reintegro_vencimiento=None,
+            )
+        )
 
     # 4. Reversión de percepción impositiva vinculada a este pago (Etapa 3C - Tarea 4.2 y 4.3)
     percepciones_vinculadas = (

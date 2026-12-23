@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.models.usuario import Usuario, Moneda
 from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.models.transaccion import TipoTransaccion
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, GastoParaVincular, QueEsEstaPlataPayload
+from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, ReintegroResumenRead, GastoParaVincular, QueEsEstaPlataPayload
 from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service
 from app.utils.fecha import hoy_argentina
 
@@ -236,6 +236,23 @@ def confirmar_transaccion(
     return transaccion_service.confirmar_transaccion_ia(db, current_user.id, transaccion_id)
 
 
+@router.get("/{transaccion_id}/reintegro/resumen", response_model=ReintegroResumenRead)
+def obtener_resumen_reintegro(
+    transaccion_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """
+    Informa en qué resumen está o iría el reintegro de una compra con tarjeta.
+    """
+    from app.services import reintegro_service
+    return reintegro_service.opciones_resumen_reintegro(
+        db=db,
+        usuario_id=current_user.id,
+        transaccion_id=transaccion_id,
+    )
+
+
 @router.put("/{transaccion_id}/reintegro", response_model=TransaccionRead)
 def registrar_reintegro(
     transaccion_id: UUID,
@@ -254,6 +271,7 @@ def registrar_reintegro(
         monto=data.monto,
         recibido=data.recibido,
         fecha_recibido=data.fecha_recibido,
+        resumen=data.resumen,
     )
 
 

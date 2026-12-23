@@ -54,6 +54,13 @@ class ReintegroPayload(BaseModel):
     monto: DecimalJSON
     recibido: bool
     fecha_recibido: date | None = None
+    resumen: Literal["pagado", "siguiente"] | None = None
+
+
+class ReintegroResumenRead(BaseModel):
+    donde: Literal["pagado", "siguiente"] | None = None
+    vencimiento_pagado: date | None = None
+    vencimiento_siguiente: date | None = None
 
 
 class TransaccionBase(BaseModel):
