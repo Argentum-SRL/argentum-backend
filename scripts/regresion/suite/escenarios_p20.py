@@ -249,7 +249,7 @@ def p20_caso_1(datos):
 
 
 def p20_caso_2(datos):
-    """P20.2: PDF escaneado: texto exacto de SIN_TEXTO y 0 movimientos."""
+    """P20.2: PDF escaneado se lee como foto; si devuelve ILEGIBLE responde aviso de PDF ilegible y 0 movimientos."""
     u = datos[USUARIO_PRUEBAS_EMAIL]["usuario"]
 
     def test(conn, Session, respuestas):
@@ -259,15 +259,13 @@ def p20_caso_2(datos):
         pdf_bytes = _crear_pdf_escaneado()
 
         respuestas.clear()
-        with patch("app.routers.whatsapp.media.descargar_documento_meta", return_value=(pdf_bytes, "application/pdf", None)):
+        with patch("app.routers.whatsapp.media.descargar_documento_meta", return_value=(pdf_bytes, "application/pdf", None)), \
+             patch("app.routers.whatsapp.extraccion_documento.extraer_movimientos_de_imagen", return_value=(None, "ILEGIBLE")) as mock_img:
             _procesar_webhook_whatsapp_sync(make_payload_document(), time.perf_counter())
 
         resp = respuestas[-1][1] if respuestas else ""
-        esperado = (
-            "Ese PDF es una imagen escaneada y no lo puedo leer. "
-            "Mandame una captura."
-        )
-        texto_ok = resp == esperado
+        esperado = "No pude leer el PDF. Mandame una captura o los datos en texto."
+        texto_ok = resp == esperado and mock_img.call_count == 1
 
         txs_despues = conn.execute(select(func.count(Transaccion.id)).where(Transaccion.usuario_id == u.id)).scalar()
         txs_creadas = txs_despues - txs_antes
@@ -422,7 +420,7 @@ def entradas_p20(datos: dict[str, Any]) -> list[dict[str, Any]]:
         },
         {
             "id": "P20.2", "punto": "Punto 20", "match": "exacto",
-            "nombre": "PDF escaneado sin texto seleccionable responde aviso de imagen escaneada",
+            "nombre": "PDF escaneado se lee como foto y ante ILEGIBLE responde aviso de PDF ilegible",
             "ejecutar": lambda: p20_caso_2(datos),
             "esperado": "Texto exacto: True | Creadas: 0",
         },

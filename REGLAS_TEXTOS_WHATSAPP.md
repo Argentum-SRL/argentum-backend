@@ -242,9 +242,15 @@ D16 Facturas y fotos:
         Ya tenías cargado: {descripcion} ({monto}, {fecha}).
         Salteé {un pase | {n} pases} entre tus cuentas. Mandame cada uno aparte:  + lista "- $15.000".
         Salteé {un pago | {n} pagos} con tarjeta. Mandámelos escritos, con la tarjeta y las cuotas:  + lista "- Meli+ $20.990".
+        Salteé {uno | {n}} en otra moneda. {Mandámelo escrito | Mandámelos escritos}, en pesos o en dólares:  + lista "- {descripcion}".
         Salteé {uno que no figura | {n} que no figuran} como aprobado{s}.
+        Sin total: No se ve el total en la foto. Mandame otra donde se vea, o escribime el gasto.
+        Resumen de tarjeta: El pago del resumen se carga en miargentum.com, no por acá.
+        Préstamo: Para anotar un préstamo, escribime el monto y las cuotas, así:  + _saqué un préstamo de 500000 en 12 cuotas_ (igual en PDF).
   Rendimientos: Además anoto el rendimiento de {monto} en {cuenta}{fecha}: no es un ingreso.  /  Anoté el rendimiento de {monto} en {cuenta}.  /  Ya tenías el rendimiento de {fecha} en {cuenta}.  /  Ya tenías cargados los rendimientos de {cuenta} hasta {fecha}.  /  Vi un rendimiento de {monto} que no pude anotar. Cargalo en miargentum.com  /  Veo solo rendimientos: cargalos en miargentum.com o mandame gastos o ingresos.  /  No pude anotar el rendimiento{: motivo}.
-  PDF: los textos de hoy quedan, salvo lo que choca con B y C.
+  PDF: los textos de hoy quedan, salvo lo que choca con B y C. PDF escaneado: se lee como foto.
+       Sin total: No encontré el total en el PDF. Escribime el gasto.
+       Resumen de tarjeta: El pago del resumen se carga en miargentum.com, no por acá.
 D17 Reintegros y "¿Qué es esta plata?":
   Listo, anoté el reintegro de {monto} de {compra}{fecha}.
   Si no era esa compra, decime _borrá eso_.

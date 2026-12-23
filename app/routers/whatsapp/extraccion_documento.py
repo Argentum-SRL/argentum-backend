@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
+import re
 from typing import Any
 import structlog
 
@@ -66,6 +67,12 @@ class ResultadoExtraccion:
     rendimientos: list[MovimientoExtraido] = field(default_factory=list)
     omitidos: list[dict[str, Any]] = field(default_factory=list)
     cuotas: list[CuotaExtraida] = field(default_factory=list)
+    total_documento: Decimal | None = None
+    saldo_anterior: Decimal | None = None
+
+
+PAISES_DOLAR = {"US", "EC", "SV", "PA", "PR"}
+PAISES_EURO = {"ES", "FR", "IT", "DE", "PT", "NL", "BE", "AT", "IE", "GR", "FI", "LU"}
 
 
 ESQUEMA_EXTRACCION: dict[str, Any] = {
@@ -76,6 +83,10 @@ ESQUEMA_EXTRACCION: dict[str, Any] = {
         "schema": {
             "type": "object",
             "properties": {
+                "cabeza_abajo": {
+                    "type": "boolean",
+                    "description": "True si la imagen está dada vuelta 180 grados: las letras se ven patas para arriba y el encabezado quedó abajo. False si se lee derecha o de costado.",
+                },
                 "legible": {
                     "type": "boolean",
                     "description": "True si el documento contiene datos financieros legibles con al menos un monto.",
@@ -87,8 +98,40 @@ ESQUEMA_EXTRACCION: dict[str, Any] = {
                         "comprobante_transferencia",
                         "factura_servicio",
                         "captura_actividad",
+                        "resumen_tarjeta",
+                        "prestamo",
                         "otro",
                     ],
+                },
+                "pais": {
+                    "type": ["string", "null"],
+                    "description": "País donde se emitió, en dos letras (AR, ES, MX, US...). Miralo en la dirección, el teléfono, el identificador fiscal (CUIT es AR; NIF o CIF es ES; RFC es MX) y el impuesto. Si no hay ningún dato, null.",
+                },
+                "total_visible": {
+                    "type": "boolean",
+                    "description": "True si el importe total del documento está impreso y se lee. False si el total quedó cortado, tapado o no figura, aunque se lean los precios de los artículos.",
+                },
+                "total_a_pagar": {
+                    "type": ["number", "null"],
+                    "description": "Solo en factura_servicio: el total a pagar impreso, tal cual, sin recargo por segundo vencimiento. En otros documentos: null.",
+                },
+                "saldo_anterior": {
+                    "type": ["number", "null"],
+                    "description": "Solo en factura_servicio: deuda o saldo anterior impago que ya está sumado dentro de total_a_pagar. Si no hay, es cero o es a favor: null.",
+                },
+                "cargos_periodo": {
+                    "type": ["number", "null"],
+                    "description": "Solo en factura_servicio: el total impreso de los cargos de este período con impuestos, sin deuda ni saldo anterior (total liquidación, cargos del período, total de la factura). Si no figura, null.",
+                },
+                "transferencia": {
+                    "type": ["object", "null"],
+                    "description": "Solo en comprobante_transferencia: nombre completo de quien envía (origen) y de quien recibe (destino), tal como figuran. En otros documentos: null.",
+                    "properties": {
+                        "origen": {"type": ["string", "null"]},
+                        "destino": {"type": ["string", "null"]},
+                    },
+                    "required": ["origen", "destino"],
+                    "additionalProperties": False,
                 },
                 "billetera_texto": {
                     "type": ["string", "null"],
@@ -97,6 +140,10 @@ ESQUEMA_EXTRACCION: dict[str, Any] = {
                 "vencimiento": {
                     "type": ["string", "null"],
                     "description": "Fecha de vencimiento en formato YYYY-MM-DD si es factura de servicio, o null.",
+                },
+                "vencimiento_impreso": {
+                    "type": ["string", "null"],
+                    "description": "La misma fecha de vencimiento, copiada tal cual está impresa (ej: 08/05/2024 o 8 de mayo de 2024), o null.",
                 },
                 "movimientos": {
                     "type": "array",
@@ -114,7 +161,8 @@ ESQUEMA_EXTRACCION: dict[str, Any] = {
                             },
                             "moneda": {
                                 "type": "string",
-                                "enum": ["ARS", "USD"],
+                                "enum": ["ARS", "USD", "OTRA"],
+                                "description": "ARS si es de Argentina y no dice otra moneda. USD solo si dice USD, DOL, U$S, US$ o dólares, o si es de Estados Unidos. OTRA si es en euros (€, EUR), pesos mexicanos, pesos chilenos, reales, guaraníes o cualquier otra moneda: un signo $ de otro país no es ARS.",
                             },
                             "descripcion": {
                                 "type": "string",
@@ -184,10 +232,18 @@ ESQUEMA_EXTRACCION: dict[str, Any] = {
                 },
             },
             "required": [
+                "cabeza_abajo",
                 "legible",
                 "documento_tipo",
+                "pais",
+                "total_visible",
+                "total_a_pagar",
+                "saldo_anterior",
+                "cargos_periodo",
+                "transferencia",
                 "billetera_texto",
                 "vencimiento",
+                "vencimiento_impreso",
                 "movimientos",
                 "cuotas",
             ],
@@ -313,6 +369,22 @@ def normalizar_anio_documento(fecha: date | None, hoy: date) -> date | None:
     return candidata
 
 
+# "Transferencia exitosa", "Acreditada" o "Autorizado" valen lo mismo que "Aprobado"
+_RX_ESTADO_OK = re.compile(
+    r"aprob|acredit|exitos|realizad|complet|confirmad|enviad|recibid|pagad|autorizad|efectuad|"
+    r"procesad|finalizad"
+)
+_RX_ESTADO_MAL = re.compile(
+    r"\bno\b|\bsin\b|rechaz|cancel|anulad|devuelt|fallid|error|pendient|proceso|vencid"
+)
+
+
+def _estado_aprobado(estado: str) -> bool:
+    """Una operación hecha; ante la duda (texto que no se conoce) no lo es."""
+    norm = normalizar_texto(estado)
+    return _RX_ESTADO_OK.search(norm) is not None and _RX_ESTADO_MAL.search(norm) is None
+
+
 def motivo_omision(
     descripcion: str | None,
     tipo_operacion: str | None,
@@ -323,12 +395,12 @@ def motivo_omision(
     """
     Clasificación determinística de movimientos a omitir.
     Evaluada en este orden exacto con normalizar_texto:
-    (a) estado no nulo y que NO contenga "aprob" -> "no_aprobado"
+    (a) estado no nulo que no diga que la operación se hizo (_estado_aprobado) -> "no_aprobado"
     (b) contraparte_es_usuario es True, o descripcion o tipo_operacion normalizados contienen "ingreso de dinero" -> "pase_propio"
     (c) medio_pago normalizado contiene "credito" -> "credito"
     En cualquier otro caso: None.
     """
-    if estado is not None and "aprob" not in normalizar_texto(estado):
+    if estado is not None and estado.strip() and not _estado_aprobado(estado):
         return "no_aprobado"
 
     desc_norm = normalizar_texto(descripcion)
@@ -341,6 +413,99 @@ def motivo_omision(
         return "credito"
 
     return None
+
+
+def nombre_es_usuario(
+    nombre_documento: str | None,
+    nombre_usuario: str | None,
+) -> bool | None:
+    """
+    Determina si un nombre del documento corresponde al usuario comparando solo letras normalizadas.
+    Devuelve None si el usuario tiene menos de dos palabras o el documento no trae nombre.
+    True si la primera palabra del usuario aparece en el documento y además aparece su última palabra
+    entera o una palabra de una sola letra que coincide con su inicial; False en otro caso.
+    """
+    palabras_usuario = re.findall(r"[a-z]+", normalizar_texto(nombre_usuario))
+    palabras_doc = re.findall(r"[a-z]+", normalizar_texto(nombre_documento))
+    if len(palabras_usuario) < 2 or not palabras_doc:
+        return None
+
+    primera = palabras_usuario[0]
+    ultima = palabras_usuario[-1]
+    inicial = ultima[0]
+    conjunto_doc = set(palabras_doc)
+    return primera in conjunto_doc and (ultima in conjunto_doc or inicial in conjunto_doc)
+
+
+def corregir_miles_monto(monto: Decimal | None) -> Decimal | None:
+    """Si el Decimal tiene exactamente 3 decimales (separador de miles mal leído), multiplica por 1000."""
+    if monto is None:
+        return None
+    exp = monto.as_tuple().exponent
+    if isinstance(exp, int) and exp == -3:
+        return (monto * Decimal("1000")).quantize(Decimal("1"))
+    return monto
+
+
+def resolver_moneda_por_pais(moneda: str | None, pais: str | None) -> str:
+    """Ajusta la moneda de un movimiento según el país de emisión del documento."""
+    mon = (moneda or "ARS").strip().upper()
+    pais_norm = (pais or "").strip().upper()
+    if not pais_norm or pais_norm == "AR":
+        return mon
+    if pais_norm in PAISES_EURO:
+        return "OTRA"
+    if pais_norm in PAISES_DOLAR:
+        return "USD" if mon == "ARS" else mon
+    if mon == "ARS":
+        return "OTRA"
+    return mon
+
+
+def corregir_dia_mes(fecha: date | None, impresa: Any) -> date | None:
+    """Si la fecha leída es la impresa con el día y el mes cambiados, devuelve la impresa."""
+    if fecha is None or not impresa:
+        return fecha
+    from app.routers.whatsapp.pdf_documento import fechas_en_texto
+
+    fechas = fechas_en_texto(str(impresa))
+    if len(fechas) != 1:
+        return fecha
+    otra = next(iter(fechas))
+    if otra.year == fecha.year and (otra.day, otra.month) == (fecha.month, fecha.day):
+        return otra
+    return fecha
+
+
+def ajustar_movimiento_transferencia(
+    sentido: str,
+    descripcion: str,
+    contraparte_es_usuario: bool,
+    transferencia: dict[str, Any] | None,
+    nombre_usuario: str,
+) -> tuple[str, str, bool]:
+    """
+    Resuelve sentido, descripción y contraparte_es_usuario para un comprobante de transferencia
+    comparando origen y destino contra el nombre del usuario.
+    """
+    if not isinstance(transferencia, dict):
+        return sentido, descripcion, contraparte_es_usuario
+
+    origen = str(transferencia.get("origen") or "").strip()
+    destino = str(transferencia.get("destino") or "").strip()
+    if not origen and not destino:
+        return sentido, descripcion, contraparte_es_usuario
+
+    es_origen = nombre_es_usuario(origen, nombre_usuario)
+    es_destino = nombre_es_usuario(destino, nombre_usuario)
+
+    if es_origen is True and es_destino is True:
+        return sentido, descripcion, True
+    if es_origen is True and es_destino is not True and destino:
+        return "egreso", destino, False
+    if es_destino is True and es_origen is not True and origen:
+        return "ingreso", origen, False
+    return sentido, descripcion, contraparte_es_usuario
 
 
 def _construir_prompt_sistema_extraccion(
@@ -387,6 +552,16 @@ def _construir_prompt_sistema_extraccion(
         "- Billetera o banco: SOLO en capturas de actividad, extraer en 'billetera_texto' el nombre de la app o banco cuya actividad se muestra. En tickets, facturas y comprobantes de transferencia devolver null.\n"
         "- No limites la cantidad de movimientos: devolvé todos los que veas.\n"
         "- Si no se puede leer ningún monto o la imagen no corresponde a un comprobante financiero, responder legible=false y movimientos=[].\n"
+        "- Moneda: fijate primero en el país. El signo $ solo no alcanza: en un documento de otro país es la moneda de ese país, no pesos argentinos.\n"
+        "- Miles sin decimales: en pesos, un punto seguido de tres cifras separa miles ($ 1.662 es 1662; $ 40.000 es 40000). Algunos tickets usan punto decimal (2690.00 es 2690).\n"
+        "- Tickets: devolvé UN solo movimiento con el total final pagado, después de descuentos y promociones. Nunca un movimiento por artículo, ni el subtotal, ni el efectivo entregado, ni el vuelto, ni la propina sugerida. Si se pagó en cuotas, el monto es el total de la compra, no el de cada cuota.\n"
+        "- Total que no se ve: si el total está cortado, tapado o no figura, total_visible es false. No lo calcules sumando artículos ni lo adivines.\n"
+        "- Nombre en tickets: el del comercio, en el logo o el encabezado. Nunca un artículo, una sucursal, un cajero, un mozo ni el cliente. Si no se ve, descripcion es un texto vacío.\n"
+        "- Facturas de comercios: la factura de una compra o de un trabajo es ticket_compra. factura_servicio es solo la de un servicio que llega todos los meses o bimestres (luz, gas, agua, internet, teléfono, cable, expensas, seguro, impuestos, cuota de colegio o de club).\n"
+        "- Resumen de tarjeta de crédito (con saldo actual y pago mínimo): documento_tipo es resumen_tarjeta y movimientos es [].\n"
+        "- Préstamo otorgado, simulado o aprobado (dice el monto total que se recibe y cuántas cuotas se van a pagar): documento_tipo es prestamo y movimientos es []. Una sola cuota de un préstamo no es prestamo: si está por vencer es factura_servicio, y si ya se pagó es un egreso.\n"
+        "- Fechas: en Argentina son día/mes/año (05/08/2024 es 2024-08-05; 8/5/2024 es 2024-05-08). Leé cada cifra; si no se distingue, null.\n"
+        "- Listas de precios, menús, folletos, carteles, tickets de entrada a un estacionamiento sin importe y catálogos no son comprobantes: legible=false.\n"
     )
 
     if nombre_anonimo:
@@ -406,19 +581,35 @@ def _procesar_y_validar_respuesta_extraccion(
     data: dict[str, Any],
     categorias_usuario: list[str] | None,
     hoy: date,
+    nombre_usuario: str = "",
 ) -> tuple[ResultadoExtraccion | None, str | None]:
     """
     Procesa y valida la respuesta estructurada de OpenAI para imagen o PDF.
-    Aplica las reglas 4d:
+    Aplica las reglas 4d y de lectura robusta de documentos:
+    - resumen_tarjeta y prestamo se rechazan antes de evaluar legible; luego legible y total_visible.
+    - Miles de 3 decimales, moneda por país (omitiendo otra_moneda), transferencias y saldo anterior.
     - Categoría que no está en categorias_usuario queda en None. Si coincide, queda como figura en la lista.
     - Si documento_tipo no es factura_servicio: vencimiento None y cuotas [].
     - Vencimiento inválido o fuera de [hoy - 60, hoy + 120]: queda en None.
     - Si alguna cuota tiene fecha inválida o fuera de esa ventana, o monto <= 0: cuotas [] y vencimiento None.
     """
+    doc_tipo = str(data.get("documento_tipo") or "otro")
+    if doc_tipo == "resumen_tarjeta":
+        return None, "RESUMEN_TARJETA"
+    if doc_tipo == "prestamo":
+        return None, "PRESTAMO"
+
     if not data.get("legible"):
         return None, "ILEGIBLE"
 
-    doc_tipo = str(data.get("documento_tipo") or "otro")
+    if (
+        data.get("total_visible") is False
+        and doc_tipo in {"ticket_compra", "factura_servicio", "comprobante_transferencia"}
+    ):
+        return None, "SIN_TOTAL"
+
+    pais_doc = data.get("pais")
+    transferencia_doc = data.get("transferencia")
 
     cat_map_norm: dict[str, str] = {}
     if categorias_usuario:
@@ -431,7 +622,7 @@ def _procesar_y_validar_respuesta_extraccion(
     omitidos: list[dict[str, Any]] = []
 
     for m in raw_movs:
-        monto_dec = parsear_monto_documento(m.get("monto"))
+        monto_dec = corregir_miles_monto(parsear_monto_documento(m.get("monto")))
         if monto_dec is None or monto_dec <= Decimal("0"):
             continue
         fecha_obj = parsear_fecha_documento(m.get("fecha"))
@@ -444,12 +635,30 @@ def _procesar_y_validar_respuesta_extraccion(
             )
         fecha_obj = fecha_norm
         sentido_raw = m.get("sentido")
-        moneda_str = str(m.get("moneda") or "ARS").upper()
+        moneda_str = resolver_moneda_por_pais(m.get("moneda"), pais_doc)
         desc_str = str(m.get("descripcion") or "").strip()
         tipo_op = m.get("tipo_operacion")
         medio_p = m.get("medio_pago")
         est = m.get("estado")
         es_usuario = bool(m.get("contraparte_es_usuario", False))
+
+        if doc_tipo == "comprobante_transferencia" and len(raw_movs) == 1:
+            sentido_raw, desc_str, es_usuario = ajustar_movimiento_transferencia(
+                sentido=str(sentido_raw or "egreso"),
+                descripcion=desc_str,
+                contraparte_es_usuario=es_usuario,
+                transferencia=transferencia_doc,
+                nombre_usuario=nombre_usuario,
+            )
+
+        if moneda_str == "OTRA":
+            omitidos.append({
+                "motivo": "otra_moneda",
+                "descripcion": desc_str or "Movimiento",
+                "monto": monto_dec,
+                "moneda": moneda_str,
+            })
+            continue
 
         cat_raw = m.get("categoria")
         cat_final: str | None = None
@@ -524,9 +733,22 @@ def _procesar_y_validar_respuesta_extraccion(
 
     venc_obj: date | None = None
     cuotas_validas: list[CuotaExtraida] = []
+    total_documento_res: Decimal | None = None
+    saldo_anterior_res: Decimal | None = None
 
     if doc_tipo == "factura_servicio":
-        venc_parsed = parsear_fecha_documento(data.get("vencimiento"))
+        venc_parsed = corregir_dia_mes(
+            parsear_fecha_documento(data.get("vencimiento")), data.get("vencimiento_impreso")
+        )
+        total_a_pagar_dec = corregir_miles_monto(parsear_monto_documento(data.get("total_a_pagar")))
+        saldo_anterior_dec = corregir_miles_monto(
+            parsear_monto_documento(data.get("saldo_anterior"))
+        )
+        cargos_dec = corregir_miles_monto(parsear_monto_documento(data.get("cargos_periodo")))
+        suma_exacta = (
+            None not in (total_a_pagar_dec, saldo_anterior_dec, cargos_dec)
+            and abs(saldo_anterior_dec + cargos_dec - total_a_pagar_dec) <= Decimal("1")
+        )
         if venc_parsed is not None:
             if (hoy - timedelta(days=60)) <= venc_parsed <= (hoy + timedelta(days=120)):
                 venc_obj = venc_parsed
@@ -535,7 +757,7 @@ def _procesar_y_validar_respuesta_extraccion(
         cuotas_invalida = False
         for c in raw_cuotas:
             c_venc = parsear_fecha_documento(c.get("vencimiento"))
-            c_monto = parsear_monto_documento(c.get("monto"))
+            c_monto = corregir_miles_monto(parsear_monto_documento(c.get("monto")))
             if (
                 c_venc is None
                 or c_venc < (hoy - timedelta(days=60))
@@ -550,12 +772,36 @@ def _procesar_y_validar_respuesta_extraccion(
         if cuotas_invalida:
             cuotas_validas = []
             venc_obj = None
+        elif suma_exacta and cuotas_validas and all(
+            c.monto == total_a_pagar_dec for c in cuotas_validas
+        ):
+            # Primer y segundo vencimiento del mismo total con deuda anterior: no son cuotas
+            venc_obj = venc_obj or min(c.vencimiento for c in cuotas_validas)
+            cuotas_validas = []
         elif cuotas_validas:
             cuota_temprana = min(cuotas_validas, key=lambda c: c.vencimiento)
             if movs_validos:
                 movs_validos = [movs_validos[0]]
                 movs_validos[0].monto = cuota_temprana.monto
             venc_obj = cuota_temprana.vencimiento
+
+        if not cuotas_validas and len(movs_validos) == 1:
+            # Si los cargos del período ya son el total, la deuda está informada aparte
+            deuda_aparte = (
+                cargos_dec is not None
+                and total_a_pagar_dec is not None
+                and abs(total_a_pagar_dec - cargos_dec) <= Decimal("1")
+            )
+            if (
+                not deuda_aparte
+                and total_a_pagar_dec is not None
+                and saldo_anterior_dec is not None
+                and total_a_pagar_dec > saldo_anterior_dec > Decimal("0")
+                and saldo_anterior_dec == saldo_anterior_dec.quantize(Decimal("0.01"))
+            ):
+                movs_validos[0].monto = total_a_pagar_dec - saldo_anterior_dec
+                total_documento_res = total_a_pagar_dec
+                saldo_anterior_res = saldo_anterior_dec
 
     total_vistos = 1 if (doc_tipo == "factura_servicio" and cuotas_validas) else len(movs_validos)
     movs_top10 = movs_validos[:10]
@@ -569,6 +815,8 @@ def _procesar_y_validar_respuesta_extraccion(
         rendimientos=rendimientos_validos,
         omitidos=omitidos,
         cuotas=cuotas_validas,
+        total_documento=total_documento_res,
+        saldo_anterior=saldo_anterior_res,
     )
     return resultado, None
 
@@ -580,24 +828,58 @@ def extraer_movimientos_de_imagen(
     categorias_usuario: list[str] | None = None,
     usuario_id: Any | None = None,
     max_bytes: int = 5 * 1024 * 1024,
+    imagenes_extra: list[bytes] | None = None,
+    enderezar: bool = True,
 ) -> tuple[ResultadoExtraccion | None, str | None]:
     """
     Analiza una imagen con GPT-4o Vision y Structured Outputs devolviendo un ResultadoExtraccion.
-    Aplica límite de 5 MB, anonimizado de usuario y prompt de seguridad.
+    Prepara la imagen, aplica límite de 5 MB, anonimizado de usuario y prompt de seguridad.
+    Si la foto está cabeza abajo (se confunden 6 y 9), la da vuelta y la lee una sola vez más.
     Retorna (resultado, None) o (None, motivo_error).
     """
-    if len(image_bytes) > max_bytes:
-        logger.warning("whatsapp_imagen_tamano_excedido", bytes=len(image_bytes), max_bytes=max_bytes)
-        return None, "TAMANO_EXCEDIDO"
-
     content_type = mime_type or "image/jpeg"
     if ";" in content_type:
         content_type = content_type.split(";")[0].strip()
+
+    from app.routers.whatsapp.imagen_documento import dar_vuelta, preparar_imagen
+
+    image_bytes, content_type = preparar_imagen(image_bytes, content_type)
+
+    if len(image_bytes) > max_bytes:
+        logger.warning("whatsapp_imagen_tamano_excedido", bytes=len(image_bytes), max_bytes=max_bytes)
+        return None, "TAMANO_EXCEDIDO"
 
     prompt_sistema = _construir_prompt_sistema_extraccion(nombre_usuario, categorias_usuario)
 
     try:
         image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+        contenido_usuario: list[dict[str, Any]] = [
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{content_type};base64,{image_b64}",
+                    "detail": "high",
+                },
+            }
+        ]
+        for extra_bytes in imagenes_extra or []:
+            extra_b64 = base64.b64encode(extra_bytes).decode("utf-8")
+            contenido_usuario.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:image/jpeg;base64,{extra_b64}",
+                        "detail": "high",
+                    },
+                }
+            )
+        contenido_usuario.append(
+            {
+                "type": "text",
+                "text": "Analizá este comprobante o captura y extraé los movimientos según el esquema estructurado.",
+            }
+        )
+
         client_oai = get_openai_client()
         esquema = esquema_con_categorias(categorias_usuario)
 
@@ -611,19 +893,7 @@ def extraer_movimientos_de_imagen(
                 },
                 {
                     "role": "user",
-                    "content": [
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:{content_type};base64,{image_b64}",
-                                "detail": "high",
-                            },
-                        },
-                        {
-                            "type": "text",
-                            "text": "Analizá este comprobante o captura y extraé los movimientos según el esquema estructurado.",
-                        },
-                    ],
+                    "content": contenido_usuario,
                 },
             ],
             response_format=esquema,
@@ -643,8 +913,17 @@ def extraer_movimientos_de_imagen(
             return None, "ILEGIBLE"
 
         data = json.loads(content)
+        if enderezar and not imagenes_extra and data.get("cabeza_abajo") is True:
+            derecha = dar_vuelta(image_bytes)
+            if derecha is not None:
+                return extraer_movimientos_de_imagen(
+                    derecha, "image/jpeg", nombre_usuario, categorias_usuario, usuario_id,
+                    max_bytes, enderezar=False,
+                )
         hoy = hoy_argentina()
-        return _procesar_y_validar_respuesta_extraccion(data, categorias_usuario, hoy)
+        return _procesar_y_validar_respuesta_extraccion(
+            data, categorias_usuario, hoy, nombre_usuario=nombre_usuario
+        )
 
     except Exception:
         logger.exception("Error al analizar imagen de WhatsApp con Structured Outputs")
@@ -703,7 +982,9 @@ def extraer_movimientos_de_texto_pdf(
 
         data = json.loads(content)
         hoy = hoy_argentina()
-        resultado, err = _procesar_y_validar_respuesta_extraccion(data, categorias_usuario, hoy)
+        resultado, err = _procesar_y_validar_respuesta_extraccion(
+            data, categorias_usuario, hoy, nombre_usuario=nombre_usuario
+        )
         if resultado is not None:
             if resultado.vencimiento is not None and fecha_solo_fiscal(resultado.vencimiento, texto):
                 resultado.vencimiento = None

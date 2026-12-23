@@ -365,10 +365,11 @@ def preparar_rendimientos(
 
 def formatear_lineas_omitidos(omitidos: list[dict[str, Any]] | None) -> list[str]:
     """
-    Genera las líneas de texto fijo para movimientos omitidos según Decisión 5:
-    - pase_propio: "Salteé {n} pase entre tus cuentas ({montos separados por coma}). Si querés registrarlos, mandame cada uno como una transferencia entre tus cuentas." (plural: "pases entre tus cuentas"). Sin nombres.
-    - credito: "Salteé {n} pago con tarjeta de crédito ({descripcion monto, separados por coma}): necesito la tarjeta y las cuotas. Mandámelo escrito." (plural: "pagos con tarjeta de crédito").
-    - no_aprobado: "Salteé {n} movimiento que no figura como aprobado." (plural: "movimientos que no figuran como aprobados").
+    Genera las líneas de texto fijo para movimientos omitidos:
+    - pase_propio: lista de montos de pases entre cuentas propias.
+    - credito: lista de pagos con tarjeta de crédito (descripción y monto).
+    - otra_moneda: lista de movimientos en otra moneda (solo descripción, sin monto).
+    - no_aprobado: cantidad de movimientos que no figuran como aprobados.
     """
     if not omitidos:
         return []
@@ -409,6 +410,22 @@ def formatear_lineas_omitidos(omitidos: list[dict[str, Any]] | None) -> list[str
             m_mon = c.get("moneda", "ARS") if isinstance(c, dict) else getattr(c, "moneda", "ARS")
             m_fmt = formatear_monto(m_val, m_mon, con_decimales=False)
             lineas.append(f"- {desc} {m_fmt}")
+
+    otra_moneda = [
+        o for o in omitidos
+        if (o.get("motivo") if isinstance(o, dict) else getattr(o, "motivo", None)) == "otra_moneda"
+    ]
+    if otra_moneda:
+        n = len(otra_moneda)
+        cab = (
+            "Salteé uno en otra moneda. Mandámelo escrito, en pesos o en dólares:"
+            if n == 1
+            else f"Salteé {n} en otra moneda. Mandámelos escritos, en pesos o en dólares:"
+        )
+        lineas.append(cab)
+        for om in otra_moneda:
+            desc = (om.get("descripcion") if isinstance(om, dict) else getattr(om, "descripcion", None)) or "Movimiento"
+            lineas.append(f"- {desc}")
 
     no_aprobados = [
         o for o in omitidos

@@ -162,6 +162,126 @@ def procesar_vinculacion_o_desconocido(ctx: ContextoMensaje) -> None:
         return
 
 
+TEXTO_PRESTAMO = (
+    "Para anotar un préstamo, escribime el monto y las cuotas, así:\n"
+    "_saqué un préstamo de 500000 en 12 cuotas_"
+)
+
+
+def _procesar_foto_entrada(
+    ctx: ContextoMensaje,
+    image_bytes: bytes | None,
+    mime_type: str,
+    caption: str,
+    segundos_medianoche: int,
+    t_media_start: float,
+) -> None:
+    """
+    Ejecuta el flujo compartido para fotos y archivos de imagen:
+    verifica cupo, invoca el lector de imágenes y traduce errores a mensajes fijos.
+    """
+    if not image_bytes:
+        whatsapp_service.enviar_whatsapp(
+            ctx.from_number, "No pude leer la foto. Escribime los datos."
+        )
+        ctx.terminado = True
+        return
+
+    from app.services.uso_ia_service import verificar_cupo_ia
+
+    permitido, texto_cupo = verificar_cupo_ia(ctx.db, ctx.usuario, "archivo")
+    if not permitido:
+        texto_cupo = texto_cupo_wpp(texto_cupo, "archivo")
+        id_usr = str(ctx.usuario.id) if ctx.usuario else ctx.from_number
+        if avisar_una_vez("aviso_tope_ia", id_usr, segundos_medianoche):
+            whatsapp_service.enviar_whatsapp(ctx.from_number, texto_cupo)
+        if ctx.usuario:
+            from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
+
+            nueva_conv = ConversacionWpp(
+                usuario_id=ctx.usuario.id,
+                wamid=ctx.wamid,
+                mensaje_usuario=caption or "[Imagen]",
+                tipo_mensaje=TipoMensajeWpp.IMAGEN,
+                transcripcion=None,
+                mensaje_bot=texto_cupo,
+                intent_detectado="tope_superado",
+                entidades={},
+                accion_ejecutada=None,
+                confianza=Decimal("1.000"),
+                slot_filling_activo=False,
+                slot_filling_estado=None,
+            )
+            ctx.db.add(nueva_conv)
+            ctx.db.commit()
+        ctx.terminado = True
+        return
+
+    nombre_usuario = (
+        f"{ctx.usuario.nombre or ''} {ctx.usuario.apellido or ''}".strip()
+        if ctx.usuario
+        else ""
+    )
+    categorias_usuario = obtener_categorias_permitidas(ctx.db)
+    resultado_extraccion, error_img = extraer_movimientos_de_imagen(
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        nombre_usuario=nombre_usuario,
+        categorias_usuario=categorias_usuario,
+        usuario_id=ctx.usuario.id if ctx.usuario else None,
+    )
+    t_media_end = time.perf_counter()
+    logger.info(
+        "[LATENCIA][MEDIA-IMAGEN] Análisis GPT-4o Vision: %.2fs",
+        t_media_end - t_media_start,
+    )
+
+    if error_img == "TAMANO_EXCEDIDO":
+        whatsapp_service.enviar_whatsapp(
+            ctx.from_number,
+            "La foto es muy pesada (máximo 5 MB). Mandá una más liviana.",
+        )
+        ctx.terminado = True
+        return
+
+    if error_img == "RESUMEN_TARJETA":
+        whatsapp_service.enviar_whatsapp(
+            ctx.from_number,
+            "El pago del resumen se carga en miargentum.com, no por acá.",
+        )
+        ctx.terminado = True
+        return
+
+    if error_img == "PRESTAMO":
+        whatsapp_service.enviar_whatsapp(ctx.from_number, TEXTO_PRESTAMO)
+        ctx.terminado = True
+        return
+
+    if error_img == "SIN_TOTAL":
+        whatsapp_service.enviar_whatsapp(
+            ctx.from_number,
+            "No se ve el total en la foto. Mandame otra donde se vea, o escribime el gasto.",
+        )
+        ctx.terminado = True
+        return
+
+    if resultado_extraccion:
+        ctx.extraccion = resultado_extraccion
+        ctx.es_imagen = True
+        ctx.caption_imagen = caption
+        logger.info(
+            "whatsapp_imagen_extraida_exitosamente",
+            tipo=resultado_extraccion.documento_tipo,
+            movimientos=len(resultado_extraccion.movimientos),
+        )
+        return
+
+    whatsapp_service.enviar_whatsapp(
+        ctx.from_number, "No pude leer la foto. Escribime los datos."
+    )
+    ctx.terminado = True
+
+
 def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
     """
     Procesa el medio de entrada (texto, audio o imagen) y realiza las validaciones tempranas de longitud.
@@ -270,82 +390,19 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
         caption = image_obj.get("caption") or ""
         media_id = image_obj.get("id")
         mime_type = image_obj.get("mime_type", "image/jpeg")
-        nombre_usuario = f"{ctx.usuario.nombre or ''} {ctx.usuario.apellido or ''}".strip() if ctx.usuario else ""
 
         if media_id:
             t_media_start = time.perf_counter()
             image_bytes, mime = _descargar_medio_meta(media_id)
-            if not image_bytes:
-                whatsapp_service.enviar_whatsapp(
-                    ctx.from_number, "No pude leer la foto. Escribime los datos."
-                )
-                ctx.terminado = True
-                return
-
-            from app.services.uso_ia_service import verificar_cupo_ia
-            permitido, texto_cupo = verificar_cupo_ia(ctx.db, ctx.usuario, "archivo")
-            if not permitido:
-                texto_cupo = texto_cupo_wpp(texto_cupo, "archivo")
-                id_usr = str(ctx.usuario.id) if ctx.usuario else ctx.from_number
-                if avisar_una_vez("aviso_tope_ia", id_usr, segundos_medianoche):
-                    whatsapp_service.enviar_whatsapp(ctx.from_number, texto_cupo)
-                if ctx.usuario:
-                    from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
-                    nueva_conv = ConversacionWpp(
-                        usuario_id=ctx.usuario.id,
-                        wamid=ctx.wamid,
-                        mensaje_usuario=caption or "[Imagen]",
-                        tipo_mensaje=TipoMensajeWpp.IMAGEN,
-                        transcripcion=None,
-                        mensaje_bot=texto_cupo,
-                        intent_detectado="tope_superado",
-                        entidades={},
-                        accion_ejecutada=None,
-                        confianza=Decimal("1.000"),
-                        slot_filling_activo=False,
-                        slot_filling_estado=None,
-                    )
-                    ctx.db.add(nueva_conv)
-                    ctx.db.commit()
-                ctx.terminado = True
-                return
-
-            categorias_usuario = obtener_categorias_permitidas(ctx.db)
-            resultado_extraccion, error_img = extraer_movimientos_de_imagen(
+            _procesar_foto_entrada(
+                ctx=ctx,
                 image_bytes=image_bytes,
                 mime_type=mime or mime_type,
-                nombre_usuario=nombre_usuario,
-                categorias_usuario=categorias_usuario,
-                usuario_id=ctx.usuario.id if ctx.usuario else None,
+                caption=caption,
+                segundos_medianoche=segundos_medianoche,
+                t_media_start=t_media_start,
             )
-            t_media_end = time.perf_counter()
-            logger.info(
-                "[LATENCIA][MEDIA-IMAGEN] Análisis GPT-4o Vision: %.2fs",
-                t_media_end - t_media_start,
-            )
-
-            if error_img == "TAMANO_EXCEDIDO":
-                whatsapp_service.enviar_whatsapp(
-                    ctx.from_number,
-                    "La foto es muy pesada (máximo 5 MB). Mandá una más liviana.",
-                )
-                ctx.terminado = True
-                return
-
-            if resultado_extraccion:
-                ctx.extraccion = resultado_extraccion
-                ctx.es_imagen = True
-                ctx.caption_imagen = caption
-                logger.info(
-                    "whatsapp_imagen_extraida_exitosamente",
-                    tipo=resultado_extraccion.documento_tipo,
-                    movimientos=len(resultado_extraccion.movimientos),
-                )
-            else:
-                whatsapp_service.enviar_whatsapp(
-                    ctx.from_number, "No pude leer la foto. Escribime los datos."
-                )
-                ctx.terminado = True
+            if ctx.terminado:
                 return
         else:
             whatsapp_service.enviar_whatsapp(
@@ -355,7 +412,11 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
             return
 
     elif ctx.msg_type == "document":
-        from app.routers.whatsapp.extraccion_documento import extraer_movimientos_de_texto_pdf
+        from app.routers.whatsapp.extraccion_documento import (
+            extraer_movimientos_de_imagen as _extraer_imagen_pdf,
+            extraer_movimientos_de_texto_pdf,
+        )
+        from app.routers.whatsapp.imagen_documento import paginas_pdf_a_imagenes
         from app.routers.whatsapp.media import descargar_documento_meta
         from app.routers.whatsapp.pdf_documento import (
             leer_texto_pdf,
@@ -369,9 +430,55 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
         mime_type = doc_obj.get("mime_type") or ""
         filename = doc_obj.get("filename") or ""
 
-        es_mime_pdf = (mime_type.lower() == "application/pdf") or (mime_type.lower().startswith("application/pdf;"))
-        es_nombre_pdf = filename.lower().endswith(".pdf")
-        if not (es_mime_pdf or es_nombre_pdf):
+        mime_lower = mime_type.lower()
+        nombre_lower = filename.lower()
+        es_mime_pdf = (mime_lower == "application/pdf") or mime_lower.startswith("application/pdf;")
+        es_nombre_pdf = nombre_lower.endswith(".pdf")
+        es_pdf = es_mime_pdf or es_nombre_pdf
+
+        exts_imagen = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
+        es_doc_imagen = (not es_pdf) and (
+            mime_lower.startswith("image/") or nombre_lower.endswith(exts_imagen)
+        )
+
+        if es_doc_imagen:
+            if not media_id:
+                whatsapp_service.enviar_whatsapp(
+                    ctx.from_number, "No pude leer la foto. Escribime los datos."
+                )
+                ctx.terminado = True
+                return
+
+            t_media_start = time.perf_counter()
+            img_bytes, mime_desc, error_descarga = descargar_documento_meta(
+                media_id=media_id,
+                max_bytes=10 * 1024 * 1024,
+            )
+            if error_descarga == "TAMANO_EXCEDIDO":
+                whatsapp_service.enviar_whatsapp(
+                    ctx.from_number,
+                    "La foto es muy pesada (máximo 5 MB). Mandá una más liviana.",
+                )
+                ctx.terminado = True
+                return
+            if error_descarga or not img_bytes:
+                whatsapp_service.enviar_whatsapp(
+                    ctx.from_number, "No pude leer la foto. Escribime los datos."
+                )
+                ctx.terminado = True
+                return
+
+            _procesar_foto_entrada(
+                ctx=ctx,
+                image_bytes=img_bytes,
+                mime_type=mime_desc or mime_type or "image/jpeg",
+                caption=caption,
+                segundos_medianoche=segundos_medianoche,
+                t_media_start=t_media_start,
+            )
+            return
+
+        if not es_pdf:
             whatsapp_service.enviar_whatsapp(
                 ctx.from_number,
                 "Por ahora leo comprobantes en PDF o en foto. Mandame el PDF o una captura.",
@@ -407,17 +514,11 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
             return
 
         texto_pdf, error_pdf = leer_texto_pdf(pdf_bytes, max_paginas=6)
+        es_pdf_escaneado = error_pdf == "SIN_TEXTO"
         if error_pdf == "DEMASIADAS_PAGINAS":
             whatsapp_service.enviar_whatsapp(
                 ctx.from_number,
                 "El PDF tiene más de 6 páginas. Mandame solo la página con el total o una captura.",
-            )
-            ctx.terminado = True
-            return
-        elif error_pdf == "SIN_TEXTO":
-            whatsapp_service.enviar_whatsapp(
-                ctx.from_number,
-                "Ese PDF es una imagen escaneada y no lo puedo leer. Mandame una captura.",
             )
             ctx.terminado = True
             return
@@ -428,7 +529,7 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
             )
             ctx.terminado = True
             return
-        elif error_pdf or not texto_pdf:
+        elif not es_pdf_escaneado and (error_pdf or not texto_pdf):
             whatsapp_service.enviar_whatsapp(
                 ctx.from_number,
                 "No pude leer el PDF. Mandame una captura o los datos en texto.",
@@ -466,12 +567,51 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
 
         nombre_usuario = f"{ctx.usuario.nombre or ''} {ctx.usuario.apellido or ''}".strip() if ctx.usuario else ""
         categorias_usuario = obtener_categorias_permitidas(ctx.db)
-        resultado_extraccion, error_ext = extraer_movimientos_de_texto_pdf(
-            texto=texto_pdf,
-            nombre_usuario=nombre_usuario,
-            categorias_usuario=categorias_usuario,
-            usuario_id=ctx.usuario.id if ctx.usuario else None,
-        )
+        if es_pdf_escaneado:
+            paginas_imgs = paginas_pdf_a_imagenes(pdf_bytes)
+            if not paginas_imgs:
+                whatsapp_service.enviar_whatsapp(
+                    ctx.from_number,
+                    "No pude leer el PDF. Mandame una captura o los datos en texto.",
+                )
+                ctx.terminado = True
+                return
+            resultado_extraccion, error_ext = _extraer_imagen_pdf(
+                paginas_imgs[0],
+                "image/jpeg",
+                nombre_usuario=nombre_usuario,
+                categorias_usuario=categorias_usuario,
+                usuario_id=ctx.usuario.id if ctx.usuario else None,
+                imagenes_extra=paginas_imgs[1:] or None,
+            )
+        else:
+            resultado_extraccion, error_ext = extraer_movimientos_de_texto_pdf(
+                texto=texto_pdf,
+                nombre_usuario=nombre_usuario,
+                categorias_usuario=categorias_usuario,
+                usuario_id=ctx.usuario.id if ctx.usuario else None,
+            )
+
+        if error_ext == "RESUMEN_TARJETA":
+            whatsapp_service.enviar_whatsapp(
+                ctx.from_number,
+                "El pago del resumen se carga en miargentum.com, no por acá.",
+            )
+            ctx.terminado = True
+            return
+
+        if error_ext == "PRESTAMO":
+            whatsapp_service.enviar_whatsapp(ctx.from_number, TEXTO_PRESTAMO)
+            ctx.terminado = True
+            return
+
+        if error_ext == "SIN_TOTAL":
+            whatsapp_service.enviar_whatsapp(
+                ctx.from_number,
+                "No encontré el total en el PDF. Escribime el gasto.",
+            )
+            ctx.terminado = True
+            return
 
         if not resultado_extraccion:
             whatsapp_service.enviar_whatsapp(
@@ -481,7 +621,7 @@ def procesar_entrada_medios_y_texto(ctx: ContextoMensaje) -> None:
             ctx.terminado = True
             return
 
-        if not verificar_extraccion_contra_texto(resultado_extraccion, texto_pdf):
+        if not es_pdf_escaneado and not verificar_extraccion_contra_texto(resultado_extraccion, texto_pdf):
             whatsapp_service.enviar_whatsapp(
                 ctx.from_number,
                 "No pude confirmar el monto o el vencimiento en el PDF. Mandame una captura.",
