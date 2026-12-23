@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
@@ -105,13 +105,14 @@ def cambiar_grupo(
     version: int,
     nombre: Optional[str] = None,
     moneda: Optional[Moneda] = None,
+    aprueba_dueno: Optional[bool] = None,
 ) -> GrupoDivision:
-    """Cambia nombre y/o moneda propuesta del grupo. Sin cambios reales, no sube versión."""
+    """Cambia nombre, moneda y/o aprueba_dueno del grupo. Sin cambios reales, no sube versión."""
     if grupo.version != version:
         raise ErrorDivision(errores.GRUPO_CAMBIO, 409)
 
-    antes: dict[str, str] = {}
-    despues: dict[str, str] = {}
+    antes: dict[str, Any] = {}
+    despues: dict[str, Any] = {}
     if nombre is not None:
         limpio = _limpiar_nombre_grupo(nombre)
         if limpio != grupo.nombre:
@@ -122,6 +123,10 @@ def cambiar_grupo(
         antes["moneda"] = grupo.moneda.value
         despues["moneda"] = moneda.value
         grupo.moneda = moneda
+    if aprueba_dueno is not None and aprueba_dueno != grupo.aprueba_dueno:
+        antes["aprueba_dueno"] = grupo.aprueba_dueno
+        despues["aprueba_dueno"] = aprueba_dueno
+        grupo.aprueba_dueno = aprueba_dueno
 
     if not despues:
         return grupo

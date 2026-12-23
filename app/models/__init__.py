@@ -50,6 +50,7 @@ from app.models.meta_cuenta import MetaCuenta
 from app.models.deuda import Deuda, MovimientoDeuda
 from app.models.division import (
     AnotacionDivision,
+    ClaveInvitadoDivision,
     ConsumoItemDivision,
     EventoDivision,
     GastoDivision,
@@ -60,6 +61,7 @@ from app.models.division import (
     ParteGastoDivision,
     ParticipanteDivision,
     PaseDivision,
+    SesionInvitadoDivision,
 )
 
 __all__ = [
@@ -67,6 +69,7 @@ __all__ = [
     "Deuda",
     "MovimientoDeuda",
     "AnotacionDivision",
+    "ClaveInvitadoDivision",
     "ConsumoItemDivision",
     "EventoDivision",
     "GastoDivision",
@@ -77,6 +80,7 @@ __all__ = [
     "ParteGastoDivision",
     "ParticipanteDivision",
     "PaseDivision",
+    "SesionInvitadoDivision",
     "Contenedor",
     "MetaCuenta",
     "ConsejoEmitido",

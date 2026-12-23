@@ -19,6 +19,7 @@ from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.deuda import ROL_COBRADO, ROL_DEVUELTO, ROL_PERDON
 from app.models.division import (
     ANOTACION_ANOTADO,
+    ANOTACION_NO_ANOTADO,
     ANOTACION_SIN_CUENTA,
     PASE_RECHAZADO,
     AnotacionDivision,
@@ -79,13 +80,18 @@ def sincronizar_perdon(
     """Sincroniza un perdón en las finanzas del participante si es 'de' o 'a'."""
     usuario_id = p.usuario_id
     anot = _buscar_anotacion(db, pase.id, p.id)
+    if anot is not None and anot.congelada:
+        return
     cuenta = pase.borrado_en is None and pase.estado != PASE_RECHAZADO
 
     if not cuenta:
         if anot is not None:
             deshacer(db, anot)
-            if pase.borrado_en is None and anot.datos_pago is None:
-                db.delete(anot)
+            if pase.borrado_en is None:
+                if anot.datos_pago is None:
+                    db.delete(anot)
+                else:
+                    anot.estado = ANOTACION_NO_ANOTADO
                 db.flush()
         return
 

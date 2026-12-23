@@ -84,6 +84,21 @@ ANOTAR_PREGUNTAR = "preguntar"
 ANOTAR_NUNCA = "nunca"
 OPCIONES_ANOTAR = (ANOTAR_SIEMPRE, ANOTAR_PREGUNTAR, ANOTAR_NUNCA)
 
+# Quién puede tocar los gastos y pases de un grupo: todos, o quien los cargó y el dueño.
+EDITAN_TODOS = "todos"
+EDITAN_PROPIOS = "propios"
+OPCIONES_EDITAN = (EDITAN_TODOS, EDITAN_PROPIOS)
+
+# Quién resuelve un "esto no fue así": el dueño, o también quien cargó el gasto.
+RESUELVEN_DUENO = "dueno"
+RESUELVEN_PARTES = "partes"
+OPCIONES_RESUELVEN = (RESUELVEN_DUENO, RESUELVEN_PARTES)
+
+AVISOS_TODOS = "todos"
+AVISOS_MIOS = "mios"
+AVISOS_NUNCA = "nunca"
+OPCIONES_AVISOS = (AVISOS_TODOS, AVISOS_MIOS, AVISOS_NUNCA)
+
 ANOTACION_ANOTADO = "anotado"
 ANOTACION_FALTA_PAGO = "falta_pago"
 ANOTACION_SIN_CUENTA = "sin_cuenta"
@@ -122,6 +137,8 @@ class GrupoDivision(Base):
     __table_args__ = (
         CheckConstraint(_en("estado", ESTADOS_GRUPO), name="ck_grupos_division_estado"),
         CheckConstraint("version > 0", name="ck_grupos_division_version"),
+        CheckConstraint(_en("editan", OPCIONES_EDITAN), name="ck_grupos_division_editan"),
+        CheckConstraint(_en("resuelven", OPCIONES_RESUELVEN), name="ck_grupos_division_resuelven"),
         Index("ix_grupos_division_dueno_estado", "dueno_id", "estado"),
     )
 
@@ -137,6 +154,12 @@ class GrupoDivision(Base):
     # Los gastos nuevos los aprueba el dueño (decisión DT-2: opcional, apagado).
     aprueba_dueno: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    editan: Mapped[str] = mapped_column(
+        String(10), nullable=False, default=EDITAN_TODOS, server_default=EDITAN_TODOS
+    )
+    resuelven: Mapped[str] = mapped_column(
+        String(10), nullable=False, default=RESUELVEN_DUENO, server_default=RESUELVEN_DUENO
     )
     # Sube con cada cambio: quien guarda sobre una versión vieja se entera.
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
@@ -157,6 +180,7 @@ class ParticipanteDivision(Base):
         CheckConstraint("peso > 0", name="ck_participantes_division_peso"),
         CheckConstraint(_en("rol", ROLES_PARTICIPANTE), name="ck_participantes_division_rol"),
         CheckConstraint(_en("anotar", OPCIONES_ANOTAR), name="ck_participantes_division_anotar"),
+        CheckConstraint(_en("avisos", OPCIONES_AVISOS), name="ck_participantes_division_avisos"),
         # Nadie está dos veces en un grupo: ni por nombre ni por cuenta de Argentum.
         Index(
             "uq_participantes_division_persona", "grupo_id", "clave_persona", unique=True
@@ -206,6 +230,10 @@ class ParticipanteDivision(Base):
     anotar: Mapped[str] = mapped_column(
         String(10), nullable=False, default=ANOTAR_SIEMPRE, server_default=ANOTAR_SIEMPRE
     )
+    # Preferencia de avisos del grupo: todos, mios o nunca.
+    avisos: Mapped[str] = mapped_column(
+        String(10), nullable=False, default=AVISOS_TODOS, server_default=AVISOS_TODOS
+    )
     # Falso si se fue del grupo: sus gastos anteriores siguen contando.
     activo: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
@@ -236,6 +264,11 @@ class GastoDivision(Base):
             "AND ajuste_compartido IS NOT NULL AND ajuste_monto <> 0 "
             "AND total + ajuste_monto > 0)",
             name="ck_gastos_division_ajuste",
+        ),
+        CheckConstraint(
+            "((estado = 'en_duda') = (duda_por_id IS NOT NULL)) "
+            "AND (duda_por_id IS NOT NULL OR duda_motivo IS NULL)",
+            name="ck_gastos_division_duda",
         ),
         Index("ix_gastos_division_grupo_fecha", "grupo_id", "fecha"),
     )
@@ -286,6 +319,13 @@ class GastoDivision(Base):
         nullable=True,
     )
     ajuste_compartido: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Quién dijo "esto no fue así" y el motivo opcional (7.14 D3).
+    duda_por_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("participantes_division.id", name="fk_gastos_division_duda_por_id"),
+        nullable=True,
+    )
+    duda_motivo: Mapped[str | None] = mapped_column(String(200), nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora
     )
@@ -500,6 +540,7 @@ class AnotacionDivision(Base):
             "uq_anotaciones_division_gasto_participante",
             "gasto_id",
             "participante_id",
+            "usuario_id",
             "medio",
             unique=True,
             postgresql_where=text("gasto_id IS NOT NULL"),
@@ -509,6 +550,7 @@ class AnotacionDivision(Base):
             "uq_anotaciones_division_pase_participante",
             "pase_id",
             "participante_id",
+            "usuario_id",
             unique=True,
             postgresql_where=text("pase_id IS NOT NULL"),
             sqlite_where=text("pase_id IS NOT NULL"),
@@ -558,7 +600,66 @@ class AnotacionDivision(Base):
     )
     # Orden del medio de pago en un gasto (0 para el primero o único, 1..4 para los demás).
     medio: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Si es True, lo anotado queda congelado y no vuelve a sincronizarse (7.14 D3).
+    congelada: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     datos_pago: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    fecha_creacion: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_ahora
+    )
+
+
+class SesionInvitadoDivision(Base):
+    """Sesión temporal de una persona invitada por link (sin cuenta de Argentum)."""
+
+    __tablename__ = "sesiones_invitado_division"
+    __table_args__ = (
+        CheckConstraint(_en("rol", ROLES_INVITACION), name="ck_sesiones_invitado_division_rol"),
+        CheckConstraint(
+            "rol <> 'carga' OR participante_id IS NOT NULL",
+            name="ck_sesiones_invitado_division_participante",
+        ),
+        Index("uq_sesiones_invitado_division_token", "token_hmac", unique=True),
+        Index("ix_sesiones_invitado_division_grupo_id", "grupo_id"),
+        Index("ix_sesiones_invitado_division_participante_id", "participante_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    grupo_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), _fk("grupos_division.id", "CASCADE"), nullable=False
+    )
+    invitacion_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), _fk("invitaciones_division.id", "CASCADE"), nullable=False
+    )
+    participante_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), _fk("participantes_division.id"), nullable=True
+    )
+    token_hmac: Mapped[str] = mapped_column(String(64), nullable=False)
+    rol: Mapped[str] = mapped_column(String(10), nullable=False)
+    vence_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    cerrada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fecha_creacion: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_ahora
+    )
+
+
+class ClaveInvitadoDivision(Base):
+    """Claves de idempotencia propias de cada sesión de invitado en división."""
+
+    __tablename__ = "claves_invitado_division"
+    __table_args__ = (
+        Index("uq_claves_invitado_division_sesion_clave", "sesion_id", "clave", unique=True),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    sesion_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), _fk("sesiones_invitado_division.id", "CASCADE"), nullable=False
+    )
+    clave: Mapped[str] = mapped_column(String(100), nullable=False)
+    hash_pedido: Mapped[str] = mapped_column(String(64), nullable=False)
+    codigo_http: Mapped[int] = mapped_column(Integer, nullable=False)
+    respuesta: Mapped[Any] = mapped_column(JSONB, nullable=False)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora
     )

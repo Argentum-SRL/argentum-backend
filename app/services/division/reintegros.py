@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.division import ModoReparto
 from app.models.division import (
+    GASTO_FIRME,
     GastoDivision,
     GrupoDivision,
     PagadorGastoDivision,
@@ -27,7 +28,11 @@ from app.models.division import (
     ParticipanteDivision,
 )
 from app.services.division import errores
-from app.services.division.acceso import gasto_del_grupo, persona_del_grupo
+from app.services.division.acceso import (
+    controlar_en_nombre_de,
+    gasto_del_grupo,
+    persona_del_grupo,
+)
 from app.services.division.anotar_gastos import sincronizar_gasto
 from app.services.division.anotar_reintegro import (
     compras_anotadas,
@@ -90,6 +95,8 @@ def _gasto_para_reintegro(
     gasto = gasto_del_grupo(db, grupo.id, gasto_id)
     if gasto.borrado_en is not None:
         raise ErrorDivision(errores.REINTEGRO_ELIMINADO, 409)
+    if gasto.estado != GASTO_FIRME:
+        raise ErrorDivision(errores.GASTO_NO_CUENTA, 409)
     if gasto.version != version:
         raise ErrorDivision(errores.GASTO_CAMBIO, 409)
     return gasto
@@ -181,7 +188,7 @@ def _sacar_reparto(
     gasto.version += 1
     db.flush()
     anotar(db, grupo, quien, "reintegro_quitado", "gasto", gasto.id, antes=antes)
-    sincronizar_gasto(db, grupo, gasto)
+    sincronizar_gasto(db, grupo, gasto, usuario_pago_id=quien.usuario_id)
 
 
 def _repartir(
@@ -218,7 +225,7 @@ def _repartir(
         db, grupo, quien, "reintegro_repartido", "gasto", gasto.id,
         antes=antes, despues=_foto(gasto, partes, nombres, fecha),
     )
-    sincronizar_gasto(db, grupo, gasto)
+    sincronizar_gasto(db, grupo, gasto, usuario_pago_id=quien.usuario_id)
 
 
 def cargar_reintegro(
@@ -232,14 +239,16 @@ def cargar_reintegro(
     dia = fecha if fecha is not None else hoy
     if dia > hoy:
         raise ErrorDivision(errores.FECHA_FUTURA)
-    recibio_id = yo.id
+    recibio_persona = yo
     if participante_id is not None:
-        recibio_id = persona_del_grupo(db, grupo.id, participante_id).id
+        recibio_persona = persona_del_grupo(db, grupo.id, participante_id)
+    recibio_id = recibio_persona.id
     if not repartido and recibio_id != yo.id:
         raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
     monto = Decimal(monto).quantize(CENTAVO)
     pagadores = _pagadores_reales(gasto, _pagadores(db, gasto.id))
     if repartido:
+        controlar_en_nombre_de(db, yo, recibio_persona)
         controlar_quien_recibio(monto, recibio_id, pagadores)
         _repartir(db, grupo, yo, gasto, recibio_id, monto, dia, transaccion_id=transaccion_id)
         return gasto

@@ -31,17 +31,24 @@ from app.schemas.division_grupos import (
     HistorialRead,
     MiAnotacionGastoIn,
     MiAnotacionGrupoIn,
+    MiAnotacionPaseIn,
+    ObjetarGastoIn,
     PaseCreateIn,
     PaseRead,
     PerdonCreateIn,
     PersonaNuevaIn,
     PersonaUpdateIn,
     ReintegroIn,
+    ResolverGastoIn,
     SugerenciaCobroRead,
     VersionIn,
 )
 from app.services import idempotencia_service
+from app.services.division import acciones
 from app.services.division.acceso import (
+    PERMISO_CARGAR,
+    PERMISO_DUENO,
+    PERMISO_LO_MIO,
     gasto_del_grupo,
     grupo_para_cambiar,
     grupo_para_ver,
@@ -51,9 +58,7 @@ from app.services.division.anotar_eleccion import (
     cambiar_preferencia_grupo,
     elegir_anotacion_gasto,
 )
-from app.services.division.anotar_gastos import SIN_CAMBIO, sincronizar_gasto
-from app.services.division.anotar_pases import fecha_de_transaccion_pase, sincronizar_pase
-from app.services.division.borrar import borrar_grupo
+from app.services.division.anotar_gastos import SIN_CAMBIO
 from app.services.division.calculadora import (
     ConsumoIn,
     CuentaIn,
@@ -62,41 +67,16 @@ from app.services.division.calculadora import (
     dividir_cuenta,
 )
 from app.services.division.errores import ErrorDivision
-from app.services.division.gastos import (
-    DatosGasto,
-    cambiar_gasto,
-    categoria_del_gasto,
-    crear_gasto,
-    eliminar_gasto,
-    restaurar_gasto,
-)
-from app.services.division.grupos import (
-    archivar_grupo,
-    cambiar_grupo,
-    crear_grupo,
-    reabrir_grupo,
-)
+from app.services.division.gastos import DatosGasto
+from app.services.division.grupos import crear_grupo
 from app.services.division.lectura import (
     detalle_gasto,
     detalle_grupo,
-    detalle_pase,
     listar_gastos,
     listar_grupos,
     listar_historial,
-    listar_pases,
 )
-from app.services.division.participantes import (
-    cambiar_persona,
-    sacar_persona,
-    sumar_persona,
-)
-from app.services.division.pases_hechos import (
-    crear_pase,
-    eliminar_pase,
-    restaurar_pase,
-)
-from app.services.division.perdones import crear_perdon
-from app.services.division.reintegros import cargar_reintegro, quitar_reintegro
+from app.services.division.lectura_pases import detalle_pase, listar_pases
 from app.services.division.reparto_gasto import (
     ConsumoEntrada,
     ConsumoPersonaEntrada,
@@ -281,11 +261,14 @@ def editar_grupo(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ):
-    """Edita nombre y/o moneda del grupo controlando versión."""
+    """Edita nombre, moneda y/o aprueba_dueno del grupo controlando versión."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        cambiar_grupo(db, grupo, yo, data.version, nombre=data.nombre, moneda=data.moneda)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
+        acciones.accion_editar_grupo(
+            db, grupo, yo, data.version, nombre=data.nombre, moneda=data.moneda,
+            aprueba_dueno=data.aprueba_dueno,
+        )
         return grupo, yo
 
     grupo, yo = _correr(db, _op)
@@ -302,7 +285,7 @@ def editar_mi_anotacion_grupo(
     """Cambia si los gastos de este grupo se anotan siempre, preguntando o nunca."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_LO_MIO)
         cambiar_preferencia_grupo(db, grupo, yo, data.anotar, anotado=data.anotado)
         return grupo, yo
 
@@ -321,8 +304,10 @@ def eliminar_grupo(
     """Borra un grupo, dejando o sacando lo que ya está anotado en mis cuentas."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, archivado_ok=True)
-        borrar_grupo(db, grupo, yo, version, anotado)
+        grupo, yo = grupo_para_cambiar(
+            db, usuario.id, grupo_id, archivado_ok=True, permiso=PERMISO_DUENO
+        )
+        acciones.accion_borrar_grupo(db, grupo, yo, version, anotado)
 
     _correr(db, _op)
 
@@ -337,8 +322,10 @@ def post_archivar_grupo(
     """Archiva un grupo (también si tiene saldos pendientes)."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, archivado_ok=True)
-        archivar_grupo(db, grupo, yo, data.version)
+        grupo, yo = grupo_para_cambiar(
+            db, usuario.id, grupo_id, archivado_ok=True, permiso=PERMISO_DUENO
+        )
+        acciones.accion_archivar_grupo(db, grupo, yo, data.version)
         return grupo, yo
 
     grupo, yo = _correr(db, _op)
@@ -355,8 +342,10 @@ def post_reabrir_grupo(
     """Reabre un grupo archivado."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, archivado_ok=True)
-        reabrir_grupo(db, grupo, yo, data.version)
+        grupo, yo = grupo_para_cambiar(
+            db, usuario.id, grupo_id, archivado_ok=True, permiso=PERMISO_DUENO
+        )
+        acciones.accion_reabrir_grupo(db, grupo, yo, data.version)
         return grupo, yo
 
     grupo, yo = _correr(db, _op)
@@ -381,8 +370,8 @@ def alta_persona(
     """Suma una persona al grupo o reactiva una que se había ido."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        sumar_persona(db, grupo, yo, data.nombre, data.peso)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        acciones.accion_sumar_persona(db, grupo, yo, data.nombre, data.peso)
         return grupo, yo
 
     return _alta(
@@ -403,11 +392,14 @@ def editar_persona(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ):
-    """Cambia nombre y/o peso de una persona del grupo."""
+    """Cambia nombre, peso y/o rol de una persona del grupo."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        cambiar_persona(db, grupo, yo, persona_id, data.version, data.nombre, data.peso)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
+        acciones.accion_editar_persona(
+            db, grupo, yo, persona_id, data.version, nombre=data.nombre, peso=data.peso,
+            rol=data.rol,
+        )
         return grupo, yo
 
     grupo, yo = _correr(db, _op)
@@ -425,8 +417,8 @@ def borrar_persona(
     """Saca a una persona del grupo (la borra si no tiene historia; si no, queda inactiva)."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        sacar_persona(db, grupo, yo, persona_id, version)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
+        acciones.accion_sacar_persona(db, grupo, yo, persona_id, version)
         return grupo, yo
 
     grupo, yo = _correr(db, _op)
@@ -451,17 +443,10 @@ def alta_gasto(
     """Carga un gasto en el grupo y calcula el reparto con el motor."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        gasto = crear_gasto(db, grupo, yo, _datos_gasto(data))
-        mi_pago = data.mi_pago if data.mi_pago is not None else (
-            SIN_CAMBIO if data.mis_pagos is not None else None
-        )
-        mis_pagos = data.mis_pagos if data.mis_pagos is not None else SIN_CAMBIO
-        anotar_val = data.anotar if data.anotar is not None else SIN_CAMBIO
-        sincronizar_gasto(
-            db, grupo, gasto, mi_pago=mi_pago, mis_pagos=mis_pagos,
-            resto_sin_anotar=data.resto_sin_anotar, usuario_pago_id=usuario.id,
-            anotar=anotar_val,
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        gasto = acciones.accion_crear_gasto(
+            db, grupo, yo, _datos_gasto(data), mi_pago=data.mi_pago, mis_pagos=data.mis_pagos,
+            resto_sin_anotar=data.resto_sin_anotar, anotar=data.anotar,
         )
         return grupo, yo, gasto
 
@@ -518,23 +503,17 @@ def editar_gasto(
     """Reemplaza un gasto controlando su versión y recalcula el reparto."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        version_antes = data.version
-        categoria_antes = categoria_del_gasto(db, grupo, gasto_id)
-        gasto = cambiar_gasto(
-            db, grupo, yo, gasto_id, data.version, _datos_gasto(data, en_put=True)
-        )
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
         mi_pago_vino = "mi_pago" in data.model_fields_set or "mis_pagos" in data.model_fields_set
         anotar_vino = "anotar" in data.model_fields_set and data.anotar is not None
-        if gasto.version != version_antes or mi_pago_vino or anotar_vino:
-            mi_pago = data.mi_pago if "mi_pago" in data.model_fields_set else SIN_CAMBIO
-            mis_pagos = data.mis_pagos if "mis_pagos" in data.model_fields_set else SIN_CAMBIO
-            anotar_val = data.anotar if anotar_vino else SIN_CAMBIO
-            sincronizar_gasto(
-                db, grupo, gasto, mi_pago=mi_pago, mis_pagos=mis_pagos,
-                resto_sin_anotar=data.resto_sin_anotar, usuario_pago_id=usuario.id,
-                categoria_antes=categoria_antes, anotar=anotar_val,
-            )
+        mi_pago = data.mi_pago if "mi_pago" in data.model_fields_set else SIN_CAMBIO
+        mis_pagos = data.mis_pagos if "mis_pagos" in data.model_fields_set else SIN_CAMBIO
+        anotar_val = data.anotar if anotar_vino else SIN_CAMBIO
+        gasto = acciones.accion_editar_gasto(
+            db, grupo, yo, gasto_id, data.version, _datos_gasto(data, en_put=True),
+            mi_pago=mi_pago, mis_pagos=mis_pagos, resto_sin_anotar=data.resto_sin_anotar,
+            anotar=anotar_val, mi_pago_vino=mi_pago_vino, anotar_vino=anotar_vino,
+        )
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)
@@ -554,7 +533,7 @@ def editar_mi_anotacion_gasto(
     """Elige si anotar o no un gasto en mis cuentas (personal: no sube versión ni deja evento)."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_LO_MIO)
         gasto = elegir_anotacion_gasto(
             db, grupo, yo, gasto_id, data.anotar, mi_pago=data.mi_pago,
             mis_pagos=data.mis_pagos, resto_sin_anotar=data.resto_sin_anotar,
@@ -576,9 +555,8 @@ def borrar_gasto(
     """Elimina un gasto (se puede restaurar)."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        gasto = eliminar_gasto(db, grupo, yo, gasto_id, version)
-        sincronizar_gasto(db, grupo, gasto, usuario_pago_id=usuario.id)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        gasto = acciones.accion_eliminar_gasto(db, grupo, yo, gasto_id, version)
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)
@@ -596,9 +574,65 @@ def post_restaurar_gasto(
     """Restaura un gasto eliminado."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        gasto = restaurar_gasto(db, grupo, yo, gasto_id, data.version)
-        sincronizar_gasto(db, grupo, gasto, usuario_pago_id=usuario.id, al_restaurar=True)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        gasto = acciones.accion_restaurar_gasto(db, grupo, yo, gasto_id, data.version)
+        return grupo, yo, gasto
+
+    grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto)
+
+
+@router.post("/grupos/{grupo_id}/gastos/{gasto_id}/objetar", response_model=GastoDetalleRead)
+def post_objetar_gasto(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    data: ObjetarGastoIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Marca un gasto firme como en duda ("esto no fue así")."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        gasto = acciones.accion_objetar_gasto(db, grupo, yo, gasto_id, data.version, data.motivo)
+        return grupo, yo, gasto
+
+    grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto)
+
+
+@router.post("/grupos/{grupo_id}/gastos/{gasto_id}/resolver", response_model=GastoDetalleRead)
+def post_resolver_gasto(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    data: ResolverGastoIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Resuelve un gasto en duda: 'queda' (dueño o quien objetó) o 'eliminar' (solo dueño)."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        gasto = acciones.accion_resolver_gasto(db, grupo, yo, gasto_id, data.version, data.como)
+        return grupo, yo, gasto
+
+    grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto)
+
+
+@router.post("/grupos/{grupo_id}/gastos/{gasto_id}/aprobar", response_model=GastoDetalleRead)
+def post_aprobar_gasto(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    data: VersionIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Aprueba un gasto pendiente (solo dueño)."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_DUENO)
+        gasto = acciones.accion_aprobar_gasto(db, grupo, yo, gasto_id, data.version)
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)
@@ -616,8 +650,8 @@ def post_reintegro(
     """Carga el reintegro de un gasto (reemplaza el anterior), repartido o de quien pagó."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        gasto = cargar_reintegro(
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        gasto = acciones.accion_cargar_reintegro(
             db, grupo, yo, gasto_id, data.version, data.monto, repartido=data.repartir,
             fecha=data.fecha, participante_id=data.participante_id,
             transaccion_id=data.transaccion_id,
@@ -639,8 +673,8 @@ def borrar_reintegro(
     """Quita el reintegro de un gasto."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        return grupo, yo, quitar_reintegro(db, grupo, yo, gasto_id, version)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        return grupo, yo, acciones.accion_quitar_reintegro(db, grupo, yo, gasto_id, version)
 
     grupo, yo, gasto = _correr(db, _op)
     return detalle_gasto(db, grupo, yo, gasto)
@@ -664,21 +698,11 @@ def alta_pase(
     """Registra plata que una persona del grupo ya le pasó a otra."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        fecha_pase = data.fecha
-        if fecha_pase is None and data.transaccion_id is not None:
-            fecha_pase = fecha_de_transaccion_pase(db, usuario.id, data.transaccion_id)
-        pase = crear_pase(
-            db, grupo, yo, data.de_id, data.a_id, data.monto, data.moneda, fecha_pase
-        )
-        sincronizar_pase(
-            db,
-            grupo,
-            pase,
-            cuenta_id=data.cuenta_id,
-            transaccion_id=data.transaccion_id,
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        pase = acciones.accion_crear_pase(
+            db, grupo, yo, data.de_id, data.a_id, data.monto, data.moneda, data.fecha,
+            cuenta_id=data.cuenta_id, transaccion_id=data.transaccion_id,
             parte_de_transaccion=data.parte_de_transaccion,
-            usuario_pago_id=usuario.id,
         )
         return grupo, yo, pase
 
@@ -707,12 +731,10 @@ def alta_perdon(
     """Perdona toda o parte de la deuda entre dos personas del grupo."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        pase = crear_perdon(
-            db, grupo, yo, data.de_id, data.a_id, data.monto, data.moneda, data.fecha
-        )
-        sincronizar_pase(
-            db, grupo, pase, usuario_pago_id=usuario.id, familiar=data.familiar
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        pase = acciones.accion_crear_perdon(
+            db, grupo, yo, data.de_id, data.a_id, data.monto, data.moneda, data.fecha,
+            familiar=data.familiar,
         )
         return grupo, yo, pase
 
@@ -748,9 +770,8 @@ def borrar_pase(
     """Elimina un pase hecho (se puede restaurar)."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        pase = eliminar_pase(db, grupo, yo, pase_id)
-        sincronizar_pase(db, grupo, pase, usuario_pago_id=usuario.id, conservar_datos=True)
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        pase = acciones.accion_eliminar_pase(db, grupo, yo, pase_id)
         return grupo, yo, pase
 
     grupo, yo, pase = _correr(db, _op)
@@ -767,10 +788,71 @@ def post_restaurar_pase(
     """Restaura un pase eliminado."""
 
     def _op():
-        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
-        pase = restaurar_pase(db, grupo, yo, pase_id)
-        sincronizar_pase(
-            db, grupo, pase, usuario_pago_id=usuario.id, conservar_datos=True, al_restaurar=True
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        pase = acciones.accion_restaurar_pase(db, grupo, yo, pase_id)
+        return grupo, yo, pase
+
+    grupo, yo, pase = _correr(db, _op)
+    return detalle_pase(db, grupo, pase, yo)
+
+
+@router.post("/grupos/{grupo_id}/pases/{pase_id}/confirmar", response_model=PaseRead)
+def post_confirmar_pase(
+    grupo_id: UUID,
+    pase_id: UUID,
+    data: Optional[MiAnotacionPaseIn] = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Confirma un pase avisado o rechazado y opcionalmente anota la cuenta de quien recibe."""
+    entrada = data or MiAnotacionPaseIn()
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        pase = acciones.accion_confirmar_pase(
+            db, grupo, yo, pase_id, cuenta_id=entrada.cuenta_id,
+            transaccion_id=entrada.transaccion_id,
+            parte_de_transaccion=entrada.parte_de_transaccion,
+        )
+        return grupo, yo, pase
+
+    grupo, yo, pase = _correr(db, _op)
+    return detalle_pase(db, grupo, pase, yo)
+
+
+@router.post("/grupos/{grupo_id}/pases/{pase_id}/rechazar", response_model=PaseRead)
+def post_rechazar_pase(
+    grupo_id: UUID,
+    pase_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Rechaza un pase (sale de saldos y cuentas, guardando datos para volver a confirmar)."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        pase = acciones.accion_rechazar_pase(db, grupo, yo, pase_id)
+        return grupo, yo, pase
+
+    grupo, yo, pase = _correr(db, _op)
+    return detalle_pase(db, grupo, pase, yo)
+
+
+@router.put("/grupos/{grupo_id}/pases/{pase_id}/mi-anotacion", response_model=PaseRead)
+def editar_mi_anotacion_pase(
+    grupo_id: UUID,
+    pase_id: UUID,
+    data: MiAnotacionPaseIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Elige con qué cuenta o movimiento se anota un pase propio (solo lo mío)."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_LO_MIO)
+        pase = acciones.accion_mi_anotacion_pase(
+            db, grupo, yo, pase_id, cuenta_id=data.cuenta_id,
+            transaccion_id=data.transaccion_id, parte_de_transaccion=data.parte_de_transaccion,
         )
         return grupo, yo, pase
 

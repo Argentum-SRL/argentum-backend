@@ -92,6 +92,17 @@ PARTE_GRANDE = "Esa plata no alcanza para ese monto. Revisá cuánto es del grup
 AJUSTE_DE_OTRO = "El descuento o recargo es de quien pagó. Elegí a una de esas personas."
 DESCUENTO_GRANDE = "El descuento tiene que ser menor que lo que puso esa persona."
 
+# Grupos compartidos (D3)
+SOLO_DUENO = "Eso lo puede hacer solo quien creó el grupo."
+SOLO_MIRA = "En este grupo podés mirar, pero no cambiar nada."
+EN_NOMBRE_DE_OTRO = "Eso lo tiene que hacer la persona que recibe la plata."
+GASTO_NO_CUENTA = "Eso todavía no cuenta en el grupo. Primero hay que resolverlo."
+YA_EN_DUDA = "Alguien ya dijo que este gasto no fue así. Falta resolverlo."
+NO_ESTA_EN_DUDA = "Este gasto no está en duda."
+RESUELVE_DUENO = "Lo resuelve quien creó el grupo o quien dijo que no fue así."
+PASE_LO_CONFIRMA = "Ese pase lo confirma la persona que recibió la plata."
+ES_PERDON = "Eso es un perdón, no un pase. Si no va, eliminalo."
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -152,4 +163,13 @@ TODOS = (
     PARTE_GRANDE,
     AJUSTE_DE_OTRO,
     DESCUENTO_GRANDE,
+    SOLO_DUENO,
+    SOLO_MIRA,
+    EN_NOMBRE_DE_OTRO,
+    GASTO_NO_CUENTA,
+    YA_EN_DUDA,
+    NO_ESTA_EN_DUDA,
+    RESUELVE_DUENO,
+    PASE_LO_CONFIRMA,
+    ES_PERDON,
 )

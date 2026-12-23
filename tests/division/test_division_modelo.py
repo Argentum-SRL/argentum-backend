@@ -4,7 +4,7 @@ qué pasa cuando alguien borra su cuenta (app/services/division/cuenta.py).
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal as D
 
 import pytest
@@ -12,13 +12,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.models.division import (
+    ClaveInvitadoDivision,
     GastoDivision,
     GrupoDivision,
+    InvitacionDivision,
     ItemGastoDivision,
     PagadorGastoDivision,
     ParteGastoDivision,
     ParticipanteDivision,
     PaseDivision,
+    SesionInvitadoDivision,
 )
 from app.models.usuario import Moneda
 from app.services.division import desvincular_usuario
@@ -58,7 +61,8 @@ def test_md1_valores_por_defecto(sdb, grupo):
     filas = filas_por_tabla(sdb)
     assert filas.pop("anotaciones_division") == 0  # la escribe D2 al anotar en mis cuentas
     assert set(filas.values()) == {1, 2}
-    assert len(TABLAS) == 11
+    assert len(TABLAS) == 13
+    assert (ana.avisos, beto.avisos) == ("todos", "todos")
 
 
 def _malas(g, ana, beto, gasto):
@@ -178,3 +182,58 @@ def test_md5_el_grupo_pasa_a_quien_esta_hace_mas_tiempo(sdb, grupo):
     assert roles == {
         "Ana": "carga", "Beto": "carga", "Seba": "carga", "Nuria": "carga", "Vera": "dueno"
     }
+
+
+def test_md6_restricciones_d3_y_desvincular_conserva_rol_mira(sdb, grupo):
+    """MD6: CHECKs de duda, avisos y sesiones; desvincular conserva rol 'mira' y duda_por_id."""
+    g, (ana, beto), _gasto = grupo
+    inv = sdb.scalar(select(InvitacionDivision).where(InvitacionDivision.grupo_id == g.id))
+    sesion = sdb.scalar(
+        select(SesionInvitadoDivision).where(SesionInvitadoDivision.grupo_id == g.id)
+    )
+    base_gasto = dict(
+        grupo_id=g.id, descripcion="x", fecha=date(2026, 12, 20), moneda=Moneda.ARS,
+        total=D("10"), modo="iguales", cargado_por_id=ana.id,
+    )
+    malas = [
+        GastoDivision(**{**base_gasto, "estado": "en_duda", "duda_por_id": None}),
+        GastoDivision(**{**base_gasto, "estado": "firme", "duda_por_id": ana.id}),
+        GastoDivision(**{**base_gasto, "estado": "firme", "duda_motivo": "raro"}),
+        ParticipanteDivision(
+            grupo_id=g.id, nombre="Caro", clave_persona="caro", avisos="siempre"
+        ),
+        SesionInvitadoDivision(
+            grupo_id=g.id, invitacion_id=inv.id, participante_id=None,
+            token_hmac="a" * 64, rol="carga",
+            vence_en=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        ),
+        SesionInvitadoDivision(
+            grupo_id=g.id, invitacion_id=inv.id, participante_id=beto.id,
+            token_hmac="b" * 64, rol="dueno",
+            vence_en=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        ),
+        ClaveInvitadoDivision(
+            sesion_id=sesion.id, clave="k1", hash_pedido="1" * 64,
+            codigo_http=201, respuesta={"ok": True},
+        ),
+    ]
+    for fila in malas:
+        with pytest.raises(IntegrityError):
+            with sdb.begin_nested():
+                sdb.add(fila)
+                sdb.flush()
+
+    mira_u = crear_usuario(sdb, "mira@argentum.com")
+    mira_p = crear_participante(sdb, g, "Mira", mira_u.id, dia=3, rol="mira")
+    g_duda = GastoDivision(
+        **{**base_gasto, "estado": "en_duda", "duda_por_id": mira_p.id, "duda_motivo": "mal"}
+    )
+    sdb.add(g_duda)
+    sdb.commit()
+
+    desvincular_usuario(sdb, mira_u.id)
+    sdb.commit()
+    sdb.expire_all()
+    assert sdb.get(ParticipanteDivision, mira_p.id).rol == "mira"
+    assert sdb.get(ParticipanteDivision, mira_p.id).usuario_id is None
+    assert sdb.get(GastoDivision, g_duda.id).duda_por_id == mira_p.id

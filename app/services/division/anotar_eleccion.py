@@ -49,6 +49,8 @@ def elegir_anotacion_gasto(
     gasto = gasto_del_grupo(db, grupo.id, gasto_id)
     if gasto.borrado_en is not None:
         raise ErrorDivision(errores.GASTO_ELIMINADO, 409)
+    if gasto.estado != GASTO_FIRME:
+        raise ErrorDivision(errores.GASTO_NO_CUENTA, 409)
     if yo.anotar == ANOTAR_NUNCA:
         if anotar or mi_pago is not None or mis_pagos is not None:
             raise ErrorDivision(errores.GRUPO_SIN_ANOTAR, 400)

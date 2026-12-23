@@ -142,6 +142,24 @@ def texto_evento(
             {},
             {"quien": actor, "desc": str(d.get("descripcion", ""))},
         )
+    if tipo == "gasto_en_duda":
+        return _armar(
+            "{quien} dijo que {desc} no fue así.",
+            {},
+            {"quien": actor, "desc": str(d.get("descripcion", ""))},
+        )
+    if tipo == "gasto_resuelto":
+        return _armar(
+            "{quien} dejó {desc} como estaba.",
+            {},
+            {"quien": actor, "desc": str(d.get("descripcion", ""))},
+        )
+    if tipo == "gasto_aprobado":
+        return _armar(
+            "{quien} aprobó {desc}.",
+            {},
+            {"quien": actor, "desc": str(d.get("descripcion", ""))},
+        )
     if tipo == "reintegro_repartido":
         return _armar(
             "{quien} repartió un reintegro de {monto} por {desc}.",
@@ -171,6 +189,18 @@ def texto_evento(
             "{quien} restauró el pase de {de} a {a}.",
             {},
             {"quien": actor, "de": _nombre_pase(d, "de"), "a": _nombre_pase(d, "a")},
+        )
+    if tipo == "pase_confirmado":
+        return _armar(
+            "{quien} confirmó el pase de {de} a {a}.",
+            {},
+            {"quien": actor, "de": _nombre_pase(d, "de"), "a": _nombre_pase(d, "a")},
+        )
+    if tipo == "pase_rechazado":
+        return _armar(
+            "{quien} dijo que no le llegó el pase de {de}.",
+            {},
+            {"quien": actor, "de": _nombre_pase(d or a, "de")},
         )
     if tipo == "perdon_cargado":
         return _armar(

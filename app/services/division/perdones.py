@@ -22,7 +22,7 @@ from app.models.division import (
 )
 from app.models.usuario import Moneda
 from app.services.division import errores
-from app.services.division.acceso import persona_del_grupo
+from app.services.division.acceso import controlar_en_nombre_de, persona_del_grupo
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
 from app.services.division.eventos import anotar
@@ -44,6 +44,7 @@ def crear_perdon(
     """Perdona toda o parte de la deuda entre dos personas del grupo y anota perdon_cargado."""
     de = persona_del_grupo(db, grupo.id, de_id)
     a = persona_del_grupo(db, grupo.id, a_id)
+    controlar_en_nombre_de(db, quien, a)
     if de.id == a.id:
         raise ErrorDivision(errores.PASE_MISMA_PERSONA)
 

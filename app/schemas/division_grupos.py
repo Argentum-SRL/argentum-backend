@@ -50,16 +50,28 @@ class GrupoUpdateIn(_EntradaBase):
     version: Version
     nombre: Optional[NombreGrupo] = None
     moneda: Optional[Moneda] = None
+    aprueba_dueno: Optional[bool] = None
 
 
 class VersionIn(_EntradaBase):
     version: Version
 
 
+class ObjetarGastoIn(_EntradaBase):
+    version: Version
+    motivo: Optional[str] = Field(default=None, max_length=200)
+
+
+class ResolverGastoIn(_EntradaBase):
+    version: Version
+    como: Literal["queda", "eliminar"]
+
+
 class PersonaUpdateIn(_EntradaBase):
     version: Version
     nombre: Optional[Nombre] = None
     peso: Optional[Peso] = None
+    rol: Optional[Literal["carga", "mira"]] = None
 
 
 class PagadorGastoIn(_EntradaBase):
@@ -226,23 +238,28 @@ class ReintegroIn(_EntradaBase):
     transaccion_id: Optional[UUID] = None
 
 
-class PaseCreateIn(_EntradaBase):
-    de_id: UUID
-    a_id: UUID
-    monto: Monto
-    moneda: Optional[Moneda] = None
-    fecha: Optional[date] = None
+class MiAnotacionPaseIn(_EntradaBase):
+    """Cuenta o movimiento propio con el que se anota un pase (también al confirmar)."""
+
     cuenta_id: Optional[UUID] = None
     transaccion_id: Optional[UUID] = None
     parte_de_transaccion: bool = False
 
     @model_validator(mode="after")
-    def _cuenta_o_transaccion(self) -> PaseCreateIn:
+    def _cuenta_o_transaccion(self) -> MiAnotacionPaseIn:
         if self.cuenta_id is not None and self.transaccion_id is not None:
             raise ValueError("Elegí una cuenta o un movimiento ya cargado, no los dos.")
         if self.parte_de_transaccion and self.transaccion_id is None:
             raise ValueError("Elegí el movimiento del que es parte este pase.")
         return self
+
+
+class PaseCreateIn(MiAnotacionPaseIn):
+    de_id: UUID
+    a_id: UUID
+    monto: Monto
+    moneda: Optional[Moneda] = None
+    fecha: Optional[date] = None
 
 
 # ---- Salidas ----
@@ -258,6 +275,7 @@ class GrupoListaRead(BaseModel):
     nombre: str
     moneda: Moneda
     estado: str
+    mi_rol: str
     personas: int
     mis_saldos: list[MiSaldoRead]
     ultimo_cambio: datetime
@@ -269,6 +287,8 @@ class PersonaGrupoRead(BaseModel):
     peso: Decimal
     rol: str
     activo: bool
+    alias_cobro: Optional[str] = None
+    con_acceso: bool = False
 
 
 class SaldoPersonaRead(BaseModel):
@@ -299,6 +319,12 @@ class GrupoDetalleRead(BaseModel):
     estado: str
     version: int
     mi_participante_id: UUID
+    mi_rol: str
+    aprueba_dueno: bool
+    por_aprobar: int
+    en_duda: int
+    ultimo_cambio: datetime
+    mis_avisos: str
     tiene_anotado: bool
     mi_anotar: str
     por_decidir: int
@@ -326,6 +352,12 @@ class MiAnotacionRead(BaseModel):
     sin_anotar: Decimal = Decimal("0.00")
 
 
+class DudaGastoRead(BaseModel):
+    participante_id: UUID
+    nombre: str
+    motivo: Optional[str]
+
+
 class GastoListaItemRead(BaseModel):
     id: UUID
     descripcion: str
@@ -337,6 +369,9 @@ class GastoListaItemRead(BaseModel):
     modo: str
     estado: str
     version: int
+    cargado_por_id: UUID
+    cargado_por: str
+    duda: Optional[DudaGastoRead] = None
     pagadores: list[PagadorGastoRead]
     mi_parte: Decimal
     mi_anotacion: Optional[MiAnotacionRead] = None
@@ -417,7 +452,6 @@ class AjusteGastoRead(BaseModel):
 
 class GastoDetalleRead(GastoListaItemRead):
     turno: int
-    cargado_por: str
     diferencia: Decimal
     partes: list[ParteGastoRead]
     reintegro: Optional[ReintegroRead] = None
@@ -437,6 +471,9 @@ class PaseRead(BaseModel):
     fecha: date
     estado: str
     tipo: str = "pase"
+    cargado_por_id: UUID
+    cargado_por: str
+    puedo_confirmar: bool = False
     mi_anotacion: Optional[MiAnotacionRead] = None
     eliminado_en: Optional[datetime]
     eliminado_por: Optional[str]

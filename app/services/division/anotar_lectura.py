@@ -15,6 +15,7 @@ from app.models.division import (
     ANOTACION_ANOTADO,
     ANOTACION_NO_ANOTADO,
     ANOTACION_POR_DECIDIR,
+    GASTO_FIRME,
     AnotacionDivision,
     GastoDivision,
     ParteGastoDivision,
@@ -46,7 +47,12 @@ def anotacion_gasto_dict(
         else CERO
     )
     monto_p = (a + x).quantize(CENTAVO)
-    return anotacion_dict(anot0, gasto.borrado_en is not None, anots_gasto=anots, monto_p=monto_p)
+    return anotacion_dict(
+        anot0,
+        gasto.borrado_en is not None or gasto.estado != GASTO_FIRME,
+        anots_gasto=anots,
+        monto_p=monto_p,
+    )
 
 
 def anotacion_dict(
@@ -93,6 +99,7 @@ def contar_por_decidir(db: Session, grupo_id: UUID, participante_id: UUID) -> in
                 AnotacionDivision.medio == 0,
                 AnotacionDivision.estado == ANOTACION_POR_DECIDIR,
                 GastoDivision.borrado_en.is_(None),
+                GastoDivision.estado == GASTO_FIRME,
             )
         )
         or 0

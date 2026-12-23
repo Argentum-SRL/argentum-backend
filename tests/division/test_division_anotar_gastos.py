@@ -443,6 +443,7 @@ def test_an9_eliminar_restaurar_y_en_duda(sdb, monkeypatch):
     g_obj = sdb.get(GastoDivision, UUID(g1["id"]))
     gr_obj = sdb.get(GrupoDivision, UUID(esc["gid"]))
     g_obj.estado = GASTO_EN_DUDA
+    g_obj.duda_por_id = UUID(esc["pids"]["Ana"])
     sincronizar_gasto(sdb, gr_obj, g_obj, usuario_pago_id=esc["ana"].id)
     sdb.commit()
     assert sdb.scalar(select(func.count(Transaccion.id))) == 0

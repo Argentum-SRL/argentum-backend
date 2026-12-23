@@ -175,13 +175,18 @@ def _sincronizar_participante(
 ) -> None:
     usuario_id = p.usuario_id
     anot = _buscar_anotacion(db, pase.id, p.id)
+    if anot is not None and anot.congelada:
+        return
     cuenta = pase.borrado_en is None and pase.estado != PASE_RECHAZADO
 
     if not cuenta:
         if anot is not None:
             _deshacer_anotacion(db, anot)
-            if pase.borrado_en is None and anot.datos_pago is None:
-                db.delete(anot)
+            if pase.borrado_en is None:
+                if anot.datos_pago is None:
+                    db.delete(anot)
+                else:
+                    anot.estado = ANOTACION_NO_ANOTADO
                 db.flush()
         return
 
@@ -312,18 +317,18 @@ def sincronizar_pase(
 ) -> None:
     """Sincroniza el pase o perdón en las finanzas de quienes participan y tienen cuenta."""
     ref_hoy = hoy or hoy_argentina()
-    quien_pago = usuario_pago_id if usuario_pago_id is not None else grupo.dueno_id
+    quien_pago = usuario_pago_id
     involucrados = db.execute(
         select(ParticipanteDivision).where(
             ParticipanteDivision.grupo_id == grupo.id,
             ParticipanteDivision.id.in_((pase.de_id, pase.a_id)),
-        )
+        ).order_by(ParticipanteDivision.usuario_id)  # mismo orden de bloqueo en todo grupo
     ).scalars().all()
     nombres = {p.id: p.nombre for p in involucrados}
 
     if pase.tipo == PASE_PERDON:
         for p in involucrados:
-            if p.usuario_id is None or p.anotar == ANOTAR_NUNCA:
+            if p.usuario_id is None or not p.activo or p.anotar == ANOTAR_NUNCA:
                 continue
             if solo_usuario_id is not None and p.usuario_id != solo_usuario_id:
                 continue
@@ -334,8 +339,11 @@ def sincronizar_pase(
         return
 
     if cuenta_id is not None or transaccion_id is not None:
-        quien_p = next((p for p in involucrados if p.usuario_id == quien_pago), None)
-        if quien_p is None:
+        quien_p = next(
+            (p for p in involucrados if quien_pago is not None and p.usuario_id == quien_pago),
+            None,
+        )
+        if quien_p is None and quien_pago is not None:
             quien_p = db.execute(
                 select(ParticipanteDivision).where(
                     ParticipanteDivision.grupo_id == grupo.id,
@@ -344,7 +352,7 @@ def sincronizar_pase(
             ).scalar_one_or_none()
         if quien_p is not None and quien_p.anotar == ANOTAR_NUNCA:
             raise ErrorDivision(errores.GRUPO_SIN_ANOTAR, 400)
-        if not any(p.usuario_id == quien_pago for p in involucrados):
+        if quien_pago is None or not any(p.usuario_id == quien_pago for p in involucrados):
             raise ErrorDivision(errores.PASE_AJENO, 400)
 
     datos_quien: Any = SIN_CAMBIO
@@ -361,11 +369,12 @@ def sincronizar_pase(
             datos_quien = None
 
     for p in involucrados:
-        if p.usuario_id is None or p.anotar == ANOTAR_NUNCA:
+        if p.usuario_id is None or not p.activo or p.anotar == ANOTAR_NUNCA:
             continue
         if solo_usuario_id is not None and p.usuario_id != solo_usuario_id:
             continue
-        datos_p = datos_quien if p.usuario_id == quien_pago else SIN_CAMBIO
+        es_otro = quien_pago is None or p.usuario_id != quien_pago
+        datos_p = SIN_CAMBIO if es_otro else datos_quien
         _sincronizar_participante(
-            db, grupo, pase, p, nombres, datos_p, ref_hoy, al_restaurar=al_restaurar
+            db, grupo, pase, p, nombres, datos_p, ref_hoy, al_restaurar=al_restaurar or es_otro
         )

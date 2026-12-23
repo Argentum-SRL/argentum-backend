@@ -25,9 +25,10 @@ def _script() -> ScriptDirectory:
 
 
 def test_mg1_head_unico_sobre_deudas():
-    """MG1: e6b8d1f3a5c7 sigue a d5a7c9e1f3b6 (sobre b4d6f8a1c3e5 y a9c1e3f5b7d2) y es el único head."""
+    """MG1: f7c9e2a4b6d8 sigue a e6b8d1f3a5c7 y es el único head."""
     script = _script()
-    assert script.get_heads() == ["e6b8d1f3a5c7"]
+    assert script.get_heads() == ["f7c9e2a4b6d8"]
+    assert script.get_revision("f7c9e2a4b6d8").down_revision == "e6b8d1f3a5c7"
     assert script.get_revision("e6b8d1f3a5c7").down_revision == "d5a7c9e1f3b6"
     assert script.get_revision("d5a7c9e1f3b6").down_revision == "b4d6f8a1c3e5"
     assert script.get_revision("b4d6f8a1c3e5").down_revision == "a9c1e3f5b7d2"
@@ -35,14 +36,17 @@ def test_mg1_head_unico_sobre_deudas():
 
 
 def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
-    """MG2: crea las 11 tablas con las columnas e índices del modelo y al bajar no queda nada."""
+    """MG2: crea las 13 tablas con las columnas e índices del modelo y al bajar no queda nada."""
     script = _script()
     rev_d0 = script.get_revision("a9c1e3f5b7d2")
     rev_d2 = script.get_revision("b4d6f8a1c3e5")
     rev_el = script.get_revision("d5a7c9e1f3b6")
     rev_me = script.get_revision("e6b8d1f3a5c7")
+    rev_co = script.get_revision("f7c9e2a4b6d8")
     engine = create_engine("sqlite://", poolclass=StaticPool)
-    base_tablas = {"usuarios", "billeteras", "transacciones", "deudas", "movimientos_deuda"}
+    base_tablas = {
+        "usuarios", "billeteras", "transacciones", "deudas", "movimientos_deuda", "notificaciones"
+    }
     try:
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE usuarios (id CHAR(32) PRIMARY KEY)"))
@@ -55,15 +59,22 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
                 )
             )
             conn.execute(text("CREATE TABLE movimientos_deuda (id CHAR(32) PRIMARY KEY)"))
+            conn.execute(
+                text("CREATE TABLE notificaciones (id CHAR(32) PRIMARY KEY, tipo VARCHAR(40))")
+            )
             conn.execute(text("INSERT INTO usuarios (id) VALUES ('a')"))
             conn.execute(text("INSERT INTO transacciones (id) VALUES ('t1')"))
             conn.execute(text("INSERT INTO deudas (id, usuario_id, moneda) VALUES ('d1', 'a', 'ARS')"))
+            conn.execute(
+                text("INSERT INTO notificaciones (id, tipo) VALUES ('n1', 'AVISO_CUENTA')")
+            )
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
                 rev_d0.module.upgrade()
                 rev_d2.module.upgrade()
                 rev_el.module.upgrade()
                 rev_me.module.upgrade()
+                rev_co.module.upgrade()
             insp = inspect(conn)
             assert set(insp.get_table_names()) == base_tablas | {t.__tablename__ for t in TABLAS}
             for modelo in TABLAS:
@@ -124,8 +135,44 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
                 "('an3', 'g1', 'p1', 'a', 'ga1', 0, 'anotado', 1, 1, '2026-12-23')"
             ))
             conn.execute(text("UPDATE transacciones SET anotacion_division_id = 'an3' WHERE id = 't1'"))
+            conn.execute(text(
+                "INSERT INTO notificaciones (id, tipo) VALUES ('n2', 'GRUPO_DIVISION')"
+            ))
+            conn.execute(text(
+                "INSERT INTO invitaciones_division (id, grupo_id, token_hmac, rol, vence_en, "
+                "usos, creada_por_id, fecha_creacion) VALUES "
+                "('inv1', 'g1', 'h1', 'carga', '2027-01-01', 0, 'p1', '2026-12-23')"
+            ))
+            conn.execute(text(
+                "INSERT INTO sesiones_invitado_division (id, grupo_id, invitacion_id, "
+                "participante_id, token_hmac, rol, vence_en, fecha_creacion) VALUES "
+                "('s1', 'g1', 'inv1', 'p2', 't1', 'carga', '2027-01-01', '2026-12-23')"
+            ))
+            conn.execute(text(
+                "INSERT INTO claves_invitado_division (id, sesion_id, clave, hash_pedido, "
+                "codigo_http, respuesta, fecha_creacion) VALUES "
+                "('c1', 's1', 'k1', 'hp', 201, '{}', '2026-12-23')"
+            ))
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
+                rev_co.module.downgrade()
+                assert conn.execute(
+                    text("SELECT COUNT(*) FROM notificaciones WHERE tipo = 'GRUPO_DIVISION'")
+                ).scalar_one() == 0
+                assert conn.execute(
+                    text("SELECT COUNT(*) FROM notificaciones WHERE tipo = 'AVISO_CUENTA'")
+                ).scalar_one() == 1
+                assert "sesiones_invitado_division" not in inspect(conn).get_table_names()
+                assert "claves_invitado_division" not in inspect(conn).get_table_names()
+                assert "duda_por_id" not in {
+                    c["name"] for c in inspect(conn).get_columns("gastos_division")
+                }
+                assert "avisos" not in {
+                    c["name"] for c in inspect(conn).get_columns("participantes_division")
+                }
+                assert "congelada" not in {
+                    c["name"] for c in inspect(conn).get_columns("anotaciones_division")
+                }
                 rev_me.module.downgrade()
                 # medio > 0 se borra y limpia marca en transacciones; reintegros se recortan.
                 assert conn.execute(

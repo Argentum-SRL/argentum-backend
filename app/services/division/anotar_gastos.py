@@ -38,6 +38,7 @@ from app.services.division import (
     anotar_categorias as cg,
     anotar_cuentas as ac,
     anotar_medios as am,
+    anotar_tolerante as at,
     errores,
 )
 from app.services.division.anotar_formas import seguir_a_las_compras
@@ -191,21 +192,18 @@ def _sincronizar_participante(
     db: Session, grupo: GrupoDivision, gasto: GastoDivision, p: ParticipanteDivision,
     pagos_entrada: Any, hoy: date, *, al_restaurar: bool,
     categoria_antes: Optional[tuple[Optional[str], Optional[str]]],
-    anotar_pedido: Any = SIN_CAMBIO,
+    anotar_pedido: Any = SIN_CAMBIO, es_otro: bool = False,
 ) -> None:
     usuario_id = p.usuario_id
     anots = am.buscar_anotaciones(db, gasto.id, p.id)
+    if at.esta_congelada(anots):
+        return
     anot0 = next((a for a in anots if a.medio == 0), None)
     if gasto.estado != GASTO_FIRME or gasto.borrado_en is not None:
-        if p.anotar == ANOTAR_NUNCA:
-            return
-        if anots:
-            _deshacer_todas(db, anots, {}, al_eliminar=True)
-            if gasto.borrado_en is None:
-                for a in anots:
-                    if a.datos_pago is None:
-                        db.delete(a)
-                db.flush()
+        at.sincronizar_no_firme(
+            db, grupo, gasto, p, anots, pagos_entrada, SIN_CAMBIO, anotar_pedido, es_otro,
+            lambda: _montos_participante(db, gasto, p.id)[0], _deshacer_todas, categoria_antes,
+        )
         return
 
     tiene_pago_in = pagos_entrada is not SIN_CAMBIO and bool(pagos_entrada[0])
@@ -369,26 +367,33 @@ def sincronizar_gasto(
     categoria_antes: Optional[tuple[Optional[str], Optional[str]]] = None,
     anotar: Any = SIN_CAMBIO, solo_usuario_id: Optional[UUID] = None,
     hoy: Optional[date] = None,
-) -> None:
+) -> list[ParticipanteDivision]:
     """
-    Sincroniza el gasto en las finanzas de todo participante con cuenta de Argentum (o solo de
-    `solo_usuario_id`). La categoría que alguien cambió a mano en lo suyo no se pisa.
+    Sincroniza el gasto en cada participante activo con cuenta (o solo `solo_usuario_id`).
+    Para los demás nunca frena; devuelve quienes pasaron a falta_pago con esta acción.
     """
     ref_hoy = hoy or hoy_argentina()
-    quien_pago = usuario_pago_id if usuario_pago_id is not None else grupo.dueno_id
+    quien_pago = usuario_pago_id
     pagos_quien = am.normalizar_entrada_pagos(mi_pago, mis_pagos, resto_sin_anotar, SIN_CAMBIO)
     participantes = db.scalars(
         select(ParticipanteDivision).where(
             ParticipanteDivision.grupo_id == grupo.id,
             ParticipanteDivision.usuario_id.is_not(None),
-        )
+            ParticipanteDivision.activo.is_(True),
+        ).order_by(ParticipanteDivision.usuario_id)  # mismo orden de bloqueo en todo grupo
     ).all()
+    pasaron_falta: list[ParticipanteDivision] = []
     for p in participantes:
         if solo_usuario_id is not None and p.usuario_id != solo_usuario_id:
             continue
-        pagos_p = pagos_quien if p.usuario_id == quien_pago else SIN_CAMBIO
-        anotar_p = anotar if p.usuario_id == quien_pago else SIN_CAMBIO
-        _sincronizar_participante(
-            db, grupo, gasto, p, pagos_p, ref_hoy, al_restaurar=al_restaurar,
-            categoria_antes=categoria_antes, anotar_pedido=anotar_p,
-        )
+        es_otro = quien_pago is None or p.usuario_id != quien_pago
+        pagos_p = SIN_CAMBIO if es_otro else pagos_quien
+        anotar_p = SIN_CAMBIO if es_otro else anotar
+        if at.sincronizar_gasto_participante(
+            db, grupo, gasto, p, es_otro=es_otro,
+            sincronizar_uno=_sincronizar_participante, deshacer_todas=_deshacer_todas,
+            pagos_p=pagos_p, anotar_p=anotar_p, ref_hoy=ref_hoy,
+            al_restaurar=al_restaurar, categoria_antes=categoria_antes,
+        ):
+            pasaron_falta.append(p)
+    return pasaron_falta

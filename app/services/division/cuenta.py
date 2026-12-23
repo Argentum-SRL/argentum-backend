@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, select, update
 from sqlalchemy.orm import Session
 
 from app.models.deuda import Deuda
@@ -20,6 +20,7 @@ from app.models.division import (
     ROL_CARGA,
     ROL_DUENO,
     AnotacionDivision,
+    ClaveInvitadoDivision,
     ConsumoItemDivision,
     EventoDivision,
     GastoDivision,
@@ -30,6 +31,7 @@ from app.models.division import (
     ParteGastoDivision,
     ParticipanteDivision,
     PaseDivision,
+    SesionInvitadoDivision,
 )
 from app.models.transaccion import Transaccion
 
@@ -51,6 +53,9 @@ def borrar_grupos(db: Session, grupos: Sequence[UUID]) -> None:
     )
     gastos = select(GastoDivision.id).where(GastoDivision.grupo_id.in_(grupos))
     items = select(ItemGastoDivision.id).where(ItemGastoDivision.gasto_id.in_(gastos))
+    sesiones = select(SesionInvitadoDivision.id).where(
+        SesionInvitadoDivision.grupo_id.in_(grupos)
+    )
     borrados = (
         (AnotacionDivision, AnotacionDivision.grupo_id.in_(grupos)),
         (ConsumoItemDivision, ConsumoItemDivision.item_id.in_(items)),
@@ -58,6 +63,8 @@ def borrar_grupos(db: Session, grupos: Sequence[UUID]) -> None:
         (ParteGastoDivision, ParteGastoDivision.gasto_id.in_(gastos)),
         (PagadorGastoDivision, PagadorGastoDivision.gasto_id.in_(gastos)),
         (PaseDivision, PaseDivision.grupo_id.in_(grupos)),
+        (ClaveInvitadoDivision, ClaveInvitadoDivision.sesion_id.in_(sesiones)),
+        (SesionInvitadoDivision, SesionInvitadoDivision.grupo_id.in_(grupos)),
         (InvitacionDivision, InvitacionDivision.grupo_id.in_(grupos)),
         (EventoDivision, EventoDivision.grupo_id.in_(grupos)),
         (GastoDivision, GastoDivision.grupo_id.in_(grupos)),
@@ -114,6 +121,13 @@ def desvincular_usuario(db: Session, usuario_id: UUID) -> None:
     db.execute(
         update(ParticipanteDivision)
         .where(ParticipanteDivision.usuario_id == usuario_id)
-        .values(usuario_id=None, alias_cobro=None, rol=ROL_CARGA)
+        .values(
+            usuario_id=None,
+            alias_cobro=None,
+            rol=case(
+                (ParticipanteDivision.rol == ROL_DUENO, ROL_CARGA),
+                else_=ParticipanteDivision.rol,
+            ),
+        )
     )
     db.flush()

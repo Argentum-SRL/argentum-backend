@@ -18,13 +18,20 @@ from app.models.division import (
     PASE_AVISADO,
     PASE_CONFIRMADO,
     PASE_PERDON,
+    PASE_RECHAZADO,
+    ROL_DUENO,
     GrupoDivision,
     ParticipanteDivision,
     PaseDivision,
 )
 from app.models.usuario import Moneda
 from app.services.division import errores
-from app.services.division.acceso import pase_del_grupo, persona_del_grupo
+from app.services.division.acceso import (
+    controlar_en_nombre_de,
+    pase_del_grupo,
+    persona_del_grupo,
+    tiene_acceso,
+)
 from app.services.division.calculo import CENTAVO
 from app.services.division.errores import ErrorDivision
 from app.services.division.eventos import anotar
@@ -63,7 +70,7 @@ def crear_pase(
         raise ErrorDivision(errores.FECHA_FUTURA)
 
     moneda_pase = moneda if moneda is not None else grupo.moneda
-    estado = PASE_CONFIRMADO if (a.id == quien.id or a.usuario_id is None) else PASE_AVISADO
+    estado = PASE_CONFIRMADO if (a.id == quien.id or not tiene_acceso(db, a)) else PASE_AVISADO
 
     pase = PaseDivision(
         grupo_id=grupo.id,
@@ -97,10 +104,12 @@ def eliminar_pase(
 ) -> PaseDivision:
     """Marca un pase como eliminado. Si ya estaba eliminado, no hace nada."""
     pase = pase_del_grupo(db, grupo.id, pase_id)
-    if pase.borrado_en is not None:
-        return pase
     de = persona_del_grupo(db, grupo.id, pase.de_id)
     a = persona_del_grupo(db, grupo.id, pase.a_id)
+    if pase.tipo == PASE_PERDON:
+        controlar_en_nombre_de(db, quien, a)
+    if pase.borrado_en is not None:
+        return pase
     pase.borrado_en = datetime.now(timezone.utc)
     pase.borrado_por_id = quien.id
     db.flush()
@@ -123,14 +132,20 @@ def restaurar_pase(
     quien: ParticipanteDivision,
     pase_id: UUID,
 ) -> PaseDivision:
-    """Restaura un pase eliminado. Si ya estaba activo, no hace nada."""
+    """Restaura un pase eliminado con el estado que corresponde a quien restaura."""
     pase = pase_del_grupo(db, grupo.id, pase_id)
-    if pase.borrado_en is None:
-        return pase
     de = persona_del_grupo(db, grupo.id, pase.de_id)
     a = persona_del_grupo(db, grupo.id, pase.a_id)
+    if pase.tipo == PASE_PERDON:
+        controlar_en_nombre_de(db, quien, a)
+    if pase.borrado_en is None:
+        return pase
     pase.borrado_en = None
     pase.borrado_por_id = None
+    if pase.tipo != PASE_PERDON:
+        pase.estado = (
+            PASE_CONFIRMADO if (a.id == quien.id or not tiene_acceso(db, a)) else PASE_AVISADO
+        )
     db.flush()
     tipo_ev = "perdon_restaurado" if pase.tipo == PASE_PERDON else "pase_restaurado"
     anotar(
@@ -143,3 +158,67 @@ def restaurar_pase(
         despues=foto_pase(pase, de.nombre, a.nombre),
     )
     return pase
+
+
+def _pase_para_confirmar(
+    db: Session, grupo: GrupoDivision, quien: ParticipanteDivision, pase_id: UUID
+) -> tuple[PaseDivision, ParticipanteDivision, ParticipanteDivision]:
+    pase = pase_del_grupo(db, grupo.id, pase_id)
+    if pase.borrado_en is not None:
+        raise ErrorDivision(errores.NO_EXISTE_PASE, 404)
+    if pase.tipo == PASE_PERDON:
+        raise ErrorDivision(errores.ES_PERDON, 400)
+    de = persona_del_grupo(db, grupo.id, pase.de_id)
+    a = persona_del_grupo(db, grupo.id, pase.a_id)
+    puede = quien.id == a.id or (quien.rol == ROL_DUENO and not tiene_acceso(db, a))
+    if not puede:
+        raise ErrorDivision(errores.PASE_LO_CONFIRMA, 403)
+    return pase, de, a
+
+
+def confirmar_pase(
+    db: Session,
+    grupo: GrupoDivision,
+    quien: ParticipanteDivision,
+    pase_id: UUID,
+) -> tuple[PaseDivision, str]:
+    """Confirma un pase avisado o rechazado; devuelve (pase, estado_antes)."""
+    pase, de, a = _pase_para_confirmar(db, grupo, quien, pase_id)
+    estado_antes = pase.estado
+    if estado_antes != PASE_CONFIRMADO:
+        pase.estado = PASE_CONFIRMADO
+        db.flush()
+        anotar(
+            db,
+            grupo,
+            quien,
+            "pase_confirmado",
+            "pase",
+            pase.id,
+            despues=foto_pase(pase, de.nombre, a.nombre),
+        )
+    return pase, estado_antes
+
+
+def rechazar_pase(
+    db: Session,
+    grupo: GrupoDivision,
+    quien: ParticipanteDivision,
+    pase_id: UUID,
+) -> tuple[PaseDivision, bool]:
+    """Rechaza un pase (sale de saldos y cuentas); si ya estaba rechazado, no hace nada."""
+    pase, de, a = _pase_para_confirmar(db, grupo, quien, pase_id)
+    if pase.estado == PASE_RECHAZADO:
+        return pase, False
+    pase.estado = PASE_RECHAZADO
+    db.flush()
+    anotar(
+        db,
+        grupo,
+        quien,
+        "pase_rechazado",
+        "pase",
+        pase.id,
+        despues=foto_pase(pase, de.nombre, a.nombre),
+    )
+    return pase, True

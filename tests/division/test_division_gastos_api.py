@@ -755,7 +755,9 @@ def test_ga10_estados_gastos_y_pases_en_saldos(sdb, monkeypatch):
         json={"de_id": pids["Caro"], "a_id": pids["Ana"], "monto": "400"},
     ).json()
 
-    sdb.get(GastoDivision, UUID(g_duda["id"])).estado = GASTO_EN_DUDA
+    gd = sdb.get(GastoDivision, UUID(g_duda["id"]))
+    gd.estado = GASTO_EN_DUDA
+    gd.duda_por_id = UUID(pids["Ana"])
     sdb.get(GastoDivision, UUID(g_pend["id"])).estado = GASTO_PENDIENTE
     sdb.get(PaseDivision, UUID(p_rech["id"])).estado = PASE_RECHAZADO
     sdb.get(PaseDivision, UUID(p_avis["id"])).estado = PASE_AVISADO

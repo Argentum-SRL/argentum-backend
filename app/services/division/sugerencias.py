@@ -60,8 +60,13 @@ def sugerencias_de_cobro(
     grupos = {
         g.id: g
         for g in db.scalars(
-            select(GrupoDivision).where(
-                GrupoDivision.dueno_id == usuario_id, GrupoDivision.estado == GRUPO_ACTIVO
+            select(GrupoDivision)
+            .join(ParticipanteDivision, ParticipanteDivision.grupo_id == GrupoDivision.id)
+            .where(
+                ParticipanteDivision.usuario_id == usuario_id,
+                ParticipanteDivision.activo.is_(True),
+                ParticipanteDivision.anotar != ANOTAR_NUNCA,
+                GrupoDivision.estado == GRUPO_ACTIVO,
             )
         ).all()
     }
@@ -76,16 +81,7 @@ def sugerencias_de_cobro(
     ).all():
         personas[p.id] = p
         orden[p.grupo_id].append(p.id)
-    grupos_ok = [
-        gid
-        for gid in grupos
-        if any(
-            personas[pid].usuario_id == usuario_id and personas[pid].anotar != ANOTAR_NUNCA
-            for pid in orden[gid]
-        )
-    ]
-    if not grupos_ok:
-        return []
+    grupos_ok = list(grupos)
     ultimos = dict(
         db.execute(
             select(EventoDivision.grupo_id, func.max(EventoDivision.fecha_creacion))

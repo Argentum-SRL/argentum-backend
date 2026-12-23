@@ -16,6 +16,7 @@ from app.models.division import (
     ROL_CARGA,
     ROL_DUENO,
     AnotacionDivision,
+    ClaveInvitadoDivision,
     ConsumoItemDivision,
     EventoDivision,
     GastoDivision,
@@ -26,14 +27,15 @@ from app.models.division import (
     ParteGastoDivision,
     ParticipanteDivision,
     PaseDivision,
+    SesionInvitadoDivision,
 )
 from app.models.usuario import Moneda
 from app.utils.nombres import clave_de_persona
 
 TABLAS = (
     GrupoDivision, ParticipanteDivision, GastoDivision, PagadorGastoDivision, ItemGastoDivision,
-    ConsumoItemDivision, ParteGastoDivision, PaseDivision, InvitacionDivision, EventoDivision,
-    AnotacionDivision,
+    ConsumoItemDivision, ParteGastoDivision, PaseDivision, InvitacionDivision,
+    SesionInvitadoDivision, ClaveInvitadoDivision, EventoDivision, AnotacionDivision,
 )
 
 
@@ -47,13 +49,14 @@ def crear_grupo(db: Session, dueno_id: UUID, nombre: str = "Viaje") -> GrupoDivi
 
 def crear_participante(
     db: Session, grupo: GrupoDivision, nombre: str, usuario_id: Optional[UUID] = None,
-    dia: int = 1, **datos,
+    dia: int = 1, rol: Optional[str] = None, **datos,
 ) -> ParticipanteDivision:
     """Una persona del grupo; dia ordena quién está hace más tiempo."""
+    rol_final = rol if rol is not None else (ROL_DUENO if usuario_id == grupo.dueno_id else ROL_CARGA)
     persona = ParticipanteDivision(
         grupo_id=grupo.id, usuario_id=usuario_id, nombre=nombre,
         clave_persona=clave_de_persona(nombre),
-        rol=ROL_DUENO if usuario_id == grupo.dueno_id else ROL_CARGA,
+        rol=rol_final,
         fecha_creacion=datetime(2026, 12, dia, 12, tzinfo=timezone.utc), **datos,
     )
     db.add(persona)
@@ -76,6 +79,19 @@ def crear_gasto_completo(
     )
     db.add(item)
     db.flush()
+    inv = InvitacionDivision(
+        grupo_id=grupo.id, token_hmac=grupo.id.hex * 2, rol=ROL_CARGA,
+        vence_en=datetime(2027, 1, 20, tzinfo=timezone.utc), creada_por_id=pone.id,
+    )
+    db.add(inv)
+    db.flush()
+    sesion = SesionInvitadoDivision(
+        grupo_id=grupo.id, invitacion_id=inv.id, participante_id=otro.id,
+        token_hmac=inv.id.hex * 2, rol=ROL_CARGA,
+        vence_en=datetime(2027, 1, 20, tzinfo=timezone.utc),
+    )
+    db.add(sesion)
+    db.flush()
     db.add_all([
         PagadorGastoDivision(gasto_id=gasto.id, participante_id=pone.id, monto=Decimal("1000")),
         ConsumoItemDivision(item_id=item.id, participante_id=otro.id),
@@ -85,9 +101,9 @@ def crear_gasto_completo(
             grupo_id=grupo.id, de_id=otro.id, a_id=pone.id, monto=Decimal("500"),
             moneda=Moneda.ARS, fecha=date(2026, 12, 21), cargado_por_id=otro.id,
         ),
-        InvitacionDivision(
-            grupo_id=grupo.id, token_hmac=grupo.id.hex * 2, rol=ROL_CARGA,
-            vence_en=datetime(2027, 1, 20, tzinfo=timezone.utc), creada_por_id=pone.id,
+        ClaveInvitadoDivision(
+            sesion_id=sesion.id, clave="k1", hash_pedido="0" * 64,
+            codigo_http=201, respuesta={"ok": True},
         ),
         EventoDivision(
             grupo_id=grupo.id, participante_id=pone.id, tipo="gasto_cargado", entidad="gasto",

@@ -34,16 +34,32 @@ def test_gr1_crear_ver_y_listar(sdb, monkeypatch):
         "estado": "activo",
         "version": 1,
         "mi_participante_id": pids["Ana"],
+        "mi_rol": "dueno",
+        "aprueba_dueno": False,
+        "por_aprobar": 0,
+        "en_duda": 0,
+        "ultimo_cambio": creado["ultimo_cambio"],
+        "mis_avisos": "todos",
         "tiene_anotado": False,
         "mi_anotar": "siempre",
         "por_decidir": 0,
         "personas": [
-            {"id": pids["Ana"], "nombre": "Ana", "peso": "1.00", "rol": "dueno", "activo": True},
-            {"id": pids["Beto"], "nombre": "Beto", "peso": "1.00", "rol": "carga", "activo": True},
-            {"id": pids["Caro"], "nombre": "Caro", "peso": "1.00", "rol": "carga", "activo": True},
+            {
+                "id": pids["Ana"], "nombre": "Ana", "peso": "1.00", "rol": "dueno",
+                "activo": True, "alias_cobro": None, "con_acceso": True,
+            },
+            {
+                "id": pids["Beto"], "nombre": "Beto", "peso": "1.00", "rol": "carga",
+                "activo": True, "alias_cobro": None, "con_acceso": False,
+            },
+            {
+                "id": pids["Caro"], "nombre": "Caro", "peso": "1.00", "rol": "carga",
+                "activo": True, "alias_cobro": None, "con_acceso": False,
+            },
         ],
         "monedas": [],
     }
+    assert creado["ultimo_cambio"] is not None
     assert creado == esperado
     assert api.get(f"/division/grupos/{gid}").json() == esperado
 
@@ -53,6 +69,7 @@ def test_gr1_crear_ver_y_listar(sdb, monkeypatch):
     assert lista[0]["nombre"] == "Viaje"
     assert lista[0]["moneda"] == "ARS"
     assert lista[0]["estado"] == "activo"
+    assert lista[0]["mi_rol"] == "dueno"
     assert lista[0]["personas"] == 3
     assert lista[0]["mis_saldos"] == []
     assert lista[0]["ultimo_cambio"] is not None

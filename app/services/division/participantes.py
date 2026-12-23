@@ -26,6 +26,7 @@ from app.models.division import (
     ParteGastoDivision,
     ParticipanteDivision,
     PaseDivision,
+    SesionInvitadoDivision,
 )
 from app.services.division import errores
 from app.services.division.acceso import persona_del_grupo
@@ -143,11 +144,18 @@ def cambiar_persona(
     version: int,
     nombre: Optional[str] = None,
     peso: Optional[Decimal] = None,
+    rol: Optional[str] = None,
 ) -> ParticipanteDivision:
-    """Cambia nombre y/o peso de una persona. El peso nuevo aplica solo a gastos futuros."""
+    """Cambia nombre, peso y/o rol de una persona. El peso nuevo aplica solo a gastos futuros."""
     if grupo.version != version:
         raise ErrorDivision(errores.GRUPO_CAMBIO, 409)
     persona = persona_del_grupo(db, grupo.id, persona_id)
+
+    nuevo_rol = persona.rol
+    if rol is not None:
+        if persona.rol == ROL_DUENO or persona.usuario_id == grupo.dueno_id:
+            raise ErrorDivision(errores.DUENO_SIGUE)
+        nuevo_rol = rol
 
     nuevo_nombre = persona.nombre
     nueva_clave = persona.clave_persona
@@ -167,13 +175,18 @@ def cambiar_persona(
     if peso is not None:
         nuevo_peso = Decimal(peso).quantize(CENTAVO)
 
-    if nuevo_nombre == persona.nombre and nuevo_peso == Decimal(persona.peso).quantize(CENTAVO):
+    if (
+        nuevo_nombre == persona.nombre
+        and nuevo_peso == Decimal(persona.peso).quantize(CENTAVO)
+        and nuevo_rol == persona.rol
+    ):
         return persona
 
-    antes = {"nombre": persona.nombre, "peso": _dec(persona.peso)}
+    antes = {"nombre": persona.nombre, "peso": _dec(persona.peso), "rol": persona.rol}
     persona.nombre = nuevo_nombre
     persona.clave_persona = nueva_clave
     persona.peso = nuevo_peso
+    persona.rol = nuevo_rol
     grupo.version += 1
     db.flush()
     anotar(
@@ -184,18 +197,19 @@ def cambiar_persona(
         "persona",
         persona.id,
         antes=antes,
-        despues={"nombre": persona.nombre, "peso": _dec(persona.peso)},
+        despues={"nombre": persona.nombre, "peso": _dec(persona.peso), "rol": persona.rol},
     )
     return persona
 
 
 def _tiene_referencias(db: Session, grupo_id: UUID, persona_id: UUID) -> bool:
-    """True si la persona aparece en algún gasto (aun eliminado), pase, invitación o evento."""
+    """True si la persona aparece en algún gasto (aun eliminado), pase, sesión, link o evento."""
     gastos_del_grupo = select(GastoDivision.id).where(GastoDivision.grupo_id == grupo_id)
     consultas = (
         select(GastoDivision.id).where(
             (GastoDivision.cargado_por_id == persona_id)
             | (GastoDivision.borrado_por_id == persona_id)
+            | (GastoDivision.duda_por_id == persona_id)
         ),
         select(PagadorGastoDivision.gasto_id).where(
             PagadorGastoDivision.participante_id == persona_id,
@@ -215,6 +229,9 @@ def _tiene_referencias(db: Session, grupo_id: UUID, persona_id: UUID) -> bool:
             | (PaseDivision.borrado_por_id == persona_id)
         ),
         select(InvitacionDivision.id).where(InvitacionDivision.creada_por_id == persona_id),
+        select(SesionInvitadoDivision.id).where(
+            SesionInvitadoDivision.participante_id == persona_id
+        ),
         select(EventoDivision.id).where(EventoDivision.participante_id == persona_id),
     )
     return any(db.scalar(q.limit(1)) is not None for q in consultas)

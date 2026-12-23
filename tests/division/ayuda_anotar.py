@@ -395,14 +395,56 @@ def cargar_pase(esc: dict[str, Any], de: str, a: str, monto: str, **datos: Any):
     })
 
 
-def numeros(db: Session, esc: dict[str, Any], hoy: date = HOY) -> tuple:
-    """(saldo de Banco, gasto, ingreso, Te deben, Debés) en pesos."""
-    uid = esc["ana"].id
-    res = resumen(db, uid, hoy=hoy)
+def numeros_usuario(
+    db: Session, usuario_id: UUID, banco_id: UUID, hoy: date = HOY
+) -> tuple:
+    """(saldo de Banco, gasto, ingreso, Te deben, Debés) en pesos para un usuario."""
+    res = resumen(db, usuario_id, hoy=hoy)
     return (
-        saldo_cuenta(db, esc["banco"].id),
-        gasto_total(db, uid, hoy=hoy),
-        ingreso_total(db, uid, hoy=hoy),
+        saldo_cuenta(db, banco_id),
+        gasto_total(db, usuario_id, hoy=hoy),
+        ingreso_total(db, usuario_id, hoy=hoy),
         sum((d.saldo for d in res.te_deben if d.moneda == "ARS"), CERO),
         sum((d.saldo for d in res.debes if d.moneda == "ARS"), CERO),
     )
+
+
+def numeros(db: Session, esc: dict[str, Any], hoy: date = HOY) -> tuple:
+    """(saldo de Banco, gasto, ingreso, Te deben, Debés) en pesos."""
+    return numeros_usuario(db, esc["ana"].id, esc["banco"].id, hoy=hoy)
+
+
+def armar_escenario_compartido(
+    sdb: Session, monkeypatch, *, con_cuenta_usd: bool = False
+) -> dict[str, Any]:
+    """Escenario D3: Ana (dueña) y Beto con cuenta (Banco ARS + Visa c/u), Caro solo nombre."""
+    from tests.deudas.ayuda_deudas import crear_usuario
+
+    esc = armar_escenario(sdb, monkeypatch, con_cuenta_usd=con_cuenta_usd)
+    beto = crear_usuario(sdb, f"beto_{uuid4().hex[:6]}@argentum.com")
+    beto.nombre = "Beto"
+    sdb.flush()
+    banco_beto = crear_cuenta(sdb, beto, "Banco Beto", moneda=Moneda.ARS, saldo=CERO)
+    visa_beto = crear_tarjeta(sdb, beto, banco_beto, "Visa Beto", dia_cierre=20, dia_vencimiento=5)
+    banco_beto_usd = (
+        crear_cuenta(sdb, beto, "Banco Beto USD", moneda=Moneda.USD, saldo=CERO)
+        if con_cuenta_usd
+        else None
+    )
+    beto_part = sdb.get(ParticipanteDivision, UUID(esc["pids"]["Beto"]))
+    assert beto_part is not None
+    beto_part.usuario_id = beto.id
+    sdb.commit()
+    esc.update({
+        "beto": beto,
+        "banco_beto": banco_beto,
+        "visa_beto": visa_beto,
+        "banco_beto_usd": banco_beto_usd,
+    })
+    return esc
+
+
+def verificar_ambos(db: Session, esc: dict[str, Any], hoy: date = HOY) -> None:
+    """Verifica invariantes de grupo y cuentas para Ana y Beto."""
+    verificar_invariantes_grupo(db, esc["ana"].id, esc["gid"], hoy=hoy)
+    verificar_invariantes_grupo(db, esc["beto"].id, esc["gid"], hoy=hoy)
