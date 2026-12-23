@@ -11,7 +11,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.reglas_texto_web import fecha_dm
@@ -334,6 +334,66 @@ def _aplicar_pago(
     return len(pendiente.cuotas), saldo_generado
 
 
+def registrar_diferencia(
+    db: Session,
+    usuario_id: UUID,
+    pago: Transaccion,
+    tarjeta: TarjetaCredito,
+    monto: Decimal,
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] = "cargos_banco",
+    diferencia_categoria_id: UUID | None = None,
+    diferencia_subcategoria_id: UUID | None = None,
+) -> Transaccion:
+    """Registra la diferencia de un pago del resumen como un movimiento aparte vinculado al pago."""
+    if diferencia_tipo == "compras_no_cargadas" and not diferencia_categoria_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Elegí la categoría de las compras que no cargaste.",
+        )
+
+    from app.models.transaccion import MetodoPago, OrigenTransaccion, TipoTransaccion
+    from app.schemas.transaccion import TransaccionCreate
+    from app.services import transaccion_service
+
+    categoria = db.query(Categoria).filter(Categoria.nombre.ilike("Banco")).first()
+    ultimos_4 = tarjeta.nombre[-4:] if len(tarjeta.nombre) >= 4 else tarjeta.nombre
+
+    if diferencia_tipo == "cargos_banco":
+        subcat_cargos = _subcategoria_impuestos_banco(db, categoria)
+        cat_excedente_id = categoria.id if categoria else None
+        subcat_excedente_id = subcat_cargos.id if subcat_cargos else None
+        desc_excedente = f"Cargos del resumen {ultimos_4}"
+    elif diferencia_tipo == "intereses":
+        subcat_intereses = _subcategoria_intereses_banco(db, categoria)
+        cat_excedente_id = categoria.id if categoria else None
+        subcat_excedente_id = subcat_intereses.id if subcat_intereses else None
+        desc_excedente = f"Intereses del resumen {ultimos_4}"
+    else:
+        cat_excedente_id = diferencia_categoria_id
+        subcat_excedente_id = diferencia_subcategoria_id
+        desc_excedente = f"Compras no cargadas - Resumen {ultimos_4}"
+
+    tx_excedente_data = TransaccionCreate(
+        tipo=TipoTransaccion.EGRESO,
+        monto=monto,
+        moneda=pago.moneda,
+        fecha=pago.fecha,
+        descripcion=desc_excedente,
+        categoria_id=cat_excedente_id,
+        subcategoria_id=subcat_excedente_id,
+        metodo_pago=MetodoPago.DEBITO,
+        billetera_id=pago.billetera_id,
+        tarjeta_id=tarjeta.id,
+        es_cuota_hija=False,
+        es_padre_cuotas=False,
+        origen=OrigenTransaccion.MANUAL,
+        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
+        pago_origen_id=pago.id,
+        pago_resumen_vencimiento=None,
+    )
+    return transaccion_service.crear_transaccion(db, usuario_id, tx_excedente_data, commit=False)
+
+
 def pagar_resumen_tarjeta(
     db: Session,
     usuario_id: UUID,
@@ -626,40 +686,16 @@ def pagar_resumen_tarjeta(
 
         # Registrar egreso por excedente/diferencia vinculada al pago si hubo monto mayor al total
         if excedente is not None and excedente > Decimal("0"):
-            if diferencia_tipo == "cargos_banco":
-                subcat_cargos = _subcategoria_impuestos_banco(db, categoria)
-                cat_excedente_id = categoria.id if categoria else None
-                subcat_excedente_id = subcat_cargos.id if subcat_cargos else None
-                desc_excedente = f"Cargos del resumen {ultimos_4}"
-            elif diferencia_tipo == "intereses":
-                subcat_intereses = _subcategoria_intereses_banco(db, categoria)
-                cat_excedente_id = categoria.id if categoria else None
-                subcat_excedente_id = subcat_intereses.id if subcat_intereses else None
-                desc_excedente = f"Intereses del resumen {ultimos_4}"
-            else:
-                cat_excedente_id = diferencia_categoria_id
-                subcat_excedente_id = diferencia_subcategoria_id
-                desc_excedente = f"Compras no cargadas - Resumen {ultimos_4}"
-
-            tx_excedente_data = TransaccionCreate(
-                tipo=TipoTransaccion.EGRESO,
-                monto=excedente,
-                moneda=moneda_debito,
-                fecha=fecha_transaccion,
-                descripcion=desc_excedente,
-                categoria_id=cat_excedente_id,
-                subcategoria_id=subcat_excedente_id,
-                metodo_pago=MetodoPago.DEBITO,
-                billetera_id=billetera_pago_id,
-                tarjeta_id=tarjeta.id,
-                es_cuota_hija=False,
-                es_padre_cuotas=False,
-                origen=OrigenTransaccion.MANUAL,
-                estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
-                pago_origen_id=tx.id,
-                pago_resumen_vencimiento=None
+            registrar_diferencia(
+                db,
+                usuario_id,
+                tx,
+                tarjeta,
+                excedente,
+                diferencia_tipo,
+                diferencia_categoria_id,
+                diferencia_subcategoria_id,
             )
-            transaccion_service.crear_transaccion(db, usuario_id, tx_excedente_data, commit=False)
 
         # 8. Aplicación del pago sobre cuotas y saldos de la moneda pagada (en monto_pago original)
         cuotas_cerradas, saldo_generado = _aplicar_pago(
@@ -1067,120 +1103,6 @@ def _clave_fecha_creacion(tx: Transaccion) -> datetime:
     if fc.tzinfo is not None:
         return fc.astimezone(timezone.utc).replace(tzinfo=None)
     return fc
-
-
-def _pagos_posteriores(
-    db: Session,
-    pago: Transaccion,
-    tarjeta_id: UUID | None,
-) -> set[UUID]:
-    """Devuelve los IDs de pagos confirmados de resúmenes posteriores de la misma tarjeta y moneda."""
-    if tarjeta_id is None or pago.pago_resumen_vencimiento is None:
-        return set()
-
-    moneda_pago = pago.moneda_original if pago.moneda_original is not None else pago.moneda
-    pagos_con_cuotas = {
-        row[0]
-        for row in db.query(Cuota.transaccion_pago_id)
-        .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
-        .filter(
-            GrupoCuotas.tarjeta_id == tarjeta_id,
-            Cuota.transaccion_pago_id.is_not(None),
-        )
-        .all()
-    }
-    cond_tarjeta = (
-        or_(
-            Transaccion.tarjeta_id == tarjeta_id,
-            and_(
-                Transaccion.tarjeta_id.is_(None),
-                Transaccion.id.in_(pagos_con_cuotas),
-            ),
-        )
-        if pagos_con_cuotas
-        else Transaccion.tarjeta_id == tarjeta_id
-    )
-    filas = (
-        db.query(Transaccion.id)
-        .filter(
-            Transaccion.usuario_id == pago.usuario_id,
-            Transaccion.pago_resumen_vencimiento > pago.pago_resumen_vencimiento,
-            or_(
-                Transaccion.estado_verificacion == EstadoVerificacionTransaccion.CONFIRMADA,
-                Transaccion.estado_verificacion.is_(None),
-            ),
-            or_(
-                Transaccion.moneda_original == moneda_pago,
-                and_(
-                    Transaccion.moneda_original.is_(None),
-                    Transaccion.moneda == moneda_pago,
-                ),
-            ),
-            cond_tarjeta,
-        )
-        .all()
-    )
-    return {row[0] for row in filas}
-
-
-def rehacer_pago_editado(
-    db: Session,
-    pago: Transaccion,
-    buscar_lugar: bool,
-) -> Decimal:
-    """
-    Deshace el pago editado y los que dependían de él, y los vuelve a aplicar.
-    Si sobra y buscar_lugar es True, intenta hacer lugar rehaciendo también los pagos posteriores.
-    Si no sobra y buscar_lugar es True, verifica que las devoluciones no dejen deuda negativa.
-    """
-    tarjeta_id = tarjeta_del_pago(db, pago)
-    sin_tocar = devoluciones_a_favor(db, tarjeta_id)
-    otros = deshacer_pago_resumen(db, pago)
-    _reabrir_cuotas(db, {pago.id})
-    db.flush()
-    sobra = reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
-    if sobra > Decimal("0") and buscar_lugar:
-        posteriores = _pagos_posteriores(db, pago, tarjeta_id)
-        if posteriores:
-            # Incluye los pagos del primer intento por si alguno quedó sin vínculos al sobrar
-            tambien = posteriores | {p.id for p in otros}
-            otros = deshacer_pago_resumen(db, pago, tambien=tambien)
-            _reabrir_cuotas(db, {pago.id})
-            db.flush()
-            sobra = reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
-    if (
-        buscar_lugar
-        and sobra == Decimal("0")
-        and tarjeta_id is not None
-        and pago.pago_resumen_vencimiento is not None
-    ):
-        tarjeta = db.get(TarjetaCredito, tarjeta_id)
-        if tarjeta is not None:
-            # Las devoluciones a favor también cuentan para no pagar por encima de lo debido
-            moneda_pago = pago.moneda_original if pago.moneda_original is not None else pago.moneda
-            pendiente = _pendiente_hasta(db, tarjeta, moneda_pago, pago.pago_resumen_vencimiento)
-            if pendiente.total < Decimal("0"):
-                return -pendiente.total
-    return sobra
-
-
-def cambiar_fecha_pago(db: Session, pago: Transaccion) -> None:
-    """Actualiza la fecha contable de las cuotas pagadas cuando cambia la fecha del pago."""
-    cuotas = (
-        db.query(Cuota)
-        .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
-        .filter(Cuota.transaccion_pago_id == pago.id)
-        .all()
-    )
-    for cuota in cuotas:
-        tx_hija = getattr(cuota, "transaccion", None)
-        if (
-            tx_hija is not None
-            and isinstance(cuota.fecha_vencimiento, date)
-            and getattr(tx_hija, "fecha", None) != cuota.fecha_vencimiento
-        ):
-            tx_hija.fecha = cuota.fecha_vencimiento
-        _fechar_cuota_pagada(db, cuota, pago.fecha)
 
 
 def simular_pesificacion(

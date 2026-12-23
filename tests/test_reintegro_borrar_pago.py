@@ -9,7 +9,6 @@ from datetime import timedelta
 from decimal import Decimal as D
 import random
 
-from fastapi import HTTPException
 import pytest
 from sqlalchemy import select
 
@@ -39,6 +38,12 @@ def saldos(m: Meses) -> list[SaldoArrastradoTarjeta]:
 def controlar(m: Meses, reintegros: int, detalle=None) -> None:
     deuda = m.sin_pagar() + sum((s.monto_restante for s in saldos(m)), D(0))
     assert deuda == COMPRA * 13 - REINTEGRO * reintegros - m.pagado(), detalle
+
+
+def diferencias(m: Meses) -> D:
+    """Lo pagado de más, que va en movimientos aparte."""
+    return sum((t.monto for t in m.db.scalars(
+        select(Transaccion).where(Transaccion.pago_origen_id.is_not(None))).all()), D(0))
 
 
 def cargar(m: Meses, i: int) -> None:
@@ -101,9 +106,9 @@ def test_editar_el_pago_que_desconto_el_reintegro(meses: Meses, recargar, nuevo)
         meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=D(nuevo)))
     controlar(meses, 1)
     assert sum((s.monto_restante for s in saldos(meses)), D(0)) == D("75000") - D(nuevo)
-    with pytest.raises(HTTPException):
-        transaccion_service.actualizar_transaccion(
-            meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=D("75000.01")))
+    transaccion_service.actualizar_transaccion(
+        meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=D("75000.01")))
+    assert (pago.monto, diferencias(meses)) == (D("75000"), D("0.01"))
 
 
 @pytest.mark.parametrize("semilla", range(40))
@@ -142,13 +147,10 @@ def test_en_cualquier_orden(meses: Meses, semilla):
 
 @pytest.mark.parametrize("semilla", [*range(20), 1004, 2000])
 def test_editar_en_cualquier_orden(meses: Meses, semilla):
-    """Se editan pagos hacia arriba y hacia abajo. Si no entra, se rechaza y no cambia nada."""
+    """Se editan pagos hacia arriba y hacia abajo. Lo que no entra queda como diferencia."""
     azar = random.Random(semilla)
     meses.preparar(*azar.choice(FECHAS_TARJETA))
     con_reintegro, pagos, hecho = set(), [], []
-
-    def foto():
-        return meses.foto(), meses.pagado(), sorted(s.monto_restante for s in saldos(meses))
 
     for _paso in range(18):
         accion, i = azar.choice("RQPPPEEEEB"), azar.randrange(4)
@@ -169,12 +171,11 @@ def test_editar_en_cualquier_orden(meses: Meses, semilla):
         elif accion == "E" and pagos:
             pago = meses.db.get(Transaccion, azar.choice(pagos))
             viejo, nuevo = pago.monto, (pago.monto * azar.choice([20, 60, 90, 110, 150, 400]) / 100).quantize(D("0.01"))
-            antes, i = foto(), (viejo, nuevo)
-            try:
-                transaccion_service.actualizar_transaccion(
-                    meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=nuevo))
-            except HTTPException:
-                assert nuevo > viejo and foto() == antes
+            de_mas, i = diferencias(meses), (viejo, nuevo)
+            transaccion_service.actualizar_transaccion(
+                meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=nuevo))
+            assert pago.monto + diferencias(meses) == nuevo + de_mas
+            assert pago.monto == nuevo or viejo <= pago.monto < nuevo
         elif accion == "B" and pagos:
             transaccion_service.eliminar_transaccion(
                 meses.db, meses.usuario.id, pagos.pop(azar.randrange(len(pagos))))

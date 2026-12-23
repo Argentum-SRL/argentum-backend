@@ -11,8 +11,8 @@ from app.core.database import get_db
 from app.models.usuario import Usuario, Moneda
 from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.models.transaccion import TipoTransaccion
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, ReintegroResumenRead, GastoParaVincular, QueEsEstaPlataPayload
-from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service
+from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, ReintegroResumenRead, GastoParaVincular, QueEsEstaPlataPayload, PagoResumenRead
+from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service, pago_resumen_editar_service
 from app.utils.fecha import hoy_argentina
 
 router = APIRouter(prefix="/transacciones", tags=["transacciones"])
@@ -160,6 +160,24 @@ def get_transaccion(
     Obtiene el detalle de una transacción específica.
     """
     return transaccion_service.obtener_transaccion(db, current_user.id, transaccion_id)
+
+
+@router.get("/{transaccion_id}/pago", response_model=PagoResumenRead)
+def get_pago_resumen(
+    transaccion_id: UUID,
+    monto_total: Optional[Decimal] = Query(None, gt=0, le=Decimal("9999999999999.99")),
+    moneda: Optional[Moneda] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve el total y la diferencia de un pago del resumen, o calcula cómo quedaría."""
+    return pago_resumen_editar_service.ver_pago(
+        db=db,
+        usuario_id=current_user.id,
+        transaccion_id=transaccion_id,
+        monto_total=monto_total,
+        moneda=moneda,
+    )
 
 
 @router.post("", response_model=TransaccionRead, status_code=status.HTTP_201_CREATED)

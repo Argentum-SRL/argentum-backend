@@ -16,7 +16,7 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.cuota import Cuota
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, PagoSaldoArrastrado, EstadoSaldoArrastrado
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate
+from app.schemas.transaccion import CAMPOS_PAGO_RESUMEN, TransaccionCreate, TransaccionUpdate
 from app.services.resumen_tarjeta_service import (
     _tabla_saldo_arrastrado_existe,
     filtrar_por_resumen_hasta,
@@ -570,6 +570,18 @@ def actualizar_transaccion(
             for c in ("monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion")
         ):
             raise HTTPException(status_code=400, detail=TEXTO_DEUDA_EDITAR)
+
+    es_pago = transaccion.pago_resumen_vencimiento is not None
+    estados_confirmados = (EstadoVerificacionTransaccion.CONFIRMADA, None)
+    if data.monto_total_pago is not None and not es_pago:
+        raise HTTPException(status_code=400, detail="Ese movimiento no es un pago de tarjeta.")
+    edicion = None
+    if es_pago:
+        if transaccion.estado_verificacion in estados_confirmados:
+            from app.services import pago_resumen_editar_service
+            edicion = pago_resumen_editar_service.preparar_edicion(db, transaccion, data)
+        elif data.monto_total_pago is not None:
+            data.monto = data.monto_total_pago
     
     # D6: si la compra tiene espejo reintegro y cambia billetera_id, tarjeta_id, metodo_pago o moneda:
     # 400 "Primero quitá el reintegro para cambiar el medio de pago o la billetera."
@@ -642,7 +654,6 @@ def actualizar_transaccion(
             b_obj = db.get(Billetera, b_id) if b_id else None
             data.metodo_pago = MetodoPago.EFECTIVO if (b_obj and getattr(b_obj, "es_efectivo", False)) else MetodoPago.TRANSFERENCIA
 
-    es_pago = transaccion.pago_resumen_vencimiento is not None
     monto_viejo = transaccion.monto
     moneda_vieja = transaccion.moneda
     fecha_vieja = transaccion.fecha
@@ -656,12 +667,15 @@ def actualizar_transaccion(
         data.estado_verificacion is not None,
         data.metodo_pago is not None and data.metodo_pago != transaccion.metodo_pago
     ])
+    bloqueadas: dict[UUID, Billetera] = {}
     
     if impacto_saldo_cambia:
-        # Bloquear juntas la billetera vieja y la nueva antes de revertir
+        # Bloquear juntas la billetera vieja, la nueva y las de diferencias antes de revertir
         b_ids = [transaccion.billetera_id]
         if data.billetera_id is not None:
             b_ids.append(data.billetera_id)
+        if edicion is not None:
+            b_ids.extend(d.billetera_id for d in edicion.diferencias)
         bloqueadas = bloquear_billeteras(db, b_ids, usuario_id)
 
         # Revertir impacto anterior si existia
@@ -675,7 +689,7 @@ def actualizar_transaccion(
                 except Exception as e:
                     logger.error(f"Inconsistencia al revertir saldo de billetera vieja {billetera_vieja.id} para tx {transaccion.id}: {e}")
 
-        update_data = data.model_dump(exclude_unset=True)
+        update_data = data.model_dump(exclude_unset=True, exclude=CAMPOS_PAGO_RESUMEN)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
         # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
@@ -721,7 +735,10 @@ def actualizar_transaccion(
         # Actualizar estado de saldo_aplicado con los datos nuevos tras aplicar cambios de saldo
         transaccion.saldo_aplicado = not _queda_pendiente_por_fecha(transaccion)
     else:
-        update_data = data.model_dump(exclude_unset=True)
+        if edicion is not None and edicion.diferencias:
+            b_ids = [transaccion.billetera_id, *(d.billetera_id for d in edicion.diferencias)]
+            bloqueadas = bloquear_billeteras(db, b_ids, usuario_id)
+        update_data = data.model_dump(exclude_unset=True, exclude=CAMPOS_PAGO_RESUMEN)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
         # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
@@ -730,38 +747,45 @@ def actualizar_transaccion(
         for key, value in update_data.items():
             setattr(transaccion, key, value)
 
-    # Si se editó un pago confirmado del resumen, mantener la deuda y las fechas alineadas
-    estados_confirmados = (EstadoVerificacionTransaccion.CONFIRMADA, None)
+    # Si se editó un pago confirmado del resumen, mantener la deuda, las fechas y su diferencia alineadas
     if (
         es_pago
         and estado_viejo in estados_confirmados
         and transaccion.estado_verificacion in estados_confirmados
     ):
-        db.flush()
-        cambio_monto = transaccion.monto != monto_viejo
-        cambio_moneda = transaccion.moneda != moneda_vieja
-        cambio_fecha = transaccion.fecha != fecha_vieja
-        if (cambio_monto or cambio_moneda) and transaccion.moneda_original is None:
-            from app.services import pago_resumen_service
-            buscar_lugar = transaccion.monto > monto_viejo or cambio_moneda
-            sobra = pago_resumen_service.rehacer_pago_editado(
-                db, transaccion, buscar_lugar=buscar_lugar
-            )
-            if sobra > Decimal("0") and buscar_lugar:
-                from app.utils.formato import formatear_monto
-                moneda_error = transaccion.moneda
-                if commit:
-                    db.rollback()
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"Pagás {formatear_monto(sobra, moneda_error)} de más. "
-                        "Borrá el pago y cargalo de nuevo para elegir qué es."
-                    ),
+        from app.services import pago_resumen_editar_service
+        try:
+            db.flush()
+            cambio_monto = transaccion.monto != monto_viejo
+            cambio_moneda = transaccion.moneda != moneda_vieja
+            cambio_fecha = transaccion.fecha != fecha_vieja
+            extra = Decimal("0")
+            if (cambio_monto or cambio_moneda) and transaccion.moneda_original is None:
+                extra = pago_resumen_editar_service.repartir_monto(
+                    db, transaccion, monto_viejo, cambio_moneda
                 )
-        elif cambio_fecha:
-            from app.services import pago_resumen_service
-            pago_resumen_service.cambiar_fecha_pago(db, transaccion)
+                if extra > Decimal("0") and _afecta_saldo(transaccion):
+                    billetera_pago = bloqueadas.get(transaccion.billetera_id) or db.get(
+                        Billetera, transaccion.billetera_id
+                    )
+                    if billetera_pago:
+                        # El pago descontó el total intentado; se devuelve extra porque lo descuenta la diferencia
+                        impacto_extra = (
+                            -extra if transaccion.tipo == TipoTransaccion.INGRESO else extra
+                        )
+                        aplicar_impacto_saldo(billetera_pago, impacto_extra, transaccion.fecha)
+                if cambio_fecha and not cambio_moneda and transaccion.monto == monto_viejo:
+                    pago_resumen_editar_service.cambiar_fecha_pago(db, transaccion)
+            elif cambio_fecha:
+                pago_resumen_editar_service.cambiar_fecha_pago(db, transaccion)
+            if edicion is not None:
+                pago_resumen_editar_service.ajustar_diferencia(
+                    db, usuario_id, transaccion, edicion, extra, data
+                )
+        except HTTPException:
+            if commit:
+                db.rollback()
+            raise
             
     # Impacto en presupuestos (Aplicar con datos nuevos)
     presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)

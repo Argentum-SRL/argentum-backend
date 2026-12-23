@@ -11,7 +11,6 @@ from decimal import Decimal
 import random
 from uuid import uuid4
 
-from fastapi import HTTPException
 import pytest
 from sqlalchemy.orm import Session
 
@@ -134,37 +133,14 @@ def test_sube_y_el_pago_posterior_pasa_a_su_resumen(db: Session, moneda):
     caso.pagar(1, "60000", moneda)
     editar(caso, pago, monto="110000")
     assert (caso.deuda(moneda), salio(caso, moneda)) == (D("50000"), D("170000"))
-    antes = caso.foto()
-    with pytest.raises(HTTPException):
-        editar(caso, pago, monto="120000.01")
-    assert caso.foto() == antes
+    editar(caso, pago, monto="120000.01")
+    assert (D(pago.monto), diferencia(caso, pago)) == (D("120000"), D("0.01"))
+    assert (caso.deuda(moneda), salio(caso, moneda)) == (D("40000"), D("180000.01"))
 
 
-# compras, pagos, cuál se edita, monto que no entra, cuánto sobra
-DE_MAS = {
-    "pagado_todo": (["100000"], [(0, "100000")], 0, "105000", "5.000"),
-    "pagado_en_parte": (["100000"], [(0, "40000")], 0, "100000.01", "0,01"),
-    "sobra_en_un_pago_posterior": (["100000", "100000"], [(0, "40000"), (1, "160000")], 0, "50000", "10.000"),
-    "no_paga_resumenes_que_vienen": (["100000", "100000"], [(0, "40000")], 0, "150000", "50.000"),
-}
-
-
-@COMO
-@pytest.mark.parametrize("nombre", list(DE_MAS))
-def test_no_deja_subir_por_encima_de_lo_que_se_debia(db: Session, nombre, web):
-    """La persona elige qué fue la diferencia al cargar el pago de nuevo. No cambia nada."""
-    compras, pagos, cual, nuevo, sobra = DE_MAS[nombre]
-    caso = Caso(db)
-    for n, monto in enumerate(compras):
-        caso.compra(n, monto)
-    hechos = [caso.pagar(r, m) for r, m in pagos]
-    antes = caso.foto()
-    with pytest.raises(HTTPException) as error:
-        editar(caso, hechos[cual], web, monto=nuevo)
-    assert error.value.status_code == 400
-    assert sobra in error.value.detail and "cargalo de nuevo" in error.value.detail
-    assert caso.foto() == antes
-    assert D(hechos[cual].monto) == D(pagos[cual][1])
+def diferencia(caso: Caso, pago):
+    """Lo que se pagó de más en ese pago, que va en un movimiento aparte (test_pago_resumen_diferencia.py)."""
+    return sum((D(t.monto) for t in caso.db.query(Transaccion).filter(Transaccion.pago_origen_id == pago.id)), D(0))
 
 
 @MONEDAS
@@ -234,7 +210,7 @@ def test_dos_saldos_saldados_del_mismo_resumen(db: Session, cual, accion, moneda
 
 @pytest.mark.parametrize("antes_del_pago", [False, True])
 def test_la_devolucion_cuenta_para_saber_cuanto_se_debe(db: Session, antes_del_pago):
-    """Compra de 100.000 y devolución de 25.000: el pago puede llegar a 75.000, no más."""
+    """Compra de 100.000 y devolución de 25.000: el pago puede llegar a 75.000, lo demás es diferencia."""
     caso = Caso(db)
     caso.compra(0, "100000")
     if antes_del_pago:
@@ -242,13 +218,9 @@ def test_la_devolucion_cuenta_para_saber_cuanto_se_debe(db: Session, antes_del_p
     pago = caso.pagar(0, "40000")
     if not antes_del_pago:
         caso.compra(0, "-25000")
-    antes = caso.foto()
-    with pytest.raises(HTTPException) as error:
-        editar(caso, pago, monto="80000")
-    assert "5.000" in error.value.detail
-    assert caso.foto() == antes
-    editar(caso, pago, monto="75000")
-    assert (caso.deuda(), salio(caso)) == (0, D("75000"))
+    editar(caso, pago, monto="80000")
+    assert (D(pago.monto), diferencia(caso, pago)) == (D("75000"), D("5000"))
+    assert (caso.deuda(), salio(caso)) == (0, D("80000"))
 
 
 def test_un_pago_que_ya_estaba_de_mas_se_puede_bajar(db: Session):
@@ -394,10 +366,11 @@ def mezclar_con_ediciones(db: Session, semilla: int, con_devoluciones=False):
     def controlar():
         for moneda, cuenta in caso.cuentas.items():
             pagado = sum((v[2] for v in vivos if v[1] == moneda), D(0))
+            de_mas = sum((diferencia(caso, v[0]) for v in vivos if v[1] == moneda), D(0))
             assert caso.deuda(moneda) == comprado[moneda] - pagado
             assert all(m > 0 for _r, m in caso.saldos(moneda))
             db.expire_all()
-            assert D(cuenta.saldo_actual) == D("90000000") - pagado
+            assert D(cuenta.saldo_actual) == D("90000000") - pagado - de_mas
 
     for _paso in range(azar.randint(10, 24)):
         accion, moneda, resumen = azar.choice("CCPPPEEEB"), azar.choice([ARS, ARS, USD]), azar.randrange(5)
@@ -416,14 +389,13 @@ def mezclar_con_ediciones(db: Session, semilla: int, con_devoluciones=False):
         elif accion == "E" and vivos:
             v = azar.choice(vivos)
             tope = v[2] + max(falta(v[1], v[3]), D(0))
-            viejo, antes = v[2], caso.foto()
+            viejo, de_mas = v[2], diferencia(caso, v[0])
             v[2] = (tope * D(azar.choice([1, 25, 50, 80, 100])) / 100).quantize(D("0.01")) or D("0.01")
             fecha = caso.vencs[v[3]] - timedelta(days=azar.choice([0, 0, 3]))
-            try:
-                editar(caso, v[0], azar.random() < 0.5, monto=v[2], fecha=fecha)
-            except HTTPException:
-                assert con_devoluciones and v[2] > viejo and caso.foto() == antes
-                v[2] = viejo
+            editar(caso, v[0], azar.random() < 0.5, monto=v[2], fecha=fecha)
+            nuevo, v[2] = v[2], D(v[0].monto)
+            assert nuevo + de_mas == v[2] + diferencia(caso, v[0])
+            assert v[2] == nuevo or (con_devoluciones and viejo <= v[2] < nuevo)
         elif accion == "B" and vivos:
             caso.borrar(vivos.pop(azar.randrange(len(vivos)))[0])
         controlar()

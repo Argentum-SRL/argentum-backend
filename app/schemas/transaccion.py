@@ -110,6 +110,14 @@ class TransaccionCreate(TransaccionBase):
         return self
 
 
+CAMPOS_PAGO_RESUMEN = {
+    "monto_total_pago",
+    "diferencia_tipo",
+    "diferencia_categoria_id",
+    "diferencia_subcategoria_id",
+}
+
+
 class TransaccionUpdate(BaseModel):
     tipo: TipoTransaccion | None = None
     monto: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
@@ -127,6 +135,11 @@ class TransaccionUpdate(BaseModel):
     pago_origen_id: UUID | None = None
     suscripcion_id: UUID | None = None
     movimiento_meta_id: UUID | None = None
+    # Lo que se pagó en total, con la diferencia
+    monto_total_pago: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None
 
     @field_validator("descripcion")
     @classmethod
@@ -172,6 +185,15 @@ class GastoParaVincular(BaseModel):
     suscripcion_id: UUID | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PagoResumenRead(BaseModel):
+    monto_total: DecimalJSON
+    moneda: Moneda
+    diferencia_monto: DecimalJSON
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None
 
 
 class QueEsEstaPlataPayload(BaseModel):
