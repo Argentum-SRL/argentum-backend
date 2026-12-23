@@ -128,7 +128,9 @@ def registrar_o_actualizar_reintegro(
         )
     ).scalars().all()
     for esp_id in espejos_existentes:
-        eliminar_transaccion(db, usuario_id, esp_id, commit=False)
+        # Con tarjeta son dos filas y eliminar una se lleva la otra.
+        if db.get(Transaccion, esp_id) is not None:
+            eliminar_transaccion(db, usuario_id, esp_id, commit=False)
 
     # 2. Guardar reintegro esperado
     compra.reintegro_esperado = monto
@@ -298,7 +300,9 @@ def eliminar_reintegro(
         )
     ).scalars().all()
     for esp_id in espejos_existentes:
-        eliminar_transaccion(db, usuario_id, esp_id, commit=False)
+        # Con tarjeta son dos filas y eliminar una se lleva la otra.
+        if db.get(Transaccion, esp_id) is not None:
+            eliminar_transaccion(db, usuario_id, esp_id, commit=False)
 
     compra.reintegro_esperado = None
     _archivar_notificacion_reintegro(db, usuario_id, compra.id)
