@@ -357,6 +357,39 @@ def test_caso_c_credito_reintegro_mismo_resumen(db: Session, usuario: Usuario, b
     assert total_gasto == Decimal("75000.00")
 
 
+def test_caso_c2_credito_cambiar_y_quitar_el_reintegro(db: Session, usuario: Usuario, billetera_ars: Billetera, tarjeta_credito: TarjetaCredito, categoria_supermercado: Categoria):
+    """c2) Con tarjeta el reintegro recibido son dos filas (la del día y la del resumen): cambiarlo
+       y quitarlo se lleva las dos sin error.
+    """
+    compra = transaccion_service.crear_transaccion(db, usuario.id, TransaccionCreate(
+        tipo=TipoTransaccion.EGRESO,
+        monto=Decimal("100000.00"),
+        moneda=Moneda.ARS,
+        fecha=date(2026, 10, 5),
+        descripcion="Supermercado Jumbo",
+        categoria_id=categoria_supermercado.id,
+        metodo_pago=MetodoPago.CREDITO,
+        tarjeta_id=tarjeta_credito.id,
+        billetera_id=billetera_ars.id,
+        info_cuotas=InfoCuotas(cantidad_cuotas=1, monto_total=Decimal("100000.00")),
+    ))
+
+    def _espejos() -> list[Decimal]:
+        return list(db.scalars(
+            select(Transaccion.monto).where(Transaccion.reintegro_de_id == compra.id)
+        ).all())
+
+    for monto in ("25000.00", "10000.00", "40000.00"):
+        reintegro_service.registrar_o_actualizar_reintegro(
+            db, usuario.id, compra.id, Decimal(monto), recibido=True,
+            fecha_recibido=date(2026, 10, 5),
+        )
+        assert _espejos() == [-Decimal(monto)] * 2
+    reintegro_service.eliminar_reintegro(db, usuario.id, compra.id)
+    assert _espejos() == []
+    assert db.get(Transaccion, compra.id).reintegro_esperado is None
+
+
 def test_caso_d_credito_resumen_ya_pagado_salta_al_siguiente(db: Session, usuario: Usuario, billetera_ars: Billetera, tarjeta_credito: TarjetaCredito, categoria_supermercado: Categoria):
     """d) Crédito, el resumen 04/11 ya tiene pago confirmado y el reintegro de 25.000 llega el 20/10:
        el espejo va al resumen 04/12 (cuota -25.000 con vencimiento 04/12).
