@@ -18,7 +18,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 # Versión mínima sin fallas conocidas (pip-audit, 16/12/2026).
 MINIMOS = {
     "pyjwt": (2, 15, 1),
-    "pypdf": (6, 21, 4),
+    "pypdf": (7, 4, 2),
     "pillow": (13, 0, 0),
     "cryptography": (50, 0, 0),
     "certifi": (2026, 10, 18),
