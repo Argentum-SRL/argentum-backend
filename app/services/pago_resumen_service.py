@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.reglas_texto_web import fecha_dm
@@ -26,7 +27,7 @@ from app.models.saldo_arrastrado import (
 )
 from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito
-from app.models.transaccion import Transaccion
+from app.models.transaccion import EstadoVerificacionTransaccion, Transaccion
 from app.models.usuario import Moneda
 from app.schemas.tarjeta_credito import (
     CuotaPendienteOtraMoneda,
@@ -150,6 +151,7 @@ def _pendiente_hasta(
     tarjeta: TarjetaCredito,
     moneda: Moneda,
     vencimiento: date,
+    sin_tocar: set[UUID] | None = None,
 ) -> _PendienteResumen:
     """Devuelve saldos activos y cuotas impagas de la moneda hasta ese vencimiento."""
     moneda_str = moneda.value if hasattr(moneda, "value") else str(moneda)
@@ -209,6 +211,9 @@ def _pendiente_hasta(
         cuotas_candidatas,
         lambda c: c.fecha_vencimiento,
     )
+    if sin_tocar:
+        # Devoluciones que ya estaban impagas antes de deshacer: siguen a favor
+        cuotas_a_pagar = [c for c in cuotas_a_pagar if c.id not in sin_tocar]
 
     cuotas: list[Cuota] = []
     cuotas_otra_moneda: list[Cuota] = []
@@ -233,6 +238,20 @@ def _pendiente_hasta(
         cuotas_otra_moneda=cuotas_otra_moneda,
         total=total,
     )
+
+
+def _fechar_cuota_pagada(db: Session, cuota: Cuota, fecha_pago: date | None) -> None:
+    """Si el pago es anterior al vencimiento, adelanta la fecha contable de la hija."""
+    tx_hija = getattr(cuota, "transaccion", None)
+    fecha_hija = getattr(tx_hija, "fecha", None)
+    if isinstance(fecha_hija, date) and isinstance(fecha_pago, date) and fecha_hija > fecha_pago:
+        tx_hija.fecha = fecha_pago
+        cant_cuotas = cuota.grupo.cantidad_cuotas if cuota.grupo else 1
+        if isinstance(cant_cuotas, int) and cant_cuotas > 1:
+            from app.services import presupuesto_service
+            presupuesto_service.registrar_impacto_presupuesto(
+                db, tx_hija, revertir=False, commit=False
+            )
 
 
 def _aplicar_pago(
@@ -286,8 +305,6 @@ def _aplicar_pago(
     if saldo_actual is not None and monto_cuotas > Decimal("0") and monto_disponible <= Decimal("0"):
         return 0, None
 
-    from app.services import presupuesto_service
-
     fecha_pago = tx.fecha
     for cuota in pendiente.cuotas:
         cuota.pagada = True
@@ -295,15 +312,7 @@ def _aplicar_pago(
         # Si se paga el resumen antes del vencimiento, adelantamos la fecha contable
         # de la cuota hija a la fecha del pago manteniendo Cuota.fecha_vencimiento intacto
         # para el historial del resumen y una reversión exacta si se elimina el pago.
-        tx_hija = getattr(cuota, "transaccion", None)
-        fecha_hija = getattr(tx_hija, "fecha", None)
-        if isinstance(fecha_hija, date) and isinstance(fecha_pago, date) and fecha_hija > fecha_pago:
-            tx_hija.fecha = fecha_pago
-            cant_cuotas = cuota.grupo.cantidad_cuotas if cuota.grupo else 1
-            if isinstance(cant_cuotas, int) and cant_cuotas > 1:
-                presupuesto_service.registrar_impacto_presupuesto(
-                    db, tx_hija, revertir=False, commit=False
-                )
+        _fechar_cuota_pagada(db, cuota, fecha_pago)
 
     saldo_generado = None
     impago_resumen = max(monto_cuotas, Decimal("0")) - monto_disponible
@@ -734,15 +743,123 @@ def pagar_resumen_tarjeta(
         raise
 
 
-def deshacer_pago_resumen(db: Session, pago: Transaccion) -> list[Transaccion]:
+def _reabrir_cuotas(db: Session, pagos_ids: set[UUID] | list[UUID]) -> None:
+    """Reabre las cuotas pagadas por los pagos indicados y restaura la fecha de la hija."""
+    if not pagos_ids:
+        return
+    cuotas = (
+        db.query(Cuota)
+        .options(joinedload(Cuota.transaccion))
+        .filter(Cuota.transaccion_pago_id.in_(pagos_ids))
+        .all()
+    )
+    for c in cuotas:
+        c.pagada = False
+        c.transaccion_pago_id = None
+        tx_hija = getattr(c, "transaccion", None)
+        if (
+            tx_hija is not None
+            and isinstance(c.fecha_vencimiento, date)
+            and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento
+        ):
+            tx_hija.fecha = c.fecha_vencimiento
+
+
+def tarjeta_del_pago(db: Session, pago: Transaccion) -> UUID | None:
+    """Devuelve la tarjeta del pago sin modificarlo (usa cuotas o saldos si perdió tarjeta_id)."""
+    if pago.tarjeta_id is not None:
+        return pago.tarjeta_id
+
+    row_cuota = (
+        db.query(GrupoCuotas.tarjeta_id)
+        .join(Cuota, Cuota.grupo_id == GrupoCuotas.id)
+        .filter(
+            Cuota.transaccion_pago_id == pago.id,
+            GrupoCuotas.tarjeta_id.is_not(None),
+        )
+        .first()
+    )
+    if row_cuota is not None:
+        return row_cuota[0]
+
+    if not _tabla_saldo_arrastrado_existe(db):
+        return None
+
+    row_origen = (
+        db.query(SaldoArrastradoTarjeta.tarjeta_id)
+        .filter(SaldoArrastradoTarjeta.transaccion_origen_id == pago.id)
+        .first()
+    )
+    if row_origen is not None:
+        return row_origen[0]
+
+    row_bajado = (
+        db.query(SaldoArrastradoTarjeta.tarjeta_id)
+        .join(PagoSaldoArrastrado, PagoSaldoArrastrado.saldo_arrastrado_id == SaldoArrastradoTarjeta.id)
+        .filter(PagoSaldoArrastrado.transaccion_pago_id == pago.id)
+        .first()
+    )
+    if row_bajado is not None:
+        return row_bajado[0]
+
+    return None
+
+
+def devoluciones_a_favor(db: Session, tarjeta_id: UUID | None) -> set[UUID]:
+    """Devuelve los IDs de cuotas impagas de la tarjeta con monto efectivo negativo."""
+    if tarjeta_id is None:
+        return set()
+    cuotas = (
+        db.query(Cuota)
+        .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+        .filter(
+            GrupoCuotas.tarjeta_id == tarjeta_id,
+            Cuota.pagada == False,
+        )
+        .options(joinedload(Cuota.transaccion))
+        .all()
+    )
+    return {c.id for c in cuotas if monto_efectivo_cuota(c) < Decimal("0")}
+
+
+def _olvidar_reintegros_sin_descontar(db: Session, pagos: list[Transaccion]) -> None:
+    """Si un pago reaplicado ya no descuenta el reintegro, la compra deja de recordarlo."""
+    if not pagos:
+        return
+    for compra in db.query(Transaccion).filter(
+        Transaccion.reintegro_pago_id.in_([p.id for p in pagos])
+    ).all():
+        lo_descuenta = (
+            db.query(Cuota.id)
+            .join(Transaccion, Cuota.transaccion_id == Transaccion.id)
+            .filter(
+                Transaccion.reintegro_de_id == compra.id,
+                Transaccion.tipo_espejo.is_distinct_from("parte"),
+                Cuota.transaccion_pago_id == compra.reintegro_pago_id,
+            )
+            .first()
+        )
+        if lo_descuenta is None:
+            compra.reintegro_pago_id = None
+            compra.reintegro_resumen = None
+            compra.reintegro_vencimiento = None
+
+
+def deshacer_pago_resumen(
+    db: Session,
+    pago: Transaccion,
+    tambien: set[UUID] | None = None,
+) -> list[Transaccion]:
     """
-    Deshace en saldos arrastrados lo que hizo el pago y los pagos que dependían de él.
+    Deshace en saldos arrastrados lo que hizo el pago (y los de tambien) y los pagos que dependían de ellos.
     Devuelve los otros pagos deshechos, del más viejo al más nuevo (fecha_creacion).
     """
     if not _tabla_saldo_arrastrado_existe(db):
         return []
 
     conjunto: set[UUID] = {pago.id}
+    if tambien:
+        conjunto.update(tambien)
     while True:
         nuevos: set[UUID] = set()
 
@@ -853,23 +970,7 @@ def deshacer_pago_resumen(db: Session, pago: Transaccion) -> list[Transaccion]:
     if not otros_ids:
         return []
 
-    cuotas_otros = (
-        db.query(Cuota)
-        .options(joinedload(Cuota.transaccion))
-        .filter(Cuota.transaccion_pago_id.in_(otros_ids))
-        .all()
-    )
-    for c in cuotas_otros:
-        c.pagada = False
-        c.transaccion_pago_id = None
-        tx_hija = getattr(c, "transaccion", None)
-        if (
-            tx_hija is not None
-            and isinstance(c.fecha_vencimiento, date)
-            and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento
-        ):
-            tx_hija.fecha = c.fecha_vencimiento
-
+    _reabrir_cuotas(db, otros_ids)
     db.flush()
 
     return (
@@ -880,18 +981,30 @@ def deshacer_pago_resumen(db: Session, pago: Transaccion) -> list[Transaccion]:
     )
 
 
-def reaplicar_pagos(db: Session, pagos: list[Transaccion]) -> None:
+def reaplicar_pagos(
+    db: Session,
+    pagos: list[Transaccion],
+    tarjeta_id: UUID | None,
+    sin_tocar: set[UUID] | None = None,
+) -> Decimal:
     """
-    Vuelve a aplicar cada pago en orden por su monto, del resumen más viejo al suyo,
-    sin tocar la transacción, la billetera ni sus percepciones o cargos.
+    Ordena los pagos por vencimiento de resumen y fecha de creación y vuelve a aplicar cada uno
+    por su monto, del resumen más viejo al suyo, sin tocar la transacción, la billetera ni sus
+    percepciones o cargos. Devuelve la suma de lo que sobró de cada pago.
     """
-    for pago in pagos:
-        if not pago.tarjeta_id or not pago.pago_resumen_vencimiento:
-            continue
-        tarjeta = db.get(TarjetaCredito, pago.tarjeta_id)
-        if not tarjeta:
-            continue
+    if not pagos or tarjeta_id is None:
+        return Decimal("0")
+    tarjeta = db.get(TarjetaCredito, tarjeta_id)
+    if not tarjeta:
+        return Decimal("0")
 
+    pagos_ordenados = sorted(
+        (p for p in pagos if p.pago_resumen_vencimiento is not None),
+        key=lambda p: (p.pago_resumen_vencimiento, _clave_fecha_creacion(p)),
+    )
+
+    sobrante = Decimal("0")
+    for pago in pagos_ordenados:
         if pago.moneda_original is not None:
             moneda = pago.moneda_original
             monto_restante = pago.monto_original
@@ -903,7 +1016,18 @@ def reaplicar_pagos(db: Session, pagos: list[Transaccion]) -> None:
             continue
 
         venc_pago = pago.pago_resumen_vencimiento
-        pendiente_inicial = _pendiente_hasta(db, tarjeta, moneda, venc_pago)
+        sin_tocar_pago = sin_tocar
+        pendiente_inicial = _pendiente_hasta(db, tarjeta, moneda, venc_pago, sin_tocar=sin_tocar_pago)
+        if pendiente_inicial.total < monto_restante:
+            # Este pago no usa devoluciones: quedan para el pago siguiente o a favor
+            devoluciones = {
+                c.id for c in pendiente_inicial.cuotas if monto_efectivo_cuota(c) < Decimal("0")
+            }
+            if devoluciones:
+                sin_tocar_pago = (sin_tocar or set()) | devoluciones
+                pendiente_inicial = _pendiente_hasta(
+                    db, tarjeta, moneda, venc_pago, sin_tocar=sin_tocar_pago
+                )
         vencs_anteriores: set[date] = {
             s.fecha_vencimiento_resumen for s in pendiente_inicial.saldos_anteriores
         }
@@ -916,7 +1040,7 @@ def reaplicar_pagos(db: Session, pagos: list[Transaccion]) -> None:
         for venc in vencimientos:
             if monto_restante <= Decimal("0"):
                 break
-            pendiente = _pendiente_hasta(db, tarjeta, moneda, venc)
+            pendiente = _pendiente_hasta(db, tarjeta, moneda, venc, sin_tocar=sin_tocar_pago)
             if pendiente.total <= Decimal("0"):
                 continue
             parte = min(monto_restante, pendiente.total)
@@ -924,6 +1048,136 @@ def reaplicar_pagos(db: Session, pagos: list[Transaccion]) -> None:
             db.flush()
             monto_restante -= parte
 
+        if monto_restante > Decimal("0"):
+            sobrante += monto_restante
+
+    db.flush()
+    _olvidar_reintegros_sin_descontar(db, pagos)
+    return sobrante
+
+
+def _clave_fecha_creacion(tx: Transaccion) -> datetime:
+    """Normaliza fecha_creacion para ordenar pagos sin mezclar naive y aware."""
+    fc = tx.fecha_creacion
+    if fc is None:
+        return datetime.min
+    if fc.tzinfo is not None:
+        return fc.astimezone(timezone.utc).replace(tzinfo=None)
+    return fc
+
+
+def _pagos_posteriores(
+    db: Session,
+    pago: Transaccion,
+    tarjeta_id: UUID | None,
+) -> set[UUID]:
+    """Devuelve los IDs de pagos confirmados de resúmenes posteriores de la misma tarjeta y moneda."""
+    if tarjeta_id is None or pago.pago_resumen_vencimiento is None:
+        return set()
+
+    moneda_pago = pago.moneda_original if pago.moneda_original is not None else pago.moneda
+    pagos_con_cuotas = {
+        row[0]
+        for row in db.query(Cuota.transaccion_pago_id)
+        .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+        .filter(
+            GrupoCuotas.tarjeta_id == tarjeta_id,
+            Cuota.transaccion_pago_id.is_not(None),
+        )
+        .all()
+    }
+    cond_tarjeta = (
+        or_(
+            Transaccion.tarjeta_id == tarjeta_id,
+            and_(
+                Transaccion.tarjeta_id.is_(None),
+                Transaccion.id.in_(pagos_con_cuotas),
+            ),
+        )
+        if pagos_con_cuotas
+        else Transaccion.tarjeta_id == tarjeta_id
+    )
+    filas = (
+        db.query(Transaccion.id)
+        .filter(
+            Transaccion.usuario_id == pago.usuario_id,
+            Transaccion.pago_resumen_vencimiento > pago.pago_resumen_vencimiento,
+            or_(
+                Transaccion.estado_verificacion == EstadoVerificacionTransaccion.CONFIRMADA,
+                Transaccion.estado_verificacion.is_(None),
+            ),
+            or_(
+                Transaccion.moneda_original == moneda_pago,
+                and_(
+                    Transaccion.moneda_original.is_(None),
+                    Transaccion.moneda == moneda_pago,
+                ),
+            ),
+            cond_tarjeta,
+        )
+        .all()
+    )
+    return {row[0] for row in filas}
+
+
+def rehacer_pago_editado(
+    db: Session,
+    pago: Transaccion,
+    buscar_lugar: bool,
+) -> Decimal:
+    """
+    Deshace el pago editado y los que dependían de él, y los vuelve a aplicar.
+    Si sobra y buscar_lugar es True, intenta hacer lugar rehaciendo también los pagos posteriores.
+    Si no sobra y buscar_lugar es True, verifica que las devoluciones no dejen deuda negativa.
+    """
+    tarjeta_id = tarjeta_del_pago(db, pago)
+    sin_tocar = devoluciones_a_favor(db, tarjeta_id)
+    otros = deshacer_pago_resumen(db, pago)
+    _reabrir_cuotas(db, {pago.id})
+    db.flush()
+    sobra = reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
+    if sobra > Decimal("0") and buscar_lugar:
+        posteriores = _pagos_posteriores(db, pago, tarjeta_id)
+        if posteriores:
+            # Incluye los pagos del primer intento por si alguno quedó sin vínculos al sobrar
+            tambien = posteriores | {p.id for p in otros}
+            otros = deshacer_pago_resumen(db, pago, tambien=tambien)
+            _reabrir_cuotas(db, {pago.id})
+            db.flush()
+            sobra = reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
+    if (
+        buscar_lugar
+        and sobra == Decimal("0")
+        and tarjeta_id is not None
+        and pago.pago_resumen_vencimiento is not None
+    ):
+        tarjeta = db.get(TarjetaCredito, tarjeta_id)
+        if tarjeta is not None:
+            # Las devoluciones a favor también cuentan para no pagar por encima de lo debido
+            moneda_pago = pago.moneda_original if pago.moneda_original is not None else pago.moneda
+            pendiente = _pendiente_hasta(db, tarjeta, moneda_pago, pago.pago_resumen_vencimiento)
+            if pendiente.total < Decimal("0"):
+                return -pendiente.total
+    return sobra
+
+
+def cambiar_fecha_pago(db: Session, pago: Transaccion) -> None:
+    """Actualiza la fecha contable de las cuotas pagadas cuando cambia la fecha del pago."""
+    cuotas = (
+        db.query(Cuota)
+        .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
+        .filter(Cuota.transaccion_pago_id == pago.id)
+        .all()
+    )
+    for cuota in cuotas:
+        tx_hija = getattr(cuota, "transaccion", None)
+        if (
+            tx_hija is not None
+            and isinstance(cuota.fecha_vencimiento, date)
+            and getattr(tx_hija, "fecha", None) != cuota.fecha_vencimiento
+        ):
+            tx_hija.fecha = cuota.fecha_vencimiento
+        _fechar_cuota_pagada(db, cuota, pago.fecha)
 
 
 def simular_pesificacion(

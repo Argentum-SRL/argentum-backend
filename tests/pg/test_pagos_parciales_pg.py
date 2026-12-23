@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from tests.reloj import fijar_hoy
+from tests.test_pago_resumen_editar import mezclar_con_ediciones
 from tests.test_pagos_parciales_resumen import ARS, USD, Caso, D
 from tests.test_pagos_resumen_borrar import mezclar
 
@@ -29,3 +30,9 @@ def test_pagos_parciales_seguidos_pg(db, monkeypatch, moneda):
 def test_cargar_y_borrar_en_cualquier_orden_pg(db, monkeypatch, semilla):
     fijar_hoy(monkeypatch, date(2030, 6, 1))
     mezclar(db, semilla)
+
+
+@pytest.mark.parametrize("semilla", range(100, 106))
+def test_editar_en_cualquier_orden_pg(db, monkeypatch, semilla):
+    fijar_hoy(monkeypatch, date(2030, 6, 1))
+    mezclar_con_ediciones(db, semilla, con_devoluciones=semilla % 2 == 1)

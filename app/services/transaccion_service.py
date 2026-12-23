@@ -642,6 +642,12 @@ def actualizar_transaccion(
             b_obj = db.get(Billetera, b_id) if b_id else None
             data.metodo_pago = MetodoPago.EFECTIVO if (b_obj and getattr(b_obj, "es_efectivo", False)) else MetodoPago.TRANSFERENCIA
 
+    es_pago = transaccion.pago_resumen_vencimiento is not None
+    monto_viejo = transaccion.monto
+    moneda_vieja = transaccion.moneda
+    fecha_vieja = transaccion.fecha
+    estado_viejo = transaccion.estado_verificacion
+
     impacto_saldo_cambia = any([
         data.monto is not None,
         data.tipo is not None,
@@ -672,6 +678,9 @@ def actualizar_transaccion(
         update_data = data.model_dump(exclude_unset=True)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
+        # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
+        if es_pago and "tarjeta_id" in update_data and update_data["tarjeta_id"] is None:
+            update_data.pop("tarjeta_id")
         for key, value in update_data.items():
             setattr(transaccion, key, value)
 
@@ -715,8 +724,44 @@ def actualizar_transaccion(
         update_data = data.model_dump(exclude_unset=True)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
+        # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
+        if es_pago and "tarjeta_id" in update_data and update_data["tarjeta_id"] is None:
+            update_data.pop("tarjeta_id")
         for key, value in update_data.items():
             setattr(transaccion, key, value)
+
+    # Si se editó un pago confirmado del resumen, mantener la deuda y las fechas alineadas
+    estados_confirmados = (EstadoVerificacionTransaccion.CONFIRMADA, None)
+    if (
+        es_pago
+        and estado_viejo in estados_confirmados
+        and transaccion.estado_verificacion in estados_confirmados
+    ):
+        db.flush()
+        cambio_monto = transaccion.monto != monto_viejo
+        cambio_moneda = transaccion.moneda != moneda_vieja
+        cambio_fecha = transaccion.fecha != fecha_vieja
+        if (cambio_monto or cambio_moneda) and transaccion.moneda_original is None:
+            from app.services import pago_resumen_service
+            buscar_lugar = transaccion.monto > monto_viejo or cambio_moneda
+            sobra = pago_resumen_service.rehacer_pago_editado(
+                db, transaccion, buscar_lugar=buscar_lugar
+            )
+            if sobra > Decimal("0") and buscar_lugar:
+                from app.utils.formato import formatear_monto
+                moneda_error = transaccion.moneda
+                if commit:
+                    db.rollback()
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Pagás {formatear_monto(sobra, moneda_error)} de más. "
+                        "Borrá el pago y cargalo de nuevo para elegir qué es."
+                    ),
+                )
+        elif cambio_fecha:
+            from app.services import pago_resumen_service
+            pago_resumen_service.cambiar_fecha_pago(db, transaccion)
             
     # Impacto en presupuestos (Aplicar con datos nuevos)
     presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
@@ -885,6 +930,13 @@ def eliminar_transaccion(
 
     # Reversión de pago de resumen de tarjeta (Etapa 3A y 3B):
     from app.services import pago_resumen_service
+    es_pago_resumen = transaccion.pago_resumen_vencimiento is not None
+    tarjeta_id_pago = pago_resumen_service.tarjeta_del_pago(db, transaccion) if es_pago_resumen else None
+    sin_tocar = (
+        pago_resumen_service.devoluciones_a_favor(db, tarjeta_id_pago)
+        if es_pago_resumen
+        else None
+    )
     pagos_a_reaplicar = pago_resumen_service.deshacer_pago_resumen(db, transaccion)
 
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
@@ -931,26 +983,9 @@ def eliminar_transaccion(
 
     if pagos_a_reaplicar:
         db.flush()
-        pago_resumen_service.reaplicar_pagos(db, pagos_a_reaplicar)
-        db.flush()
-        # Si el pago reaplicado ya no descuenta el reintegro, la compra deja de recordarlo
-        for compra in db.query(Transaccion).filter(
-            Transaccion.reintegro_pago_id.in_([p.id for p in pagos_a_reaplicar])
-        ).all():
-            lo_descuenta = (
-                db.query(Cuota.id)
-                .join(Transaccion, Cuota.transaccion_id == Transaccion.id)
-                .filter(
-                    Transaccion.reintegro_de_id == compra.id,
-                    Transaccion.tipo_espejo.is_distinct_from("parte"),
-                    Cuota.transaccion_pago_id == compra.reintegro_pago_id,
-                )
-                .first()
-            )
-            if lo_descuenta is None:
-                compra.reintegro_pago_id = None
-                compra.reintegro_resumen = None
-                compra.reintegro_vencimiento = None
+        pago_resumen_service.reaplicar_pagos(
+            db, pagos_a_reaplicar, tarjeta_id_pago, sin_tocar=sin_tocar
+        )
 
     # Transaccion normal
     if _afecta_saldo(transaccion) and transaccion.saldo_aplicado:

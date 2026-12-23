@@ -1,5 +1,5 @@
 """
-Reintegro con tarjeta cuando se borra un pago anterior y los pagos siguientes se vuelven a aplicar.
+Reintegro con tarjeta cuando se borra o se edita un pago y los pagos siguientes se vuelven a aplicar.
 
 La deuda es siempre compras menos reintegros menos pagos, aunque después se quite y se vuelva a cargar el reintegro.
 """
@@ -9,10 +9,13 @@ from datetime import timedelta
 from decimal import Decimal as D
 import random
 
+from fastapi import HTTPException
 import pytest
 from sqlalchemy import select
 
 from app.models.saldo_arrastrado import EstadoSaldoArrastrado, SaldoArrastradoTarjeta
+from app.models.transaccion import Transaccion
+from app.schemas.transaccion import TransaccionUpdate
 from app.services import transaccion_service
 from tests.test_pagos_resumen_borrar import _indice_como_en_postgres
 from tests.test_reintegro_resumen_meses import COMPRA, FECHAS_TARJETA, REINTEGRO, Meses, meses_fixture
@@ -63,6 +66,46 @@ def test_borrar_el_pago_anterior(meses: Meses, antes, montos):
     controlar(meses, 1)
 
 
+@pytest.mark.parametrize("cual,nuevo", [(0, "20000"), (0, "60000"), (1, "30000"), (1, "70000")])
+@pytest.mark.parametrize("antes", ["cargado", "recargado", "quitado"])
+def test_editar_un_pago_con_reintegro(meses: Meses, antes, cual, nuevo):
+    """El resumen 1 tiene un reintegro. Se cambia el monto de ese pago o del anterior."""
+    meses.preparar(22, 4)
+    cargar(meses, 1)
+    pagos = [meses.pagar_mes(0, monto=D("40000")), meses.pagar_mes(1, monto=D("50000"))]
+    if antes != "cargado":
+        meses.quitar(meses.compras[1])
+    if antes == "recargado":
+        cargar(meses, 1)
+    transaccion_service.actualizar_transaccion(
+        meses.db, meses.usuario.id, pagos[cual].id, TransaccionUpdate(monto=D(nuevo)))
+    controlar(meses, 0 if antes == "quitado" else 1)
+    if antes != "quitado":
+        meses.quitar(meses.compras[1])
+    cargar(meses, 1)
+    controlar(meses, 1)
+
+
+@pytest.mark.parametrize("nuevo", ["50000", "74000"])
+@pytest.mark.parametrize("recargar", [False, True])
+def test_editar_el_pago_que_desconto_el_reintegro(meses: Meses, recargar, nuevo):
+    """Pagó 75.000 (100.000 menos el reintegro) y lo corrige: falta la diferencia, con el reintegro contado una vez."""
+    meses.preparar(22, 4)
+    cargar(meses, 0)
+    pago = meses.pagar_mes(0)
+    assert pago.monto == COMPRA - REINTEGRO
+    if recargar:
+        meses.quitar(meses.compras[0])
+        cargar(meses, 0)
+    transaccion_service.actualizar_transaccion(
+        meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=D(nuevo)))
+    controlar(meses, 1)
+    assert sum((s.monto_restante for s in saldos(meses)), D(0)) == D("75000") - D(nuevo)
+    with pytest.raises(HTTPException):
+        transaccion_service.actualizar_transaccion(
+            meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=D("75000.01")))
+
+
 @pytest.mark.parametrize("semilla", range(40))
 def test_en_cualquier_orden(meses: Meses, semilla):
     azar = random.Random(semilla)
@@ -88,6 +131,50 @@ def test_en_cualquier_orden(meses: Meses, semilla):
                 continue
             monto = (debe * azar.choice([10, 40, 70, 100]) / 100).quantize(D("0.01"))
             pagos.append(meses.pagar(venc, venc - timedelta(days=1), monto=monto).id)
+        elif accion == "B" and pagos:
+            transaccion_service.eliminar_transaccion(
+                meses.db, meses.usuario.id, pagos.pop(azar.randrange(len(pagos))))
+        else:
+            continue
+        hecho.append((accion, i))
+        controlar(meses, len(con_reintegro), hecho)
+
+
+@pytest.mark.parametrize("semilla", [*range(20), 1004, 2000])
+def test_editar_en_cualquier_orden(meses: Meses, semilla):
+    """Se editan pagos hacia arriba y hacia abajo. Si no entra, se rechaza y no cambia nada."""
+    azar = random.Random(semilla)
+    meses.preparar(*azar.choice(FECHAS_TARJETA))
+    con_reintegro, pagos, hecho = set(), [], []
+
+    def foto():
+        return meses.foto(), meses.pagado(), sorted(s.monto_restante for s in saldos(meses))
+
+    for _paso in range(18):
+        accion, i = azar.choice("RQPPPEEEEB"), azar.randrange(4)
+        if accion == "R" and i not in con_reintegro:
+            cargar(meses, i)
+            con_reintegro.add(i)
+        elif accion == "Q" and i in con_reintegro:
+            meses.quitar(meses.compras[i])
+            cargar(meses, i)
+        elif accion == "P":
+            venc = meses.resumenes[i][1]
+            debe = sum((c.monto_proyectado for c in meses.cuotas() if not c.pagada and c.fecha_vencimiento <= venc), D(0))
+            debe += sum((s.monto_restante for s in saldos(meses)), D(0))
+            if debe <= 0 or any(s.fecha_vencimiento_resumen > venc for s in saldos(meses)):
+                continue
+            monto = (debe * azar.choice([10, 40, 70, 100]) / 100).quantize(D("0.01"))
+            pagos.append(meses.pagar(venc, venc - timedelta(days=1), monto=monto).id)
+        elif accion == "E" and pagos:
+            pago = meses.db.get(Transaccion, azar.choice(pagos))
+            viejo, nuevo = pago.monto, (pago.monto * azar.choice([20, 60, 90, 110, 150, 400]) / 100).quantize(D("0.01"))
+            antes, i = foto(), (viejo, nuevo)
+            try:
+                transaccion_service.actualizar_transaccion(
+                    meses.db, meses.usuario.id, pago.id, TransaccionUpdate(monto=nuevo))
+            except HTTPException:
+                assert nuevo > viejo and foto() == antes
         elif accion == "B" and pagos:
             transaccion_service.eliminar_transaccion(
                 meses.db, meses.usuario.id, pagos.pop(azar.randrange(len(pagos))))
