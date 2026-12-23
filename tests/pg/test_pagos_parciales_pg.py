@@ -5,6 +5,7 @@ import pytest
 
 from tests.reloj import fijar_hoy
 from tests.test_pagos_parciales_resumen import ARS, USD, Caso, D
+from tests.test_pagos_resumen_borrar import mezclar
 
 
 @pytest.mark.parametrize("moneda", [ARS, USD], ids=["pesos", "dolares"])
@@ -22,3 +23,9 @@ def test_pagos_parciales_seguidos_pg(db, monkeypatch, moneda):
     for hecho, antes in reversed(historia):
         caso.borrar(hecho)
         assert caso.foto() == antes
+
+
+@pytest.mark.parametrize("semilla", range(100, 106))
+def test_cargar_y_borrar_en_cualquier_orden_pg(db, monkeypatch, semilla):
+    fijar_hoy(monkeypatch, date(2030, 6, 1))
+    mezclar(db, semilla)

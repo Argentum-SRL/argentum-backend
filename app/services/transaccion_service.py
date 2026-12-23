@@ -879,30 +879,8 @@ def eliminar_transaccion(
                 raise
 
     # Reversión de pago de resumen de tarjeta (Etapa 3A y 3B):
-    if _tabla_saldo_arrastrado_existe(db):
-        # 1. Si esta transacción redujo un saldo arrastrado, se devuelve el saldo a su monto anterior
-        #    y si estaba saldado, vuelve a estado activo (Tarea 5.4)
-        reducciones_saldo = (
-            db.query(PagoSaldoArrastrado)
-            .filter(PagoSaldoArrastrado.transaccion_pago_id == transaccion.id)
-            .all()
-        )
-        for red in reducciones_saldo:
-            saldo = db.get(SaldoArrastradoTarjeta, red.saldo_arrastrado_id)
-            if saldo:
-                saldo.monto_restante += red.monto_aplicado
-                if saldo.monto_restante > Decimal("0") and saldo.estado == EstadoSaldoArrastrado.SALDADO:
-                    saldo.estado = EstadoSaldoArrastrado.ACTIVO
-            db.delete(red)
-
-        # 2. Si se elimina el pago que generó un saldo arrastrado, ese saldo desaparece (Tarea 5.3)
-        saldos_originados = (
-            db.query(SaldoArrastradoTarjeta)
-            .filter(SaldoArrastradoTarjeta.transaccion_origen_id == transaccion.id)
-            .all()
-        )
-        for s_orig in saldos_originados:
-            db.delete(s_orig)
+    from app.services import pago_resumen_service
+    pagos_a_reaplicar = pago_resumen_service.deshacer_pago_resumen(db, transaccion)
 
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
     cuotas_revertir = (
@@ -932,6 +910,10 @@ def eliminar_transaccion(
                 aplicar_impacto_saldo(b_p, -impacto_p, p.fecha)
         presupuesto_service.registrar_impacto_presupuesto(db, p, revertir=True, commit=False)
         db.delete(p)
+
+    if pagos_a_reaplicar:
+        db.flush()
+        pago_resumen_service.reaplicar_pagos(db, pagos_a_reaplicar)
 
     # Transaccion normal
     if _afecta_saldo(transaccion) and transaccion.saldo_aplicado:
