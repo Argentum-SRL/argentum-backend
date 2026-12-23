@@ -26,7 +26,7 @@ from app.models.division import (
     ParticipanteDivision,
 )
 from app.models.transaccion import MetodoPago, Transaccion
-from app.services.division import anotar_cuentas as ac, errores
+from app.services.division import anotar_categorias as cg, anotar_cuentas as ac, errores
 from app.services.division.anotar_formas import (
     _misma_forma,
     _misma_plata,
@@ -58,7 +58,8 @@ def planear_medios(
     """
     Calcula cuánto es costo mío y cuánto va al par de prestado en cada compra.
 
-    N_i = monto_i - r (si esa compra recibe el reintegro repartido).
+    N_i = monto_i - r (si esa compra recibe el reintegro repartido). Si r es más que lo puesto con
+    ese medio, N_i vale 0 y lo que falta baja los otros medios.
     C = total_puesto - r - D. Con D < 0 pasa la suma de los N_i y todo lo anotado es costo mío.
     Mi costo anotado = min(max(C, 0), sum(N_i)), repartido según N_i con repartir_por_cuotas.
     El par de cada compra es N_i - C_i. Lo que no se anota se toma primero de lo prestado.
@@ -71,6 +72,11 @@ def planear_medios(
         for i, m in enumerate(montos)
     ]
     c_total = (Decimal(total_puesto) - r - Decimal(delta)).quantize(CENTAVO)
+    falta = -sum((n for n in ns if n < CERO), CERO)
+    if falta > CERO:
+        ns = [max(n, CERO) for n in ns]
+        recortes = repartir_por_cuotas(min(falta, sum(ns, CERO)), ns)
+        ns = [n - q for n, q in zip(ns, recortes)] if recortes else ns
     suma_n = sum(ns, CERO).quantize(CENTAVO)
     mi_costo = min(max(c_total, CERO), suma_n).quantize(CENTAVO)
     if suma_n > CERO and mi_costo > CERO:
@@ -145,25 +151,26 @@ def extraer_previos(
     guardados: dict[int, Optional[dict[str, Any]]] = {}
     prepagadas: dict[int, bool] = {}
     prepagos: dict[int, Optional[str]] = {}
-    categorias: dict[int, tuple[Optional[UUID], Optional[UUID]]] = {}
+    elegidas = {a.medio: cg.categorias_elegidas(db, a, gasto, categoria_antes) for a in anots}
     recibe_idx: Optional[int] = None
     for a in anots:
         p = dict(a.datos_pago) if a.datos_pago else {}
         p.pop("reintegro_de_mas", None)
         p.pop("descuento_de_mas", None)
+        p.pop("categorias", None)
         guardados[a.medio] = p.pop("reintegro", None)
         prepagadas[a.medio] = bool(p.pop("prepagada", False))
         prepagos[a.medio] = ac.prepago_vivo(db, p)
         if p.get("recibe_reintegro"):
             recibe_idx = a.medio
         previos[a.medio] = p
-        categorias[a.medio] = ac.categoria_que_va(db, a, gasto, categoria_antes)
     return {
         "previos": previos,
         "guardados": guardados,
         "prepagadas": prepagadas,
         "prepagos": prepagos,
-        "categorias": categorias,
+        "elegidas": elegidas,
+        "categorias": {i: cg.categoria_de_compra(db, e, gasto) for i, e in elegidas.items()},
         "recibe_idx": recibe_idx,
     }
 

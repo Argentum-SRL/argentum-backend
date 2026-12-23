@@ -1,5 +1,5 @@
 """
-7.14 D2 (elige p2, E4) — Enganchar una parte de una transferencia o gasto como pase (PA1-PA8).
+7.14 D2 (elige p2, E4) — Enganchar una parte de una transferencia o gasto como pase (PA1-PA9).
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ from tests.division.ayuda_anotar import (
     post_gasto,
     verificar_invariantes_grupo,
 )
-from tests.division.ayuda_grupos import mensaje_error
+from tests.division.ayuda_grupos import crear_grupo_base, ids_personas, mensaje_error
 
 
 def _cena_9000(esc: dict) -> dict:
@@ -349,3 +349,49 @@ def test_pa8_eliminar_la_deuda_de_un_grupo_borrado_se_lleva_la_parte(sdb, monkey
     assert api.delete(f"/deudas/{deuda_id}").status_code in (200, 204)
     assert numeros(sdb, esc) == (D("1000.00"), D("9000.00"), D("10000.00"), CERO, CERO)
     assert transaccion_service.es_de_un_grupo(sdb, sdb.get(Transaccion, ing.id)) is False
+
+
+@pytest.mark.parametrize("mismo_grupo", [True, False])
+def test_pa9_pago_de_un_grupo_borrado_con_una_parte_de_un_pase(sdb, monkeypatch, mismo_grupo):
+    """PA9: pago de 11000 con 9000 de la Cena y 2000 de un pase: no se elimina con el pase vivo."""
+    esc = armar_escenario(sdb, monkeypatch)
+    api, uid, gid, pids = esc["api"], esc["ana"].id, esc["gid"], esc["pids"]
+    if not mismo_grupo:
+        otro = crear_grupo_base(api, nombre="Casa")
+        gid, pids = otro["id"], ids_personas(otro)
+    pago = crear_gasto_suelto(sdb, esc["ana"], esc["banco"], esc["cats"], "11000")
+    r_pase = api.post(f"/division/grupos/{gid}/pases", json={
+        "de_id": pids["Ana"], "a_id": pids["Beto"], "monto": "2000",
+        "transaccion_id": str(pago.id), "parte_de_transaccion": True,
+    })
+    assert r_pase.status_code == 201, r_pase.text
+    r_cena = post_gasto(api, esc["gid"], {
+        "descripcion": "Cena", "total": "9000",
+        "pagadores": [{"participante_id": esc["pids"]["Ana"]}],
+        "mi_pago": {"transaccion_id": str(pago.id)},
+    })
+    assert r_cena.status_code == 201, r_cena.text
+    version = api.get(f"/division/grupos/{esc['gid']}").json()["version"]
+    url = f"/division/grupos/{esc['gid']}?version={version}&anotado=dejar"
+    assert api.delete(url).status_code == 204
+    antes = numeros(sdb, esc)
+
+    with pytest.raises(HTTPException) as exc:
+        transaccion_service.eliminar_transaccion(sdb, uid, pago.id, commit=False)
+    assert exc.value.detail == (
+        transaccion_service.TEXTO_DEUDA_ELIMINAR if mismo_grupo
+        else transaccion_service.TEXTO_GRUPO_ELIMINAR
+    )
+    sdb.rollback()
+    assert numeros(sdb, esc) == antes
+
+    # Sin el pase, el pago se elimina y no queda ningún ingreso. Si la deuda sigue, sigue lo prestado.
+    if mismo_grupo:
+        deuda_id = sdb.scalar(select(Deuda.id).where(Deuda.usuario_id == uid))
+        assert api.delete(f"/deudas/{deuda_id}").status_code in (200, 204)
+    else:
+        ruta = f"/division/grupos/{gid}/pases/{r_pase.json()['id']}"
+        assert api.delete(ruta).status_code == 200
+    assert api.delete(f"/transacciones/{pago.id}").status_code in (200, 204)
+    prestado = CERO if mismo_grupo else D("6000.00")
+    assert numeros(sdb, esc) == (-prestado, CERO, CERO, prestado, CERO)

@@ -18,7 +18,7 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.cuota import Cuota
 from app.models.deuda import Deuda, MovimientoDeuda
-from app.models.division import AnotacionDivision, GastoDivision
+from app.models.division import AnotacionDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito
@@ -36,7 +36,6 @@ from app.services.definiciones_service import (
     cond_cuenta_automatica,
     cond_reintegro_de,
     es_billetera_de_inversion,
-    es_espejo,
 )
 from app.services.deudas import deudas_de_grupo
 from app.services.division import errores
@@ -282,44 +281,6 @@ def prepago_vivo(db: Session, datos_pago: dict[str, Any]) -> Optional[str]:
     prepago_id = datos_pago.pop("prepago_id", None)
     existe = prepago_id is not None and db.get(Transaccion, UUID(prepago_id)) is not None
     return prepago_id if existe else None
-
-
-def _categoria_ya_puesta(
-    db: Session, anot: Optional[AnotacionDivision]
-) -> Optional[tuple[UUID, Optional[UUID]]]:
-    """La categoría que tiene hoy lo anotado."""
-    if anot is None:
-        return None
-    if anot.transaccion_creada and anot.transaccion_id is not None:
-        filas = [db.get(Transaccion, anot.transaccion_id)]
-    else:
-        de_mas = (anot.datos_pago or {}).get("reintegro_de_mas", [])
-        filas = [
-            tx
-            for tx in db.scalars(
-                select(Transaccion).where(
-                    Transaccion.anotacion_division_id == anot.id,
-                    Transaccion.tipo == TipoTransaccion.EGRESO,
-                    Transaccion.rol_deuda.is_(None),
-                )
-            ).all()
-            if tx.id != anot.transaccion_id and not es_espejo(tx) and str(tx.id) not in de_mas
-        ]
-    tx = next((f for f in filas if f is not None and f.categoria_id is not None), None)
-    return (tx.categoria_id, tx.subcategoria_id) if tx is not None else None
-
-
-def categoria_que_va(
-    db: Session, anot: Optional[AnotacionDivision], gasto: GastoDivision,
-    antes: Optional[tuple[Optional[str], Optional[str]]],
-) -> tuple[Optional[UUID], Optional[UUID]]:
-    """La categoría del gasto, salvo que esa persona haya elegido otra para lo suyo."""
-    del_gasto = categoria_egreso_por_nombre(db, gasto.categoria, gasto.subcategoria)
-    puesta = _categoria_ya_puesta(db, anot)
-    if puesta is None:
-        return del_gasto
-    la_de_antes = categoria_egreso_por_nombre(db, *antes) if antes is not None else del_gasto
-    return del_gasto if puesta == la_de_antes else puesta
 
 
 def cambiar_categoria_compra(

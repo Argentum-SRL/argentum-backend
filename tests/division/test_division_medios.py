@@ -1,5 +1,5 @@
 """
-7.14 D2 (elige p2, E3) — Varios medios de pago en un gasto (planear_medios y ME1-ME11).
+7.14 D2 (elige p2, E3) — Varios medios de pago en un gasto (planear_medios y ME1-ME12).
 """
 from __future__ import annotations
 
@@ -59,6 +59,15 @@ def test_planear_medios_funcion_pura():
     # Puso menos que su parte (D < 0): todo lo que puso es costo suyo, también con resto sin anotar.
     p_neg = planear_medios([D("1500")], D("2000"), D("-1000"))
     assert (p_neg.costos, p_neg.pares, p_neg.descuento_de_mas) == ((D("1500.00"),), (CERO,), CERO)
+
+    # Reintegro de 6000 en un medio de 5000: ese queda en 0 y los 1000 de más bajan el otro.
+    p_rei = planear_medios([D("5000"), D("4000")], D("9000"), D("2000"), D("6000"), 0)
+    assert (p_rei.costos, p_rei.pares) == ((CERO, D("1000.00")), (CERO, D("2000.00")))
+    # Si los otros medios no alcanzan, nada queda en negativo.
+    p_res = planear_medios([D("5000")], D("9000"), D("2000"), D("6000"), 0)
+    assert (p_res.costos, p_res.pares) == ((CERO,), (CERO,))
+    p_dos = planear_medios([D("5000"), D("500")], D("9000"), D("2000"), D("6000"), 0)
+    assert (p_dos.costos, p_dos.pares) == ((CERO, CERO), (CERO, CERO))
 
     # ME1: 6000 y 3000 -> costos 2000 y 1000, pares 4000 y 2000.
     p2 = planear_medios([D("6000"), D("3000")], D("9000"), D("6000"))
@@ -621,3 +630,20 @@ def test_me11_eliminar_la_deuda_se_lleva_lo_que_sobro_de_otro_medio(sdb, monkeyp
     assert api.delete(f"/deudas/{deuda_id}").status_code in (200, 204)
     # Queda la compra de 6000 con su reintegro de 4000.
     assert numeros(sdb, esc)[1:] == (D("2000.00"), CERO, CERO, CERO)
+
+
+def test_me12_reintegro_repartido_mayor_que_lo_puesto_con_ese_medio(sdb, monkeypatch):
+    """ME12: Cena con 5000 de un pago de 8000 y 4000 del Banco; al pago le entran 6000 repartidos."""
+    esc = armar_escenario(sdb, monkeypatch)
+    pago = crear_gasto_suelto(sdb, esc["ana"], esc["banco"], esc["cats"], "8000")
+    g = _cena_me1(esc, mis_pagos=[
+        {"transaccion_id": str(pago.id), "monto": "5000"},
+        {"cuenta_id": str(esc["banco"].id), "monto": "4000"},
+    ])
+    r = esc["api"].post(f"/division/grupos/{esc['gid']}/gastos/{g['id']}/reintegro", json={
+        "version": 1, "monto": "6000", "repartir": True, "transaccion_id": str(pago.id),
+    })
+    assert r.status_code == 200, r.text
+    # Mi parte (1000) y los 3000 del pago que no eran de la Cena.
+    assert numeros(sdb, esc) == (D("-6000.00"), D("4000.00"), CERO, D("2000.00"), CERO)
+    verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"])

@@ -83,18 +83,20 @@ def _partes_pase_grupo(db: Session, tx: Transaccion) -> list[AnotacionDivision]:
 def frenar_si_es_de_grupo(db: Session, tx: Transaccion, eliminar: bool) -> None:
     """Frena cambiarle la plata o eliminar una fila de grupo (o con partes de un grupo)."""
     anot = _anotacion_de_grupo(db, tx)
-    if anot is None:
+    es_compra = anot is not None and anot.gasto_id is not None and (
+        tx.id == anot.transaccion_id or tx.es_cuota_hija
+    )
+    # La compra de un grupo borrado se puede eliminar, salvo que una parte sea de un pase.
+    if anot is None or (es_compra and eliminar and de_grupo_borrado(db, anot)):
         partes = _partes_pase_grupo(db, tx)
         if not partes:
             return
         anot = next((a for a in partes if not de_grupo_borrado(db, a)), partes[0])
+        es_compra = False
     if str(tx.id) in (anot.datos_pago or {}).get("reintegro_de_mas", []):
         raise HTTPException(status_code=400, detail=TEXTO_DE_UN_REINTEGRO)
     if not de_grupo_borrado(db, anot):
         raise HTTPException(status_code=400, detail=TEXTO_GRUPO_ELIMINAR if eliminar else TEXTO_GRUPO_EDITAR)
-    es_compra = anot.gasto_id is not None and (tx.id == anot.transaccion_id or tx.es_cuota_hija)
-    if es_compra and eliminar:
-        return
     if es_compra:
         raise HTTPException(status_code=400, detail=TEXTO_GRUPO_BORRADO)
     raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR if eliminar else TEXTO_DEUDA_EDITAR)
