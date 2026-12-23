@@ -4,15 +4,13 @@ app/services/importacion/parser_bna_mastercard.py — Parser de resúmenes BNA M
 from datetime import date
 from decimal import Decimal
 import io
-import json
 import logging
 import re
 import pdfplumber
 
-from app.core.config import settings
+from app.services.importacion.lectura_ia import leer_transacciones_por_partes
 from app.services.importacion.schemas import ResultadoParseo, TransaccionCruda
-from app.services.importacion.utils import sanitizar_texto_pdf
-from app.services.modelos_ia import parametros_chat
+from app.services.importacion.utils import extraer_texto_con_moneda, sanitizar_texto_pdf
 from app.services.openai_client import get_openai_client
 
 logger = logging.getLogger(__name__)
@@ -108,11 +106,9 @@ def parsear_bna_mastercard(pdf_bytes: bytes) -> ResultadoParseo:
                 capa_usada="llm_text"
             )
 
-        # 1. Extraer texto plano usando pdfplumber
-        texto_original = ""
+        # 1. Extraer texto plano usando pdfplumber marcando columna de dólares
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            for page in pdf.pages:
-                texto_original += (page.extract_text() or "") + "\n"
+            texto_original = extraer_texto_con_moneda(pdf)
 
         if not texto_original.strip():
             return ResultadoParseo(
@@ -154,33 +150,15 @@ def parsear_bna_mastercard(pdf_bytes: bytes) -> ResultadoParseo:
         if hasta_match:
             periodo_hasta = parse_bna_mastercard_date(hasta_match.group(1))
 
-        # 4. Asignar cliente y llamar a OpenAI
+        # 4. Asignar cliente y procesar por partes con OpenAI
         client = get_openai_client()
-
-        user_content = f"Texto del resumen a procesar:\n\n{texto_sanitizado}"
-        
-        modelo_chat = settings.OPENAI_MODEL
-        response = client.chat.completions.create(
-            model=modelo_chat,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            response_format={"type": "json_object"},
-            **parametros_chat(modelo_chat, 0.1, 6000),
+        data = leer_transacciones_por_partes(
+            texto_sanitizado,
+            SYSTEM_PROMPT,
+            "parser_bna_mastercard",
+            client,
         )
-
-        from app.services.uso_ia_service import registrar_uso_ia
-        registrar_uso_ia(
-            usuario_id=None,
-            funcion="importacion_pdf",
-            modelo=modelo_chat,
-            respuesta=response,
-        )
-
-        content = response.choices[0].message.content
-        if not content:
-            logger.error("Respuesta vacía recibida desde OpenAI para BNA Mastercard.")
+        if data is None:
             return ResultadoParseo(
                 banco="bna_mastercard",
                 titular_detectado=titular_detectado,
@@ -189,8 +167,6 @@ def parsear_bna_mastercard(pdf_bytes: bytes) -> ResultadoParseo:
                 confianza=0.0,
                 capa_usada="llm_text"
             )
-
-        data = json.loads(content)
 
         # 5. Parsear transacciones
         transacciones = []
@@ -205,8 +181,18 @@ def parsear_bna_mastercard(pdf_bytes: bytes) -> ResultadoParseo:
                 moneda_val = t.get("moneda", "ARS").upper()
                 desc_val = t.get("descripcion", "").strip()
 
-                cuota_act = int(t["cuota_actual"]) if t.get("cuota_actual") is not None else None
-                cuota_tot = int(t["cuota_total"]) if t.get("cuota_total") is not None else None
+                # Si la cuota viene inválida (actual > total o total < 2), entra sin cuotas
+                cuota_act = None
+                cuota_tot = None
+                if t.get("cuota_actual") is not None and t.get("cuota_total") is not None:
+                    try:
+                        act = int(t["cuota_actual"])
+                        tot = int(t["cuota_total"])
+                        if 1 <= act <= tot and 2 <= tot <= 120:
+                            cuota_act = act
+                            cuota_tot = tot
+                    except (ValueError, TypeError):
+                        pass
                 es_cargo = bool(t.get("es_cargo_bancario", False))
                 titular_sec = t.get("titular_seccion")
 

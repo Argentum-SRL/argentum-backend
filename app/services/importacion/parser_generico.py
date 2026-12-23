@@ -4,14 +4,12 @@ app/services/importacion/parser_generico.py — Parser genérico para resúmenes
 from datetime import date
 from decimal import Decimal
 import io
-import json
 import logging
 import pdfplumber
 
-from app.core.config import settings
+from app.services.importacion.lectura_ia import leer_transacciones_por_partes
 from app.services.importacion.schemas import ResultadoParseo, TransaccionCruda
-from app.services.importacion.utils import sanitizar_texto_pdf
-from app.services.modelos_ia import parametros_chat
+from app.services.importacion.utils import extraer_texto_con_moneda, sanitizar_texto_pdf
 from app.services.openai_client import get_openai_client
 
 logger = logging.getLogger(__name__)
@@ -78,11 +76,9 @@ def parsear_generico(pdf_bytes: bytes) -> ResultadoParseo:
                 capa_usada="llm_text_generico"
             )
 
-        # 1. Extraer texto completo del PDF con pdfplumber
-        texto_original = ""
+        # 1. Extraer texto completo del PDF con pdfplumber marcando columna de dólares
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            for page in pdf.pages:
-                texto_original += (page.extract_text() or "") + "\n"
+            texto_original = extraer_texto_con_moneda(pdf)
 
         # 2. Si el texto extraído es menor a 100 caracteres, abortar directamente (ahorro de costos)
         if len(texto_original.strip()) < 100:
@@ -96,46 +92,20 @@ def parsear_generico(pdf_bytes: bytes) -> ResultadoParseo:
         # 3. Aplicar sanitización de datos personales (PII)
         texto_sanitizado = sanitizar_texto_pdf(texto_original)
 
-        # 4. Limitar texto a ~12000 caracteres para evitar exceder límites de tokens del modelo
-        if len(texto_sanitizado) > 12000:
-            logger.warning(f"Texto sanitizado excede el límite de 12000 caracteres ({len(texto_sanitizado)}). Truncando.")
-            texto_sanitizado = texto_sanitizado[:12000]
-
-        # 5. Obtener cliente de OpenAI
+        # 4. Obtener cliente de OpenAI y procesar por partes
         client = get_openai_client()
-
-        user_content = f"Texto del resumen a procesar:\n\n{texto_sanitizado}"
-
-        # 6. Llamar al modelo configurado en OPENAI_MODEL
-        modelo_chat = settings.OPENAI_MODEL
-        response = client.chat.completions.create(
-            model=modelo_chat,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            response_format={"type": "json_object"},
-            **parametros_chat(modelo_chat, 0.1, 6000),
+        data = leer_transacciones_por_partes(
+            texto_sanitizado,
+            SYSTEM_PROMPT,
+            "parser_generico",
+            client,
         )
-
-        from app.services.uso_ia_service import registrar_uso_ia
-        registrar_uso_ia(
-            usuario_id=None,
-            funcion="importacion_pdf",
-            modelo=modelo_chat,
-            respuesta=response,
-        )
-
-        content = response.choices[0].message.content
-        if not content:
-            logger.error("Respuesta vacía desde OpenAI para el parser genérico.")
+        if data is None:
             return ResultadoParseo(
                 banco="generico",
                 confianza=0.0,
                 capa_usada="llm_text_generico"
             )
-
-        data = json.loads(content)
 
         # 7. Extraer metadatos
         titular_detectado = data.get("titular_detectado")
@@ -166,8 +136,18 @@ def parsear_generico(pdf_bytes: bytes) -> ResultadoParseo:
                 if not desc_val:
                     continue
 
-                cuota_act = int(t["cuota_actual"]) if t.get("cuota_actual") is not None else None
-                cuota_tot = int(t["cuota_total"]) if t.get("cuota_total") is not None else None
+                # Si la cuota viene inválida (actual > total o total < 2), entra sin cuotas
+                cuota_act = None
+                cuota_tot = None
+                if t.get("cuota_actual") is not None and t.get("cuota_total") is not None:
+                    try:
+                        act = int(t["cuota_actual"])
+                        tot = int(t["cuota_total"])
+                        if 1 <= act <= tot and 2 <= tot <= 120:
+                            cuota_act = act
+                            cuota_tot = tot
+                    except (ValueError, TypeError):
+                        pass
                 es_cargo = bool(t.get("es_cargo_bancario", False))
                 titular_sec = t.get("titular_seccion")
                 if titular_sec:

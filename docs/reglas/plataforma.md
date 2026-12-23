@@ -113,6 +113,9 @@ Plan vigente (único): Project de Claude.ai, claude/PLAN_VIGENTE_12-11.md (versi
   por defecto; `--aplicar` exige escribir `"SI"`).
 - **Control de pendientes**: devuelve `{"filas", "pendientes"}`; frena con aplicar=True si > 0.
 
+### Importación de resúmenes (fase_lectura_resumenes)
+- La importación de resúmenes marca dólares por columna, lee resúmenes largos por partes y nunca devuelve resultados a medias.
+
 ### Lo que solo decía AGENTS.md (hasta el 15/12/2026)
 Antes de cambiar código, leé CLAUDE.md: sus reglas valen para cualquier herramienta.
 Todo texto que el bot manda por WhatsApp sigue REGLAS_TEXTOS_WHATSAPP.md y lo controlan los tests (tests/plugin_reglas_texto.py).

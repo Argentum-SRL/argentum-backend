@@ -77,7 +77,151 @@ def extraer_texto_pdf(pdf_bytes: bytes) -> str:
     return texto
 
 
+# Patrones para detectar renglones de movimientos y montos en formato argentino
+_RE_INICIO_FECHA = re.compile(
+    r"^\s*(?:\d{1,2}[-/.]\d{1,2}(?:[-/.]\d{2,4})?|"
+    r"\d{1,2}[-\s/.](?:ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC|JAN|APR|AUG|DEC)"
+    r"(?:[-\s/.]\d{2,4})?)\b",
+    re.IGNORECASE,
+)
+_RE_IMPORTE_AR = re.compile(r"^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}-?$")
+_ETIQUETAS_DOLARES = frozenset({"DOLARES", "DÓLARES", "U$S", "USD"})
 
+
+def _buscar_encabezado_moneda(palabras) -> tuple[float, float] | None:
+    """Busca un renglón con columnas de PESOS y dólares y devuelve sus bordes derechos (x1)."""
+    if not palabras:
+        return None
+    lista_palabras = list(palabras)
+    if not lista_palabras:
+        return None
+
+    ordenadas = sorted(lista_palabras, key=lambda w: (float(w["top"]), float(w["x0"])))
+    filas: list[list[dict]] = []
+    for palabra in ordenadas:
+        top = float(palabra["top"])
+        if not filas or abs(top - float(filas[-1][0]["top"])) > 3.0:
+            filas.append([palabra])
+        else:
+            filas[-1].append(palabra)
+
+    for fila in filas:
+        x1_pesos: float | None = None
+        x1_dolares: float | None = None
+        for palabra in fila:
+            token = re.sub(r"^[^\w$]+|[^\w$]+$", "", str(palabra["text"]).strip().upper())
+            if token == "PESOS":
+                x1_pesos = float(palabra["x1"])
+            elif token in _ETIQUETAS_DOLARES:
+                x1_dolares = float(palabra["x1"])
+        if x1_pesos is not None and x1_dolares is not None:
+            return x1_pesos, x1_dolares
+
+    return None
+
+
+def _debe_marcar_usd(
+    linea_texto: str,
+    linea_x1: float,
+    x1_pesos: float,
+    x1_dolares: float,
+) -> bool:
+    """Determina si un renglón corresponde a un importe en la columna de dólares."""
+    linea_limpia = linea_texto.strip()
+    if not linea_limpia or not _RE_INICIO_FECHA.match(linea_limpia):
+        return False
+
+    tokens = linea_limpia.split()
+    if len(tokens) < 2 or not _RE_IMPORTE_AR.match(tokens[-1]):
+        return False
+
+    # Si la palabra anterior también es un importe, el renglón trae ambas columnas
+    if _RE_IMPORTE_AR.match(tokens[-2]):
+        return False
+
+    linea_upper = linea_limpia.upper()
+    if "USD" in linea_upper or "U$S" in linea_upper:
+        return False
+
+    return abs(linea_x1 - x1_dolares) < abs(linea_x1 - x1_pesos)
+
+
+def extraer_texto_con_moneda(pdf) -> str:
+    """
+    Extrae el texto completo de un PDF abierto por pdfplumber y agrega " USD" al final
+    de los renglones cuyo importe cae bajo la columna de dólares.
+    """
+    partes_paginas: list[str] = []
+    x1_pesos: float | None = None
+    x1_dolares: float | None = None
+
+    for page in pdf.pages:
+        texto = page.extract_text() or ""
+        texto_pagina = texto
+        try:
+            encabezado = _buscar_encabezado_moneda(page.extract_words())
+            if encabezado is not None:
+                x1_pesos, x1_dolares = encabezado
+
+            if x1_pesos is not None and x1_dolares is not None:
+                renglones = page.extract_text_lines(return_chars=False)
+                if renglones:
+                    lineas_salida: list[str] = []
+                    for renglon in renglones:
+                        linea_txt = str(renglon["text"])
+                        linea_x1 = float(renglon["x1"])
+                        if _debe_marcar_usd(linea_txt, linea_x1, x1_pesos, x1_dolares):
+                            linea_txt = f"{linea_txt.rstrip()} USD"
+                        lineas_salida.append(linea_txt)
+                    if lineas_salida:
+                        texto_pagina = "\n".join(lineas_salida)
+        except Exception:
+            texto_pagina = texto
+
+        partes_paginas.append(texto_pagina + "\n")
+
+    return "".join(partes_paginas)
+
+
+def partir_texto(texto: str, max_caracteres: int = 2500) -> list[str]:
+    """
+    Parte un texto en bloques de hasta max_caracteres cortando solo entre renglones.
+    Si un renglón supera el máximo, queda solo en su parte.
+    """
+    if not texto:
+        return [""]
+
+    lineas = texto.split("\n")
+    partes: list[str] = []
+    actual: list[str] = []
+    largo_actual = 0
+
+    for linea in lineas:
+        largo_linea = len(linea)
+        if not actual:
+            actual.append(linea)
+            largo_actual = largo_linea
+            if largo_actual > max_caracteres:
+                partes.append("\n".join(actual))
+                actual = []
+                largo_actual = 0
+        elif largo_actual + 1 + largo_linea <= max_caracteres:
+            actual.append(linea)
+            largo_actual += 1 + largo_linea
+        else:
+            partes.append("\n".join(actual))
+            if largo_linea > max_caracteres:
+                partes.append(linea)
+                actual = []
+                largo_actual = 0
+            else:
+                actual = [linea]
+                largo_actual = largo_linea
+
+    if actual:
+        partes.append("\n".join(actual))
+
+    return partes
 
 
 def sanitizar_texto_pdf(texto: str) -> str:
