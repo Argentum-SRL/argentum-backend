@@ -3,9 +3,9 @@ Edición de pagos del resumen de tarjeta de crédito y manejo de su diferencia v
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -22,6 +22,7 @@ from app.models.usuario import Moneda
 from app.schemas.transaccion import PagoResumenRead, TransaccionUpdate
 from app.services import pago_resumen_service, transaccion_service
 from app.services.saldo_billetera_service import bloquear_billeteras
+from app.utils.formato import formatear_monto
 
 
 def _pagos_posteriores(
@@ -174,9 +175,11 @@ def repartir_monto(
 ) -> Decimal:
     """
     Aplica el pago editado sobre la deuda y devuelve lo que sobra como diferencia nueva.
-    Espera pago.monto en el monto intentado y db.flush() ya hecho.
+    Trabaja sobre monto_original si el pago tiene moneda_original; si no, sobre monto.
+    Espera ese campo ya puesto en el monto intentado y db.flush() hecho.
     """
-    intentado = Decimal(pago.monto)
+    campo = "monto_original" if pago.moneda_original is not None else "monto"
+    intentado = Decimal(getattr(pago, campo))
     monto_viejo = Decimal(monto_viejo)
     sube = cambio_moneda or intentado > monto_viejo
     if not sube:
@@ -185,7 +188,7 @@ def repartir_monto(
 
     # Medir cuánto sobra dentro de un SAVEPOINT para volver atrás si supera la deuda
     punto = db.begin_nested()
-    pago.monto = intentado
+    setattr(pago, campo, intentado)
     db.flush()
     sobra = rehacer_pago_editado(db, pago, buscar_lugar=True)
     if sobra <= Decimal("0"):
@@ -196,7 +199,7 @@ def repartir_monto(
     # Si no cambió de moneda, medir cuánto sobraba ya antes (no se corrige acá)
     if not cambio_moneda:
         punto_antes = db.begin_nested()
-        pago.monto = monto_viejo
+        setattr(pago, campo, monto_viejo)
         db.flush()
         sobra_antes = rehacer_pago_editado(db, pago, buscar_lugar=True)
         punto_antes.rollback()
@@ -205,14 +208,16 @@ def repartir_monto(
 
     tope = intentado if cambio_moneda else intentado - monto_viejo
     extra = max(Decimal("0"), min(sobra - sobra_antes, tope))
-    pago.monto = intentado - extra
-    if pago.monto <= Decimal("0"):
-        moneda_str = pago.moneda.value if hasattr(pago.moneda, "value") else str(pago.moneda)
+    nuevo_valor = intentado - extra
+    setattr(pago, campo, nuevo_valor)
+    if nuevo_valor <= Decimal("0"):
+        moneda_ef = pago.moneda_original if pago.moneda_original is not None else pago.moneda
+        moneda_str = moneda_ef.value if hasattr(moneda_ef, "value") else str(moneda_ef)
         nom_moneda = "dólares" if moneda_str == "USD" else "pesos"
         raise HTTPException(status_code=400, detail=f"No hay nada por pagar en {nom_moneda}.")
 
     db.flush()
-    if cambio_moneda or pago.monto != monto_viejo:
+    if cambio_moneda or nuevo_valor != monto_viejo:
         rehacer_pago_editado(db, pago, buscar_lugar=True)
     return extra
 
@@ -228,6 +233,11 @@ class EdicionPago:
     fecha: date
     billetera_id: UUID
     metodo_pago: MetodoPago | None
+    moneda_original: Moneda | None = None
+    monto_original: Decimal | None = None
+    descripcion: str = ""
+    pasa_a_moneda_original: bool = False
+    percepciones: list[Transaccion] = field(default_factory=list)
 
 
 def preparar_edicion(
@@ -241,9 +251,29 @@ def preparar_edicion(
     diferencia_base = dif_vieja
     monto_actual = Decimal(pago.monto)
     cambio_moneda = data.moneda is not None and data.moneda != pago.moneda
+    pasa_a_moneda_original = (
+        pago.moneda_original is not None
+        and data.moneda is not None
+        and data.moneda == pago.moneda_original
+    )
+    percepciones: list[Transaccion] = []
 
     if pago.moneda_original is not None:
-        if data.monto_total_pago is not None:
+        if pasa_a_moneda_original:
+            if data.monto_total_pago is not None:
+                dolares = data.monto_total_pago
+            elif data.monto is not None:
+                dolares = data.monto
+            else:
+                dolares = pago.monto_original
+            if dolares is not None:
+                data.monto = dolares
+            percepciones = (
+                db.query(Transaccion)
+                .filter(Transaccion.pago_origen_id == pago.id)
+                .all()
+            )
+        elif data.monto_total_pago is not None:
             data.monto = data.monto_total_pago
         diferencia_base = Decimal("0")
     elif cambio_moneda:
@@ -269,7 +299,79 @@ def preparar_edicion(
         fecha=pago.fecha,
         billetera_id=pago.billetera_id,
         metodo_pago=pago.metodo_pago,
+        moneda_original=pago.moneda_original,
+        monto_original=Decimal(pago.monto_original) if pago.monto_original is not None else None,
+        descripcion=pago.descripcion or "",
+        pasa_a_moneda_original=pasa_a_moneda_original,
+        percepciones=percepciones,
     )
+
+
+def _error_supera_deuda(pedido: Decimal, extra: Decimal, moneda: Moneda) -> HTTPException:
+    """Arma el error 400 cuando los dólares editados superan la deuda del resumen."""
+    pedido_txt = formatear_monto(pedido, moneda)
+    maximo_txt = formatear_monto(pedido - extra, moneda)
+    detalle = f"El pago ({pedido_txt}) no puede ser más que el total del resumen ({maximo_txt})."
+    if len(detalle) > 90:
+        detalle = f"El pago ({pedido_txt}) no puede ser más que lo que se debe ({maximo_txt})."
+    return HTTPException(status_code=400, detail=detalle)
+
+
+def aplicar_edicion_moneda_original(
+    db: Session,
+    usuario_id: UUID,
+    pago: Transaccion,
+    edicion: EdicionPago,
+    data: TransaccionUpdate,
+    cambio_fecha: bool,
+) -> None:
+    """Actualiza deuda, cotización, descripción o percepción al editar un pago en pesos de deuda en dólares."""
+    moneda_deuda = edicion.moneda_original
+    dolares_viejos = edicion.monto_original if edicion.monto_original is not None else Decimal("0")
+
+    if edicion.pasa_a_moneda_original:
+        # Queda igual que si se hubiera pagado directamente en dólares
+        pago.monto_original = None
+        pago.moneda_original = None
+        pago.cotizacion_aplicada = None
+        pago.tipo_dolar_usado = None
+        db.flush()
+
+        dolares_nuevos = Decimal(pago.monto)
+        if dolares_nuevos != dolares_viejos:
+            extra = repartir_monto(db, pago, dolares_viejos, cambio_moneda=False)
+            if extra > Decimal("0"):
+                raise _error_supera_deuda(dolares_nuevos, extra, moneda_deuda)
+        elif cambio_fecha:
+            cambiar_fecha_pago(db, pago)
+
+        for vinc in edicion.percepciones:
+            transaccion_service.eliminar_transaccion(db, usuario_id, vinc.id, commit=False)
+        return
+
+    cambio_pesos = Decimal(pago.monto) != edicion.monto
+    cambio_dolares = data.monto_original is not None and Decimal(data.monto_original) != dolares_viejos
+
+    if cambio_dolares:
+        dolares_nuevos = Decimal(data.monto_original)
+        pago.monto_original = dolares_nuevos
+        db.flush()
+        extra = repartir_monto(db, pago, dolares_viejos, cambio_moneda=False)
+        if extra > Decimal("0"):
+            raise _error_supera_deuda(dolares_nuevos, extra, moneda_deuda)
+
+        if edicion.monto_original is not None and pago.descripcion == edicion.descripcion:
+            viejo_txt = f"({formatear_monto(edicion.monto_original, moneda_deuda)})"
+            if viejo_txt in pago.descripcion:
+                nuevo_txt = f"({formatear_monto(dolares_nuevos, moneda_deuda)})"
+                pago.descripcion = pago.descripcion.replace(viejo_txt, nuevo_txt)
+    elif cambio_fecha:
+        cambiar_fecha_pago(db, pago)
+
+    if (cambio_pesos or cambio_dolares) and pago.monto_original:
+        pago.cotizacion_aplicada = (
+            Decimal(pago.monto) / Decimal(pago.monto_original)
+        ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
 def ajustar_diferencia(

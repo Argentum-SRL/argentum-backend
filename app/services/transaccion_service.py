@@ -676,6 +676,7 @@ def actualizar_transaccion(
             b_ids.append(data.billetera_id)
         if edicion is not None:
             b_ids.extend(d.billetera_id for d in edicion.diferencias)
+            b_ids.extend(p.billetera_id for p in edicion.percepciones)
         bloqueadas = bloquear_billeteras(db, b_ids, usuario_id)
 
         # Revertir impacto anterior si existia
@@ -756,32 +757,37 @@ def actualizar_transaccion(
         from app.services import pago_resumen_editar_service
         try:
             db.flush()
-            cambio_monto = transaccion.monto != monto_viejo
-            cambio_moneda = transaccion.moneda != moneda_vieja
             cambio_fecha = transaccion.fecha != fecha_vieja
-            extra = Decimal("0")
-            if (cambio_monto or cambio_moneda) and transaccion.moneda_original is None:
-                extra = pago_resumen_editar_service.repartir_monto(
-                    db, transaccion, monto_viejo, cambio_moneda
+            if edicion is not None and edicion.moneda_original is not None:
+                pago_resumen_editar_service.aplicar_edicion_moneda_original(
+                    db, usuario_id, transaccion, edicion, data, cambio_fecha
                 )
-                if extra > Decimal("0") and _afecta_saldo(transaccion):
-                    billetera_pago = bloqueadas.get(transaccion.billetera_id) or db.get(
-                        Billetera, transaccion.billetera_id
+            else:
+                cambio_monto = transaccion.monto != monto_viejo
+                cambio_moneda = transaccion.moneda != moneda_vieja
+                extra = Decimal("0")
+                if cambio_monto or cambio_moneda:
+                    extra = pago_resumen_editar_service.repartir_monto(
+                        db, transaccion, monto_viejo, cambio_moneda
                     )
-                    if billetera_pago:
-                        # El pago descontó el total intentado; se devuelve extra porque lo descuenta la diferencia
-                        impacto_extra = (
-                            -extra if transaccion.tipo == TipoTransaccion.INGRESO else extra
+                    if extra > Decimal("0") and _afecta_saldo(transaccion):
+                        billetera_pago = bloqueadas.get(transaccion.billetera_id) or db.get(
+                            Billetera, transaccion.billetera_id
                         )
-                        aplicar_impacto_saldo(billetera_pago, impacto_extra, transaccion.fecha)
-                if cambio_fecha and not cambio_moneda and transaccion.monto == monto_viejo:
+                        if billetera_pago:
+                            # El pago descontó el total intentado; se devuelve extra porque lo descuenta la diferencia
+                            impacto_extra = (
+                                -extra if transaccion.tipo == TipoTransaccion.INGRESO else extra
+                            )
+                            aplicar_impacto_saldo(billetera_pago, impacto_extra, transaccion.fecha)
+                    if cambio_fecha and not cambio_moneda and transaccion.monto == monto_viejo:
+                        pago_resumen_editar_service.cambiar_fecha_pago(db, transaccion)
+                elif cambio_fecha:
                     pago_resumen_editar_service.cambiar_fecha_pago(db, transaccion)
-            elif cambio_fecha:
-                pago_resumen_editar_service.cambiar_fecha_pago(db, transaccion)
-            if edicion is not None:
-                pago_resumen_editar_service.ajustar_diferencia(
-                    db, usuario_id, transaccion, edicion, extra, data
-                )
+                if edicion is not None:
+                    pago_resumen_editar_service.ajustar_diferencia(
+                        db, usuario_id, transaccion, edicion, extra, data
+                    )
         except HTTPException:
             if commit:
                 db.rollback()

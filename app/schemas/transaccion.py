@@ -112,6 +112,7 @@ class TransaccionCreate(TransaccionBase):
 
 CAMPOS_PAGO_RESUMEN = {
     "monto_total_pago",
+    "monto_original",
     "diferencia_tipo",
     "diferencia_categoria_id",
     "diferencia_subcategoria_id",
@@ -135,6 +136,8 @@ class TransaccionUpdate(BaseModel):
     pago_origen_id: UUID | None = None
     suscripcion_id: UUID | None = None
     movimiento_meta_id: UUID | None = None
+    # Dólares pagados cuando un pago del resumen en dólares se hizo en pesos
+    monto_original: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
     # Lo que se pagó en total, con la diferencia
     monto_total_pago: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
     diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None

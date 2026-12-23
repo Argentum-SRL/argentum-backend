@@ -85,13 +85,16 @@ def get_pendientes_ia(
 @router.get("/sugerencia-pesos")
 def sugerencia_pesos(
     monto_usd: Decimal = Query(..., gt=0),
+    con_percepcion: bool = Query(True),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
     """
     Sugerencia de cotización, percepción y monto en pesos para un gasto en dólares.
     """
-    sug = dolar_service.sugerir_pesos_para_usd(db, monto_usd, fecha=hoy_argentina())
+    sug = dolar_service.sugerir_pesos_para_usd(
+        db, monto_usd, fecha=hoy_argentina(), con_percepcion=con_percepcion
+    )
     return {
         "cotizacion": float(sug["cotizacion"]) if sug["cotizacion"] is not None else None,
         "percepcion": sug["percepcion"],
