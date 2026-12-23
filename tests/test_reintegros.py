@@ -359,7 +359,7 @@ def test_caso_c_credito_reintegro_mismo_resumen(db: Session, usuario: Usuario, b
 
 def test_caso_c2_credito_cambiar_y_quitar_el_reintegro(db: Session, usuario: Usuario, billetera_ars: Billetera, tarjeta_credito: TarjetaCredito, categoria_supermercado: Categoria):
     """c2) Con tarjeta el reintegro recibido son dos filas (la del día y la del resumen): cambiarlo
-       y quitarlo se lleva las dos sin error (salió en las pruebas al azar de la división, 7.14 D2).
+       y quitarlo se lleva las dos sin error.
     """
     compra = transaccion_service.crear_transaccion(db, usuario.id, TransaccionCreate(
         tipo=TipoTransaccion.EGRESO,
