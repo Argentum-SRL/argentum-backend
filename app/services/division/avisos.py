@@ -17,6 +17,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.politica_notificaciones import usuarios_con_aviso_apagado
 from app.models.division import (
     AVISOS_MIOS,
     AVISOS_NUNCA,
@@ -226,6 +227,10 @@ def _avisar_interno(
             emitir_evento_actualizacion(db, uid, "transacciones")
             emitir_evento_actualizacion(db, uid, "billeteras")
 
+    # Perfil > Notificaciones apaga los de todos los grupos.
+    uids = [p.usuario_id for p in con_cuenta]
+    apagados = usuarios_con_aviso_apagado(db, uids, TipoNotificacion.GRUPO_DIVISION)
+    sin_aviso = {p.id for p in con_cuenta if p.avisos == AVISOS_NUNCA or p.usuario_id in apagados}
     ya_avisados: set[UUID] = set()
     kw_comun = dict(
         db=db,
@@ -244,7 +249,7 @@ def _avisar_interno(
     desc_g = _desc_gasto(evento, ctx)
     for pf in ctx.get("pasaron_falta") or ():
         dest = activos_por_id.get(pf.id)
-        if dest is not None and dest.avisos != AVISOS_NUNCA:
+        if dest is not None and dest.id not in sin_aviso:
             crear_notificacion(
                 usuario_id=dest.usuario_id,
                 mensaje=texto_division_falta_pago(desc_g, grupo.nombre),
@@ -261,7 +266,7 @@ def _avisar_interno(
         and pase.estado == PASE_AVISADO
     ):
         dest = activos_por_id.get(pase.a_id)
-        if dest is not None and dest.avisos != AVISOS_NUNCA:
+        if dest is not None and dest.id not in sin_aviso:
             monto, moneda = _monto_moneda_pase(evento, ctx)
             crear_notificacion(
                 usuario_id=dest.usuario_id,
@@ -274,7 +279,7 @@ def _avisar_interno(
     # N23: quien pagó un pase rechazado.
     if evento.tipo == "pase_rechazado" and pase is not None:
         dest = activos_por_id.get(pase.de_id)
-        if dest is not None and dest.avisos != AVISOS_NUNCA:
+        if dest is not None and dest.id not in sin_aviso:
             monto, moneda = _monto_moneda_pase(evento, ctx)
             crear_notificacion(
                 usuario_id=dest.usuario_id,
@@ -293,7 +298,7 @@ def _avisar_interno(
         if dueno is not None and all(o.id != dueno.id for o in objetivos):
             objetivos.append(dueno)
         for dest in objetivos:
-            if dest.avisos != AVISOS_NUNCA:
+            if dest.id not in sin_aviso:
                 crear_notificacion(
                     usuario_id=dest.usuario_id,
                     mensaje=texto_division_gasto_en_duda(actor, desc_g, grupo.nombre),
@@ -304,7 +309,7 @@ def _avisar_interno(
 
     # N25: al dueño, por un gasto pendiente.
     if evento.tipo in ("gasto_cargado", "gasto_cambiado") and ctx.get("pendiente_nuevo"):
-        if dueno is not None and dueno.avisos != AVISOS_NUNCA:
+        if dueno is not None and dueno.id not in sin_aviso:
             crear_notificacion(
                 usuario_id=dueno.usuario_id,
                 mensaje=texto_division_gasto_pendiente(actor, desc_g, grupo.nombre),
@@ -317,7 +322,7 @@ def _avisar_interno(
     if evento.tipo == "persona_entro" or (
         evento.tipo == "persona_vuelta" and ctx.get("por_link")
     ):
-        if dueno is not None and dueno.avisos != AVISOS_NUNCA:
+        if dueno is not None and dueno.id not in sin_aviso:
             crear_notificacion(
                 usuario_id=dueno.usuario_id,
                 mensaje=texto_division_persona_entro(actor, grupo.nombre),
@@ -333,7 +338,7 @@ def _avisar_interno(
         )
         if sacada is not None and sacada.usuario_id is not None:
             emitir_evento_actualizacion(db, sacada.usuario_id, "division")
-            if sacada.avisos != AVISOS_NUNCA:
+            if sacada.id not in sin_aviso:
                 crear_notificacion(
                     usuario_id=sacada.usuario_id,
                     mensaje=texto_division_persona_sacada(grupo.nombre),
@@ -346,7 +351,7 @@ def _avisar_interno(
     if evento.tipo == "grupo_pasado":
         destino_id = ctx.get("destino_id")
         dest = activos_por_id.get(destino_id) if destino_id is not None else dueno
-        if dest is not None and dest.avisos != AVISOS_NUNCA:
+        if dest is not None and dest.id not in sin_aviso:
             crear_notificacion(
                 usuario_id=dest.usuario_id,
                 mensaje=texto_division_grupo_pasado(actor, grupo.nombre),
@@ -358,7 +363,7 @@ def _avisar_interno(
     # N30: a todos los demás activos con cuenta cuando se borra el grupo.
     if evento.tipo == "grupo_borrado":
         for dest in activos:
-            if dest.avisos != AVISOS_NUNCA:
+            if dest.id not in sin_aviso:
                 crear_notificacion(
                     usuario_id=dest.usuario_id,
                     mensaje=texto_division_grupo_borrado(actor, grupo.nombre),
@@ -371,7 +376,7 @@ def _avisar_interno(
     # N28: lo demás, agrupado en un solo aviso sin leer por grupo y persona.
     tocados = _tocados_evento(db, evento, ctx)
     for dest in activos:
-        if dest.id in ya_avisados or dest.avisos == AVISOS_NUNCA:
+        if dest.id in ya_avisados or dest.id in sin_aviso:
             continue
         if dest.avisos == AVISOS_MIOS and dest.id not in tocados:
             continue

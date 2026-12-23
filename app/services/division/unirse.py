@@ -31,7 +31,7 @@ from app.services.division import avisos, errores
 from app.services.division.acceso import (
     persona_del_grupo,
     personas_con_acceso,
-    tiene_acceso,
+    tiene_sesion_viva,
 )
 from app.services.division.anotar_resincronizar import resincronizar_persona
 from app.services.division.calculo import CENTAVO
@@ -174,9 +174,10 @@ def unirse_por_link(
                     not persona.activo
                     or persona.es_pozo
                     or persona.usuario_id is not None
-                    or tiene_acceso(db, persona)
                 ):
                     raise ErrorDivision(errores.NOMBRE_OCUPADO, 409)
+                if tiene_sesion_viva(db, persona):
+                    raise ErrorDivision(errores.NOMBRE_EN_USO, 409)
                 persona.usuario_id = usuario.id
                 persona.anotar = anotar_final
             else:
@@ -188,8 +189,10 @@ def unirse_por_link(
                 if sum(1 for p in personas if p.activo) >= PERSONAS_MAXIMAS:
                     raise ErrorDivision(errores.GRUPO_LLENO)
                 if existente is not None:
-                    if existente.usuario_id is not None or tiene_acceso(db, existente):
+                    if existente.usuario_id is not None:
                         raise ErrorDivision(errores.NOMBRE_OCUPADO, 409)
+                    if tiene_sesion_viva(db, existente):
+                        raise ErrorDivision(errores.NOMBRE_EN_USO, 409)
                     existente.activo = True
                     existente.nombre = limpio
                     existente.usuario_id = usuario.id

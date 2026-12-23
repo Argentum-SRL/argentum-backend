@@ -116,6 +116,16 @@ DIVIDIDO_A_MANO = "Ese gasto está dividido a mano. Editalo para sumar a esa per
 YA_ESTA_EN_GASTO = "Esa persona ya está en ese gasto."
 SIN_CUENTA_PARA_GRUPO = "El grupo solo puede pasar a alguien que entre con su cuenta."
 
+# Invitados sin cuenta (D3 parte 3)
+NO_VERIFICADO = "No se pudo comprobar que seas una persona. Probá de nuevo."
+DEMASIADAS_ENTRADAS = (
+    "Ya hay mucha gente adentro con links. Pedile a quien creó el grupo que apague alguno."
+)
+YA_ESTAS = "Ya estás en este grupo con otro nombre."
+NOMBRE_EN_USO = (
+    "Ese nombre ya está en uso. Si sos vos, pedile a quien creó el grupo que lo libere."
+)
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -196,4 +206,8 @@ TODOS = (
     DIVIDIDO_A_MANO,
     YA_ESTA_EN_GASTO,
     SIN_CUENTA_PARA_GRUPO,
+    NO_VERIFICADO,
+    DEMASIADAS_ENTRADAS,
+    YA_ESTAS,
+    NOMBRE_EN_USO,
 )

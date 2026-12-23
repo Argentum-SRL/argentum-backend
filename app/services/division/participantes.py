@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models.division import (
@@ -259,6 +259,17 @@ def sacar_persona(
 
     antes = {"nombre": persona.nombre, "peso": _dec(persona.peso)}
     pid = persona.id
+    ahora = datetime.now(timezone.utc)
+    db.execute(
+        update(SesionInvitadoDivision)
+        .where(
+            SesionInvitadoDivision.grupo_id == grupo.id,
+            SesionInvitadoDivision.participante_id == pid,
+            SesionInvitadoDivision.cerrada_en.is_(None),
+        )
+        .values(cerrada_en=ahora),
+        execution_options={"synchronize_session": False},
+    )
     if persona.usuario_id is not None:
         congelar_lo_anotado(db, grupo.id, persona.usuario_id, hoy_argentina())
         persona.activo = False

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -18,6 +18,7 @@ from app.models.division import (
     GASTO_EN_DUDA,
     GASTO_PENDIENTE,
     GRUPO_ACTIVO,
+    ROL_MIRA,
     AnotacionDivision,
     ConsumoItemDivision,
     EventoDivision,
@@ -33,9 +34,11 @@ from app.services.division.acceso import personas_con_acceso, puede_editar_item
 from app.services.division.ajustes import ajuste_dict
 from app.services.division.anotar_borrado import tiene_anotado
 from app.services.division.calculo import CENTAVO, CERO
+from app.services.division.lectura_pases import evento_dict, listar_historial
 from app.services.division.liquidacion import liquidar_grupos
 from app.services.division.participantes import personas_del_grupo
-from app.services.division.textos import texto_evento
+
+__all__ = ["detalle_gasto", "detalle_grupo", "listar_gastos", "listar_grupos", "listar_historial"]
 
 
 def _q(valor: Decimal) -> Decimal:
@@ -44,16 +47,6 @@ def _q(valor: Decimal) -> Decimal:
 
 def _utc(fecha: datetime) -> datetime:
     return fecha if fecha.tzinfo is not None else fecha.replace(tzinfo=timezone.utc)
-
-
-def _evento_dict(ev: EventoDivision, nombres: dict[UUID, str]) -> dict[str, Any]:
-    quien = nombres.get(ev.participante_id) if ev.participante_id else None
-    return {
-        "id": ev.id, "fecha": ev.fecha_creacion, "quien": quien, "tipo": ev.tipo,
-        "entidad": ev.entidad, "entidad_id": ev.entidad_id,
-        "texto": texto_evento(ev.tipo, quien, ev.antes, ev.despues),
-        "antes": ev.antes, "despues": ev.despues,
-    }
 
 
 def _personas_mapa(
@@ -125,7 +118,13 @@ def listar_grupos(
     return [item for _, _, item in items]
 
 
-def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -> dict[str, Any]:
+def detalle_grupo(
+    db: Session,
+    grupo: GrupoDivision,
+    yo: Optional[ParticipanteDivision],
+    *,
+    rol_efectivo: Optional[str] = None,
+) -> dict[str, Any]:
     """Detalle del grupo con sus personas, saldos por moneda y pases mínimos pendientes."""
     personas, nombres, _ = _personas_mapa(db, grupo.id)
     con_acceso = personas_con_acceso(db, grupo.id)
@@ -171,19 +170,22 @@ def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -
         }
         for liq in liq_monedas
     ]
+    con_cuenta = yo is not None and yo.usuario_id is not None
+    mi_rol = rol_efectivo if rol_efectivo is not None else (yo.rol if yo is not None else ROL_MIRA)
     return {
         "id": grupo.id, "nombre": grupo.nombre, "moneda": grupo.moneda,
-        "estado": grupo.estado, "version": grupo.version, "mi_participante_id": yo.id,
-        "mi_rol": yo.rol, "aprueba_dueno": grupo.aprueba_dueno,
+        "estado": grupo.estado, "version": grupo.version,
+        "mi_participante_id": yo.id if yo is not None else None,
+        "mi_rol": mi_rol, "aprueba_dueno": grupo.aprueba_dueno,
         "editan": grupo.editan, "resuelven": grupo.resuelven,
         "por_aprobar": int(estados_g.get(GASTO_PENDIENTE, 0)),
         "en_duda": int(estados_g.get(GASTO_EN_DUDA, 0)),
-        "ultimo_cambio": ultimo, "mis_avisos": yo.avisos, "mi_alias_cobro": yo.alias_cobro,
-        "tiene_anotado": (
-            tiene_anotado(db, grupo.id, yo.usuario_id) if yo.usuario_id is not None else False
-        ),
-        "mi_anotar": yo.anotar,
-        "por_decidir": al.contar_por_decidir(db, grupo.id, yo.id, yo.usuario_id),
+        "ultimo_cambio": ultimo,
+        "mis_avisos": yo.avisos if yo is not None else None,
+        "mi_alias_cobro": yo.alias_cobro if yo is not None else None,
+        "tiene_anotado": tiene_anotado(db, grupo.id, yo.usuario_id) if con_cuenta else False,
+        "mi_anotar": yo.anotar if yo is not None else None,
+        "por_decidir": al.contar_por_decidir(db, grupo.id, yo.id, yo.usuario_id) if con_cuenta else 0,
         "personas": [
             {
                 "id": p.id, "nombre": p.nombre, "peso": _q(p.peso), "rol": p.rol,
@@ -197,10 +199,10 @@ def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -
 
 
 def _resumen_gasto(
-    grupo: GrupoDivision, yo: ParticipanteDivision, gasto: GastoDivision,
-    pagadores: list[PagadorGastoDivision], mi_parte: Decimal,
+    grupo: GrupoDivision, yo: Optional[ParticipanteDivision], gasto: GastoDivision,
+    pagadores: list[PagadorGastoDivision], mi_parte: Optional[Decimal],
     nombres: dict[UUID, str], orden: dict[UUID, int],
-    anots: list[AnotacionDivision] | None = None,
+    anots: list[AnotacionDivision] | None = None, *, rol_efectivo: Optional[str] = None,
 ) -> dict[str, Any]:
     pags = sorted(pagadores, key=lambda p: orden[p.participante_id])
     duda = (
@@ -212,13 +214,15 @@ def _resumen_gasto(
         if gasto.estado == GASTO_EN_DUDA and gasto.duda_por_id is not None
         else None
     )
+    con_cuenta = yo is not None and yo.usuario_id is not None
     return {
         "id": gasto.id, "descripcion": gasto.descripcion, "categoria": gasto.categoria,
         "subcategoria": gasto.subcategoria, "fecha": gasto.fecha, "moneda": gasto.moneda,
         "total": _q(gasto.total), "modo": gasto.modo, "estado": gasto.estado,
         "version": gasto.version, "cargado_por_id": gasto.cargado_por_id,
         "cargado_por": nombres[gasto.cargado_por_id],
-        "puedo_editar": puede_editar_item(grupo, yo, gasto.cargado_por_id), "duda": duda,
+        "puedo_editar": puede_editar_item(grupo, yo, gasto.cargado_por_id, rol=rol_efectivo),
+        "duda": duda,
         "pagadores": [
             {
                 "participante_id": p.participante_id, "nombre": nombres[p.participante_id],
@@ -226,16 +230,17 @@ def _resumen_gasto(
             }
             for p in pags
         ],
-        "mi_parte": _q(mi_parte),
-        "mi_anotacion": al.anotacion_gasto_dict(gasto, pagadores, yo.id, anots),
+        "mi_parte": _q(mi_parte) if mi_parte is not None else None,
+        "mi_anotacion": al.anotacion_gasto_dict(gasto, pagadores, yo.id, anots) if con_cuenta else None,
         "eliminado_en": gasto.borrado_en,
         "eliminado_por": nombres.get(gasto.borrado_por_id) if gasto.borrado_por_id else None,
     }
 
 
 def listar_gastos(
-    db: Session, grupo: GrupoDivision, yo: ParticipanteDivision,
+    db: Session, grupo: GrupoDivision, yo: Optional[ParticipanteDivision],
     limite: int = 50, desde: int = 0, eliminados: bool = False,
+    *, rol_efectivo: Optional[str] = None,
 ) -> dict[str, Any]:
     """Lista paginada de gastos del grupo, lo más nuevo primero, con cantidad fija de queries."""
     cond = [GastoDivision.grupo_id == grupo.id]
@@ -264,24 +269,29 @@ def listar_gastos(
         select(PagadorGastoDivision).where(PagadorGastoDivision.gasto_id.in_(gasto_ids))
     ).all():
         pags_map[pag.gasto_id].append(pag)
-    mi_parte = dict(
-        db.execute(
-            select(
-                ParteGastoDivision.gasto_id,
-                ParteGastoDivision.monto + ParteGastoDivision.ajuste - ParteGastoDivision.reintegro,
-            ).where(
-                ParteGastoDivision.gasto_id.in_(gasto_ids),
-                ParteGastoDivision.participante_id == yo.id,
-            )
-        ).all()
-    )
-    anots = al.anotaciones_por_gastos(db, gasto_ids, yo.id, yo.usuario_id)
+    mi_parte: Optional[dict[UUID, Decimal]] = None
+    anots: dict[UUID, list[AnotacionDivision]] = {}
+    if yo is not None:
+        mi_parte = dict(
+            db.execute(
+                select(
+                    ParteGastoDivision.gasto_id,
+                    ParteGastoDivision.monto + ParteGastoDivision.ajuste - ParteGastoDivision.reintegro,
+                ).where(
+                    ParteGastoDivision.gasto_id.in_(gasto_ids),
+                    ParteGastoDivision.participante_id == yo.id,
+                )
+            ).all()
+        )
+        if yo.usuario_id is not None:
+            anots = al.anotaciones_por_gastos(db, gasto_ids, yo.id, yo.usuario_id)
     return {
         "total": total,
         "gastos": [
             _resumen_gasto(
-                grupo, yo, g, pags_map[g.id], mi_parte.get(g.id, CERO), nombres, orden,
-                anots.get(g.id),
+                grupo, yo, g, pags_map[g.id],
+                mi_parte.get(g.id, CERO) if mi_parte is not None else None,
+                nombres, orden, anots.get(g.id), rol_efectivo=rol_efectivo,
             )
             for g in gastos
         ],
@@ -289,7 +299,8 @@ def listar_gastos(
 
 
 def detalle_gasto(
-    db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto: GastoDivision
+    db: Session, grupo: GrupoDivision, yo: Optional[ParticipanteDivision], gasto: GastoDivision,
+    *, rol_efectivo: Optional[str] = None,
 ) -> dict[str, Any]:
     """Detalle completo de un gasto con partes, items, historial propio y diferencia."""
     _, nombres, orden = _personas_mapa(db, grupo.id)
@@ -328,11 +339,17 @@ def detalle_gasto(
     )
 
     partes.sort(key=lambda p: orden[p.participante_id])
-    mia = next((pt for pt in partes if pt.participante_id == yo.id), None)
-    mi_parte = mia.monto + mia.ajuste - mia.reintegro if mia is not None else CERO
-    anots_g = al.anotaciones_por_gastos(db, [gasto.id], yo.id, yo.usuario_id).get(gasto.id, [])
+    mi_parte: Optional[Decimal] = None
+    anots_g: list[AnotacionDivision] = []
+    if yo is not None:
+        mia = next((pt for pt in partes if pt.participante_id == yo.id), None)
+        mi_parte = mia.monto + mia.ajuste - mia.reintegro if mia is not None else CERO
+        if yo.usuario_id is not None:
+            anots_g = al.anotaciones_por_gastos(db, [gasto.id], yo.id, yo.usuario_id).get(gasto.id, [])
     anot = next((a for a in anots_g if a.medio == 0), None)
-    base = _resumen_gasto(grupo, yo, gasto, pagadores, mi_parte, nombres, orden, anots_g)
+    base = _resumen_gasto(
+        grupo, yo, gasto, pagadores, mi_parte, nombres, orden, anots_g, rol_efectivo=rol_efectivo
+    )
     diferencia = (
         _q(Decimal(gasto.total) - sum((Decimal(it.monto) for it in items), CERO))
         if gasto.modo == ModoReparto.ITEMS.value
@@ -349,7 +366,9 @@ def detalle_gasto(
             }
             for pt in partes
         ],
-        "reintegro": al.reintegro_dict(db, gasto, partes, nombres, yo.id, anot),
+        "reintegro": al.reintegro_dict(
+            db, gasto, partes, nombres, yo.id if yo is not None else gasto.cargado_por_id, anot
+        ),
         "ajuste": ajuste_dict(gasto, partes, nombres),
         "items": [
             {
@@ -365,29 +384,6 @@ def detalle_gasto(
             }
             for it in items
         ],
-        "historial": [_evento_dict(ev, nombres) for ev in eventos],
+        "historial": [evento_dict(ev, nombres) for ev in eventos],
     })
     return base
-
-
-def listar_historial(
-    db: Session, grupo: GrupoDivision, limite: int = 50, desde: int = 0
-) -> dict[str, Any]:
-    """Historial paginado del grupo, lo más nuevo primero."""
-    total = int(
-        db.scalar(select(func.count(EventoDivision.id)).where(EventoDivision.grupo_id == grupo.id))
-        or 0
-    )
-    eventos = list(
-        db.scalars(
-            select(EventoDivision)
-            .where(EventoDivision.grupo_id == grupo.id)
-            .order_by(EventoDivision.fecha_creacion.desc(), EventoDivision.id.desc())
-            .offset(desde)
-            .limit(limite)
-        ).all()
-    )
-    if not eventos:
-        return {"total": total, "eventos": []}
-    _, nombres, _ = _personas_mapa(db, grupo.id)
-    return {"total": total, "eventos": [_evento_dict(ev, nombres) for ev in eventos]}

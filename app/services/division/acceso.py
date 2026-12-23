@@ -10,6 +10,7 @@ permiso (403) y archivado (409).
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import or_, select
@@ -65,12 +66,19 @@ def controlar_permiso(yo: ParticipanteDivision, permiso: str) -> None:
 
 
 def puede_editar_item(
-    grupo: GrupoDivision, yo: ParticipanteDivision, cargado_por_id: UUID
+    grupo: GrupoDivision,
+    yo: Optional[ParticipanteDivision],
+    cargado_por_id: UUID,
+    *,
+    rol: Optional[str] = None,
 ) -> bool:
     """True si `yo` puede editar ese gasto o pase según rol, estado del grupo y opción editan."""
-    if grupo.estado != GRUPO_ACTIVO or yo.rol not in (ROL_DUENO, ROL_CARGA):
+    if yo is None:
         return False
-    if grupo.editan == EDITAN_PROPIOS and yo.rol != ROL_DUENO:
+    rol_ef = rol if rol is not None else yo.rol
+    if grupo.estado != GRUPO_ACTIVO or rol_ef not in (ROL_DUENO, ROL_CARGA):
+        return False
+    if grupo.editan == EDITAN_PROPIOS and rol_ef != ROL_DUENO:
         return cargado_por_id == yo.id
     return True
 
@@ -134,12 +142,8 @@ def grupo_para_cambiar(
     return grupo, yo
 
 
-def tiene_acceso(db: Session, persona: ParticipanteDivision) -> bool:
-    """True si la persona está activa y tiene cuenta de Argentum o una sesión de invitado viva."""
-    if not persona.activo:
-        return False
-    if persona.usuario_id is not None:
-        return True
+def tiene_sesion_viva(db: Session, persona: ParticipanteDivision) -> bool:
+    """True si la persona tiene al menos una sesión de invitado abierta y sin vencer."""
     ahora = datetime.now(timezone.utc)
     return (
         db.scalar(
@@ -154,6 +158,15 @@ def tiene_acceso(db: Session, persona: ParticipanteDivision) -> bool:
         )
         is not None
     )
+
+
+def tiene_acceso(db: Session, persona: ParticipanteDivision) -> bool:
+    """True si la persona está activa y tiene cuenta de Argentum o una sesión de invitado viva."""
+    if not persona.activo:
+        return False
+    if persona.usuario_id is not None:
+        return True
+    return tiene_sesion_viva(db, persona)
 
 
 def personas_con_acceso(db: Session, grupo_id: UUID) -> set[UUID]:

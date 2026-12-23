@@ -96,6 +96,11 @@ class ConfiguracionNotificacion(Base):
         Boolean, default=True, server_default=text("true"), nullable=False
     )
 
+    # --- GRUPOS PARA DIVIDIR GASTOS (7.14 D3): además, cada grupo tiene su propia opción ---
+    grupos_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+
     # --- WHATSAPP: horario de envío ---
     whatsapp_hora_envio = Column(Integer, default=9, nullable=False)
     whatsapp_minuto_envio = Column(Integer, default=0, nullable=False)

@@ -210,7 +210,7 @@ def test_un4_repetido_ocupado_mira_y_validaciones(sdb, monkeypatch):
     r_oc = api.post("/division/unirse", json={"token": tok_c, "participante_id": pids["Beto"]})
     assert (r_oc.status_code, mensaje_error(r_oc)) == (409, errores.NOMBRE_OCUPADO)
 
-    # Caro con sesión de invitado viva -> NOMBRE_OCUPADO 409 y no sale en personas_libres.
+    # Caro con sesión de invitado viva -> NOMBRE_EN_USO 409 y no sale en personas_libres.
     ses = SesionInvitadoDivision(
         grupo_id=UUID(gid),
         invitacion_id=UUID(lid_c),
@@ -223,7 +223,7 @@ def test_un4_repetido_ocupado_mira_y_validaciones(sdb, monkeypatch):
     sdb.commit()
     assert api.post("/division/unirse/ver", json={"token": tok_c}).json()["personas_libres"] == []
     r_ses = api.post("/division/unirse", json={"token": tok_c, "participante_id": pids["Caro"]})
-    assert (r_ses.status_code, mensaje_error(r_ses)) == (409, errores.NOMBRE_OCUPADO)
+    assert (r_ses.status_code, mensaje_error(r_ses)) == (409, errores.NOMBRE_EN_USO)
 
     # Nombre repetido con una activa -> PERSONA_REPETIDA 400.
     r_rep = api.post("/division/unirse", json={"token": tok_c, "nombre": "Beto"})

@@ -27,10 +27,14 @@ from tests.division.ayuda_grupos import (
 
 
 def _rutas_division() -> list[tuple[str, str]]:
-    """Todas las (metodo, path) registradas bajo /division."""
+    """Todas las (metodo, path) registradas bajo /division con cuenta (excluye /division/invitado)."""
     salida = []
     for ruta in app.routes:
-        if isinstance(ruta, APIRoute) and ruta.path.startswith("/division"):
+        if (
+            isinstance(ruta, APIRoute)
+            and ruta.path.startswith("/division")
+            and not ruta.path.startswith("/division/invitado")
+        ):
             for metodo in sorted(ruta.methods - {"HEAD", "OPTIONS"}):
                 salida.append((metodo, ruta.path))
     return sorted(salida)

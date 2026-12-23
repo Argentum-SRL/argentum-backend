@@ -45,11 +45,15 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
     rev_co = script.get_revision("f7c9e2a4b6d8")
     engine = create_engine("sqlite://", poolclass=StaticPool)
     base_tablas = {
-        "usuarios", "billeteras", "transacciones", "deudas", "movimientos_deuda", "notificaciones"
+        "usuarios", "billeteras", "transacciones", "deudas", "movimientos_deuda", "notificaciones",
+        "configuracion_notificaciones",
     }
     try:
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE usuarios (id CHAR(32) PRIMARY KEY)"))
+            conn.execute(
+                text("CREATE TABLE configuracion_notificaciones (id CHAR(32) PRIMARY KEY)")
+            )
             conn.execute(text("CREATE TABLE billeteras (id CHAR(32) PRIMARY KEY)"))
             conn.execute(text("CREATE TABLE transacciones (id CHAR(32) PRIMARY KEY)"))
             conn.execute(

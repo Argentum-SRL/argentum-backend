@@ -97,15 +97,32 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        es_invitado = scope.get("path", "").startswith("/division/invitado")
+
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
-                security_headers = [
-                    (b"strict-transport-security", b"max-age=63072000; includeSubDomains"),
-                    (b"x-content-type-options", b"nosniff"),
-                    (b"x-frame-options", b"DENY"),
-                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
-                ]
+                if es_invitado:
+                    headers = [
+                        (k, v)
+                        for k, v in headers
+                        if k.lower() not in (b"referrer-policy", b"cache-control", b"x-robots-tag")
+                    ]
+                    security_headers = [
+                        (b"strict-transport-security", b"max-age=63072000; includeSubDomains"),
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"no-referrer"),
+                        (b"cache-control", b"no-store"),
+                        (b"x-robots-tag", b"noindex, nofollow"),
+                    ]
+                else:
+                    security_headers = [
+                        (b"strict-transport-security", b"max-age=63072000; includeSubDomains"),
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    ]
                 existing_keys = {h[0].lower() for h in headers}
                 for k, v in security_headers:
                     if k not in existing_keys:
@@ -261,6 +278,13 @@ def _job_limpiar_tokens():
         claves_eliminadas = purgar_claves_idempotencia(db)
         if claves_eliminadas:
             logger.info("Registros de claves_idempotencia antiguos eliminados: %s", claves_eliminadas)
+
+        claves_inv_eliminadas = division_invitado.purgar_claves_invitado(db)
+        if claves_inv_eliminadas:
+            logger.info(
+                "Registros de claves_invitado_division antiguos eliminados: %s",
+                claves_inv_eliminadas,
+            )
 
         eventos_borrados = purgar_eventos_actualizacion(db)
         if eventos_borrados:
@@ -1146,7 +1170,7 @@ from app.routers import auth, onboarding, usuarios, billeteras, transacciones, t
 from app.routers import contenedores
 from app.routers import avisos_cuentas, plazos_fijos
 from app.routers import deudas
-from app.routers import division
+from app.routers import division, division_invitado
 
 app.include_router(salud.router)
 app.include_router(auth.router)
@@ -1183,6 +1207,7 @@ app.include_router(plazos_fijos.router)
 app.include_router(avisos_cuentas.router)
 app.include_router(deudas.router)
 app.include_router(division.router)
+app.include_router(division_invitado.router)
 
 # Servir archivos estáticos de media (Ignorado por git)
 os.makedirs("media/fotos", exist_ok=True)

@@ -24,9 +24,10 @@ ESQUEMAS = (
     APP / "schemas" / "division.py",
     APP / "schemas" / "division_grupos.py",
     APP / "schemas" / "division_compartir.py",
+    APP / "schemas" / "division_invitado.py",
 )
 VALORES = APP / "core" / "division.py"
-ROUTERS_PROPIOS = {"app/routers/division.py"}
+ROUTERS_PROPIOS = {"app/routers/division.py", "app/routers/division_invitado.py"}
 MOTOR = (PAQUETE / "calculo.py", PAQUETE / "pases.py")
 PERMITIDO_EN_EL_MOTOR = (
     "__future__", "collections", "dataclasses", "decimal", "fractions", "typing",
@@ -60,7 +61,7 @@ def test_dv1_imports_absolutos():
     """DV1: ningún import relativo en el código de la división."""
     propios = [RAIZ / r for r in ROUTERS_PROPIOS]
     archivos = [*PAQUETE.rglob("*.py"), MODELO, *ESQUEMAS, VALORES, *propios]
-    assert len(archivos) == 51
+    assert len(archivos) == 56
     assert [f"{_rel(r)}:{ln}" for r in archivos for ln, _m, _n, nivel in _imports(r) if nivel] == []
 
 

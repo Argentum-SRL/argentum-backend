@@ -62,6 +62,7 @@ class ConfiguracionNotificacionBase(BaseModel):
     resumen_impago_activo: bool = True
     reintegro_pendiente_activo: bool = True
     consejos_activo: bool = True
+    grupos_activo: bool = True
 
     whatsapp_hora_envio: int = 9
     whatsapp_minuto_envio: int = 0
@@ -127,6 +128,7 @@ class ConfiguracionNotificacionUpdate(BaseModel):
     resumen_impago_activo: bool | None = None
     reintegro_pendiente_activo: bool | None = None
     consejos_activo: bool | None = None
+    grupos_activo: bool | None = None
 
     whatsapp_hora_envio: int | None = None
     whatsapp_minuto_envio: int | None = None

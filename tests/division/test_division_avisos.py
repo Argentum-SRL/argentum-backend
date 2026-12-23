@@ -12,6 +12,7 @@ from app.core.reglas_texto_web import problemas_texto_web
 from app.models.evento_actualizacion import EventoActualizacion
 from app.models.notificacion import Notificacion, TipoNotificacion
 from app.services.division import avisos
+from app.services.notificacion_service import obtener_configuracion
 from app.services.textos_avisos_web import (
     texto_division_falta_pago,
     texto_division_gasto_en_duda,
@@ -345,3 +346,38 @@ def test_av2_novedades_agrupadas_leer_mios_y_fallo_aislado(sdb, monkeypatch):
         {"descripcion": "Sigue andando", "total": "1000", "pagadores": [{"participante_id": pids["Ana"]}]},
     )
     assert r_ok.status_code == 201
+
+
+def test_av4_interruptor_general_apaga_todos_los_grupos_menos_el_tiempo_real(sdb, monkeypatch):
+    """AV4: grupos_activo apagado: Ana no recibe N26 ni N28, sí los eventos; Beto recibe igual."""
+    esc = armar_escenario_compartido(sdb, monkeypatch)
+    api, gid, pids = esc["api"], esc["gid"], esc["pids"]
+    ana, beto = esc["ana"], esc["beto"]
+    cfg = obtener_configuracion(sdb, ana.id)
+    assert cfg.grupos_activo is True
+    cfg.grupos_activo = False
+    sdb.commit()
+
+    _unir_caro(api, sdb, monkeypatch, gid, pids["Caro"])
+    assert _notifs(sdb, ana.id) == []
+    assert [n.mensaje for n in _notifs(sdb, beto.id)] == ["Hay 1 novedad en Viaje."]
+
+    usar_usuario(monkeypatch, beto)
+    assert post_gasto(
+        api, gid,
+        {"descripcion": "Agua", "total": "900", "pagadores": [{"participante_id": pids["Beto"]}]},
+    ).status_code == 201
+    assert _notifs(sdb, ana.id) == []
+    evs = sdb.scalars(
+        select(EventoActualizacion.entidad).where(EventoActualizacion.usuario_id == ana.id)
+    ).all()
+    assert {"division", "transacciones", "billeteras"} <= set(evs)
+
+    # Al prenderlo de nuevo, vuelven los avisos.
+    obtener_configuracion(sdb, ana.id).grupos_activo = True
+    sdb.commit()
+    post_gasto(
+        api, gid,
+        {"descripcion": "Pan", "total": "600", "pagadores": [{"participante_id": pids["Beto"]}]},
+    )
+    assert [n.mensaje for n in _notifs(sdb, ana.id)] == ["Hay 1 novedad en Viaje."]

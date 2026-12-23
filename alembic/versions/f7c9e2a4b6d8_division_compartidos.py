@@ -12,6 +12,8 @@ Qué hace:
 - Agrega grupos_division.editan ('todos' o 'propios', por defecto 'todos') y resuelven ('dueno' o
   'partes', por defecto 'dueno'), con CHECK.
 - Agrega anotaciones_division.congelada (Boolean NOT NULL, por defecto false).
+- Agrega configuracion_notificaciones.grupos_activo (Boolean NOT NULL, por defecto true): el
+  interruptor de Perfil > Notificaciones para los avisos de todos los grupos.
 - Suma usuario_id a los dos índices únicos de anotaciones_division: si el dueño libera un nombre
   y lo toma otra cuenta, lo de la cuenta anterior queda congelado y no choca.
 
@@ -21,7 +23,7 @@ Invariante de datos:
 
 Cómo se vuelve atrás:
 - Ejecutar `alembic downgrade e6b8d1f3a5c7`: borra notificaciones GRUPO_DIVISION, quita
-  editan, resuelven, congelada, avisos, duda_por_id y duda_motivo, y elimina claves_invitado_division y
+  grupos_activo, editan, resuelven, congelada, avisos, duda_por_id y duda_motivo, y elimina claves_invitado_division y
   sesiones_invitado_division. En PostgreSQL el valor GRUPO_DIVISION queda en el enum sin uso.
 
 Revision ID: f7c9e2a4b6d8
@@ -93,6 +95,13 @@ def upgrade() -> None:
         op.execute(
             "ALTER TYPE tipo_notificacion_sa_enum ADD VALUE IF NOT EXISTS 'GRUPO_DIVISION';"
         )
+
+    op.add_column(
+        "configuracion_notificaciones",
+        sa.Column(
+            "grupos_activo", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
+    )
 
     op.create_table(
         "sesiones_invitado_division",
@@ -316,3 +325,4 @@ def downgrade() -> None:
         "uq_sesiones_invitado_division_token", table_name="sesiones_invitado_division"
     )
     op.drop_table("sesiones_invitado_division")
+    op.drop_column("configuracion_notificaciones", "grupos_activo")
