@@ -21,7 +21,7 @@ from app.services import transaccion_service, usuario_service
 from tests.pg.conftest import crear_fixture_a
 from tests.test_reintegro_resumen_pagado import DIC, NOV, Caso
 
-COLUMNAS = {"reintegro_pago_id", "reintegro_resumen"}
+COLUMNAS = {"reintegro_pago_id", "reintegro_resumen", "reintegro_vencimiento"}
 INDICE = "ix_transacciones_reintegro_pago_id"
 CHECK = "ck_transacciones_reintegro_resumen"
 
@@ -85,8 +85,12 @@ def test_mrp1_ida_y_vuelta_sin_tocar_filas(pg_engine, db, usuario_test):
     with pg_engine.connect() as conn:
         assert _estado(conn) == (COLUMNAS, True, True)
         assert _huella(conn) == antes
-        llenas = conn.execute(text("SELECT count(*) FROM transacciones "
-                                   "WHERE reintegro_pago_id IS NOT NULL OR reintegro_resumen IS NOT NULL"))
+        llenas = conn.execute(text(
+            "SELECT count(*) FROM transacciones "
+            "WHERE reintegro_pago_id IS NOT NULL "
+            "OR reintegro_resumen IS NOT NULL "
+            "OR reintegro_vencimiento IS NOT NULL"
+        ))
         assert llenas.scalar() == 0
 
 

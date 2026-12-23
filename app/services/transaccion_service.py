@@ -929,7 +929,11 @@ def eliminar_transaccion(
         db.execute(
             update(Transaccion)
             .where(Transaccion.reintegro_pago_id == transaccion.id)
-            .values(reintegro_pago_id=None, reintegro_resumen=None)
+            .values(
+                reintegro_pago_id=None,
+                reintegro_resumen=None,
+                reintegro_vencimiento=None,
+            )
         )
 
     # 4. Reversión de percepción impositiva vinculada a este pago (Etapa 3C - Tarea 4.2 y 4.3)

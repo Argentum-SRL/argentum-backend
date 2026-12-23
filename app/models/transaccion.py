@@ -195,13 +195,14 @@ class Transaccion(Base):
         PGUUID(as_uuid=True), ForeignKey("transacciones.id", ondelete="CASCADE"), nullable=True
     )
     tipo_espejo: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # Vínculo en la compra con el pago de resumen que ya descontó su reintegro y dónde quedó
+    # Vínculo en la compra con el pago de resumen que ya descontó su reintegro, dónde quedó y en qué vencimiento estaba
     reintegro_pago_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("transacciones.id", ondelete="SET NULL", name="fk_transacciones_reintegro_pago_id"),
         nullable=True,
     )
     reintegro_resumen: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    reintegro_vencimiento: Mapped[date | None] = mapped_column(Date, nullable=True)
     espejos_reintegro: Mapped[list[Transaccion]] = relationship(
         "Transaccion",
         foreign_keys="[Transaccion.reintegro_de_id]",

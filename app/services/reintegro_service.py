@@ -141,6 +141,7 @@ def recordar_resumen_pagado(db: Session, espejo: Transaccion) -> None:
     if compra is not None:
         compra.reintegro_pago_id = cuota.transaccion_pago_id
         compra.reintegro_resumen = "pagado"
+        compra.reintegro_vencimiento = cuota.fecha_vencimiento
 
 
 def _situacion_reintegro(
@@ -177,7 +178,7 @@ def _situacion_reintegro(
                 if compra.reintegro_resumen in ("pagado", "siguiente")
                 else None
             )
-            return pago, pago.pago_resumen_vencimiento, donde
+            return pago, compra.reintegro_vencimiento or pago.pago_resumen_vencimiento, donde
 
     return None, None, None
 
@@ -393,9 +394,11 @@ def registrar_o_actualizar_reintegro(
             if pago_situacion is not None:
                 compra.reintegro_pago_id = pago_situacion.id
                 compra.reintegro_resumen = "pagado" if va_al_pagado else "siguiente"
+                compra.reintegro_vencimiento = venc_pagado
             else:
                 compra.reintegro_pago_id = None
                 compra.reintegro_resumen = None
+                compra.reintegro_vencimiento = None
 
         else:
             # D4. Sin crédito: débito, efectivo, transferencia, etc.

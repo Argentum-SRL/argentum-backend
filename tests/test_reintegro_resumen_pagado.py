@@ -207,19 +207,52 @@ def test_rp5_eliminar_la_fila_del_reintegro(caso: Caso, pagado, hija):
     assert caso.donde(compra) == (NOV, Decimal("-25000.00"), True, pago_id)
 
 
-def test_rp6_sigue_en_el_vencimiento_original_al_cambiarlo(caso: Caso):
-    """RP6: si estaba en un resumen atrasado que se pagó con el siguiente, cambiarlo no lo mueve."""
+@pytest.mark.parametrize("modo", ["quitar", "pendiente", "fila", "siguiente"])
+def test_rp6_sigue_en_el_vencimiento_original(caso: Caso, modo):
+    """RP6: si un pago posterior cubrió un resumen atrasado, el reintegro recuerda su vencimiento original."""
     compra = caso.comprar()
     caso.cargar(compra)
     pago = caso.pagar(DIC, date(2026, 12, 1))
     assert pago.monto == Decimal("75000.00")
-    caso.cargar(compra, "30000")
-    assert caso.donde(compra) == (NOV, Decimal("-30000.00"), True, pago.id)
-    caso.quitar(compra)
-    caso.cargar(compra, "30000")
-    assert caso.donde(compra) == (DIC, Decimal("-30000.00"), True, pago.id)
-    caso.cargar(compra, "30000", resumen="siguiente")
-    assert caso.donde(compra) == (ENE, Decimal("-30000.00"), False, None)
+
+    if modo == "quitar":
+        caso.quitar(compra)
+        caso.cargar(compra)
+    elif modo == "pendiente":
+        caso.cargar(compra, recibido=False)
+        caso.cargar(compra)
+    elif modo == "fila":
+        fila = caso.db.scalars(
+            select(Transaccion).where(
+                Transaccion.reintegro_de_id == compra.id,
+                Transaccion.es_cuota_hija.is_(False),
+            )
+        ).one()
+        transaccion_service.eliminar_transaccion(caso.db, caso.usuario.id, fila.id)
+        caso.cargar(compra)
+    else:
+        caso.cargar(compra, resumen="siguiente")
+        assert caso.donde(compra) == (ENE, Decimal("-25000.00"), False, None)
+        caso.cargar(compra, resumen="pagado")
+
+    assert caso.donde(compra) == (NOV, Decimal("-25000.00"), True, pago.id)
+    assert (caso.total(NOV), caso.total(DIC), caso.sin_pagar()) == (Decimal("75000"), 0, 0)
+    assert reintegro_service.opciones_resumen_reintegro(caso.db, caso.usuario.id, compra.id) == {
+        "donde": "pagado",
+        "vencimiento_pagado": NOV,
+        "vencimiento_siguiente": ENE,
+    }
+
+    transaccion_service.eliminar_transaccion(caso.db, caso.usuario.id, pago.id)
+    assert caso.donde(compra) == (NOV, Decimal("-25000.00"), False, None)
+    assert (caso.total(NOV), caso.total(DIC)) == (Decimal("75000"), 0)
+    caso.db.expire_all()
+    compra_bd = caso.db.get(Transaccion, compra.id)
+    assert (
+        compra_bd.reintegro_pago_id,
+        compra_bd.reintegro_resumen,
+        compra_bd.reintegro_vencimiento,
+    ) == (None, None, None)
 
 
 # ── La persona elige ──────────────────────────────────────────────────────────
@@ -298,7 +331,7 @@ def test_rp11_borrar_el_pago_con_el_reintegro_quitado(caso: Caso, pagado):
     transaccion_service.eliminar_transaccion(caso.db, caso.usuario.id, pago_id)
     caso.db.expire_all()
     fila = caso.db.get(Transaccion, compra.id)
-    assert (fila.reintegro_pago_id, fila.reintegro_resumen) == (None, None)
+    assert (fila.reintegro_pago_id, fila.reintegro_resumen, fila.reintegro_vencimiento) == (None, None, None)
     # Pagado de nuevo sin el reintegro: ese pago nunca lo descontó.
     assert caso.pagar().monto == Decimal("100000.00")
     caso.cargar(compra)
