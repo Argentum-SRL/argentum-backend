@@ -8,15 +8,16 @@ se restaura; el de una compra que ya existía queda en esa compra: esa plata ent
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.models.division import AnotacionDivision, EventoDivision, GastoDivision
+from app.models.division import AnotacionDivision, EventoDivision, GastoDivision, ParticipanteDivision
 from app.models.transaccion import Transaccion
 from app.services import reintegro_service
 from app.services.definiciones_service import cond_parte_de, cond_reintegro_de
@@ -26,10 +27,15 @@ from app.services.division.errores import ErrorDivision
 
 
 def disponible_de(db: Session, compra: Transaccion) -> Decimal:
-    """Lo que queda de una compra sin lo que ya devolvieron otros por fuera del grupo."""
+    """Lo que queda de una compra sin partes de afuera ni partes de pases de grupo."""
+    partes_de_gasto = select(AnotacionDivision.id).where(AnotacionDivision.gasto_id.is_not(None))
     partes = db.scalars(
         select(Transaccion.monto).where(
-            cond_parte_de(compra.id), Transaccion.anotacion_division_id.is_(None)
+            cond_parte_de(compra.id),
+            or_(
+                Transaccion.anotacion_division_id.is_(None),
+                Transaccion.anotacion_division_id.not_in(partes_de_gasto),
+            ),
         )
     ).all()
     return Decimal(str(compra.monto)).quantize(CENTAVO) - sum(
@@ -115,12 +121,110 @@ def reintegro_que_va(
     return guardado
 
 
-def compra_anotada(db: Session, gasto_id: UUID, participante_id: UUID) -> Optional[Transaccion]:
-    """La compra con la que esa persona pagó el gasto, si la tiene anotada."""
-    compra_id = db.scalar(
-        select(AnotacionDivision.transaccion_id).where(
+def compras_anotadas(
+    db: Session, gasto_id: UUID, participante_id: UUID
+) -> list[tuple[AnotacionDivision, Transaccion]]:
+    """Todas las compras anotadas de esa persona para el gasto, en orden de medio."""
+    anots = db.scalars(
+        select(AnotacionDivision)
+        .where(
             AnotacionDivision.gasto_id == gasto_id,
             AnotacionDivision.participante_id == participante_id,
+            AnotacionDivision.transaccion_id.is_not(None),
         )
-    )
-    return db.get(Transaccion, compra_id) if compra_id is not None else None
+        .order_by(AnotacionDivision.medio.asc())
+    ).all()
+    salida: list[tuple[AnotacionDivision, Transaccion]] = []
+    for a in anots:
+        tx = db.get(Transaccion, a.transaccion_id)
+        if tx is not None:
+            salida.append((a, tx))
+    return salida
+
+
+def elegir_compra_reintegro(
+    db: Session,
+    pares: list[tuple[AnotacionDivision, Transaccion]],
+    monto: Decimal,
+    transaccion_id: Optional[UUID] = None,
+) -> tuple[AnotacionDivision, Transaccion]:
+    """Elige en qué compra entra el reintegro: pedida, la que ya tiene, tarjeta o primera libre."""
+    if transaccion_id is not None:
+        elegido = next((par for par in pares if par[1].id == transaccion_id), None)
+        if elegido is None:
+            raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
+        return elegido
+    for a, tx in pares:
+        if (
+            reintegro_de_compra(db, tx) is not None
+            or (a.datos_pago or {}).get("recibe_reintegro")
+        ) and monto <= disponible_de(db, tx):
+            return a, tx
+    for a, tx in pares:
+        if tx.tarjeta_id is not None and monto <= disponible_de(db, tx):
+            return a, tx
+    for a, tx in pares:
+        if monto <= disponible_de(db, tx):
+            return a, tx
+    raise ErrorDivision(errores.REINTEGRO_YA_USADO)
+
+
+def elegir_indice_reintegro_repartido(
+    db: Session,
+    compras: Sequence[Transaccion],
+    monto_reintegro: Decimal,
+    preferido: Optional[int],
+    *,
+    restaurando: bool,
+) -> Optional[int]:
+    """Qué compra recibe un reintegro repartido: preferida, primera tarjeta o primera libre."""
+    if not compras:
+        return None
+    if preferido is not None and 0 <= preferido < len(compras):
+        if monto_reintegro <= disponible_de(db, compras[preferido]):
+            return preferido
+    for i, c in enumerate(compras):
+        if c.tarjeta_id is not None and monto_reintegro <= disponible_de(db, c):
+            return i
+    for i, c in enumerate(compras):
+        if monto_reintegro <= disponible_de(db, c):
+            return i
+    if restaurando:
+        return None
+    raise ErrorDivision(errores.REINTEGRO_YA_USADO, 400)
+
+
+def aplicar_reintegros_medios(
+    db: Session,
+    gasto: GastoDivision,
+    p: ParticipanteDivision,
+    compras: Sequence[Transaccion],
+    activas: Sequence[AnotacionDivision],
+    guardados: dict[int, Optional[dict[str, Any]]],
+    recibe_idx: Optional[int],
+    *,
+    restaurando: bool,
+) -> tuple[Optional[int], Decimal]:
+    """Pone el reintegro repartido o los guardados; devuelve (indice, monto_repartido)."""
+    if not compras:
+        return None, CERO
+    if es_repartido_de(gasto, p.id):
+        r_rep = Decimal(str(gasto.reintegro_monto)).quantize(CENTAVO)
+        idx = elegir_indice_reintegro_repartido(
+            db, compras, r_rep, recibe_idx, restaurando=restaurando
+        )
+        for i, a in enumerate(activas[: len(compras)]):
+            dp = dict(a.datos_pago or {})
+            if i == idx:
+                dp["recibe_reintegro"] = True
+            else:
+                dp.pop("recibe_reintegro", None)
+            a.datos_pago = dp or None
+        if idx is not None:
+            poner_reintegro(db, compras[idx], reintegro_que_va(db, gasto, p.id, None))
+        return idx, (r_rep if idx is not None else CERO)
+    for i, compra in enumerate(compras):
+        guard_i = guardados.get(i)
+        if guard_i is not None and Decimal(guard_i["monto"]) <= disponible_de(db, compra):
+            poner_reintegro(db, compra, guard_i)
+    return None, CERO

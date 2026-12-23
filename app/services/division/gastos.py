@@ -31,7 +31,7 @@ from app.models.division import (
     ParticipanteDivision,
 )
 from app.models.usuario import Moneda
-from app.services.division import errores
+from app.services.division import ajustes as aj, errores
 from app.services.division.acceso import gasto_del_grupo
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
@@ -62,6 +62,7 @@ class DatosGasto:
     partes: tuple[ParteEntrada, ...] = ()
     consumos: tuple[ConsumoEntrada, ...] = ()
     extras: tuple[ExtraEntrada, ...] = ()
+    ajuste: Any = None
 
 
 def _dec(valor: Decimal) -> str:
@@ -114,11 +115,12 @@ def foto_gasto(
     partes: Sequence[tuple[UUID, Decimal, Optional[Decimal], bool, Decimal]],
     items: Sequence[tuple[str, Optional[str], Decimal, str, dict[UUID, Decimal]]],
     personas: Sequence[ParticipanteDivision],
+    ajuste_foto: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Dict JSON del gasto para los eventos, con montos/pesos en 2 decimales y orden del grupo."""
     nombres = {p.id: p.nombre for p in personas}
     orden = {p.id: i for i, p in enumerate(personas)}
-    return {
+    foto = {
         "descripcion": descripcion,
         "categoria": categoria,
         "subcategoria": subcategoria,
@@ -155,20 +157,24 @@ def foto_gasto(
             for tipo, desc, monto, forma, consumen in items
         ],
     }
+    if ajuste_foto is not None:
+        foto["ajuste"] = ajuste_foto
+    return foto
 
 
 def _foto_desde_armado(
     desc: str, cat: Optional[str], sub: Optional[str], fecha: date, mon: Moneda,
     total: Decimal, modo: ModoReparto, rep: RepartoArmado,
-    personas: Sequence[ParticipanteDivision],
+    personas: Sequence[ParticipanteDivision], ajuste: Optional[aj.AjusteResuelto] = None,
 ) -> dict[str, Any]:
     partes = [(pt.participante_id, pt.peso, pt.valor, pt.no_paga, pt.monto) for pt in rep.partes]
     items: list[tuple[str, Optional[str], Decimal, str, dict[UUID, Decimal]]] = [
         (ITEM_CONSUMO, c.descripcion, c.monto, ITEM_CONSUMO, c.consumen) for c in rep.consumos
     ]
     items.extend((e.tipo.value, e.descripcion, e.monto, e.forma.value, {}) for e in rep.extras)
+    aj_f = aj.foto_ajuste_resuelto(ajuste, {p.id: p.nombre for p in personas})
     return foto_gasto(
-        desc, cat, sub, fecha, mon, total, modo.value, rep.pagadores, partes, items, personas
+        desc, cat, sub, fecha, mon, total, modo.value, rep.pagadores, partes, items, personas, aj_f
     )
 
 
@@ -203,12 +209,14 @@ def _foto_desde_db(
     ]
     ids_usados.update(pagadores)
     ids_usados.update(pt[0] for pt in partes)
+    ids_usados.update({gasto.ajuste_participante_id} - {None})
     items = [
         (it.tipo, it.descripcion, Decimal(it.monto), it.forma, cons_map[it.id]) for it in its_r
     ]
     foto = foto_gasto(
         gasto.descripcion, gasto.categoria, gasto.subcategoria, gasto.fecha, gasto.moneda,
         Decimal(gasto.total), gasto.modo, pagadores, partes, items, personas,
+        aj.foto_ajuste_de(gasto, personas),
     )
     return foto, ids_usados
 
@@ -216,8 +224,9 @@ def _foto_desde_db(
 def _guardar_hijos(
     db: Session, gasto_id: UUID, rep: RepartoArmado,
     reintegros: Optional[dict[UUID, Decimal]] = None,
+    ajustes_partes: Optional[dict[UUID, Decimal]] = None,
 ) -> None:
-    de_cada_uno = reintegros or {}
+    de_cada_uno, aj_cada_uno = reintegros or {}, ajustes_partes or {}
     db.add_all([
         PagadorGastoDivision(gasto_id=gasto_id, participante_id=pid, monto=monto)
         for pid, monto in rep.pagadores.items()
@@ -227,6 +236,7 @@ def _guardar_hijos(
             gasto_id=gasto_id, participante_id=pt.participante_id, peso=pt.peso,
             valor=pt.valor, no_paga=pt.no_paga, monto=pt.monto,
             reintegro=de_cada_uno.get(pt.participante_id, CERO),
+            ajuste=aj_cada_uno.get(pt.participante_id, CERO),
         )
         for pt in rep.partes
     ])
@@ -245,12 +255,10 @@ def _guardar_hijos(
             ])
         orden += 1
     for e in rep.extras:
-        db.add(
-            ItemGastoDivision(
-                gasto_id=gasto_id, orden=orden, tipo=e.tipo.value,
-                descripcion=e.descripcion, monto=e.monto, forma=e.forma.value,
-            )
-        )
+        db.add(ItemGastoDivision(
+            gasto_id=gasto_id, orden=orden, tipo=e.tipo.value,
+            descripcion=e.descripcion, monto=e.monto, forma=e.forma.value,
+        ))
         orden += 1
     db.flush()
 
@@ -276,16 +284,21 @@ def crear_gasto(
         personas, total_q, datos.modo, datos.pagadores, datos.partes, datos.consumos,
         datos.extras, turno=turno,
     )
+    ajuste = aj.resolver_ajuste(
+        datos.ajuste, quien.id, reparto.pagadores,
+        {pt.participante_id: pt.monto for pt in reparto.partes}, {p.id for p in personas}, turno,
+    )
     gasto = GastoDivision(
         grupo_id=grupo.id, descripcion=desc, categoria=cat, subcategoria=sub,
         fecha=fecha_gasto, moneda=moneda, total=total_q, modo=datos.modo.value,
         turno=turno, estado=GASTO_FIRME, cargado_por_id=quien.id,
     )
+    aj.aplicar_ajuste_a_gasto(gasto, ajuste)
     db.add(gasto)
     db.flush()
-    _guardar_hijos(db, gasto.id, reparto)
+    _guardar_hijos(db, gasto.id, reparto, ajustes_partes=ajuste.partes if ajuste else None)
     foto = _foto_desde_armado(
-        desc, cat, sub, fecha_gasto, moneda, total_q, datos.modo, reparto, personas
+        desc, cat, sub, fecha_gasto, moneda, total_q, datos.modo, reparto, personas, ajuste
     )
     anotar(db, grupo, quien, "gasto_cargado", "gasto", gasto.id, despues=foto)
     return gasto
@@ -318,18 +331,23 @@ def cambiar_gasto(
         personas, total_q, datos.modo, datos.pagadores, datos.partes, datos.consumos,
         datos.extras, turno=gasto.turno, permitidas_inactivas=permitidas_inactivas,
     )
+    partes_map = {pt.participante_id: pt.monto for pt in reparto.partes}
+    ajuste = aj.resolver_ajuste(
+        datos.ajuste, quien.id, reparto.pagadores, partes_map, {p.id for p in personas},
+        gasto.turno, gasto_actual=gasto,
+    )
     despues = _foto_desde_armado(
-        desc, cat, sub, fecha_gasto, moneda, total_q, datos.modo, reparto, personas
+        desc, cat, sub, fecha_gasto, moneda, total_q, datos.modo, reparto, personas, ajuste
     )
     if despues == antes:
         return gasto
-    reintegros = reintegro_con_partes_nuevas(
-        gasto, reparto.pagadores, {pt.participante_id: pt.monto for pt in reparto.partes}
-    )
+    pags_r, pars_r = aj.pagadores_y_partes_con_ajuste(reparto.pagadores, partes_map, ajuste)
+    reintegros = reintegro_con_partes_nuevas(gasto, pags_r, pars_r)
 
     gasto.descripcion, gasto.categoria, gasto.subcategoria = desc, cat, sub
     gasto.fecha, gasto.moneda, gasto.total = fecha_gasto, moneda, total_q
     gasto.modo = datos.modo.value
+    aj.aplicar_ajuste_a_gasto(gasto, ajuste)
     gasto.version += 1
 
     item_ids = select(ItemGastoDivision.id).where(ItemGastoDivision.gasto_id == gasto.id)
@@ -341,7 +359,7 @@ def cambiar_gasto(
     ):
         db.execute(delete(modelo).where(cond), execution_options={"synchronize_session": False})
     db.flush()
-    _guardar_hijos(db, gasto.id, reparto, reintegros)
+    _guardar_hijos(db, gasto.id, reparto, reintegros, ajuste.partes if ajuste else None)
     anotar(db, grupo, quien, "gasto_cambiado", "gasto", gasto.id, antes=antes, despues=despues)
     return gasto
 

@@ -65,6 +65,8 @@ from app.services.definiciones_service import (
     ContextoDefiniciones,
     cargar_contexto,
     es_ingreso,
+    es_parte_de_ingreso,
+    partes_por_ingreso,
 )
 from app.utils.fecha import hoy_argentina
 
@@ -169,6 +171,29 @@ def es_movimiento_aguinaldo(tx: Any) -> bool:
 
 TOLERANCIA_COBRO_DIAS = 7
 PARECIDO_MINIMO_COBRO = Decimal("0.70")
+
+
+class _IngresoNeto:
+    """Un ingreso sin lo que era de un grupo (7.14 D2): igual al original, con otro monto."""
+
+    def __init__(self, tx: Any, monto: Decimal) -> None:
+        self._tx, self.monto = tx, monto
+
+    def __getattr__(self, nombre: str) -> Any:
+        return getattr(self._tx, nombre)
+
+
+def _sin_partes_de_grupos(txs: List[Any]) -> List[Any]:
+    """Resta a cada ingreso sus partes de grupos: un cobro es una sola fila, nunca en negativo."""
+    partes = partes_por_ingreso(txs)
+    if not partes:
+        return txs
+    netos = [
+        _IngresoNeto(tx, tx.monto - partes[tx.id]) if tx.id in partes else tx
+        for tx in txs
+        if not es_parte_de_ingreso(tx)
+    ]
+    return [tx for tx in netos if tx.monto > 0]
 
 
 def asignar_ciclos_fuente(
@@ -461,11 +486,11 @@ def _calcular_ingreso_habitual_moneda_pura(
 ) -> ResultadoIngresoHabitual:
     """Lógica determinística pura para una moneda dada."""
     # 1. Filtrar ingresos válidos de esta moneda según es_ingreso(tx, ctx)
-    txs_ingreso = [
+    txs_ingreso = _sin_partes_de_grupos([
         tx for tx in movimientos
         if (getattr(tx, "moneda", None).value if hasattr(getattr(tx, "moneda", None), "value") else str(getattr(tx, "moneda", None))) == moneda_str
         and es_ingreso(tx, ctx)
-    ]
+    ])
 
     if not txs_ingreso:
         return ResultadoIngresoHabitual(
@@ -923,11 +948,11 @@ def calcular_ingreso_esperado_ciclo(
         ).scalars().all()
 
     # Transacciones válidas de ingreso en este ciclo
-    txs_ing_ciclo = [
+    txs_ing_ciclo = _sin_partes_de_grupos([
         t for t in txs_ciclo
         if (getattr(t, "moneda", None).value if hasattr(getattr(t, "moneda", None), "value") else str(getattr(t, "moneda", None))) == moneda_str
         and es_ingreso(t, ref_ctx)
-    ]
+    ])
 
     # Lo ya cobrado en el ciclo (todo es_ingreso)
     ya_cobrado_total = sum((t.monto for t in txs_ing_ciclo), Decimal("0"))
@@ -1001,11 +1026,11 @@ def calcular_ingreso_esperado_ciclo_en_memoria(
 
     moneda_str = ingreso_habitual.moneda
 
-    txs_ing_ciclo = [
+    txs_ing_ciclo = _sin_partes_de_grupos([
         t for t in movimientos_ciclo
         if (getattr(t, "moneda", None).value if hasattr(getattr(t, "moneda", None), "value") else str(getattr(t, "moneda", None))) == moneda_str
         and es_ingreso(t, ctx)
-    ]
+    ])
 
     ya_cobrado_total = sum((t.monto for t in txs_ing_ciclo), Decimal("0"))
 

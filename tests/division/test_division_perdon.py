@@ -260,6 +260,8 @@ def test_pe7_sin_cuenta_deja_solo_el_movimiento_y_sin_cuenta(sdb, monkeypatch):
         "estado": "sin_cuenta",
         "transaccion_id": None,
         "cuenta_id": None,
+        "pagos": [],
+        "sin_anotar": "0.00",
     }
     assert sdb.scalar(select(func.count(Transaccion.id))) == 0
     assert numeros(sdb, esc) == (CERO, CERO, CERO, D("3000.00"), CERO)

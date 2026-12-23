@@ -62,7 +62,7 @@ GASTO_ELIMINADO = "Este gasto está eliminado. Restauralo para cambiarlo."
 PAGO_NO_EXISTE = "No se encontró ese movimiento."
 PAGO_NO_SIRVE = "Elegí un gasto tuyo, ya confirmado, que no sea de otro grupo ni de una deuda."
 PAGO_OTRA_MONEDA = "El gasto y el pago tienen que ser en la misma moneda."
-PAGO_CHICO = "Ese movimiento es por menos de lo que pusiste. Elegí otro."
+PAGO_CHICO = "Ese movimiento es por menos de lo que pusiste. Sumá otro o dejá el resto sin anotar."
 PAGO_SIN_PONER = "No figurás entre quienes pagaron. Cambiá quién pagó o sacá el pago."
 PAGO_CON_REINTEGRO = "Primero quitá el reintegro de ese gasto."
 PAGO_PREPAGADO = "Esa compra tiene cuotas prepagadas. Solo podés cambiar nombre, categoría o reparto."
@@ -71,7 +71,7 @@ CUENTA_NO_EXISTE = "No se encontró esa cuenta."
 CUENTA_OTRA_MONEDA = "Elegí una cuenta en la misma moneda."
 CUENTA_NO_MUEVE = "Esa cuenta no puede mover plata. Elegí otra."
 PASE_AJENO = "Ese pase es entre otras dos personas. No sale ni entra en tus cuentas."
-PLATA_NO_SIRVE = "Elegí un movimiento por ese mismo monto y moneda que no sea de otra cosa."
+PLATA_NO_SIRVE = "Ese movimiento no coincide. Elegí otro o decí qué parte es del grupo."
 
 # Reintegro repartido y borrar un grupo (D2 parte 2)
 ANOTADO_FALTA = "Elegí qué hacer con lo que ya está anotado en tus cuentas."
@@ -85,6 +85,12 @@ REINTEGRO_ELIMINADO = "Este gasto está eliminado. Restauralo para cargar el rei
 SIN_DEUDA = "Entre esas dos personas no hay nada para perdonar."
 PERDON_GRANDE = "Es más de lo que falta saldar. Revisá el monto."
 GRUPO_SIN_ANOTAR = "Este grupo no se anota en tus cuentas. Cambialo para elegir una cuenta."
+
+# Varios medios, parte de transferencia y descuentos/recargos (D2 elige p2)
+MEDIOS_NO_SUMAN = "Los pagos no suman lo que pusiste. Revisalos o dejá el resto sin anotar."
+PARTE_GRANDE = "Esa plata no alcanza para ese monto. Revisá cuánto es del grupo."
+AJUSTE_DE_OTRO = "El descuento o recargo es de quien pagó. Elegí a una de esas personas."
+DESCUENTO_GRANDE = "El descuento tiene que ser menor que lo que puso esa persona."
 
 TODOS = (
     FALTAN_PERSONAS,
@@ -142,4 +148,8 @@ TODOS = (
     SIN_DEUDA,
     PERDON_GRANDE,
     GRUPO_SIN_ANOTAR,
+    MEDIOS_NO_SUMAN,
+    PARTE_GRANDE,
+    AJUSTE_DE_OTRO,
+    DESCUENTO_GRANDE,
 )

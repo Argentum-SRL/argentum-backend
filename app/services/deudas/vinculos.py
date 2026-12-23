@@ -210,7 +210,12 @@ def _quitar_relleno_de_grupo(db: Session, marcas: set[UUID]) -> None:
 
 def borrar_movimiento(db: Session, mov: MovimientoDeuda) -> None:
     """Borra un movimiento de deuda con sus transacciones (devolviendo el saldo que movieron)."""
-    marcas: set[UUID] = set()
+    # Con varios medios de pago, lo de más está en la anotación del movimiento (7.14 D2).
+    marcas: set[UUID] = set(
+        db.scalars(
+            select(AnotacionDivision.id).where(AnotacionDivision.movimiento_deuda_id == mov.id)
+        ).all()
+    )
     for tx in transacciones_de(db, mov):
         if tx.anotacion_division_id is not None:
             marcas.add(tx.anotacion_division_id)

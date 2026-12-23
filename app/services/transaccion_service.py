@@ -66,28 +66,38 @@ def de_grupo_borrado(db: Session, anot: AnotacionDivision) -> bool:
     return grupo is not None and grupo.estado == GRUPO_BORRADO
 
 
+def _partes_pase_grupo(db: Session, tx: Transaccion) -> list[AnotacionDivision]:
+    """Anotaciones de pases de grupo que tomaron una parte de esta transacción."""
+    stmt = (
+        select(AnotacionDivision)
+        .join(Transaccion, Transaccion.anotacion_division_id == AnotacionDivision.id)
+        .where(
+            Transaccion.reintegro_de_id == tx.id,
+            Transaccion.tipo_espejo == "parte",
+            AnotacionDivision.pase_id.is_not(None),
+        )
+    )
+    return list(db.scalars(stmt).all())
+
+
 def frenar_si_es_de_grupo(db: Session, tx: Transaccion, eliminar: bool) -> None:
-    """
-    Frena cambiarle la plata (o eliminar) a una fila de un grupo. Con el grupo borrado la compra
-    se elimina como cualquiera; lo demás va con la deuda.
-    """
+    """Frena cambiarle la plata o eliminar una fila de grupo (o con partes de un grupo)."""
     anot = _anotacion_de_grupo(db, tx)
     if anot is None:
-        return
+        partes = _partes_pase_grupo(db, tx)
+        if not partes:
+            return
+        anot = next((a for a in partes if not de_grupo_borrado(db, a)), partes[0])
     if str(tx.id) in (anot.datos_pago or {}).get("reintegro_de_mas", []):
         raise HTTPException(status_code=400, detail=TEXTO_DE_UN_REINTEGRO)
     if not de_grupo_borrado(db, anot):
-        if eliminar:
-            raise HTTPException(status_code=400, detail=TEXTO_GRUPO_ELIMINAR)
-        raise HTTPException(status_code=400, detail=TEXTO_GRUPO_EDITAR)
+        raise HTTPException(status_code=400, detail=TEXTO_GRUPO_ELIMINAR if eliminar else TEXTO_GRUPO_EDITAR)
     es_compra = anot.gasto_id is not None and (tx.id == anot.transaccion_id or tx.es_cuota_hija)
     if es_compra and eliminar:
         return
     if es_compra:
         raise HTTPException(status_code=400, detail=TEXTO_GRUPO_BORRADO)
-    if eliminar:
-        raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
-    raise HTTPException(status_code=400, detail=TEXTO_DEUDA_EDITAR)
+    raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR if eliminar else TEXTO_DEUDA_EDITAR)
 
 
 def reintegro_repartido(db: Session, compra: Transaccion) -> bool:
@@ -110,11 +120,9 @@ def _compra_de_grupo_de(db: Session, espejo: Transaccion) -> Optional[Transaccio
 
 
 def es_de_un_grupo(db: Session, tx: Transaccion) -> bool:
-    """True si la anotó un grupo o es un reintegro repartido en un grupo: por WhatsApp no se toca."""
+    """True si la anotó un grupo, tiene partes de un grupo o es un reintegro repartido."""
     compra = _compra_de_grupo_de(db, tx)
-    return tx.anotacion_division_id is not None or (
-        compra is not None and reintegro_repartido(db, compra)
-    )
+    return bool(tx.anotacion_division_id or _partes_pase_grupo(db, tx) or (compra and reintegro_repartido(db, compra)))
 
 
 def _frenar_reintegro_de_grupo(db: Session, tx: Transaccion) -> None:
@@ -158,17 +166,20 @@ def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
             Transaccion.id != compra.id,
         )
     ).scalars().all()
-    de_mas = (anot.datos_pago or {}).get("reintegro_de_mas", []) if anot is not None else []
+    dp = anot.datos_pago or {} if anot is not None else {}
+    de_mas, desc_mas = dp.get("reintegro_de_mas", []), dp.get("descuento_de_mas", [])
     for fila in filas:
         if fila.reintegro_de_id == compra.id or str(fila.id) in de_mas:
             quitar_fila_marcada(db, fila)
-        elif fila.rol_deuda == ROL_PRESTADO:
+        elif fila.rol_deuda == ROL_PRESTADO or str(fila.id) in desc_mas:
             fila.anotacion_division_id = None
     compra.anotacion_division_id = None
     if anot is not None:
         anot.transaccion_id = None
         anot.transaccion_creada = False
     db.flush()
+    from app.services import reintegro_service
+    reintegro_service.reajustar_otras_compras(db, anot)
 
 # Helper de normalización a nivel módulo para búsqueda insensible a mayúsculas/acentos y escape de LIKE
 _normalizar_texto_busqueda = lambda texto: (
@@ -863,11 +874,8 @@ def actualizar_transaccion(
     # Impacto en presupuestos (Aplicar con datos nuevos)
     presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
 
-    # División de gastos (7.14 D2): si cambia categoría o subcategoría de la compra, sus espejos
-    # "parte" marcados la siguen.
-    if transaccion.anotacion_division_id is not None and (
-        "categoria_id" in update_data or "subcategoria_id" in update_data
-    ):
+    # División de gastos (7.14 D2): si cambia categoría o subcategoría, sus espejos "parte" marcados la siguen.
+    if "categoria_id" in update_data or "subcategoria_id" in update_data:
         espejos_grupo = db.execute(
             select(Transaccion).where(
                 Transaccion.reintegro_de_id == transaccion.id,
@@ -876,10 +884,11 @@ def actualizar_transaccion(
             )
         ).scalars().all()
         for esp in espejos_grupo:
-            presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=True, commit=False)
-            esp.categoria_id = transaccion.categoria_id
-            esp.subcategoria_id = transaccion.subcategoria_id
-            presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=False, commit=False)
+            if esp.tipo == TipoTransaccion.EGRESO:
+                presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=True, commit=False)
+            esp.categoria_id, esp.subcategoria_id = transaccion.categoria_id, transaccion.subcategoria_id
+            if esp.tipo == TipoTransaccion.EGRESO:
+                presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=False, commit=False)
 
     if commit:
         db.commit()
@@ -1285,7 +1294,3 @@ def obtener_pendientes_ia(db: Session, usuario_id: UUID, skip: int = 0, limit: i
         .offset(skip)
         .limit(limit)
     ).scalars().all()
-
-
-
-

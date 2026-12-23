@@ -30,7 +30,9 @@ from app.services.division import errores
 from app.services.division.acceso import gasto_del_grupo, persona_del_grupo
 from app.services.division.anotar_gastos import sincronizar_gasto
 from app.services.division.anotar_reintegro import (
-    compra_anotada,
+    compras_anotadas,
+    disponible_de,
+    elegir_compra_reintegro,
     poner_reintegro,
     sacar_reintegro,
 )
@@ -39,6 +41,17 @@ from app.services.division.errores import ErrorDivision
 from app.services.division.eventos import anotar
 from app.services.division.participantes import personas_del_grupo
 from app.utils.fecha import hoy_argentina
+
+
+def _pagadores_reales(
+    gasto: GastoDivision, pagadores: Mapping[UUID, Decimal]
+) -> dict[UUID, Decimal]:
+    """Lo que puso de verdad cada pagador (sumando descuento/recargo si le corresponde)."""
+    reales = {pid: Decimal(m).quantize(CENTAVO) for pid, m in pagadores.items()}
+    if gasto.ajuste_monto is not None and gasto.ajuste_participante_id in reales:
+        pid = gasto.ajuste_participante_id
+        reales[pid] = (reales[pid] + Decimal(gasto.ajuste_monto)).quantize(CENTAVO)
+    return reales
 
 
 def partes_del_reintegro(
@@ -129,15 +142,38 @@ def _foto(
     return foto
 
 
+def _sacar_reintegros_de(db: Session, gasto_id: UUID, participante_id: UUID) -> None:
+    """Quita el reintegro de todas las compras de esa persona y limpia recibe_reintegro."""
+    for anot, compra in compras_anotadas(db, gasto_id, participante_id):
+        sacar_reintegro(db, compra)
+        if anot.datos_pago and "recibe_reintegro" in anot.datos_pago:
+            dp = dict(anot.datos_pago)
+            dp.pop("recibe_reintegro", None)
+            anot.datos_pago = dp or None
+
+
+def _marcar_recibe_reintegro(
+    db: Session, pares: list, elegida_id: UUID
+) -> None:
+    """Deja el reintegro y la marca recibe_reintegro solo en la compra elegida."""
+    for anot, compra in pares:
+        dp = dict(anot.datos_pago or {})
+        if compra.id == elegida_id:
+            dp["recibe_reintegro"] = True
+        else:
+            sacar_reintegro(db, compra)
+            dp.pop("recibe_reintegro", None)
+        anot.datos_pago = dp or None
+    db.flush()
+
+
 def _sacar_reparto(
     db: Session, grupo: GrupoDivision, quien: ParticipanteDivision, gasto: GastoDivision
 ) -> None:
-    """Vuelve el gasto a como estaba sin reintegro, también en la compra de quien lo recibió."""
+    """Vuelve el gasto a como estaba sin reintegro, también en las compras de quien lo recibió."""
     partes, nombres = _partes_en_orden(db, grupo.id, gasto.id)
     antes = _foto(gasto, partes, nombres)
-    compra = compra_anotada(db, gasto.id, gasto.reintegro_participante_id)
-    if compra is not None:
-        sacar_reintegro(db, compra)
+    _sacar_reintegros_de(db, gasto.id, gasto.reintegro_participante_id)
     for parte in partes:
         parte.reintegro = CERO
     gasto.reintegro_monto = None
@@ -151,17 +187,27 @@ def _sacar_reparto(
 def _repartir(
     db: Session, grupo: GrupoDivision, quien: ParticipanteDivision, gasto: GastoDivision,
     recibio_id: UUID, monto: Decimal, fecha: date,
+    transaccion_id: Optional[UUID] = None,
 ) -> None:
     anterior_id = gasto.reintegro_participante_id
     if anterior_id is not None and anterior_id != recibio_id:
-        compra = compra_anotada(db, gasto.id, anterior_id)
-        if compra is not None:
-            sacar_reintegro(db, compra)
+        _sacar_reintegros_de(db, gasto.id, anterior_id)
+    pares = compras_anotadas(db, gasto.id, recibio_id)
+    if transaccion_id is not None and not pares:
+        raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
+    if pares:
+        _anot_el, compra_el = elegir_compra_reintegro(db, pares, monto, transaccion_id)
+        if monto > disponible_de(db, compra_el):
+            raise ErrorDivision(errores.REINTEGRO_YA_USADO)
+        _marcar_recibe_reintegro(db, pares, compra_el.id)
+
     partes, nombres = _partes_en_orden(db, grupo.id, gasto.id)
     antes = _foto(gasto, partes, nombres) if anterior_id is not None else None
-    montos = partes_del_reintegro(
-        monto, {pt.participante_id: Decimal(pt.monto) for pt in partes}, gasto.turno
-    )
+    base_partes = {
+        pt.participante_id: (Decimal(pt.monto) + Decimal(pt.ajuste)).quantize(CENTAVO)
+        for pt in partes
+    }
+    montos = partes_del_reintegro(monto, base_partes, gasto.turno)
     for parte in partes:
         parte.reintegro = montos[parte.participante_id]
     gasto.reintegro_monto = monto
@@ -178,7 +224,7 @@ def _repartir(
 def cargar_reintegro(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID, version: int,
     monto: Decimal, *, repartido: bool = False, fecha: Optional[date] = None,
-    participante_id: Optional[UUID] = None,
+    participante_id: Optional[UUID] = None, transaccion_id: Optional[UUID] = None,
 ) -> GastoDivision:
     """Carga (o reemplaza) el reintegro de un gasto: mío, o repartido entre todos."""
     gasto = _gasto_para_reintegro(db, grupo, gasto_id, version)
@@ -192,34 +238,45 @@ def cargar_reintegro(
     if not repartido and recibio_id != yo.id:
         raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
     monto = Decimal(monto).quantize(CENTAVO)
-    pagadores = _pagadores(db, gasto.id)
+    pagadores = _pagadores_reales(gasto, _pagadores(db, gasto.id))
     if repartido:
         controlar_quien_recibio(monto, recibio_id, pagadores)
-        _repartir(db, grupo, yo, gasto, recibio_id, monto, dia)
+        _repartir(db, grupo, yo, gasto, recibio_id, monto, dia, transaccion_id=transaccion_id)
         return gasto
 
     if yo.id not in pagadores:
         raise ErrorDivision(errores.REINTEGRO_DE_OTRO)
-    compra = compra_anotada(db, gasto.id, yo.id)
-    if compra is None:
+    pares = compras_anotadas(db, gasto.id, yo.id)
+    if not pares:
         raise ErrorDivision(errores.REINTEGRO_SIN_PAGO)
-    if monto > compra.monto:
-        raise ErrorDivision(errores.REINTEGRO_GRANDE)
+    if transaccion_id is not None:
+        _anot_el, compra_el = elegir_compra_reintegro(db, pares, monto, transaccion_id)
+        if monto > compra_el.monto:
+            raise ErrorDivision(errores.REINTEGRO_GRANDE)
+    elif len(pares) == 1:
+        _anot_el, compra_el = pares[0]
+        if monto > compra_el.monto:
+            raise ErrorDivision(errores.REINTEGRO_GRANDE)
+    else:
+        _anot_el, compra_el = elegir_compra_reintegro(db, pares, monto, None)
+    elegida_id = compra_el.id
     if gasto.reintegro_monto is not None:
         _sacar_reparto(db, grupo, yo, gasto)
+    for _a, c in compras_anotadas(db, gasto.id, yo.id):
+        if c.id != elegida_id:
+            sacar_reintegro(db, c)
     datos = {"monto": str(monto), "recibido": True, "fecha": dia.isoformat()}
-    poner_reintegro(db, compra_anotada(db, gasto.id, yo.id), datos)
+    destino = next(c for _a, c in compras_anotadas(db, gasto.id, yo.id) if c.id == elegida_id)
+    poner_reintegro(db, destino, datos)
     return gasto
 
 
 def quitar_reintegro(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID, version: int
 ) -> GastoDivision:
-    """Quita el reparto del reintegro y el de mi compra. Sin reintegro, no hace nada."""
+    """Quita el reparto del reintegro y el de mis compras. Sin reintegro, no hace nada."""
     gasto = _gasto_para_reintegro(db, grupo, gasto_id, version)
     if gasto.reintegro_monto is not None:
         _sacar_reparto(db, grupo, yo, gasto)
-    compra = compra_anotada(db, gasto.id, yo.id)
-    if compra is not None:
-        sacar_reintegro(db, compra)
+    _sacar_reintegros_de(db, gasto.id, yo.id)
     return gasto

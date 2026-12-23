@@ -46,6 +46,7 @@ from app.services.division.acceso import (
     grupo_para_cambiar,
     grupo_para_ver,
 )
+from app.services.division.ajustes import SIN_CAMBIO_AJUSTE, AjusteEntrada
 from app.services.division.anotar_eleccion import (
     cambiar_preferencia_grupo,
     elegir_anotacion_gasto,
@@ -165,7 +166,15 @@ def _json_pase(db: Session, terna: tuple) -> dict[str, Any]:
     return PaseRead.model_validate(detalle_pase(db, grupo, pase, yo)).model_dump(mode="json")
 
 
-def _datos_gasto(data: GastoCreateIn) -> DatosGasto:
+def _datos_gasto(data: GastoCreateIn, *, en_put: bool = False) -> DatosGasto:
+    if en_put and "ajuste" not in data.model_fields_set:
+        ajuste: Any = SIN_CAMBIO_AJUSTE
+    elif data.ajuste is None:
+        ajuste = None
+    else:
+        ajuste = AjusteEntrada(
+            data.ajuste.tipo, data.ajuste.monto, data.ajuste.compartir, data.ajuste.participante_id
+        )
     return DatosGasto(
         descripcion=data.descripcion,
         categoria=data.categoria,
@@ -187,6 +196,7 @@ def _datos_gasto(data: GastoCreateIn) -> DatosGasto:
             for c in data.consumos
         ),
         extras=tuple(ExtraEntrada(e.tipo, e.monto, e.forma, e.descripcion) for e in data.extras),
+        ajuste=ajuste,
     )
 
 
@@ -443,10 +453,15 @@ def alta_gasto(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         gasto = crear_gasto(db, grupo, yo, _datos_gasto(data))
-        mi_pago = data.mi_pago if data.mi_pago is not None else None
+        mi_pago = data.mi_pago if data.mi_pago is not None else (
+            SIN_CAMBIO if data.mis_pagos is not None else None
+        )
+        mis_pagos = data.mis_pagos if data.mis_pagos is not None else SIN_CAMBIO
         anotar_val = data.anotar if data.anotar is not None else SIN_CAMBIO
         sincronizar_gasto(
-            db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id, anotar=anotar_val
+            db, grupo, gasto, mi_pago=mi_pago, mis_pagos=mis_pagos,
+            resto_sin_anotar=data.resto_sin_anotar, usuario_pago_id=usuario.id,
+            anotar=anotar_val,
         )
         return grupo, yo, gasto
 
@@ -506,14 +521,18 @@ def editar_gasto(
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         version_antes = data.version
         categoria_antes = categoria_del_gasto(db, grupo, gasto_id)
-        gasto = cambiar_gasto(db, grupo, yo, gasto_id, data.version, _datos_gasto(data))
-        mi_pago_vino = "mi_pago" in data.model_fields_set
+        gasto = cambiar_gasto(
+            db, grupo, yo, gasto_id, data.version, _datos_gasto(data, en_put=True)
+        )
+        mi_pago_vino = "mi_pago" in data.model_fields_set or "mis_pagos" in data.model_fields_set
         anotar_vino = "anotar" in data.model_fields_set and data.anotar is not None
         if gasto.version != version_antes or mi_pago_vino or anotar_vino:
-            mi_pago = data.mi_pago if mi_pago_vino else SIN_CAMBIO
+            mi_pago = data.mi_pago if "mi_pago" in data.model_fields_set else SIN_CAMBIO
+            mis_pagos = data.mis_pagos if "mis_pagos" in data.model_fields_set else SIN_CAMBIO
             anotar_val = data.anotar if anotar_vino else SIN_CAMBIO
             sincronizar_gasto(
-                db, grupo, gasto, mi_pago=mi_pago, usuario_pago_id=usuario.id,
+                db, grupo, gasto, mi_pago=mi_pago, mis_pagos=mis_pagos,
+                resto_sin_anotar=data.resto_sin_anotar, usuario_pago_id=usuario.id,
                 categoria_antes=categoria_antes, anotar=anotar_val,
             )
         return grupo, yo, gasto
@@ -537,7 +556,8 @@ def editar_mi_anotacion_gasto(
     def _op():
         grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id)
         gasto = elegir_anotacion_gasto(
-            db, grupo, yo, gasto_id, data.anotar, mi_pago=data.mi_pago
+            db, grupo, yo, gasto_id, data.anotar, mi_pago=data.mi_pago,
+            mis_pagos=data.mis_pagos, resto_sin_anotar=data.resto_sin_anotar,
         )
         return grupo, yo, gasto
 
@@ -600,6 +620,7 @@ def post_reintegro(
         gasto = cargar_reintegro(
             db, grupo, yo, gasto_id, data.version, data.monto, repartido=data.repartir,
             fecha=data.fecha, participante_id=data.participante_id,
+            transaccion_id=data.transaccion_id,
         )
         return grupo, yo, gasto
 
@@ -656,6 +677,7 @@ def alta_pase(
             pase,
             cuenta_id=data.cuenta_id,
             transaccion_id=data.transaccion_id,
+            parte_de_transaccion=data.parte_de_transaccion,
             usuario_pago_id=usuario.id,
         )
         return grupo, yo, pase

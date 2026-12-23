@@ -208,13 +208,20 @@ def gasto_repartible(db: Session, tx: Transaccion) -> None:
     if tx.tarjeta_id is not None:
         raise errores.ErrorDeuda(errores.GASTO_CON_TARJETA)
     billetera = db.get(Billetera, tx.billetera_id)
+    tiene_espejo = (
+        bool(tx.espejos_reintegro)
+        or db.execute(
+            select(Transaccion.id).where(Transaccion.reintegro_de_id == tx.id).limit(1)
+        ).first()
+        is not None
+    )
     if (
         naturaleza(tx) != Naturaleza.EGRESO
         or tx.movimiento_deuda_id is not None
         or not confirmada(tx)
         or billetera is None
         or es_billetera_de_inversion(billetera)
-        or bool(tx.espejos_reintegro)
+        or tiene_espejo
     ):
         raise errores.ErrorDeuda(errores.NO_SE_REPARTE)
 

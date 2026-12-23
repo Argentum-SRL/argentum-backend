@@ -119,7 +119,7 @@ def resolver_forma_pago(
 
 
 def normalizar_pago(mi_pago: Any) -> Optional[dict[str, Any]]:
-    """Convierte MiPagoIn o dict a un JSON limpio para guardar en datos_pago."""
+    """Convierte MiPagoIn, MedioPagoIn o dict a un JSON limpio para guardar en datos_pago."""
     if mi_pago is None:
         return None
     datos = (
@@ -135,6 +135,12 @@ def normalizar_pago(mi_pago: Any) -> Optional[dict[str, Any]]:
         limpio["metodo_pago"] = valor_enum(datos["metodo_pago"])
     if datos.get("cuotas") is not None:
         limpio["cuotas"] = int(datos["cuotas"])
+    if datos.get("monto") is not None:
+        limpio["monto"] = str(Decimal(str(datos["monto"])).quantize(Decimal("0.01")))
+    if datos.get("resto_sin_anotar"):
+        limpio["resto_sin_anotar"] = True
+    if datos.get("recibe_reintegro"):
+        limpio["recibe_reintegro"] = True
     if isinstance(datos.get("fechas_prepago"), dict):
         limpio["fechas_prepago"] = dict(datos["fechas_prepago"])
     return limpio or None

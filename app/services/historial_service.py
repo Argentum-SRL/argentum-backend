@@ -56,6 +56,7 @@ from app.services.definiciones_service import (
     cargar_contexto,
     con_perdones,
     es_espejo,
+    es_parte_de_ingreso,
     etiqueta_movimiento,
     naturaleza,
     visible_en_historial,
@@ -338,7 +339,8 @@ def listar_movimientos(
         moneda_str = tx.moneda.value if hasattr(tx.moneda, "value") else str(tx.moneda)
         tipo_str = tx.tipo.value if hasattr(tx.tipo, "value") else str(tx.tipo)
         if es_espejo_tx:
-            sentido = "entra"
+            # Un espejo devuelve plata de un gasto; la parte de un ingreso de un grupo la resta.
+            sentido = "sale" if es_parte_de_ingreso(tx) else "entra"
         else:
             sentido = "entra" if tipo_str == "ingreso" else "sale"
 
@@ -825,7 +827,10 @@ def listar_movimientos(
             else:
                 totales_dict[mon].gastos += m["monto"]
         elif m["cuenta_como"] == "ingreso":
-            totales_dict[mon].ingresos += m["monto"]
+            if m.get("es_reintegro_standalone"):
+                totales_dict[mon].ingresos -= m["monto"]
+            else:
+                totales_dict[mon].ingresos += m["monto"]
 
     from app.services.metas_balance import linea_metas
 

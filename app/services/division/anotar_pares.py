@@ -10,10 +10,11 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera
+from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.cuota import Cuota
 from app.models.deuda import ROL_PRESTADO
 from app.models.division import AnotacionDivision, GastoDivision
@@ -45,20 +46,68 @@ def repartir_por_cuotas(total: Decimal, pesos: list[Decimal]) -> list[Decimal]:
     return partes
 
 
+def _billetera_de_par(
+    db: Session, usuario_id: UUID, gasto: GastoDivision, compra: Transaccion, deuda
+) -> Billetera | None:
+    b_tc = db.get(Billetera, compra.billetera_id)
+    if compra.tarjeta_id is None:
+        return b_tc
+    return (
+        b_tc
+        if ac.cuenta_operable(b_tc, usuario_id, gasto.moneda)
+        else ac.cuenta_automatica(db, usuario_id, gasto.moneda, deuda)
+    )
+
+
+def _categoria_otros_ingreso(db: Session) -> UUID | None:
+    return db.scalars(
+        select(Categoria.id).where(
+            func.lower(Categoria.nombre) == "otros",
+            Categoria.tipo == TipoCategoria.INGRESO,
+            Categoria.estado == EstadoCategoria.ACTIVA,
+        )
+    ).first()
+
+
+def crear_descuento_de_mas(
+    db: Session, usuario_id: UUID, gasto: GastoDivision, compra: Transaccion,
+    deuda, mov, sobra: Decimal, anot0: AnotacionDivision, hoy: date,
+) -> bool:
+    """
+    Si un descuento sin compartir pasa mi parte, crea dos filas marcadas de neto cero en la fecha
+    de la compra: prestado ligado al movimiento e ingreso "Te quedó del descuento".
+    """
+    billetera = _billetera_de_par(db, usuario_id, gasto, compra, deuda)
+    if billetera is None:
+        return False
+    ahora = datetime.now(timezone.utc)
+    tx_p = deudas_de_grupo.agregar_fila(
+        db, deuda, mov, billetera, ROL_PRESTADO, sobra, compra.fecha,
+        f"Les prestaste: {gasto.descripcion}", hoy,
+    )
+    if tx_p is not None:
+        tx_p.anotacion_division_id = anot0.id
+        tx_p.fecha_creacion = ahora
+    tx_ing = crear_fila_manual(
+        db, usuario_id, billetera, tipo=TipoTransaccion.INGRESO, monto=sobra,
+        moneda=gasto.moneda, fecha=compra.fecha,
+        descripcion=f"Te quedó del descuento: {gasto.descripcion}",
+        categoria_id=_categoria_otros_ingreso(db), subcategoria_id=None,
+        hoy=hoy, anotacion_id=anot0.id, cuenta_como_gasto=False,
+        fecha_creacion=ahora + timedelta(microseconds=1),
+    )
+    ids = [str(tx.id) for tx in (tx_p, tx_ing) if tx is not None]
+    anot0.datos_pago = {**(anot0.datos_pago or {}), "descuento_de_mas": ids}
+    db.flush()
+    return True
+
+
 def crear_pares_prestado(
     db: Session, usuario_id: UUID, gasto: GastoDivision, compra: Transaccion,
     deuda, mov, delta_pos: Decimal, anot: AnotacionDivision, hoy: date,
 ) -> bool:
     """Crea el par (espejo + prestado) en 1 pago o uno por cuota. False si no hay cuenta."""
-    b_tc = db.get(Billetera, compra.billetera_id)
-    if compra.tarjeta_id is None:
-        billetera_par = b_tc
-    else:
-        billetera_par = (
-            b_tc
-            if ac.cuenta_operable(b_tc, usuario_id, gasto.moneda)
-            else ac.cuenta_automatica(db, usuario_id, gasto.moneda, deuda)
-        )
+    billetera_par = _billetera_de_par(db, usuario_id, gasto, compra, deuda)
     if billetera_par is None:
         return False
 

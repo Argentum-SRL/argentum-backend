@@ -22,8 +22,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
+from decimal import Decimal
 from enum import Enum
-from typing import Any, Optional, Set, Dict
+from typing import Any, Dict, Iterable, Optional, Set
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_, select
@@ -163,6 +164,22 @@ def es_espejo(tx: Any) -> bool:
 def es_devolucion_parte(tx: Any) -> bool:
     """Indica si una fila es espejo de devolución parcial ('parte')."""
     return es_espejo(tx) and hasattr(tx, "tipo_espejo") and tx.tipo_espejo == "parte"
+
+
+def es_parte_de_ingreso(tx: Any) -> bool:
+    """La parte de un ingreso que era de un grupo (7.14 D2): una fila de ingreso en negativo."""
+    tipo = getattr(tx, "tipo", None)
+    return es_devolucion_parte(tx) and getattr(tipo, "value", tipo) == "ingreso"
+
+
+def partes_por_ingreso(txs: Iterable[Any]) -> dict[UUID, Decimal]:
+    """Cuánto de cada ingreso era de un grupo, según las partes que hay en `txs`."""
+    partes: dict[UUID, Decimal] = {}
+    for tx in txs:
+        if es_parte_de_ingreso(tx):
+            madre = tx.reintegro_de_id
+            partes[madre] = partes.get(madre, Decimal("0")) + abs(tx.monto)
+    return partes
 
 
 def cond_espejo_de(transaccion_id: UUID) -> BinaryExpression:
@@ -828,7 +845,7 @@ def etiqueta_movimiento(
     de un movimiento financiero para el historial unificado.
     """
     # Reintegro o devolución (Fase 5C y Fase F1)
-    if getattr(tx, "reintegro_de_id", None) is not None:
+    if getattr(tx, "reintegro_de_id", None) is not None and not es_parte_de_ingreso(tx):
         if getattr(tx, "tipo_espejo", None) == "parte":
             return ("Devolución", "gasto", None)
         return ("Reintegro", "gasto", None)
@@ -923,7 +940,7 @@ def etiqueta_movimiento(
 
     # 9. es_ingreso: "Ingreso", ingreso, None
     if ctx is not None and es_ingreso(tx, ctx):
-        return ("Ingreso", "ingreso", None)
+        return ("Parte de un grupo" if es_parte_de_ingreso(tx) else "Ingreso", "ingreso", None)
 
     # 10. cualquier otro caso: "Movimiento", nada, None
     return ("Movimiento", "nada", None)

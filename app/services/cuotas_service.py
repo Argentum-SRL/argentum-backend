@@ -113,8 +113,10 @@ def realinear_pares(db: Session, compra: Transaccion | None) -> None:
             .order_by(Transaccion.fecha_creacion, Transaccion.id)
         ).all()
     )
-    prestados = list(
-        db.scalars(
+    descuento_mas = set((anot.datos_pago or {}).get("descuento_de_mas") or ())
+    prestados = [
+        p
+        for p in db.scalars(
             select(Transaccion)
             .where(
                 Transaccion.anotacion_division_id == anot.id,
@@ -122,7 +124,8 @@ def realinear_pares(db: Session, compra: Transaccion | None) -> None:
             )
             .order_by(Transaccion.fecha_creacion, Transaccion.id)
         ).all()
-    )
+        if str(p.id) not in descuento_mas
+    ]
     if not cuotas or len(espejos) != len(cuotas) or len(prestados) != len(cuotas):
         return
 

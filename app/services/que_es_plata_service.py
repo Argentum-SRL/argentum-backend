@@ -69,6 +69,12 @@ def gastos_para_vincular(
         func.lower(Subcategoria.nombre) == "pasó por mi cuenta"
     )
 
+    con_partes_grupo_sq = select(Transaccion.reintegro_de_id).where(
+        Transaccion.reintegro_de_id.is_not(None),
+        Transaccion.tipo_espejo == "parte",
+        Transaccion.anotacion_division_id.is_not(None),
+    )
+
     stmt = (
         select(Transaccion)
         .options(joinedload(Transaccion.categoria), joinedload(Transaccion.subcategoria))
@@ -82,6 +88,7 @@ def gastos_para_vincular(
             Transaccion.movimiento_meta_id.is_(None),
             Transaccion.movimiento_deuda_id.is_(None),
             Transaccion.anotacion_division_id.is_(None),
+            Transaccion.id.not_in(con_partes_grupo_sq),
             cond_billetera_operativa(),
             or_(
                 Transaccion.estado_verificacion.is_(None),
@@ -284,6 +291,16 @@ def responder(
             else (str(gasto.estado_verificacion) if gasto.estado_verificacion else None)
         )
 
+        tiene_parte_grupo = (
+            db.execute(
+                select(Transaccion.id).where(
+                    Transaccion.reintegro_de_id == gasto.id,
+                    Transaccion.tipo_espejo == "parte",
+                    Transaccion.anotacion_division_id.is_not(None),
+                ).limit(1)
+            ).first()
+            is not None
+        )
         if (
             gasto.tipo != TipoTransaccion.EGRESO
             or gasto.reintegro_de_id is not None
@@ -292,6 +309,7 @@ def responder(
             or gasto.movimiento_meta_id is not None
             or gasto.movimiento_deuda_id is not None
             or gasto.anotacion_division_id is not None
+            or tiene_parte_grupo
             or es_gasto_inv
             or estado_val not in (None, "confirmada")
             or es_cat_ahorro

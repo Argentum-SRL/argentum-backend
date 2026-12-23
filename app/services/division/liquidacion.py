@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from app.models.division import (
@@ -65,11 +65,21 @@ def liquidar_grupos(
         return {}
 
     cond_gastos = _filtro_gastos_cuentan(grupo_ids)
-    # Un reintegro repartido (7.14 D2) baja lo que puso quien lo recibió y lo que le toca a cada uno.
+    # Un reintegro repartido baja pagos y partes; un ajuste compartido suma con signo a ambos.
     reintegro_de_quien_pago = case(
         (
             GastoDivision.reintegro_participante_id == PagadorGastoDivision.participante_id,
             GastoDivision.reintegro_monto,
+        ),
+        else_=0,
+    )
+    ajuste_de_quien_pago = case(
+        (
+            and_(
+                GastoDivision.ajuste_compartido.is_(True),
+                GastoDivision.ajuste_participante_id == PagadorGastoDivision.participante_id,
+            ),
+            GastoDivision.ajuste_monto,
         ),
         else_=0,
     )
@@ -78,7 +88,9 @@ def liquidar_grupos(
             GastoDivision.grupo_id,
             GastoDivision.moneda,
             PagadorGastoDivision.participante_id,
-            func.sum(PagadorGastoDivision.monto - reintegro_de_quien_pago),
+            func.sum(
+                PagadorGastoDivision.monto + ajuste_de_quien_pago - reintegro_de_quien_pago
+            ),
         )
         .join(GastoDivision, PagadorGastoDivision.gasto_id == GastoDivision.id)
         .where(*cond_gastos)
@@ -92,7 +104,9 @@ def liquidar_grupos(
             GastoDivision.grupo_id,
             GastoDivision.moneda,
             ParteGastoDivision.participante_id,
-            func.sum(ParteGastoDivision.monto - ParteGastoDivision.reintegro),
+            func.sum(
+                ParteGastoDivision.monto + ParteGastoDivision.ajuste - ParteGastoDivision.reintegro
+            ),
         )
         .join(GastoDivision, ParteGastoDivision.gasto_id == GastoDivision.id)
         .where(*cond_gastos)

@@ -226,8 +226,16 @@ class GastoDivision(Base):
         CheckConstraint(
             "(reintegro_monto IS NULL AND reintegro_participante_id IS NULL) OR "
             "(reintegro_monto IS NOT NULL AND reintegro_participante_id IS NOT NULL "
-            "AND reintegro_monto > 0 AND reintegro_monto <= total)",
+            "AND reintegro_monto > 0 AND reintegro_monto <= total + COALESCE(ajuste_monto, 0))",
             name="ck_gastos_division_reintegro",
+        ),
+        CheckConstraint(
+            "(ajuste_monto IS NULL AND ajuste_participante_id IS NULL "
+            "AND ajuste_compartido IS NULL) OR "
+            "(ajuste_monto IS NOT NULL AND ajuste_participante_id IS NOT NULL "
+            "AND ajuste_compartido IS NOT NULL AND ajuste_monto <> 0 "
+            "AND total + ajuste_monto > 0)",
+            name="ck_gastos_division_ajuste",
         ),
         Index("ix_gastos_division_grupo_fecha", "grupo_id", "fecha"),
     )
@@ -268,6 +276,16 @@ class GastoDivision(Base):
         ),
         nullable=True,
     )
+    # Descuento (< 0) o recargo (> 0) de quien pagó, opcionalmente compartido (7.14 D2).
+    ajuste_monto: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    ajuste_participante_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "participantes_division.id", name="fk_gastos_division_ajuste_participante_id"
+        ),
+        nullable=True,
+    )
+    ajuste_compartido: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora
     )
@@ -335,8 +353,10 @@ class ParteGastoDivision(Base):
     __tablename__ = "partes_gasto_division"
     __table_args__ = (
         CheckConstraint("monto >= 0", name="ck_partes_gasto_division_monto"),
+        CheckConstraint("monto + ajuste >= 0", name="ck_partes_gasto_division_ajuste"),
         CheckConstraint(
-            "reintegro >= 0 AND reintegro <= monto", name="ck_partes_gasto_division_reintegro"
+            "reintegro >= 0 AND reintegro <= monto + ajuste",
+            name="ck_partes_gasto_division_reintegro",
         ),
         Index("ix_partes_gasto_division_participante_id", "participante_id"),
     )
@@ -361,6 +381,10 @@ class ParteGastoDivision(Base):
     monto: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     # Lo que le toca de un reintegro repartido (7.14 D2): se resta de monto en los saldos.
     reintegro: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=Decimal("0"), server_default="0"
+    )
+    # Lo que le toca de un descuento (< 0) o recargo (> 0) compartido (7.14 D2).
+    ajuste: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("0"), server_default="0"
     )
 
@@ -471,10 +495,12 @@ class AnotacionDivision(Base):
             name="ck_anotaciones_division_origen",
         ),
         CheckConstraint(_en("estado", ESTADOS_ANOTACION), name="ck_anotaciones_division_estado"),
+        CheckConstraint("medio >= 0", name="ck_anotaciones_division_medio"),
         Index(
             "uq_anotaciones_division_gasto_participante",
             "gasto_id",
             "participante_id",
+            "medio",
             unique=True,
             postgresql_where=text("gasto_id IS NOT NULL"),
             sqlite_where=text("gasto_id IS NOT NULL"),
@@ -530,6 +556,8 @@ class AnotacionDivision(Base):
     anotar: Mapped[bool | None] = mapped_column(
         Boolean, nullable=True, default=True, server_default=text("true")
     )
+    # Orden del medio de pago en un gasto (0 para el primero o único, 1..4 para los demás).
+    medio: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     datos_pago: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_ahora

@@ -50,12 +50,22 @@ def _misma_plata(compra: Optional[Transaccion], monto_a: Decimal, gasto: GastoDi
     )
 
 
+_CLAVES_INTERNAS_PAGO = frozenset({
+    "fechas_prepago",
+    "recibe_reintegro",
+    "reintegro_de_mas",
+    "descuento_de_mas",
+    "resto_sin_anotar",
+})
+
+
 def _mismo_pago(nuevo: Optional[dict[str, Any]], previo: dict[str, Any]) -> bool:
     """True si se eligió la misma forma de pago que ya tenía."""
-    sin_fechas = [
-        {k: v for k, v in (d or {}).items() if k != "fechas_prepago"} for d in (nuevo, previo)
+    sin_internas = [
+        {k: v for k, v in (d or {}).items() if k not in _CLAVES_INTERNAS_PAGO}
+        for d in (nuevo, previo)
     ]
-    return sin_fechas[0] == sin_fechas[1]
+    return sin_internas[0] == sin_internas[1]
 
 
 def _misma_forma(

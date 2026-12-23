@@ -42,13 +42,15 @@ def elegir_anotacion_gasto(
     gasto_id: UUID,
     anotar: bool,
     mi_pago: Any = None,
+    mis_pagos: Any = None,
+    resto_sin_anotar: bool = False,
 ) -> GastoDivision:
-    """Decide si este gasto se anota en mis cuentas (y con qué pago si corresponde)."""
+    """Decide si este gasto se anota en mis cuentas (y con qué pago o medios si corresponde)."""
     gasto = gasto_del_grupo(db, grupo.id, gasto_id)
     if gasto.borrado_en is not None:
         raise ErrorDivision(errores.GASTO_ELIMINADO, 409)
     if yo.anotar == ANOTAR_NUNCA:
-        if anotar or mi_pago is not None:
+        if anotar or mi_pago is not None or mis_pagos is not None:
             raise ErrorDivision(errores.GRUPO_SIN_ANOTAR, 400)
         return gasto
     sincronizar_gasto(
@@ -56,6 +58,8 @@ def elegir_anotacion_gasto(
         grupo,
         gasto,
         mi_pago=mi_pago if mi_pago is not None else SIN_CAMBIO,
+        mis_pagos=mis_pagos if mis_pagos is not None else SIN_CAMBIO,
+        resto_sin_anotar=resto_sin_anotar,
         usuario_pago_id=yo.usuario_id,
         anotar=anotar,
         solo_usuario_id=yo.usuario_id,

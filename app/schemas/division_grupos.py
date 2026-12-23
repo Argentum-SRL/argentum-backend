@@ -123,6 +123,36 @@ class MiPagoIn(_EntradaBase):
         return self
 
 
+class MedioPagoIn(MiPagoIn):
+    """Un medio de pago con el monto que puse por ese medio."""
+
+    monto: Monto
+
+
+class AjusteGastoIn(_EntradaBase):
+    """Descuento o recargo de quien pagó el gasto."""
+
+    tipo: Literal["descuento", "recargo"]
+    monto: Monto
+    compartir: bool = False
+    participante_id: Optional[UUID] = None
+
+
+def _validar_pagos_gasto(
+    mi_pago: Optional[MiPagoIn],
+    mis_pagos: Optional[list[MedioPagoIn]],
+    anotar: Optional[bool],
+) -> None:
+    if mi_pago is not None and mis_pagos is not None:
+        raise ValueError("Elegí un solo pago o varios medios, no los dos.")
+    if (mi_pago is not None or mis_pagos is not None) and anotar is False:
+        raise ValueError("Para elegir con qué pagaste, el gasto se tiene que anotar.")
+    if mis_pagos is not None:
+        txs = [m.transaccion_id for m in mis_pagos if m.transaccion_id is not None]
+        if len(txs) != len(set(txs)):
+            raise ValueError("Elegí cada movimiento una sola vez.")
+
+
 class GastoCreateIn(_EntradaBase):
     descripcion: Descripcion
     categoria: Optional[str] = Field(default=None, max_length=100)
@@ -136,14 +166,16 @@ class GastoCreateIn(_EntradaBase):
     consumos: list[ConsumoGastoIn] = Field(default_factory=list, max_length=CONSUMOS_MAXIMOS)
     extras: list[ExtraGastoIn] = Field(default_factory=list, max_length=EXTRAS_MAXIMOS)
     mi_pago: Optional[MiPagoIn] = None
+    mis_pagos: Optional[list[MedioPagoIn]] = Field(default=None, min_length=1, max_length=5)
+    resto_sin_anotar: bool = False
     anotar: Optional[bool] = None
+    ajuste: Optional[AjusteGastoIn] = None
 
     @model_validator(mode="after")
     def _consumos_solo_en_items(self) -> GastoCreateIn:
         if self.consumos and self.modo != ModoReparto.ITEMS:
             raise ValueError("Los consumos solo aplican al modo por consumo.")
-        if self.mi_pago is not None and self.anotar is False:
-            raise ValueError("Para elegir con qué pagaste, el gasto se tiene que anotar.")
+        _validar_pagos_gasto(self.mi_pago, self.mis_pagos, self.anotar)
         return self
 
 
@@ -156,11 +188,12 @@ class MiAnotacionGastoIn(_EntradaBase):
 
     anotar: bool
     mi_pago: Optional[MiPagoIn] = None
+    mis_pagos: Optional[list[MedioPagoIn]] = Field(default=None, min_length=1, max_length=5)
+    resto_sin_anotar: bool = False
 
     @model_validator(mode="after")
     def _pago_pide_anotar(self) -> MiAnotacionGastoIn:
-        if self.mi_pago is not None and not self.anotar:
-            raise ValueError("Para elegir con qué pagaste, el gasto se tiene que anotar.")
+        _validar_pagos_gasto(self.mi_pago, self.mis_pagos, self.anotar)
         return self
 
 
@@ -190,6 +223,7 @@ class ReintegroIn(_EntradaBase):
     repartir: bool = False
     fecha: Optional[date] = None
     participante_id: Optional[UUID] = None
+    transaccion_id: Optional[UUID] = None
 
 
 class PaseCreateIn(_EntradaBase):
@@ -200,11 +234,14 @@ class PaseCreateIn(_EntradaBase):
     fecha: Optional[date] = None
     cuenta_id: Optional[UUID] = None
     transaccion_id: Optional[UUID] = None
+    parte_de_transaccion: bool = False
 
     @model_validator(mode="after")
     def _cuenta_o_transaccion(self) -> PaseCreateIn:
         if self.cuenta_id is not None and self.transaccion_id is not None:
             raise ValueError("Elegí una cuenta o un movimiento ya cargado, no los dos.")
+        if self.parte_de_transaccion and self.transaccion_id is None:
+            raise ValueError("Elegí el movimiento del que es parte este pase.")
         return self
 
 
@@ -275,10 +312,18 @@ class PagadorGastoRead(BaseModel):
     monto: Decimal
 
 
+class PagoAnotadoRead(BaseModel):
+    transaccion_id: Optional[UUID] = None
+    cuenta_id: Optional[UUID] = None
+    monto: Decimal
+
+
 class MiAnotacionRead(BaseModel):
     estado: str
     transaccion_id: Optional[UUID] = None
     cuenta_id: Optional[UUID] = None
+    pagos: list[PagoAnotadoRead] = Field(default_factory=list)
+    sin_anotar: Decimal = Decimal("0.00")
 
 
 class GastoListaItemRead(BaseModel):
@@ -356,12 +401,27 @@ class ReintegroRead(BaseModel):
     partes: list[ParteReintegroRead]
 
 
+class ParteAjusteRead(BaseModel):
+    participante_id: UUID
+    monto: Decimal
+
+
+class AjusteGastoRead(BaseModel):
+    tipo: Literal["descuento", "recargo"]
+    monto: Decimal
+    compartido: bool
+    participante_id: UUID
+    nombre: str
+    partes: list[ParteAjusteRead]
+
+
 class GastoDetalleRead(GastoListaItemRead):
     turno: int
     cargado_por: str
     diferencia: Decimal
     partes: list[ParteGastoRead]
     reintegro: Optional[ReintegroRead] = None
+    ajuste: Optional[AjusteGastoRead] = None
     items: list[ItemGastoRead]
     historial: list[EventoDivisionRead]
 

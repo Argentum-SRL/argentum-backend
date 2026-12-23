@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.division import (
+    ANOTACION_ANOTADO,
     ANOTACION_NO_ANOTADO,
     ANOTACION_POR_DECIDIR,
     AnotacionDivision,
@@ -19,15 +20,65 @@ from app.models.division import (
     ParteGastoDivision,
 )
 from app.models.transaccion import Transaccion
-from app.services.division.anotar_reintegro import reintegro_de_compra
+from app.services.division.anotar_reintegro import compras_anotadas, reintegro_de_compra
 from app.services.division.calculo import CENTAVO, CERO
 
 
-def anotacion_dict(anot: Optional[AnotacionDivision], borrado: bool) -> Optional[dict[str, Any]]:
+def _monto_anot(anot: AnotacionDivision, monto_p: Decimal) -> Decimal:
+    dp = anot.datos_pago or {}
+    if "monto" in dp:
+        return Decimal(str(dp["monto"])).quantize(CENTAVO)
+    return monto_p.quantize(CENTAVO)
+
+
+def anotacion_gasto_dict(
+    gasto: GastoDivision,
+    pagadores: Sequence[Any],
+    yo_id: UUID,
+    anots: Optional[Sequence[AnotacionDivision]],
+) -> Optional[dict[str, Any]]:
+    """Resumen de mi_anotacion de un gasto incluyendo pagos por medio y sin_anotar."""
+    anot0 = next((a for a in (anots or ()) if a.medio == 0), None)
+    a = sum((Decimal(p.monto) for p in pagadores if p.participante_id == yo_id), CERO)
+    x = (
+        Decimal(gasto.ajuste_monto)
+        if gasto.ajuste_monto is not None and gasto.ajuste_participante_id == yo_id
+        else CERO
+    )
+    monto_p = (a + x).quantize(CENTAVO)
+    return anotacion_dict(anot0, gasto.borrado_en is not None, anots_gasto=anots, monto_p=monto_p)
+
+
+def anotacion_dict(
+    anot: Optional[AnotacionDivision],
+    borrado: bool,
+    *,
+    anots_gasto: Optional[Sequence[AnotacionDivision]] = None,
+    monto_p: Decimal = CERO,
+) -> Optional[dict[str, Any]]:
     """Resumen de mi_anotacion para las respuestas de lectura de gastos y pases."""
     if anot is None or borrado or anot.estado == ANOTACION_NO_ANOTADO:
         return None
-    return {"estado": anot.estado, "transaccion_id": anot.transaccion_id, "cuenta_id": anot.cuenta_id}
+    pagos: list[dict[str, Any]] = []
+    sin_anotar = CERO.quantize(CENTAVO)
+    if anots_gasto:
+        for a in anots_gasto:
+            if a.transaccion_id is not None:
+                pagos.append({
+                    "transaccion_id": a.transaccion_id,
+                    "cuenta_id": a.cuenta_id,
+                    "monto": _monto_anot(a, monto_p),
+                })
+        if anot.estado == ANOTACION_ANOTADO and monto_p > CERO and pagos:
+            suma = sum((p["monto"] for p in pagos), CERO)
+            sin_anotar = max(monto_p - suma, CERO).quantize(CENTAVO)
+    return {
+        "estado": anot.estado,
+        "transaccion_id": anot.transaccion_id,
+        "cuenta_id": anot.cuenta_id,
+        "pagos": pagos,
+        "sin_anotar": sin_anotar,
+    }
 
 
 def contar_por_decidir(db: Session, grupo_id: UUID, participante_id: UUID) -> int:
@@ -39,6 +90,7 @@ def contar_por_decidir(db: Session, grupo_id: UUID, participante_id: UUID) -> in
             .where(
                 AnotacionDivision.grupo_id == grupo_id,
                 AnotacionDivision.participante_id == participante_id,
+                AnotacionDivision.medio == 0,
                 AnotacionDivision.estado == ANOTACION_POR_DECIDIR,
                 GastoDivision.borrado_en.is_(None),
             )
@@ -58,7 +110,7 @@ def reintegro_dict(
     db: Session, gasto: GastoDivision, partes: Sequence[ParteGastoDivision],
     nombres: dict[UUID, str], yo_id: UUID, anot: Optional[AnotacionDivision],
 ) -> Optional[dict[str, Any]]:
-    """El reintegro del gasto: el repartido o, si no hay, el de mi compra."""
+    """El reintegro del gasto: el repartido o, si no hay, el de alguna de mis compras."""
     if gasto.reintegro_monto is not None:
         quien = gasto.reintegro_participante_id
         return {
@@ -68,8 +120,13 @@ def reintegro_dict(
                 {"participante_id": pt.participante_id, "monto": pt.reintegro} for pt in partes
             ],
         }
-    compra = db.get(Transaccion, anot.transaccion_id) if anot and anot.transaccion_id else None
-    propio = reintegro_de_compra(db, compra) if compra is not None else None
+    if anot is None:
+        return None
+    propio = None
+    for _a, compra in compras_anotadas(db, gasto.id, yo_id):
+        propio = reintegro_de_compra(db, compra)
+        if propio is not None:
+            break
     if propio is None:
         return None
     return {
@@ -80,20 +137,22 @@ def reintegro_dict(
 
 def anotaciones_por_gastos(
     db: Session, gasto_ids: Sequence[UUID], participante_id: UUID
-) -> dict[UUID, AnotacionDivision]:
-    """Una sola consulta para traer las anotaciones del usuario sobre una lista de gastos."""
+) -> dict[UUID, list[AnotacionDivision]]:
+    """Una sola consulta con todas las anotaciones (medios 0..4) por gasto en orden."""
     if not gasto_ids:
         return {}
-    return {
-        a.gasto_id: a
-        for a in db.scalars(
-            select(AnotacionDivision).where(
-                AnotacionDivision.gasto_id.in_(gasto_ids),
-                AnotacionDivision.participante_id == participante_id,
-            )
-        ).all()
-        if a.gasto_id is not None
-    }
+    salida: dict[UUID, list[AnotacionDivision]] = {}
+    for a in db.scalars(
+        select(AnotacionDivision)
+        .where(
+            AnotacionDivision.gasto_id.in_(gasto_ids),
+            AnotacionDivision.participante_id == participante_id,
+        )
+        .order_by(AnotacionDivision.medio.asc())
+    ).all():
+        if a.gasto_id is not None:
+            salida.setdefault(a.gasto_id, []).append(a)
+    return salida
 
 
 def anotaciones_por_pases(

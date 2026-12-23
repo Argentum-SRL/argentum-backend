@@ -46,8 +46,9 @@ from app.services.definiciones_service import (
 )
 from app.services.deudas import deudas_de_grupo
 from app.services.division import anotar_cuentas as ac, errores
+from app.services.division.anotar_parte import anotar_parte_pase, validar_para_parte
 from app.services.division.anotar_perdon import sincronizar_perdon
-from app.services.division.calculo import CENTAVO
+from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
 from app.services.transaccion_service import quitar_fila_marcada
 from app.utils.fecha import hoy_argentina
@@ -243,6 +244,21 @@ def _sincronizar_participante(
             anot.transaccion_creada = True
             anot.cuenta_id = billetera.id
         anot.estado = ANOTACION_ANOTADO
+    elif datos_pago and datos_pago.get("transaccion_id") and datos_pago.get("parte"):
+        try:
+            tx, usado = validar_para_parte(
+                db, usuario_id, UUID(datos_pago["transaccion_id"]), pase, soy_de
+            )
+        except ErrorDivision:
+            if not al_restaurar:
+                raise
+            anot.estado = ANOTACION_SOLO_DEUDA
+            db.flush()
+            return
+        if usado == CERO and monto == Decimal(str(tx.monto)).quantize(CENTAVO):
+            _enganchar_pase(db, usuario_id, tx, anot, mov, rol, {"transaccion_id": str(tx.id)}, hoy)
+        else:
+            anotar_parte_pase(db, pase, anot, deuda, mov, tx, rol, monto, desc, hoy)
     elif datos_pago and datos_pago.get("transaccion_id"):
         try:
             tx = _validar_enganchada_pase(
@@ -254,22 +270,29 @@ def _sincronizar_participante(
             anot.estado = ANOTACION_SOLO_DEUDA
             db.flush()
             return
-        era_gasto = tx.tipo == TipoTransaccion.EGRESO and es_gasto(
-            tx, cargar_contexto(db, usuario_id, hoy=hoy)
-        )
-        if era_gasto:
-            presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=True, commit=False)
-        anot.datos_pago = {**datos_pago, "era_gasto": era_gasto}
-        tx.movimiento_deuda_id = mov.id
-        tx.rol_deuda = rol
-        tx.anotacion_division_id = anot.id
-        anot.transaccion_id = tx.id
-        anot.transaccion_creada = False
-        anot.cuenta_id = tx.billetera_id
-        anot.estado = ANOTACION_ANOTADO
+        _enganchar_pase(db, usuario_id, tx, anot, mov, rol, datos_pago, hoy)
     else:
         anot.estado = ANOTACION_SOLO_DEUDA
     db.flush()
+
+
+def _enganchar_pase(
+    db: Session, usuario_id: UUID, tx: Transaccion, anot: AnotacionDivision,
+    mov, rol: str, datos_pago: dict[str, Any], hoy: date,
+) -> None:
+    era_gasto = tx.tipo == TipoTransaccion.EGRESO and es_gasto(
+        tx, cargar_contexto(db, usuario_id, hoy=hoy)
+    )
+    if era_gasto:
+        presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=True, commit=False)
+    anot.datos_pago = {**datos_pago, "era_gasto": era_gasto}
+    tx.movimiento_deuda_id = mov.id
+    tx.rol_deuda = rol
+    tx.anotacion_division_id = anot.id
+    anot.transaccion_id = tx.id
+    anot.transaccion_creada = False
+    anot.cuenta_id = tx.billetera_id
+    anot.estado = ANOTACION_ANOTADO
 
 
 def sincronizar_pase(
@@ -279,6 +302,7 @@ def sincronizar_pase(
     *,
     cuenta_id: Optional[UUID] = None,
     transaccion_id: Optional[UUID] = None,
+    parte_de_transaccion: bool = False,
     usuario_pago_id: Optional[UUID] = None,
     conservar_datos: bool = False,
     al_restaurar: bool = False,
@@ -328,7 +352,11 @@ def sincronizar_pase(
         if cuenta_id is not None:
             datos_quien = {"cuenta_id": str(cuenta_id)}
         elif transaccion_id is not None:
-            datos_quien = {"transaccion_id": str(transaccion_id)}
+            datos_quien = (
+                {"transaccion_id": str(transaccion_id), "parte": True}
+                if parte_de_transaccion
+                else {"transaccion_id": str(transaccion_id)}
+            )
         else:
             datos_quien = None
 

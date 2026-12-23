@@ -25,9 +25,10 @@ def _script() -> ScriptDirectory:
 
 
 def test_mg1_head_unico_sobre_deudas():
-    """MG1: d5a7c9e1f3b6 sigue a b4d6f8a1c3e5 (sobre a9c1e3f5b7d2) y es el único head."""
+    """MG1: e6b8d1f3a5c7 sigue a d5a7c9e1f3b6 (sobre b4d6f8a1c3e5 y a9c1e3f5b7d2) y es el único head."""
     script = _script()
-    assert script.get_heads() == ["d5a7c9e1f3b6"]
+    assert script.get_heads() == ["e6b8d1f3a5c7"]
+    assert script.get_revision("e6b8d1f3a5c7").down_revision == "d5a7c9e1f3b6"
     assert script.get_revision("d5a7c9e1f3b6").down_revision == "b4d6f8a1c3e5"
     assert script.get_revision("b4d6f8a1c3e5").down_revision == "a9c1e3f5b7d2"
     assert script.get_revision("a9c1e3f5b7d2").down_revision == "c3e5a7b9d1f4"
@@ -39,6 +40,7 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
     rev_d0 = script.get_revision("a9c1e3f5b7d2")
     rev_d2 = script.get_revision("b4d6f8a1c3e5")
     rev_el = script.get_revision("d5a7c9e1f3b6")
+    rev_me = script.get_revision("e6b8d1f3a5c7")
     engine = create_engine("sqlite://", poolclass=StaticPool)
     base_tablas = {"usuarios", "billeteras", "transacciones", "deudas", "movimientos_deuda"}
     try:
@@ -61,6 +63,7 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
                 rev_d0.module.upgrade()
                 rev_d2.module.upgrade()
                 rev_el.module.upgrade()
+                rev_me.module.upgrade()
             insp = inspect(conn)
             assert set(insp.get_table_names()) == base_tablas | {t.__tablename__ for t in TABLAS}
             for modelo in TABLAS:
@@ -98,11 +101,57 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
             ))
             conn.execute(text(
                 "INSERT INTO anotaciones_division (id, grupo_id, participante_id, usuario_id, "
-                "pase_id, transaccion_creada, estado, anotar, fecha_creacion) VALUES "
-                "('an1', 'g1', 'p1', 'a', 'ps1', 0, 'por_decidir', NULL, '2026-12-23')"
+                "pase_id, transaccion_creada, estado, anotar, medio, fecha_creacion) VALUES "
+                "('an1', 'g1', 'p1', 'a', 'ps1', 0, 'por_decidir', NULL, 0, '2026-12-23')"
             ))
+            conn.execute(text(
+                "INSERT INTO gastos_division (id, grupo_id, descripcion, fecha, moneda, total, "
+                "modo, turno, estado, cargado_por_id, version, reintegro_monto, "
+                "reintegro_participante_id, ajuste_monto, ajuste_participante_id, "
+                "ajuste_compartido, fecha_creacion) VALUES "
+                "('ga1', 'g1', 'Cena', '2026-12-23', 'ARS', 1000, 'iguales', 0, 'firme', 'p1', "
+                "1, 1050, 'p1', 100, 'p1', 1, '2026-12-23')"
+            ))
+            conn.execute(text(
+                "INSERT INTO partes_gasto_division (gasto_id, participante_id, peso, no_paga, "
+                "monto, reintegro, ajuste) VALUES "
+                "('ga1', 'p1', 1, 0, 500, 525, 50), ('ga1', 'p2', 1, 0, 500, 525, 50)"
+            ))
+            conn.execute(text(
+                "INSERT INTO anotaciones_division (id, grupo_id, participante_id, usuario_id, "
+                "gasto_id, transaccion_creada, estado, anotar, medio, fecha_creacion) VALUES "
+                "('an2', 'g1', 'p1', 'a', 'ga1', 0, 'anotado', 1, 0, '2026-12-23'), "
+                "('an3', 'g1', 'p1', 'a', 'ga1', 0, 'anotado', 1, 1, '2026-12-23')"
+            ))
+            conn.execute(text("UPDATE transacciones SET anotacion_division_id = 'an3' WHERE id = 't1'"))
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
+                rev_me.module.downgrade()
+                # medio > 0 se borra y limpia marca en transacciones; reintegros se recortan.
+                assert conn.execute(
+                    text("SELECT anotacion_division_id FROM transacciones WHERE id = 't1'")
+                ).scalar_one() is None
+                assert conn.execute(
+                    text("SELECT COUNT(*) FROM anotaciones_division WHERE id = 'an3'")
+                ).scalar_one() == 0
+                assert float(conn.execute(
+                    text("SELECT reintegro_monto FROM gastos_division WHERE id = 'ga1'")
+                ).scalar_one()) == 1000.0
+                assert float(conn.execute(
+                    text(
+                        "SELECT reintegro FROM partes_gasto_division "
+                        "WHERE gasto_id = 'ga1' AND participante_id = 'p1'"
+                    )
+                ).scalar_one()) == 500.0
+                assert "medio" not in {
+                    c["name"] for c in inspect(conn).get_columns("anotaciones_division")
+                }
+                assert "ajuste_monto" not in {
+                    c["name"] for c in inspect(conn).get_columns("gastos_division")
+                }
+                assert "ajuste" not in {
+                    c["name"] for c in inspect(conn).get_columns("partes_gasto_division")
+                }
                 rev_el.module.downgrade()
                 # Estados nuevos pasan a solo_deuda y los perdones quedan como pases.
                 assert conn.execute(

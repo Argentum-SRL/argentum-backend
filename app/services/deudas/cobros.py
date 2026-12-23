@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera
@@ -55,6 +56,16 @@ def _ingreso_cobrable(db: Session, tx: Transaccion) -> None:
     """Plata que entró a una billetera común (también la que figuraba como parte de un gasto)."""
     if tx.movimiento_deuda_id is not None:
         raise errores.ErrorDeuda(errores.YA_ES_DE_DEUDA)
+    if tx.anotacion_division_id is not None or db.execute(
+        select(Transaccion.id)
+        .where(
+            Transaccion.reintegro_de_id == tx.id,
+            Transaccion.tipo_espejo == "parte",
+            Transaccion.anotacion_division_id.is_not(None),
+        )
+        .limit(1)
+    ).first() is not None:
+        raise errores.ErrorDeuda(errores.DE_GRUPO)
     billetera = db.get(Billetera, tx.billetera_id)
     if (
         naturaleza(tx) not in (Naturaleza.INGRESO, Naturaleza.DEVOLUCION_PARTE)

@@ -27,14 +27,9 @@ from app.models.division import (
     ParticipanteDivision,
     PaseDivision,
 )
+from app.services.division import anotar_lectura as al
+from app.services.division.ajustes import ajuste_dict
 from app.services.division.anotar_borrado import tiene_anotado
-from app.services.division.anotar_lectura import (
-    anotacion_dict,
-    anotaciones_por_gastos,
-    anotaciones_por_pases,
-    contar_por_decidir,
-    reintegro_dict,
-)
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.liquidacion import liquidar_grupos
 from app.services.division.participantes import personas_del_grupo
@@ -160,7 +155,7 @@ def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -
         "id": grupo.id, "nombre": grupo.nombre, "moneda": grupo.moneda,
         "estado": grupo.estado, "version": grupo.version, "mi_participante_id": yo.id,
         "tiene_anotado": tiene_anotado(db, grupo.id, yo.usuario_id),
-        "mi_anotar": yo.anotar, "por_decidir": contar_por_decidir(db, grupo.id, yo.id),
+        "mi_anotar": yo.anotar, "por_decidir": al.contar_por_decidir(db, grupo.id, yo.id),
         "personas": [
             {"id": p.id, "nombre": p.nombre, "peso": _q(p.peso), "rol": p.rol, "activo": p.activo}
             for p in personas
@@ -171,8 +166,8 @@ def detalle_grupo(db: Session, grupo: GrupoDivision, yo: ParticipanteDivision) -
 
 def _resumen_gasto(
     gasto: GastoDivision, pagadores: list[PagadorGastoDivision], mi_parte: Decimal,
-    nombres: dict[UUID, str], orden: dict[UUID, int],
-    anot: AnotacionDivision | None = None,
+    nombres: dict[UUID, str], orden: dict[UUID, int], yo_id: UUID,
+    anots: list[AnotacionDivision] | None = None,
 ) -> dict[str, Any]:
     pags = sorted(pagadores, key=lambda p: orden[p.participante_id])
     return {
@@ -188,7 +183,7 @@ def _resumen_gasto(
             for p in pags
         ],
         "mi_parte": _q(mi_parte),
-        "mi_anotacion": anotacion_dict(anot, gasto.borrado_en is not None),
+        "mi_anotacion": al.anotacion_gasto_dict(gasto, pagadores, yo_id, anots),
         "eliminado_en": gasto.borrado_en,
         "eliminado_por": nombres.get(gasto.borrado_por_id) if gasto.borrado_por_id else None,
     }
@@ -228,18 +223,21 @@ def listar_gastos(
     mi_parte = dict(
         db.execute(
             select(
-                ParteGastoDivision.gasto_id, ParteGastoDivision.monto - ParteGastoDivision.reintegro
+                ParteGastoDivision.gasto_id,
+                ParteGastoDivision.monto + ParteGastoDivision.ajuste - ParteGastoDivision.reintegro,
             ).where(
                 ParteGastoDivision.gasto_id.in_(gasto_ids),
                 ParteGastoDivision.participante_id == yo.id,
             )
         ).all()
     )
-    anots = anotaciones_por_gastos(db, gasto_ids, yo.id)
+    anots = al.anotaciones_por_gastos(db, gasto_ids, yo.id)
     return {
         "total": total,
         "gastos": [
-            _resumen_gasto(g, pags_map[g.id], mi_parte.get(g.id, CERO), nombres, orden, anots.get(g.id))
+            _resumen_gasto(
+                g, pags_map[g.id], mi_parte.get(g.id, CERO), nombres, orden, yo.id, anots.get(g.id)
+            )
             for g in gastos
         ],
     }
@@ -285,9 +283,11 @@ def detalle_gasto(
     )
 
     partes.sort(key=lambda p: orden[p.participante_id])
-    mi_parte = next((pt.monto - pt.reintegro for pt in partes if pt.participante_id == yo.id), CERO)
-    anot = anotaciones_por_gastos(db, [gasto.id], yo.id).get(gasto.id)
-    base = _resumen_gasto(gasto, pagadores, mi_parte, nombres, orden, anot)
+    mia = next((pt for pt in partes if pt.participante_id == yo.id), None)
+    mi_parte = mia.monto + mia.ajuste - mia.reintegro if mia is not None else CERO
+    anots_g = al.anotaciones_por_gastos(db, [gasto.id], yo.id).get(gasto.id, [])
+    anot = next((a for a in anots_g if a.medio == 0), None)
+    base = _resumen_gasto(gasto, pagadores, mi_parte, nombres, orden, yo.id, anots_g)
     diferencia = (
         _q(Decimal(gasto.total) - sum((Decimal(it.monto) for it in items), CERO))
         if gasto.modo == ModoReparto.ITEMS.value
@@ -305,7 +305,8 @@ def detalle_gasto(
             }
             for pt in partes
         ],
-        "reintegro": reintegro_dict(db, gasto, partes, nombres, yo.id, anot),
+        "reintegro": al.reintegro_dict(db, gasto, partes, nombres, yo.id, anot),
+        "ajuste": ajuste_dict(gasto, partes, nombres),
         "items": [
             {
                 "id": it.id, "orden": it.orden, "tipo": it.tipo,
@@ -332,7 +333,7 @@ def _pase_dict(
         "id": pase.id, "de_id": pase.de_id, "de": nombres[pase.de_id],
         "a_id": pase.a_id, "a": nombres[pase.a_id], "monto": _q(pase.monto),
         "moneda": pase.moneda, "fecha": pase.fecha, "estado": pase.estado, "tipo": pase.tipo,
-        "mi_anotacion": anotacion_dict(anot, pase.borrado_en is not None),
+        "mi_anotacion": al.anotacion_dict(anot, pase.borrado_en is not None),
         "eliminado_en": pase.borrado_en,
         "eliminado_por": nombres.get(pase.borrado_por_id) if pase.borrado_por_id else None,
     }
@@ -343,7 +344,7 @@ def detalle_pase(
 ) -> dict[str, Any]:
     """Un pase con los nombres actuales de quienes participan."""
     _, nombres, _ = _personas_mapa(db, grupo.id)
-    anot = anotaciones_por_pases(db, [pase.id], yo.id).get(pase.id) if yo is not None else None
+    anot = al.anotaciones_por_pases(db, [pase.id], yo.id).get(pase.id) if yo is not None else None
     return _pase_dict(pase, nombres, anot)
 
 
@@ -369,7 +370,7 @@ def listar_pases(
     if not pases:
         return []
     _, nombres, _ = _personas_mapa(db, grupo.id)
-    anots = anotaciones_por_pases(db, [p.id for p in pases], yo.id) if yo is not None else {}
+    anots = al.anotaciones_por_pases(db, [p.id for p in pases], yo.id) if yo is not None else {}
     return [_pase_dict(ps, nombres, anots.get(ps.id)) for ps in pases]
 
 

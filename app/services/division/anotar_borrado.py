@@ -37,7 +37,10 @@ def sacar_lo_anotado(
     for anot in db.scalars(
         select(AnotacionDivision)
         .where(AnotacionDivision.grupo_id == grupo_id, AnotacionDivision.usuario_id == usuario_id)
-        .order_by(AnotacionDivision.fecha_creacion, AnotacionDivision.id)
+        # De mayor medio a 0: el movimiento de la deuda está en el 0.
+        .order_by(
+            AnotacionDivision.medio.desc(), AnotacionDivision.fecha_creacion, AnotacionDivision.id
+        )
     ).all():
         modulo = anotar_gastos if anot.gasto_id is not None else anotar_pases
         modulo.quitar_anotacion(db, anot, borrar=not conservar_anotaciones)
