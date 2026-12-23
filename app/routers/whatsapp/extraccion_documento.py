@@ -454,7 +454,7 @@ def corregir_miles_monto(monto: Decimal | None) -> Decimal | None:
 
 
 _RX_MONEDA_ESCRITA = {
-    "ARS": re.compile(r"(?<![a-z])ars(?![a-z])|\bpesos? argentinos?\b", re.IGNORECASE),
+    "ARS": re.compile(r"(?<![a-z])ars(?![a-z])|(?<![a-z])ar\s?\$|\bpesos? argentinos?\b", re.IGNORECASE),
     "USD": re.compile(r"(?<![a-z])usd(?![a-z])|u\$s|us\$|\bd[oó]lar(?:es)?\b", re.IGNORECASE),
 }
 

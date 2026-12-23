@@ -18,7 +18,12 @@ MAX_CARACTERES_RESUMEN = 60000
 MAX_CARACTERES_PARTE = 2500
 MAX_HILOS_IA = 4
 CARACTERES_ENCABEZADO = 600
-NOTA_MONEDA = "Un renglón que termina en USD está en dólares. Si no dice USD, está en pesos."
+NOTA_MONEDA = "Un renglón que termina en USD está en dólares."
+# Solo si se supo la columna de cada importe (utils.leer_texto_y_columnas)
+NOTA_PESOS = " Si no dice USD, está en pesos."
+NOTA_SIN_COLUMNAS = (
+    " Los demás pueden estar en pesos o en dólares: fijate en los títulos, los signos y el comercio."
+)
 NOTA_TITULAR = (
     "Un renglón \"Consumos de NOMBRE\" dice de quién son los consumos que siguen, "
     "hasta el próximo renglón igual."
@@ -31,10 +36,11 @@ def _armar_mensaje_usuario(
     total: int,
     encabezado: str,
     incluir_encabezado: bool,
+    nota_moneda: str,
 ) -> str:
     """Construye el mensaje de usuario según sea una parte única o un resumen partido."""
     if total == 1:
-        return f"{NOTA_MONEDA}\n\nTexto del resumen a procesar:\n\n{parte}"
+        return f"{nota_moneda}\n\nTexto del resumen a procesar:\n\n{parte}"
 
     if incluir_encabezado:
         return (
@@ -42,14 +48,14 @@ def _armar_mensaje_usuario(
             "Extraé solo los movimientos de esta parte.\n\n"
             "Encabezado del resumen, solo como contexto (no extraigas movimientos de acá):\n"
             f"{encabezado}\n\n"
-            f"{NOTA_MONEDA} {NOTA_TITULAR}\n\n"
+            f"{nota_moneda} {NOTA_TITULAR}\n\n"
             f"Texto de la parte:\n\n{parte}"
         )
 
     return (
         f"Es la parte {indice} de {total} de un mismo resumen. "
         "Extraé solo los movimientos de esta parte.\n\n"
-        f"{NOTA_MONEDA} {NOTA_TITULAR}\n\n"
+        f"{nota_moneda} {NOTA_TITULAR}\n\n"
         f"Texto de la parte:\n\n{parte}"
     )
 
@@ -116,6 +122,7 @@ def _procesar_parte(
     indice: int,
     total: int,
     encabezado: str,
+    nota_moneda: str,
     system_prompt: str,
     contexto_log: str,
     modelo_chat: str,
@@ -129,6 +136,7 @@ def _procesar_parte(
         total=total,
         encabezado=encabezado,
         incluir_encabezado=(indice > 1),
+        nota_moneda=nota_moneda,
     )
     data, resp = _llamar_ia_bloque(mensaje, system_prompt, contexto_log, modelo_chat, client)
     if resp is not None:
@@ -162,6 +170,7 @@ def _procesar_parte(
         total=total_sub,
         encabezado=encabezado,
         incluir_encabezado=(indice > 1),
+        nota_moneda=nota_moneda,
     )
     data_1, resp_1 = _llamar_ia_bloque(mensaje_1, system_prompt, contexto_log, modelo_chat, client)
     if resp_1 is not None:
@@ -175,6 +184,7 @@ def _procesar_parte(
         total=total_sub,
         encabezado=encabezado,
         incluir_encabezado=True,
+        nota_moneda=nota_moneda,
     )
     data_2, resp_2 = _llamar_ia_bloque(mensaje_2, system_prompt, contexto_log, modelo_chat, client)
     if resp_2 is not None:
@@ -190,9 +200,12 @@ def leer_transacciones_por_partes(
     system_prompt: str,
     contexto_log: str,
     client: Any,
+    columnas_conocidas: bool | None = None,
 ) -> dict[str, Any] | None:
     """
     Procesa el texto completo de un resumen con OpenAI, partiéndolo si es largo.
+    columnas_conocidas: si se supo la columna de cada importe; sin el dato, vale que haya
+    algún renglón marcado en USD.
     Nunca devuelve un resultado parcial: si alguna parte falla incluso tras el reintento, retorna None.
     """
     if len(texto) > MAX_CARACTERES_RESUMEN:
@@ -208,6 +221,9 @@ def leer_transacciones_por_partes(
     total = len(partes)
     encabezado = texto[:CARACTERES_ENCABEZADO]
     modelo_chat = settings.OPENAI_MODEL
+    if columnas_conocidas is None:
+        columnas_conocidas = any(linea.endswith(" USD") for linea in texto.split("\n"))
+    nota_moneda = NOTA_MONEDA + (NOTA_PESOS if columnas_conocidas else NOTA_SIN_COLUMNAS)
     # partir_texto corta entre renglones: los de cada parte son los que siguen del texto
     titulares = titulares_por_renglon(texto)
     duenos_por_parte: list[list[str | None]] = []
@@ -225,6 +241,7 @@ def leer_transacciones_por_partes(
                 indice=1,
                 total=1,
                 encabezado=encabezado,
+                nota_moneda=nota_moneda,
                 system_prompt=system_prompt,
                 contexto_log=contexto_log,
                 modelo_chat=modelo_chat,
@@ -241,6 +258,7 @@ def leer_transacciones_por_partes(
                     indice,
                     total,
                     encabezado,
+                    nota_moneda,
                     system_prompt,
                     contexto_log,
                     modelo_chat,

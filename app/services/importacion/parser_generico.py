@@ -9,7 +9,7 @@ import pdfplumber
 
 from app.services.importacion.lectura_ia import leer_transacciones_por_partes
 from app.services.importacion.schemas import ResultadoParseo, TransaccionCruda
-from app.services.importacion.utils import extraer_texto_con_moneda, sanitizar_texto_pdf
+from app.services.importacion.utils import leer_texto_y_columnas, sanitizar_texto_pdf
 from app.services.openai_client import get_openai_client
 
 logger = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ def parsear_generico(pdf_bytes: bytes) -> ResultadoParseo:
 
         # 1. Extraer texto completo del PDF con pdfplumber marcando columna de dólares
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            texto_original = extraer_texto_con_moneda(pdf)
+            texto_original, columnas_conocidas = leer_texto_y_columnas(pdf)
 
         # 2. Si el texto extraído es menor a 100 caracteres, abortar directamente (ahorro de costos)
         if len(texto_original.strip()) < 100:
@@ -99,6 +99,7 @@ def parsear_generico(pdf_bytes: bytes) -> ResultadoParseo:
             SYSTEM_PROMPT,
             "parser_generico",
             client,
+            columnas_conocidas,
         )
         if data is None:
             return ResultadoParseo(

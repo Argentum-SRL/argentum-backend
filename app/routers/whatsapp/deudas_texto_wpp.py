@@ -115,6 +115,13 @@ _RX_COLA_FINAL = (
     r"\bpor (?:el|la|los|las|un|una)\b.*$"
 )
 _RX_Y_PICO = r"\by (?:pico|algo|monedas|chirolas)\b"
+# "que me había prestado el auto": lo prestado es una cosa, no plata
+_RX_PRESTO_ALGO = r"\bque me (?:habia|habian) prestado\s+(?P<algo>.+)$"
+_RX_ALGO_ES_PLATA = (
+    r"^(?:(?:el|la|los|las|esa|ese|unos|unas|un|una|algo de|de) )*(?:plata|guita|dinero|efectivo|pesos|"
+    r"dolares|mangos|lucas|\d|hoy|ayer|anteayer|antes|para|por|en|hace|cuando|mes|ano|semana|dia|"
+    rf"otro|otra|vez|{_RX_DIAS}|{_RX_MESES})\b"
+)
 # A quien no se le devuelve como a una persona ("le pagué 50 mil al banco de la deuda")
 _RX_NO_ES_ACREEDOR = (
     r"^(?:(?:el|la|los|las|un|una|mi|mis) )?(?:bancos?|tarjetas?|financieras?|visa|master|mastercard|"
@@ -123,7 +130,8 @@ _RX_NO_ES_ACREEDOR = (
 _RX_COLA_DEUDA = (
     rf"\bde (?:los|las) (?:{_RX_MONTO})\s+que (?:me|le) (?:debia|debe|debo|presto|preste)\b|"
     r"\b(?:de )?lo que me (?:debe|debia) (?:del|de la|de los|de las) .*$|"
-    r"\bque (?:me|le) (?:habia|habian) prestado\b|\bque me pidio\b|"
+    r"\bque (?:me|le) (?:habia|habian) prestado\b(?: (?:(?:la |esa )?(?:plata|guita)|dinero|efectivo|"
+    r"(?:el|la) (?:mes|ano|semana) pasad[oa]|el otro dia|la otra vez|hace .*$))?|\bque me pidio\b|"
     r"\b(?:de )?(?:todo )?lo que (?:me|le) (?:presto|preste|debia|debe|debo|habia prestado)\b|"
     r"\bque (?:me|le) (?:debia|debe|debo|presto|preste)\b|"
     r"\bya no (?:me|le|les) (?:debe|deben|debo)(?: nada)?\b|"
@@ -305,11 +313,13 @@ def _tapar_colas(trabajo: str) -> tuple[str, list[tuple[int, int]]]:
         sin_fechas = _tapar_todo(_RX_FECHA, trabajo)
         fin = m.end()
         if not re.search(_RX_MONTO, sin_fechas[:m.start()]):
-            for mm in re.finditer(_RX_MONTO, sin_fechas[m.start():]):
-                # "para 2 motos de 100 mil": un número chico y pelado no es el monto
-                if not re.fullmatch(r"\d{1,2}", mm.group(0).strip()):
-                    fin = m.start() + mm.start()
-                    break
+            # "para 2 motos de 100 mil", "para un Gol 2015 de 3 millones": manda el que dice "mil",
+            # "$" o la moneda; si ninguno lo dice, el primero que no sea un número chico
+            montos = list(re.finditer(_RX_MONTO, sin_fechas[m.start():]))
+            claros = [x for x in montos if not re.fullmatch(r"\d+(?:[.,]\d+)*", x.group(0).strip())]
+            pelados = [x for x in montos if not re.fullmatch(r"\d{1,2}", x.group(0).strip())]
+            if claros or pelados:
+                fin = m.start() + (claros or pelados)[0].start()
         tramos.append((m.start(), fin))
         trabajo = _tapar(trabajo, m.start(), fin)
         desde = fin
@@ -352,6 +362,14 @@ def leer_pedido(texto: str, hoy: date) -> Optional[PedidoDeuda]:
     # Frases negadas ("no me devolvió", "todavía no me pagó", "nunca me devolvió"); "ya no" no niega
     if re.search(r"(?<!\bya )\b(?:no|nunca|jamas)\s+$", norm[:verbo.start()]):
         return None
+
+    presto = re.search(_RX_PRESTO_ALGO, norm)
+    if presto and not re.search(_RX_ALGO_ES_PLATA, presto.group("algo").strip(" ,.")):
+        # Sin "a Juan" antes, lo que sigue es quién lo prestó ("... que me había prestado Juan")
+        if re.search(r"\b(?:a|al)\s+[a-z]", norm[:presto.start()]) or re.match(
+            r"(?:el|la|los|las|un|una|unos|unas|su|sus)\s", presto.group("algo")
+        ):
+            return None
 
     prefijo = re.sub(_RX_FECHA, " ", norm[:verbo.start()])
     prefijo = re.sub(_RX_RELLENO_INICIO, "", prefijo.lstrip()).strip(" ,")

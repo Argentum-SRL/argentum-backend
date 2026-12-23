@@ -372,3 +372,16 @@ def test_devolver_no_se_da_vuelta_ni_toma_al_banco_como_persona():
         assert leer_pedido(frase, HOY) is None, frase
     assert _resumen("mi jefe me dio 50000 de lo que me debe del sueldo") == ("cobrar", 50000, "mi jefe")
     assert leer_accion("me fió 2 mil y pico el chino", HOY).persona == "chino"
+
+
+def test_me_habia_prestado_una_cosa_y_monto_con_anio():
+    """Si lo prestado es una cosa no se devuelve plata; un año no es el monto si después viene uno claro."""
+    for frase in ("le pagué 5000 al mecánico que me había prestado el auto",
+                  "le di 5000 a Juan que me había prestado herramientas"):
+        assert leer_pedido(frase, HOY) is None, frase
+    for cola in ("", " la plata", " guita", " ayer", " el mes pasado", " para el alquiler"):
+        frase = f"le di 5000 a Juan que me había prestado{cola}"
+        assert _resumen(frase) == ("devolver", 5000, "Juan"), frase
+    assert _resumen("le di los 5000 que me había prestado mi hermana") == ("devolver", 5000, "mi hermana")
+    p = leer_pedido("saqué un préstamo para un Gol 2015 de 3 millones en 24 cuotas", HOY)
+    assert (int(p.monto), p.cuotas) == (3000000, 24)

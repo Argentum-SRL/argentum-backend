@@ -10,7 +10,7 @@ import pdfplumber
 
 from app.services.importacion.lectura_ia import leer_transacciones_por_partes
 from app.services.importacion.schemas import ResultadoParseo, TransaccionCruda
-from app.services.importacion.utils import extraer_texto_con_moneda, sanitizar_texto_pdf
+from app.services.importacion.utils import leer_texto_y_columnas, sanitizar_texto_pdf
 from app.services.openai_client import get_openai_client
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,7 @@ def parsear_bna_mastercard(pdf_bytes: bytes) -> ResultadoParseo:
 
         # 1. Extraer texto plano usando pdfplumber marcando columna de dólares
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            texto_original = extraer_texto_con_moneda(pdf)
+            texto_original, columnas_conocidas = leer_texto_y_columnas(pdf)
 
         if not texto_original.strip():
             return ResultadoParseo(
@@ -157,6 +157,7 @@ def parsear_bna_mastercard(pdf_bytes: bytes) -> ResultadoParseo:
             SYSTEM_PROMPT,
             "parser_bna_mastercard",
             client,
+            columnas_conocidas,
         )
         if data is None:
             return ResultadoParseo(

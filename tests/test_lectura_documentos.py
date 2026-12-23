@@ -787,19 +787,77 @@ def test_manda_la_moneda_escrita_y_la_inicial_del_medio_no_es_el_usuario():
     assert nombre_es_usuario("Juan Carlos P", "Juan Perez") is True
 
 
-def test_cuadro_de_totales_no_es_titulo_de_la_tabla():
-    """Un cuadro PESOS / DOLARES sin fecha ni detalle no define columnas; un renglón con $ no se marca."""
-    from app.services.importacion.utils import _buscar_encabezado_moneda, _debe_marcar_usd
+def _hoja(*renglones):
+    """Una página simulada: cada renglón es (alto, [(texto, borde derecho), ...])."""
+    palabras = [
+        {"text": t, "x0": x - 5, "x1": x, "top": top} for top, fila in renglones for t, x in fila
+    ]
+    lineas = [
+        {"text": " ".join(t for t, _ in fila), "x1": fila[-1][1], "top": top} for top, fila in renglones
+    ]
+    return SimpleNamespace(
+        extract_text=lambda: "\n".join(ln["text"] for ln in lineas),
+        extract_words=lambda: palabras,
+        extract_text_lines=lambda return_chars=False: lineas,
+    )
 
-    def fila(top, *palabras):
-        return [{"text": t, "x0": x - 20, "x1": x, "top": top} for t, x in palabras]
 
-    cuadro = fila(10, ("PESOS", 100), ("DOLARES", 200))
-    tabla = fila(50, ("FECHA", 40), ("DETALLE", 120), ("IMPORTE", 380), ("$", 400), ("IMPORTE", 480), ("U$S", 500))
-    assert _buscar_encabezado_moneda(cuadro) is None
-    assert _buscar_encabezado_moneda(cuadro + tabla) == (400.0, 500.0)
-    assert _debe_marcar_usd("10/12/26 COTO 1.500,00", 500, 400, 500) is True
-    assert _debe_marcar_usd("10/12/26 COTO $ 1.500,00", 500, 400, 500) is False
+def _leer_hojas(*hojas):
+    from app.services.importacion.utils import leer_texto_y_columnas
+
+    texto, conocidas = leer_texto_y_columnas(SimpleNamespace(pages=list(hojas)))
+    return [ln for ln in texto.split("\n") if ln[:2].isdigit()], conocidas
+
+
+_TITULO = (50, [("FECHA", 40), ("DETALLE", 120), ("PESOS", 400), ("DOLARES", 500)])
+_COTO = (70, [("10/12/26", 40), ("COTO", 90), ("1.500,00", 400)])
+_NETFLIX = (80, [("11/12/26", 40), ("NETFLIX", 90), ("19,00", 500)])
+_MARCADOS = ["10/12/26 COTO 1.500,00", "11/12/26 NETFLIX 19,00 USD"]
+
+
+def test_moneda_por_el_titulo_que_corresponde():
+    """El cuadro de saldos no define las columnas, esté corrido o justo sobre la de pesos."""
+    for pesos, dolares in ((200, 300), (300, 400)):
+        cuadro = [
+            (10, [("CONCEPTO", 60), ("PESOS", pesos), ("DOLARES", dolares)]),
+            (20, [("SALDO", 60), ("900.000,00", pesos), ("120,00", dolares)]),
+        ]
+        assert _leer_hojas(_hoja(*cuadro, _TITULO, _COTO, _NETFLIX)) == (_MARCADOS, True)
+    # Título en dos renglones, y con ARS / USD
+    partido = [(50, _TITULO[1][2:]), (60, _TITULO[1][:2])]
+    assert _leer_hojas(_hoja(*partido, _COTO, _NETFLIX)) == (_MARCADOS, True)
+    otro = (50, [("DIA", 40), ("COMERCIO", 120), ("ARS", 400), ("USD", 500)])
+    assert _leer_hojas(_hoja(otro, _COTO, _NETFLIX)) == (_MARCADOS, True)
+    # La segunda hoja sigue con el título de la primera
+    assert _leer_hojas(_hoja(_TITULO, _COTO), _hoja(_NETFLIX)) == (_MARCADOS, True)
+
+
+def test_moneda_que_no_se_sabe_no_se_afirma():
+    """Sin columnas claras no se marca nada y no se dice que lo demás está en pesos."""
+    sueltos = [m.removesuffix(" USD") for m in _MARCADOS]
+    assert _leer_hojas(_hoja(_COTO, _NETFLIX)) == (sueltos, False)
+    # Un cuadro en la segunda hoja que contradice al título: el renglón queda sin moneda
+    cuadro = [
+        (10, [("DETALLE", 60), ("PESOS", 300), ("DOLARES", 400)]),
+        (20, [("SALDO", 60), ("900.000,00", 300), ("120,00", 400)]),
+    ]
+    assert _leer_hojas(_hoja(_TITULO, _NETFLIX), _hoja(*cuadro, _COTO)) == (_MARCADOS[::-1], False)
+    # "CONSUMOS EN PESOS" corta el cuadro de arriba
+    seccion = (50, [("CONSUMOS", 60), ("EN", 70), ("PESOS", 100)])
+    assert _leer_hojas(_hoja(*cuadro, seccion, _COTO)) == ([sueltos[0]], False)
+
+
+def test_moneda_con_importe_en_las_dos_columnas():
+    """Con "0,00" en una columna vale la otra; un renglón que ya dice su moneda no se toca."""
+    renglones, conocidas = _leer_hojas(_hoja(
+        _TITULO,
+        (70, [("10/12/26", 40), ("COTO", 90), ("1.500,00", 400), ("0,00", 500)]),
+        (80, [("11/12/26", 40), ("NETFLIX", 90), ("0,00", 400), ("19,00", 500)]),
+        (90, [("12/12/26", 40), ("STEAM", 90), ("U$S", 470), ("9,00", 500)]),
+    ))
+    assert conocidas
+    assert [r.endswith(" USD") for r in renglones] == [False, True, False]
+
 
 def test_titulares_en_resumen_partido():
     """Cada parte dice de quién son sus consumos, con el título arriba o con el total abajo."""
@@ -815,6 +873,11 @@ def test_titulares_en_resumen_partido():
     lineas, duenos = abajo.split("\n"), titulares_por_renglon(abajo)
     assert anotar_titulares(lineas[4:5], duenos[4:5]) == "Consumos de BRUNO EJEMPLO\n03-Oct-26 C 3,00"
     assert anotar_titulares(lineas[1:4], duenos[1:4]).split("\n")[3] == "Consumos de BRUNO EJEMPLO"
+    visa = "Tarjeta 4100 Total Consumos de ANA PRUEBA 2.588,56 179,70"
+    asterisco = "TARJETA 4101 TOTAL CONSUMOS DE BRUNO EJEMPLO 1.340.462,31 * 124,62 *"
+    assert titulares_por_renglon(f"01/10/26 A 1,00\n{visa}\n02/10/26 B 2,00\n{asterisco}") == [ana, ana, bruno, bruno]
+    assert titulares_por_renglon("Tarjeta terminada en 4100 - ANA PRUEBA\n01/10/26 A 1,00") == [ana, ana]
+    assert titulares_por_renglon("Tarjeta 4100 - Visa Gold\n01/10/26 A 1,00") == [None, None]
     nadie = "Consumos del mes en pesos\n01/10/26 A 1,00\nTotal consumos en el exterior 1,00\nTOTAL EN PESOS 2,00"
     assert titulares_por_renglon(nadie) == [None] * 4
     assert anotar_titulares(nadie.split("\n"), [None] * 4) == nadie

@@ -1,4 +1,5 @@
 import re
+from typing import NamedTuple
 
 
 def detectar_banco(texto_pdf: str) -> str:
@@ -85,121 +86,187 @@ _RE_INICIO_FECHA = re.compile(
     re.IGNORECASE,
 )
 _RE_IMPORTE_AR = re.compile(r"^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}-?$")
-_ETIQUETAS_PESOS = frozenset({"PESOS", "$"})
-_ETIQUETAS_DOLARES = frozenset({"DOLARES", "DÓLARES", "U$S", "US$", "USD"})
-# El título de la tabla de consumos trae alguna de estas; un cuadro de totales, no
+_ETIQUETAS_PESOS = frozenset({"PESOS", "$", "ARS"})
+_ETIQUETAS_DOLARES = frozenset({"DOLARES", "DÓLARES", "DOLAR", "DÓLAR", "U$S", "US$", "USD"})
+# El título de la tabla de consumos trae alguna de estas, en el mismo renglón o en el de al lado
 _ETIQUETAS_TABLA = frozenset({
-    "FECHA", "DETALLE", "DESCRIPCION", "DESCRIPCIÓN", "REFERENCIA", "CONCEPTO", "COMPROBANTE",
+    "FECHA", "DIA", "DÍA", "DETALLE", "DESCRIPCION", "DESCRIPCIÓN", "REFERENCIA", "CONCEPTO",
+    "COMPROBANTE", "COMPROB", "CUPON", "CUPÓN", "ESTABLECIMIENTO", "COMERCIO", "MOVIMIENTO",
+    "MOVIMIENTOS", "TRANSACCION", "TRANSACCIÓN", "OPERACION", "OPERACIÓN",
 })
+_RE_SECCION_UNA_MONEDA = re.compile(
+    r"^(?:CONSUMOS|COMPRAS|MOVIMIENTOS|DETALLE|OPERACIONES)\b.*\b(?:PESOS|D[OÓ]LARES|ARS|USD)$"
+)
+ALTO_RENGLON_VECINO = 18.0  # puntos entre los dos renglones de un título partido
+DESVIO_COLUMNA = 0.35  # cuánto se puede correr un importe de su columna (sobre la separación)
 
 
-def _buscar_encabezado_moneda(palabras) -> tuple[float, float] | None:
-    """Busca el título de la tabla de consumos con columnas de pesos y dólares; devuelve sus x1."""
-    if not palabras:
-        return None
-    lista_palabras = list(palabras)
-    if not lista_palabras:
-        return None
+class Titulo(NamedTuple):
+    """Bordes derechos de las dos columnas; firme si debajo vienen movimientos y no saldos."""
 
-    ordenadas = sorted(lista_palabras, key=lambda w: (float(w["top"]), float(w["x0"])))
-    filas: list[list[dict]] = []
-    for palabra in ordenadas:
+    pesos: float
+    dolares: float
+    firme: bool
+
+
+def _filas_de_palabras(palabras) -> list[tuple[float, list[tuple[str, float]]]]:
+    """Agrupa las palabras en renglones: (alto, [(texto en mayúsculas sin signos, borde derecho)])."""
+    filas: list[tuple[float, list[tuple[str, float]]]] = []
+    for palabra in sorted(palabras or [], key=lambda w: (float(w["top"]), float(w["x0"]))):
         top = float(palabra["top"])
-        if not filas or abs(top - float(filas[-1][0]["top"])) > 3.0:
-            filas.append([palabra])
-        else:
-            filas[-1].append(palabra)
-
-    for fila in filas:
-        x1_pesos: float | None = None
-        x1_dolares: float | None = None
-        es_tabla = False
-        for palabra in fila:
-            token = re.sub(r"^[^\w$]+|[^\w$]+$", "", str(palabra["text"]).strip().upper())
-            es_tabla = es_tabla or token in _ETIQUETAS_TABLA
-            if token in _ETIQUETAS_PESOS:
-                x1_pesos = float(palabra["x1"])
-            elif token in _ETIQUETAS_DOLARES:
-                x1_dolares = float(palabra["x1"])
-        if es_tabla and x1_pesos is not None and x1_dolares is not None:
-            return x1_pesos, x1_dolares
-
-    return None
+        token = re.sub(r"^[^\w$]+|[^\w$]+$", "", str(palabra["text"]).strip().upper())
+        if not filas or abs(top - filas[-1][0]) > 3.0:
+            filas.append((top, []))
+        filas[-1][1].append((token, float(palabra["x1"])))
+    return filas
 
 
-def _debe_marcar_usd(
-    linea_texto: str,
-    linea_x1: float,
-    x1_pesos: float,
-    x1_dolares: float,
-) -> bool:
-    """Determina si un renglón corresponde a un importe en la columna de dólares."""
-    linea_limpia = linea_texto.strip()
-    if not linea_limpia or not _RE_INICIO_FECHA.match(linea_limpia):
+def _titulos_de_moneda(palabras) -> list[tuple[float, Titulo | None]]:
+    """
+    Los títulos de una página, de arriba hacia abajo: (alto, título).
+    None corta: desde ahí ("CONSUMOS EN DOLARES", "FECHA DETALLE IMPORTE") no valen los de más arriba.
+    """
+    filas = _filas_de_palabras(palabras)
+    etiquetas = [{t for t, _ in fila} & _ETIQUETAS_TABLA for _, fila in filas]
+    titulos: list[tuple[float, Titulo | None]] = []
+    for i, (top, fila) in enumerate(filas):
+        if fila and _RE_INICIO_FECHA.match(fila[0][0]):
+            continue  # es un movimiento
+        pesos = [x1 for t, x1 in fila if t in _ETIQUETAS_PESOS]
+        dolares = [x1 for t, x1 in fila if t in _ETIQUETAS_DOLARES]
+        if len(pesos) == 1 and len(dolares) == 1:
+            vecinos = [
+                etiquetas[j] for j in (i - 1, i + 1)
+                if 0 <= j < len(filas) and abs(filas[j][0] - top) <= ALTO_RENGLON_VECINO
+            ]
+            if etiquetas[i] or any(len(v) >= 2 for v in vecinos):
+                # El primer renglón con importes de abajo: un movimiento o el saldo de un cuadro
+                con_importe = next(
+                    (f for _, f in filas[i + 1:] if any(_RE_IMPORTE_AR.match(t) for t, _ in f)), None
+                )
+                firme = bool(con_importe and _RE_INICIO_FECHA.match(con_importe[0][0]))
+                titulos.append((top, Titulo(pesos[0], dolares[0], firme)))
+        elif _RE_SECCION_UNA_MONEDA.match(" ".join(t for t, _ in fila)):
+            titulos.append((top, None))
+        elif len(etiquetas[i]) >= 2 and not pesos and not dolares:
+            pegado = titulos and titulos[-1][1] and top - titulos[-1][0] <= ALTO_RENGLON_VECINO
+            if not pegado:
+                titulos.append((top, None))
+    return titulos
+
+
+def _columna_del_importe(x1: float, titulos: list[Titulo | None]) -> tuple[str | None, bool]:
+    """
+    "ARS" o "USD" según el título más cercano hacia arriba cuyas columnas coinciden con el
+    importe, y si ese título es firme. None si ninguno coincide, o si el más cercano no es firme
+    y otro de más arriba dice lo contrario. titulos va del más lejano al más cercano.
+    """
+    elegida: str | None = None
+    for titulo in reversed(titulos):
+        if titulo is None:
+            break
+        a_pesos, a_dolares = abs(x1 - titulo.pesos), abs(x1 - titulo.dolares)
+        if min(a_pesos, a_dolares) > DESVIO_COLUMNA * abs(titulo.dolares - titulo.pesos):
+            continue
+        columna = "USD" if a_dolares < a_pesos else "ARS"
+        if elegida is None and titulo.firme:
+            return columna, True
+        if elegida is not None and columna != elegida:
+            return None, False
+        elegida = columna
+    return elegida, False
+
+
+def _es_movimiento_sin_moneda(linea_texto: str) -> bool:
+    """True si el renglón es un movimiento que termina en un importe y no dice de qué moneda es."""
+    linea = linea_texto.strip()
+    if not _RE_INICIO_FECHA.match(linea):
         return False
-
-    tokens = linea_limpia.split()
+    tokens = linea.split()
     if len(tokens) < 2 or not _RE_IMPORTE_AR.match(tokens[-1]):
         return False
-
-    # Si la palabra anterior también es un importe, el renglón trae ambas columnas
-    if _RE_IMPORTE_AR.match(tokens[-2]):
-        return False
-
-    linea_upper = linea_limpia.upper()
     # Un renglón que ya dice su moneda ($ o dólares) no se toca
-    if "$" in linea_upper or "USD" in linea_upper:
-        return False
-
-    return abs(linea_x1 - x1_dolares) < abs(linea_x1 - x1_pesos)
+    return "$" not in linea and "USD" not in linea.upper()
 
 
-def extraer_texto_con_moneda(pdf) -> str:
+def _moneda_del_renglon(
+    linea: str, x1: float, titulos: list[Titulo | None]
+) -> tuple[str | None, bool]:
+    """La moneda de un movimiento por su columna y si la dio un título firme."""
+    columna, firme = _columna_del_importe(x1, titulos)
+    anterior, ultimo = linea.split()[-2:]
+    if columna is None or not _RE_IMPORTE_AR.match(anterior):
+        return columna, firme
+    # Importe en las dos columnas: vale la que no está en cero ("0,00 19,00")
+    if anterior.strip("-") == "0,00":
+        return columna, firme
+    if ultimo.strip("-") == "0,00":
+        return ("ARS" if columna == "USD" else "USD"), firme
+    return None, False
+
+
+def leer_texto_y_columnas(pdf) -> tuple[str, bool]:
     """
-    Extrae el texto completo de un PDF abierto por pdfplumber y agrega " USD" al final
-    de los renglones cuyo importe cae bajo la columna de dólares.
+    Extrae el texto completo de un PDF abierto por pdfplumber y agrega " USD" al final de los
+    renglones cuyo importe cae bajo la columna de dólares. El segundo valor dice si se supo la
+    columna de todos: solo así vale que un renglón sin "USD" está en pesos.
     """
-    partes_paginas: list[str] = []
-    x1_pesos: float | None = None
-    x1_dolares: float | None = None
+    paginas: list[tuple[str, list[tuple[str, str | None]]]] = []
+    titulos: list[Titulo | None] = []
+    cuenta = {"ARS": 0, "USD": 0, None: 0}
+    todo_firme = True
 
     for page in pdf.pages:
         texto = page.extract_text() or ""
-        texto_pagina = texto
+        renglones_pagina: list[tuple[str, str | None]] = []
         try:
-            encabezado = _buscar_encabezado_moneda(page.extract_words())
-            if encabezado is not None:
-                x1_pesos, x1_dolares = encabezado
-
-            if x1_pesos is not None and x1_dolares is not None:
-                renglones = page.extract_text_lines(return_chars=False)
-                if renglones:
-                    lineas_salida: list[str] = []
-                    for renglon in renglones:
-                        linea_txt = str(renglon["text"])
-                        linea_x1 = float(renglon["x1"])
-                        if _debe_marcar_usd(linea_txt, linea_x1, x1_pesos, x1_dolares):
-                            linea_txt = f"{linea_txt.rstrip()} USD"
-                        lineas_salida.append(linea_txt)
-                    if lineas_salida:
-                        texto_pagina = "\n".join(lineas_salida)
+            de_la_pagina = _titulos_de_moneda(page.extract_words())
+            for renglon in page.extract_text_lines(return_chars=False) or []:
+                linea = str(renglon["text"])
+                columna = None
+                if _es_movimiento_sin_moneda(linea):
+                    top = float(renglon.get("top", float("inf")))
+                    arriba = titulos + [c for alto, c in de_la_pagina if alto < top]
+                    columna, firme = _moneda_del_renglon(linea, float(renglon["x1"]), arriba)
+                    todo_firme = todo_firme and (firme or columna is None)
+                    cuenta[columna] += 1
+                renglones_pagina.append((linea, columna))
+            titulos += [c for _, c in de_la_pagina]
         except Exception:
-            texto_pagina = texto
+            renglones_pagina = []
+            cuenta[None] += 1
+        paginas.append((texto, renglones_pagina))
 
-        partes_paginas.append(texto_pagina + "\n")
+    # Casi todo en dólares no es un resumen: el título tomado era de otro cuadro
+    creible = todo_firme or not (cuenta["USD"] >= 3 and cuenta["USD"] > 4 * cuenta["ARS"])
+    partes: list[str] = []
+    for texto, renglones_pagina in paginas:
+        if creible and any(c is not None for _, c in renglones_pagina):
+            texto = "\n".join(
+                f"{linea.rstrip()} USD" if columna == "USD" else linea
+                for linea, columna in renglones_pagina
+            )
+        partes.append(texto + "\n")
+    conocidas = creible and cuenta[None] == 0 and cuenta["ARS"] + cuenta["USD"] > 0
+    return "".join(partes), conocidas
 
-    return "".join(partes_paginas)
+
+def extraer_texto_con_moneda(pdf) -> str:
+    """El texto de leer_texto_y_columnas, sin el dato de si se reconocieron las columnas."""
+    return leer_texto_y_columnas(pdf)[0]
 
 
 _PALABRA_NOMBRE = r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.]+"
 _NOMBRE_TITULAR = rf"(?P<nombre>{_PALABRA_NOMBRE},?(?:\s+{_PALABRA_NOMBRE}){{1,5}})"
 _RE_ABRE_TITULAR = re.compile(
-    rf"^\s*(?:consumos|compras|movimientos)\s+(?:de|del)\s+(?:(?:titular|adicional)\s*:?\s+)?{_NOMBRE_TITULAR}\s*:?\s*$",
+    r"^\s*(?:(?:consumos|compras|movimientos)\s+(?:de|del)\s+(?:(?:titular|adicional)\s*:?\s+)?|"
+    r"tarjeta\s+(?:terminada\s+en\s+|n[°ro.]*\s*)?[\dx*-]*\d{4}\s*[-–:]\s*)"
+    rf"{_NOMBRE_TITULAR}\s*:?\s*$",
     re.IGNORECASE,
 )
 _RE_CIERRA_TITULAR = re.compile(
-    r"^\s*(?:sub)?total\s+(?:de\s+)?(?:(?:consumos|compras)(?:\s+(?:titular|adicional))?|titular|adicional)"
-    rf"\s*:?\s+(?:de\s+|del\s+)?{_NOMBRE_TITULAR}(?:\s+(?:U\$S|US\$|USD|\$)?\s*-?[\d.,]+-?)*(?:\s+USD)?\s*$",
+    r"^\s*(?:tarjeta\s+(?:\D{0,20}\s)?[\dx*-]*\d{3,}\s*-?\s+)?(?:sub)?total\s+(?:de\s+)?(?:(?:consumos|compras)(?:\s+(?:titular|adicional))?|titular|adicional)"
+    rf"\s*:?\s+(?:de\s+|del\s+)?{_NOMBRE_TITULAR}(?:\s+(?:U\$S|US\$|USD|\$|\*)*\s*-?[\d.,]+-?)*(?:\s+(?:USD|\*))*\s*$",
     re.IGNORECASE,
 )
 # "Consumos del mes en pesos" o "Total consumos en el exterior" no nombran a nadie
@@ -208,6 +275,8 @@ _NO_ES_TITULAR = frozenset({
     "resumen", "saldo", "visa", "mastercard", "exterior", "pais", "país", "en", "actual", "anterior",
     "credito", "crédito", "debito", "débito", "impuestos", "cargos", "pagos", "fecha", "hasta",
     "internacionales", "nacionales", "realizados", "realizadas", "con", "sin", "por", "total",
+    "limite", "límite", "compra", "consumos", "cierre", "vencimiento", "cuenta", "gold", "platinum",
+    "black", "signature", "classic", "internacional",
 })
 
 
