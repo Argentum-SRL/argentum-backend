@@ -39,7 +39,7 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
 ### Presupuestos y metas (fase_ea_presupuestos)
 - **Fuente única del usado**: `presupuesto_service.uso_periodo` y `presupuesto_service.uso_actual` son los únicos lectores del gasto de un presupuesto (usando `calcular_gasto_en_periodo(..., hoy=...)`). `UsoPeriodo` expone `calculado`, `mostrado` (recortado a 0 si el período tiene más reintegros que gastos, D-P8), `supera_limite` y `porcentaje`.
 - **Columnas sin uso**: `periodos_presupuesto.monto_usado` y `superado` quedan sin lecturas ni escrituras (se eliminarán al reconciliar modelos). Nadie lee `monto_usado_actual`.
-- **Un solo camino de aviso**: `verificar_alertas_presupuesto(db, presupuesto, periodo, usado, commit=True, enviar_whatsapp_ya=True)` centraliza las notificaciones de umbral 1 (`PRESUPUESTO_LIMITE`) y 100% (`PRESUPUESTO_AGOTADO`) con grupo `presupuestos/{id}/{periodo.id}/{tipo}`, tanto al registrar egresos (incluidas compras con crédito en 1 pago) como en `_job_notificaciones_presupuestos` (`enviar_whatsapp_ya=False`).
+- **Un solo camino de aviso**: `verificar_alertas_presupuesto(db, presupuesto, periodo, usado, commit=True, enviar_whatsapp_ya=True)` centraliza las notificaciones de umbral 1 (`PRESUPUESTO_LIMITE`) y 100% (`PRESUPUESTO_AGOTADO`) con grupo `presupuestos/{id}/{periodo.id}/{tipo}`, tanto al registrar egresos (las compras con crédito en 1 pago avisan cuando vence su cuota o al pagar el resumen antes) como en `_job_notificaciones_presupuestos` (`enviar_whatsapp_ya=False`).
 - **Período único**: restricción única `uq_periodos_presupuesto_presupuesto_inicio` sobre `(presupuesto_id, fecha_inicio)` (migración `a6b7c8d9e0f2`). Toda creación de período pasa por `asegurar_periodo` con `on_conflict_do_nothing`.
 - **Metas**: `meta_service.recalcular_acumulado(db, meta)` es el único punto que escribe `Meta.monto_actual` como suma redondeada movimiento por movimiento (`ROUND_HALF_UP`) y actualiza el estado (`ACTIVA`/`COMPLETADA`, respetando `PAUSADA`). Toda meta nueva arranca en 0.
 
@@ -112,3 +112,14 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
   `hoy_argentina` y `ahora_argentina` en `app.*`; `ARGENTUM_HOY_PRUEBA=AAAA-MM-DD`
   permite detectar tests que dependen de la fecha real; el guardián en `tests/conftest.py`
   bloquea `SessionLocal` real en todos los tests fuera de `tests/pg`.
+
+### Compra con tarjeta en un pago (23/12/2026)
+- Cuenta como gasto cuando vence el resumen, o el día que se paga si es antes (borrar ese pago la devuelve a su vencimiento).
+- En la base son dos filas con un `GrupoCuotas` de 1 cuota: el padre (fecha de la compra) nunca cuenta; cuenta su cuota hija. Una compra sin confirmar no cuenta, tampoco cuando vence su cuota (en uno o en varios pagos).
+- No es "cuota" ni gasto fijo en consejos, presupuestos ni Análisis (`cond_cuota_de_varias`).
+- Lo que se repite se busca por el día de la compra (`es_gasto_por_compra`) y los ids de los padres se pasan a su cuota con `ids_con_su_cuota`.
+- **Dónde se ve**: en Transacciones e Inicio siempre es una sola fila. Hasta que cuenta se ve el día de la compra, con "Cuenta el 10/01" (`cuenta_el`), y no suma en ningún total; cuando cuenta se ve ese día, con "Compra del 24/12" (`fecha_compra`). Lo arma `historial_service.listar_movimientos`; la planilla de movimientos de Análisis solo lleva lo que ya cuenta.
+- **¿Me lo puedo permitir?**: una compra en un pago que vence en los meses que vienen es el gasto de siempre de ese mes, no una cuota más: solo se descuenta aparte lo que pasa del gasto de un mes común. Da lo mismo pagar con débito que con tarjeta en un pago.
+- Un reintegro o una devolución con fecha que todavía no llegó no resta en los totales.
+- Al importar un resumen, la compra en un pago y la última cuota guardan su `import_hash`: importar dos veces el mismo resumen no duplica (lo importado antes del 24/12/2026 puede no tenerlo).
+- Editar la descripción o la categoría cambia la compra y su cuota juntas (`cuotas_service.igualar_compra_y_cuotas`); borrar la cuota borra la compra completa (con sus reintegros).

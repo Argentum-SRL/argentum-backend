@@ -37,6 +37,7 @@ from app.services.definiciones_service import (
     cond_apartado_de_ahorro,
     cond_billetera_inversion,
     condicion_ingreso,
+    ids_con_su_cuota,
 )
 from app.services.fin_de_mes_service import calcular_fin_de_mes, redondear_mil
 from app.services.inflacion_esperada_service import inflacion_esperada
@@ -392,6 +393,8 @@ def _ids_de_fijos(
             moneda_s = normalizar_moneda(s.moneda)
             if moneda_s in ids:
                 ids[moneda_s].update(s.transacciones_ids)
+    for moneda_s in ids:
+        ids[moneda_s] = ids_con_su_cuota(db, usuario.id, ids[moneda_s])
     return ids
 
 
@@ -565,7 +568,12 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
 
     # Calendario de cuotas existentes hijas no pagadas que vencen después del fin de ciclo actual
     tx_cuotas = db.execute(
-        select(Cuota.fecha_vencimiento, monto_efectivo_cuota_sql(), GrupoCuotas.moneda)
+        select(
+            Cuota.fecha_vencimiento,
+            monto_efectivo_cuota_sql(),
+            GrupoCuotas.moneda,
+            GrupoCuotas.cantidad_cuotas,
+        )
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
         .where(
             GrupoCuotas.usuario_id == usuario.id,
@@ -580,26 +588,29 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     for deuda_res in resumen_deudas(db, usuario.id, hoy=ref_hoy).debes:
         for pend in deuda_res.pendientes:
             if pend.fecha > fin_ciclo and pend.monto > Decimal("0"):
-                tx_cuotas.append((pend.fecha, pend.monto, pend.moneda))
+                tx_cuotas.append((pend.fecha, pend.monto, pend.moneda, None))
 
     tiene_cuotas_usd = any(
         (mon.value if hasattr(mon, "value") else str(mon)).upper() == "USD"
-        for _, _, mon in tx_cuotas
+        for _, _, mon, _ in tx_cuotas
     )
     if (usa_dolares or tiene_billetera_usd or tiene_cuotas_usd) and (
         cot_oficial_venta is None or cot_oficial_compra is None
     ):
         raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
 
+    # Una compra con tarjeta en un pago no es una cuota: es el gasto de siempre del mes en que
+    # vence, y ese gasto ya está descontado en el margen (sobrante o gasto típico).
     cuotas_futuras: list[tuple[date, Decimal]] = []
-    for f_venc, m_proy, mon in tx_cuotas:
+    un_pago_futuros: list[tuple[date, Decimal]] = []
+    for f_venc, m_proy, mon, cant_cuotas in tx_cuotas:
         m_dec = Decimal(str(m_proy))
         mon_str = mon.value if hasattr(mon, "value") else str(mon).upper()
         if mon_str == "USD" and cot_oficial_venta is not None:
             m_dec = (m_dec * cot_oficial_venta).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
-        cuotas_futuras.append((f_venc, m_dec))
+        (un_pago_futuros if cant_cuotas == 1 else cuotas_futuras).append((f_venc, m_dec))
 
     # Ciclos futuros k = 1..H (al menos 36 ciclos para horizonte amplio)
     ciclos_futuros: list[tuple[date, date]] = []
@@ -610,6 +621,11 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
         p = fin_c + timedelta(days=1)
 
     liberaciones = liberacion_por_mes(cuotas_futuras, ciclos_futuros)
+    # Solo se descuenta aparte lo que pasa del gasto de un mes común (ej. una heladera en un pago)
+    liberaciones = [
+        lib + max(Decimal("0.00"), un_pago - gasto_variable)
+        for lib, un_pago in zip(liberaciones, liberacion_por_mes(un_pago_futuros, ciclos_futuros))
+    ]
 
     # 6. Colchón
     gastos_ciclos = gastos_variables_por_ciclo(

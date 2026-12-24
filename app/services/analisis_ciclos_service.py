@@ -5,14 +5,18 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.transaccion import OrigenTransaccion, Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services import dolar_service
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_gasto, condicion_ingreso
+from app.services.definiciones_service import (
+    cond_cuota_de_varias,
+    condicion_gasto,
+    condicion_ingreso,
+)
 from app.services.excel_estilos import mes_corto
 from app.utils.finanzas import deflactar_monto
 
@@ -191,12 +195,7 @@ def aplicar_filtros_extra(
 
     nat = (naturaleza or "todos").lower().strip()
     if nat == "cuotas":
-        conds.append(
-            or_(
-                Transaccion.es_cuota_hija.is_(True),
-                Transaccion.grupo_cuotas_id.is_not(None),
-            )
-        )
+        conds.append(cond_cuota_de_varias())
     elif nat == "fijos":
         conds.append(
             or_(
@@ -205,8 +204,7 @@ def aplicar_filtros_extra(
             )
         )
     elif nat == "variables":
-        conds.append(Transaccion.es_cuota_hija.is_(False))
-        conds.append(Transaccion.grupo_cuotas_id.is_(None))
+        conds.append(not_(cond_cuota_de_varias()))
         conds.append(Transaccion.suscripcion_id.is_(None))
         conds.append(Transaccion.origen != OrigenTransaccion.RECURRENTE)
 

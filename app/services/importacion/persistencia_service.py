@@ -1,5 +1,6 @@
 import re
 import hashlib
+from collections import Counter
 from decimal import Decimal
 from datetime import date
 from dateutil.relativedelta import relativedelta
@@ -102,6 +103,17 @@ def calcular_import_hash(
     
     # Generar el hash SHA-256
     return hashlib.sha256(cadena_base.encode("utf-8")).hexdigest()
+
+
+def hash_de_repetida(hash_val: str, vistos: Counter) -> str:
+    """
+    Dos compras iguales el mismo día en un resumen son dos compras: la segunda lleva su propio
+    código. Volver a importar el mismo resumen da los mismos códigos, así que no se duplica.
+    """
+    vistos[hash_val] += 1
+    if vistos[hash_val] == 1:
+        return hash_val
+    return hashlib.sha256(f"{hash_val}|{vistos[hash_val]}".encode("utf-8")).hexdigest()
 
 
 def existe_transaccion_duplicada(db: Session, usuario_id: any, import_hash: str) -> bool:
@@ -318,6 +330,7 @@ def importar_transacciones_resumen(
     
     try:
         # Abrimos un bloque de savepoint anidado para poder hacer rollback total del lote de inserciones
+        vistos: Counter = Counter()
         with db.begin_nested():
             for cruda in transacciones_crudas:
                 # Calcular primer vencimiento si es tarjeta de crédito
@@ -337,6 +350,7 @@ def importar_transacciones_resumen(
                     descripcion=cruda.descripcion,
                     cuota_numero=cruda.cuota_actual
                 )
+                hash_val = hash_de_repetida(hash_val, vistos)
                 
                 # 2. Verificar duplicado en la base de datos
                 if existe_transaccion_duplicada(db, u_id, hash_val):

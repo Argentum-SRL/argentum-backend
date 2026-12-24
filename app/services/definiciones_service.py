@@ -7,10 +7,10 @@ Establece UN SOLO criterio determinístico y universal para definir qué es gast
 qué es ingreso y qué períodos temporales rigen en todas las pantallas (Dashboard,
 Presupuestos, Análisis Financiero, Notificaciones, Transacciones) y en WhatsApp.
 
-RESPALDO METODOLÓGICO (Filosofía YNAB / Contabilidad de Devengamiento):
-1. Las compras realizadas con tarjeta de crédito se devengan y contabilizan como
-   gasto en el momento exacto de la compra (cuando se adquiere el bien/servicio
-   y se contrae la obligación financiera), no cuando se liquida el resumen bancario.
+RESPALDO METODOLÓGICO (cuándo sale la plata; regla del 23/12/2026):
+1. Lo comprado con tarjeta de crédito, en uno o en varios pagos, cuenta como gasto cuando
+   vence su resumen, o el día que se paga si es antes. Hasta ese día la compra en un pago se
+   ve en Transacciones el día que se hizo, sin sumar.
 2. El pago posterior del resumen de tarjeta de crédito es una transferencia patrimonial
    o movimiento entre cuentas (cancelación de pasivo financiero mediante activos líquidos
    a la vista), por lo que NO constituye un nuevo gasto de consumo (evitando doble cómputo).
@@ -23,11 +23,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date
 from enum import Enum
-from typing import Any, Optional, Set, Dict
+from typing import Any, Dict, Iterable, Optional, Set
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList
 
 from app.models.billetera import Billetera, PropositoApartado, TipoCuenta
@@ -277,6 +277,172 @@ def cond_sin_padre_cuotas() -> BinaryExpression:
     return Transaccion.es_padre_cuotas.is_(False)
 
 
+def _grupos_sin_confirmar_sq(usuario_id: UUID):
+    """Subconsulta con los IDs de grupos de cuotas cuya compra (padre) está pendiente."""
+    padre_tx = aliased(Transaccion)
+    grupo = aliased(GrupoCuotas)
+    return (
+        select(grupo.id)
+        .join(padre_tx, grupo.transaccion_padre_id == padre_tx.id)
+        .where(
+            grupo.usuario_id == usuario_id,
+            padre_tx.estado_verificacion == EstadoVerificacionTransaccion.PENDIENTE,
+        )
+    )
+
+
+def _cond_cuotas_cuentan(usuario_id: UUID) -> BooleanClauseList:
+    """Regla de cuotas en SQL compartida entre gasto e ingreso: no padre; hija de grupo válido y confirmado."""
+    # Alias propio: la consulta de afuera puede traer grupos_cuotas (gasto_filas, consejos).
+    grupo = aliased(GrupoCuotas)
+    cant_cuotas_sq = (
+        select(grupo.cantidad_cuotas)
+        .where(grupo.id == Transaccion.grupo_cuotas_id)
+        .scalar_subquery()
+    )
+    return or_(
+        and_(
+            Transaccion.es_padre_cuotas.is_(False),
+            Transaccion.es_cuota_hija.is_(False),
+        ),
+        and_(
+            Transaccion.es_padre_cuotas.is_(False),
+            Transaccion.es_cuota_hija.is_(True),
+            cant_cuotas_sq >= 1,
+            Transaccion.grupo_cuotas_id.not_in(_grupos_sin_confirmar_sq(usuario_id)),
+        ),
+    )
+
+
+def cond_cuota_de_varias() -> BooleanClauseList:
+    """Condición SQLAlchemy: la fila es cuota hija de una compra en varias cuotas (> 1)."""
+    grupo = aliased(GrupoCuotas)
+    grupos_varias_sq = select(grupo.id).where(grupo.cantidad_cuotas > 1)
+    return and_(
+        Transaccion.es_cuota_hija.is_(True),
+        Transaccion.grupo_cuotas_id.is_not(None),
+        Transaccion.grupo_cuotas_id.in_(grupos_varias_sq),
+    )
+
+
+def cond_estado_de_la_compra(usuario_id: UUID, estado: str):
+    """
+    Filtro SQLAlchemy por estado de verificación para el historial.
+    Para cuotas hijas vale el estado de su compra (padre); para el resto, el propio.
+    """
+    est_val = estado.value if hasattr(estado, "value") else str(estado)
+    if est_val == EstadoVerificacionTransaccion.PENDIENTE.value:
+        return or_(
+            and_(
+                Transaccion.es_cuota_hija.is_(False),
+                Transaccion.estado_verificacion == est_val,
+            ),
+            and_(
+                Transaccion.es_cuota_hija.is_(True),
+                Transaccion.grupo_cuotas_id.is_not(None),
+                Transaccion.grupo_cuotas_id.in_(_grupos_sin_confirmar_sq(usuario_id)),
+            ),
+        )
+    if est_val == EstadoVerificacionTransaccion.CONFIRMADA.value:
+        return or_(
+            and_(
+                Transaccion.es_cuota_hija.is_(False),
+                Transaccion.estado_verificacion == est_val,
+            ),
+            and_(
+                Transaccion.es_cuota_hija.is_(True),
+                or_(
+                    Transaccion.grupo_cuotas_id.is_(None),
+                    Transaccion.grupo_cuotas_id.not_in(_grupos_sin_confirmar_sq(usuario_id)),
+                ),
+            ),
+        )
+    return Transaccion.estado_verificacion == est_val
+
+
+def cond_compra_en_espera(
+    usuario_id: UUID,
+    hoy: date,
+    desde: Optional[date] = None,
+    hasta: Optional[date] = None,
+) -> BooleanClauseList:
+    """
+    Condición SQLAlchemy: la fila es la cuota de una compra con tarjeta en un pago ya hecha
+    que todavía no cuenta (su resumen vence después de hoy). Con desde/hasta mira el día de
+    la compra, que es donde la muestra el historial hasta que cuenta.
+    """
+    grupo = aliased(GrupoCuotas)
+    padre_tx = aliased(Transaccion)
+    conds = [
+        grupo.usuario_id == usuario_id,
+        grupo.cantidad_cuotas == 1,
+        padre_tx.fecha <= hoy,
+    ]
+    if desde is not None:
+        conds.append(padre_tx.fecha >= desde)
+    if hasta is not None:
+        conds.append(padre_tx.fecha <= hasta)
+    grupos_sq = (
+        select(grupo.id)
+        .join(padre_tx, grupo.transaccion_padre_id == padre_tx.id)
+        .where(*conds)
+    )
+    return and_(
+        Transaccion.es_cuota_hija.is_(True),
+        Transaccion.fecha > hoy,
+        Transaccion.grupo_cuotas_id.is_not(None),
+        Transaccion.grupo_cuotas_id.in_(grupos_sq),
+    )
+
+
+def fecha_compra_un_pago(
+    tx: Any, ctx: ContextoDefiniciones, fechas_compra: Dict[UUID, date]
+) -> Optional[date]:
+    """Día de la compra si la fila es la cuota de una compra con tarjeta en un pago; si no, None."""
+    gid = getattr(tx, "grupo_cuotas_id", None)
+    if not getattr(tx, "es_cuota_hija", False) or gid is None:
+        return None
+    if ctx.grupos_cuotas_cantidades.get(gid) != 1:
+        return None
+    return fechas_compra.get(gid)
+
+
+def ids_con_su_cuota(
+    db: Session,
+    usuario_id: UUID,
+    ids: Iterable[UUID],
+) -> set[UUID]:
+    """
+    Devuelve los ids recibidos más el id de la cuota hija de cada compra en un pago
+    cuyo padre esté entre ellos. Sin ids no consulta la base.
+    """
+    resultado = set(ids)
+    if not resultado:
+        return resultado
+
+    filas = db.execute(
+        select(GrupoCuotas.transaccion_padre_id, Transaccion.id)
+        .join(
+            Transaccion,
+            and_(
+                Transaccion.grupo_cuotas_id == GrupoCuotas.id,
+                Transaccion.es_cuota_hija.is_(True),
+            ),
+        )
+        .where(
+            GrupoCuotas.usuario_id == usuario_id,
+            GrupoCuotas.cantidad_cuotas == 1,
+            Transaccion.usuario_id == usuario_id,
+        )
+    ).all()
+
+    for padre_id, hija_id in filas:
+        if padre_id in resultado:
+            resultado.add(hija_id)
+
+    return resultado
+
+
 def ids_billeteras_inversion(db: Session, usuario_id: UUID) -> set[UUID]:
     """Devuelve los IDs de las billeteras de inversión del usuario."""
     filas = db.execute(
@@ -315,11 +481,12 @@ def condicion_gasto(
        - Su subcategoría no es 'Tarjeta de crédito' de la categoría 'Banco' ni 'Pasó por mi cuenta'.
     6. Tarjeta y cuotas:
        - Padre de cuotas (es_padre_cuotas): nunca cuenta (ni siquiera en 1 cuota).
-       - Cuota hija (es_cuota_hija): cuenta siempre que pertenezca a un grupo válido (cantidad_cuotas >= 1),
+       - Cuota hija (es_cuota_hija): cuenta siempre que pertenezca a un grupo válido
+         (cantidad_cuotas >= 1) cuya compra (padre) no esté pendiente de confirmar,
          en la fecha de su resumen (o en la fecha del pago adelantado si se pagó antes).
        - Transacciones normales (no padre ni hija): cuentan siempre.
     7. Estado de verificación:
-       - Si es cuota hija: cuenta siempre (incluso pendiente).
+       - Si es cuota hija: vale el estado de su compra (padre no pendiente, chequeado en regla 6).
        - Si no es cuota hija: estado nulo o 'confirmada'.
     8. Fecha:
        - Cuenta en la fecha registrada en la fila (vencimiento de la cuota o fecha de la transacción).
@@ -343,11 +510,6 @@ def condicion_gasto(
             func.lower(Categoria.nombre) == "banco",
             func.lower(Subcategoria.nombre) == "tarjeta de crédito",
         )
-    )
-    cant_cuotas_sq = (
-        select(GrupoCuotas.cantidad_cuotas)
-        .where(GrupoCuotas.id == Transaccion.grupo_cuotas_id)
-        .scalar_subquery()
     )
     subcat_paso_sq = (
         select(Subcategoria.id).where(func.lower(Subcategoria.nombre) == "pasó por mi cuenta")
@@ -373,13 +535,7 @@ def condicion_gasto(
             Transaccion.subcategoria_id.is_(None),
             Transaccion.subcategoria_id.not_in(subcat_paso_sq),
         ),
-        or_(
-            and_(
-                Transaccion.es_padre_cuotas.is_(False),
-                Transaccion.es_cuota_hija.is_(False),
-            ),
-            and_(Transaccion.es_cuota_hija.is_(True), cant_cuotas_sq >= 1),
-        ),
+        _cond_cuotas_cuentan(usuario_id),
         or_(
             Transaccion.es_cuota_hija.is_(True),
             Transaccion.estado_verificacion.is_(None),
@@ -413,8 +569,11 @@ def condicion_ingreso(
     1. tipo == ingreso.
     2. Su billetera no es de inversión (billeteras.es_inversion = false).
     3. No es aporte ni retiro de meta (movimiento_meta_id IS NULL).
-    6. Subcategoría no es 'Reintegros' ni 'Pasó por mi cuenta'.
-    7. Estado: estado nulo o 'confirmada'.
+    5. Categoría no es 'Ahorro'.
+    6. Tarjeta y cuotas: misma regla que el gasto (el padre nunca cuenta; la hija cuenta
+       si pertenece a un grupo con cantidad_cuotas >= 1 y su compra no está sin confirmar).
+    6b. Subcategoría no es 'Reintegros' ni 'Pasó por mi cuenta'.
+    7. Estado propio de la fila: estado nulo o 'confirmada'.
     9. Solo cuenta si fecha <= hoy en Argentina.
     10. Deudas (7.1 T0): no es la parte de una deuda (te prestaron o te devolvieron). Lo que
         te perdonan sí es ingreso.
@@ -452,6 +611,7 @@ def condicion_ingreso(
             Transaccion.subcategoria_id.is_(None),
             Transaccion.subcategoria_id.not_in(subcat_paso_sq),
         ),
+        _cond_cuotas_cuentan(usuario_id),
         or_(
             Transaccion.estado_verificacion.is_(None),
             Transaccion.estado_verificacion == EstadoVerificacionTransaccion.CONFIRMADA,
@@ -490,6 +650,7 @@ class ContextoDefiniciones:
     # 7.1 T4b: movimientos de perdón de deudas (su cierre no se muestra en el historial).
     # Lo carga con_perdones solo si hace falta (así nadie sin deudas suma una consulta).
     movimientos_perdon_ids: Set[UUID] = frozenset()
+    grupos_sin_confirmar: Set[UUID] = frozenset()
 
 
 def cargar_contexto(
@@ -503,13 +664,23 @@ def cargar_contexto(
     """
     ref_hoy = hoy or hoy_argentina()
 
-    # 1. Cantidades de cuotas por grupo
+    # 1. Cantidades de cuotas por grupo y grupos cuya compra está sin confirmar
+    padre_tx = aliased(Transaccion)
     grupos = db.execute(
-        select(GrupoCuotas.id, GrupoCuotas.cantidad_cuotas).where(
-            GrupoCuotas.usuario_id == usuario_id
+        select(
+            GrupoCuotas.id,
+            GrupoCuotas.cantidad_cuotas,
+            padre_tx.estado_verificacion,
         )
+        .outerjoin(padre_tx, GrupoCuotas.transaccion_padre_id == padre_tx.id)
+        .where(GrupoCuotas.usuario_id == usuario_id)
     ).all()
     grupos_map = {g[0]: g[1] for g in grupos}
+    grupos_sin_confirmar = frozenset(
+        g[0]
+        for g in grupos
+        if g[2] == EstadoVerificacionTransaccion.PENDIENTE
+    )
 
     # 2. Billeteras de inversión
     b_inv_set = ids_billeteras_inversion(db, usuario_id)
@@ -553,6 +724,7 @@ def cargar_contexto(
         hoy=ref_hoy,
         subcategoria_reintegros_ids=subcat_reintegros_set,
         subcategoria_paso_ids=subcat_paso_set,
+        grupos_sin_confirmar=grupos_sin_confirmar,
     )
 
 
@@ -577,12 +749,25 @@ def con_perdones(db: Session, ctx: ContextoDefiniciones, txs: Any) -> ContextoDe
     return replace(ctx, movimientos_perdon_ids=frozenset(perdones))
 
 
-def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
-    """
-    Determina si un objeto Transaccion en memoria cumple la regla estricta de gasto
-    (excluyendo subcategorías «Pasó por mi cuenta»).
-    Garantiza 100% de paridad con condicion_gasto de SQLAlchemy.
-    """
+def _cuota_cuenta_en_memoria(tx: Any, ctx: ContextoDefiniciones) -> bool:
+    """Regla de cuotas en memoria compartida entre es_gasto y es_ingreso."""
+    es_padre = getattr(tx, "es_padre_cuotas", False)
+    es_hija = getattr(tx, "es_cuota_hija", False)
+    gid = getattr(tx, "grupo_cuotas_id", None)
+    cant_cuotas = ctx.grupos_cuotas_cantidades.get(gid) if gid else None
+
+    if es_padre:
+        return False
+    if es_hija:
+        if cant_cuotas is None or cant_cuotas < 1:
+            return False
+        if gid in ctx.grupos_sin_confirmar:
+            return False
+    return True
+
+
+def _es_gasto_base(tx: Any, ctx: ContextoDefiniciones) -> bool:
+    """Reglas comunes de gasto en memoria (1, 2, 3, 4, 5 y 10)."""
     # 1. tipo == egreso
     tipo = getattr(tx, "tipo", None)
     tipo_val = tipo.value if hasattr(tipo, "value") else str(tipo)
@@ -619,19 +804,24 @@ def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if scid is not None and scid in ctx.subcategoria_paso_ids:
         return False
 
-    # 6. Tarjeta y cuotas
-    es_padre = getattr(tx, "es_padre_cuotas", False)
-    es_hija = getattr(tx, "es_cuota_hija", False)
-    gid = getattr(tx, "grupo_cuotas_id", None)
-    cant_cuotas = ctx.grupos_cuotas_cantidades.get(gid) if gid else None
+    return True
 
-    if es_padre:
+
+def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
+    """
+    Determina si un objeto Transaccion en memoria cumple la regla estricta de gasto
+    (excluyendo subcategorías «Pasó por mi cuenta» y compras sin confirmar).
+    Garantiza 100% de paridad con condicion_gasto de SQLAlchemy.
+    """
+    if not _es_gasto_base(tx, ctx):
         return False
-    elif es_hija:
-        if cant_cuotas is None or cant_cuotas < 1:
-            return False
 
-    # 7. Estado de verificación
+    # 6. Tarjeta y cuotas (padre nunca; hija solo si su grupo existe y su compra está confirmada)
+    if not _cuota_cuenta_en_memoria(tx, ctx):
+        return False
+
+    # 7. Estado de verificación (para cuota hija vale el estado de su compra, chequeado en regla 6)
+    es_hija = getattr(tx, "es_cuota_hija", False)
     if not es_hija:
         est = getattr(tx, "estado_verificacion", None)
         est_val = (
@@ -648,11 +838,47 @@ def es_gasto(tx: Any, ctx: ContextoDefiniciones) -> bool:
     return True
 
 
+def es_gasto_por_compra(tx: Any, ctx: ContextoDefiniciones) -> bool:
+    """
+    Para encontrar lo que se repite: cada compra una sola vez y el día en que se compró.
+    Mismas reglas que es_gasto salvo la 6: el padre cuenta si su grupo tiene cantidad 1;
+    la hija nunca; las normales sí. Estado propio nulo o confirmada y fecha <= hoy.
+    """
+    if not _es_gasto_base(tx, ctx):
+        return False
+
+    # 6. Por compra: padre cuenta solo en 1 pago; hija nunca; normales sí
+    es_padre = getattr(tx, "es_padre_cuotas", False)
+    es_hija = getattr(tx, "es_cuota_hija", False)
+    if es_hija:
+        return False
+    if es_padre:
+        gid = getattr(tx, "grupo_cuotas_id", None)
+        cant_cuotas = ctx.grupos_cuotas_cantidades.get(gid) if gid else None
+        if cant_cuotas != 1:
+            return False
+
+    # 7. Estado propio nulo o confirmada
+    est = getattr(tx, "estado_verificacion", None)
+    est_val = (
+        est.value if hasattr(est, "value") else (str(est) if est is not None else None)
+    )
+    if est_val not in (None, "confirmada"):
+        return False
+
+    # 9. Solo cuenta si su fecha ya llegó (fecha <= hoy en Argentina)
+    f = getattr(tx, "fecha", None)
+    if f is not None and f > ctx.hoy:
+        return False
+
+    return True
+
+
 def es_ingreso(tx: Any, ctx: ContextoDefiniciones) -> bool:
     """
     Determina si un objeto Transaccion en memoria cumple la regla estricta de ingreso
-    (excluyendo subcategorías «Pasó por mi cuenta»).
-    Garantiza 100% de paridad con condicion_ingreso de SQLAlchemy.
+    (excluyendo subcategorías «Pasó por mi cuenta», padres de cuotas y cuotas de compras
+    sin confirmar). Garantiza 100% de paridad con condicion_ingreso de SQLAlchemy.
     """
     # 1. tipo == ingreso
     tipo = getattr(tx, "tipo", None)
@@ -681,12 +907,16 @@ def es_ingreso(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if cid in ctx.categoria_ahorro_ids:
         return False
 
-    # 6. Subcategoría no es "Reintegros" ni "Pasó por mi cuenta"
+    # 6. Tarjeta y cuotas (misma regla que el gasto)
+    if not _cuota_cuenta_en_memoria(tx, ctx):
+        return False
+
+    # 6b. Subcategoría no es "Reintegros" ni "Pasó por mi cuenta"
     scid = getattr(tx, "subcategoria_id", None)
     if scid is not None and (scid in ctx.subcategoria_reintegros_ids or scid in ctx.subcategoria_paso_ids):
         return False
 
-    # 7. Estado de verificación
+    # 7. Estado propio de verificación
     est = getattr(tx, "estado_verificacion", None)
     est_val = (
         est.value if hasattr(est, "value") else (str(est) if est is not None else None)
@@ -700,6 +930,21 @@ def es_ingreso(tx: Any, ctx: ContextoDefiniciones) -> bool:
         return False
 
     return True
+
+
+def estado_de_la_compra(tx: Any, ctx: ContextoDefiniciones) -> Optional[str]:
+    """
+    Estado de verificación efectivo en memoria: para una cuota hija vale el estado de su
+    compra (pendiente si su grupo está en grupos_sin_confirmar, si no confirmada); para el
+    resto, su estado propio en texto o None.
+    """
+    if getattr(tx, "es_cuota_hija", False):
+        gid = getattr(tx, "grupo_cuotas_id", None)
+        if gid is not None and gid in ctx.grupos_sin_confirmar:
+            return EstadoVerificacionTransaccion.PENDIENTE.value
+        return EstadoVerificacionTransaccion.CONFIRMADA.value
+    est = getattr(tx, "estado_verificacion", None)
+    return est.value if hasattr(est, "value") else (str(est) if est is not None else None)
 
 
 # ==============================================================================
@@ -754,8 +999,13 @@ def etiqueta_movimiento(
     Determina la etiqueta, cuenta_como ('gasto', 'ingreso', 'nada') y aclaración
     de un movimiento financiero para el historial unificado.
     """
-    # Reintegro o devolución (Fase 5C y Fase F1)
+    # Reintegro o devolución (Fase 5C y Fase F1). Con tarjeta cuenta junto con su resumen:
+    # hasta ese día no resta en los totales de la lista (igual que condicion_gasto).
     if getattr(tx, "reintegro_de_id", None) is not None:
+        f_esp = getattr(tx, "fecha", None)
+        if f_esp is not None and f_esp > (ctx.hoy if ctx else hoy_argentina()):
+            nombre = "Devolución" if getattr(tx, "tipo_espejo", None) == "parte" else "Reintegro"
+            return (nombre, "nada", "Todavía no pasó")
         if getattr(tx, "tipo_espejo", None) == "parte":
             return ("Devolución", "gasto", None)
         return ("Reintegro", "gasto", None)
@@ -772,8 +1022,13 @@ def etiqueta_movimiento(
 
     ref_hoy = ctx.hoy if ctx else hoy_argentina()
 
-    # 1. no es hija y estado pendiente: "Por confirmar", nada, "Falta confirmarlo"
-    if not es_hija and est_val == "pendiente":
+    # 1. no es hija y estado pendiente, o hija cuya compra está sin confirmar:
+    #    "Por confirmar", nada, "Falta confirmarlo"
+    gid = getattr(tx, "grupo_cuotas_id", None)
+    hija_sin_confirmar = bool(
+        es_hija and ctx is not None and gid is not None and gid in ctx.grupos_sin_confirmar
+    )
+    if (not es_hija and est_val == "pendiente") or hija_sin_confirmar:
         return ("Por confirmar", "nada", "Falta confirmarlo")
 
     # 2. fecha > hoy: "Programado", nada, "Todavía no pasó"

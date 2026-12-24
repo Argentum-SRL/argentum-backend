@@ -21,10 +21,8 @@ from typing import Any, Iterable
 from dateutil.relativedelta import relativedelta
 
 from app.services.definiciones_service import (
-    Naturaleza,
     es_espejo,
-    es_gasto,
-    naturaleza,
+    es_gasto_por_compra,
 )
 from app.services.memoria_comercio_service import clave_comercio
 from app.utils.finanzas import (
@@ -161,15 +159,14 @@ def clave_patron(tx: Any) -> str:
 
 def movimientos_elegibles(transacciones: Iterable[Any], ctx: Any) -> list[Any]:
     """
-    Filtra los movimientos que cumplen condición de gasto, no son cuotas hijas,
+    Filtra los movimientos que cumplen gasto por compra (cada compra una sola vez,
+    el día en que se compró; excluye cuotas hijas y compras en varias cuotas),
     no pertenecen a suscripciones activas declaradas ni a una deuda (7.1 T4: el costo de
     una cuota y el perdón no se repiten como un gasto; la cuota está en Deudas).
     """
     elegibles = []
     for tx in transacciones:
-        if not es_gasto(tx, ctx):
-            continue
-        if naturaleza(tx) is Naturaleza.CUOTA_HIJA:
+        if not es_gasto_por_compra(tx, ctx):
             continue
         if getattr(tx, "suscripcion_id", None) is not None:
             continue

@@ -46,6 +46,7 @@ from app.services.definiciones_service import (
     ContextoDefiniciones,
     Naturaleza,
     condicion_gasto,
+    ids_con_su_cuota,
     naturaleza,
 )
 from app.services.deudas import resumen_deudas
@@ -548,6 +549,7 @@ def gastos_variables_por_ciclo(
     for s in streams_c:
         if normalizar_moneda(getattr(s, "moneda", "")) == normalizar_moneda(moneda):
             tx_ids_streams_c.update(getattr(s, "transacciones_ids", []))
+    tx_ids_streams_c = ids_con_su_cuota(db, usuario.id, tx_ids_streams_c)
 
     start_range = ciclos_cerrados[-1][0]
     end_range = ciclos_cerrados[0][1]
@@ -651,6 +653,7 @@ def calcular_gasto_variable_tipico(
     for s in streams_c:
         if normalizar_moneda(getattr(s, "moneda", "")) == normalizar_moneda(moneda):
             tx_ids_streams_c.update(getattr(s, "transacciones_ids", []))
+    tx_ids_streams_c = ids_con_su_cuota(db, usuario.id, tx_ids_streams_c)
 
     suma_variables = Decimal("0")
     for t in txs_gastos:

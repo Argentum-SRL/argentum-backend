@@ -262,6 +262,8 @@ def get_dashboard_resumen(
             "reintegro": reintegro_val,
             "titulo": item.titulo,
             "iconos": item.iconos,
+            "cuenta_el": item.cuenta_el.isoformat() if item.cuenta_el else None,
+            "fecha_compra": item.fecha_compra.isoformat() if item.fecha_compra else None,
             "reintegro_de_id": getattr(tx, "reintegro_de_id", None) if tx else None,
             "tipo_espejo": getattr(tx, "tipo_espejo", None) if tx else None,
         })

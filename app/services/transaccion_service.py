@@ -173,6 +173,30 @@ def _hoy_argentina() -> date:
     return hoy_argentina()
 
 
+def _avisar_presupuesto(db: Session, transaccion: Transaccion) -> None:
+    """Registra el aviso de presupuesto; si es padre de cuotas, sobre cada hija ya vencida."""
+    db.flush()
+    if transaccion.es_padre_cuotas:
+        hoy = _hoy_argentina()
+        hijas = db.execute(
+            select(Transaccion)
+            .join(Cuota, Cuota.transaccion_id == Transaccion.id)
+            .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+            .where(
+                GrupoCuotas.transaccion_padre_id == transaccion.id,
+                Transaccion.fecha <= hoy,
+            )
+        ).scalars().all()
+        for tx_hija in hijas:
+            presupuesto_service.registrar_impacto_presupuesto(
+                db, tx_hija, revertir=False, commit=False
+            )
+        return
+    presupuesto_service.registrar_impacto_presupuesto(
+        db, transaccion, revertir=False, commit=False
+    )
+
+
 def _afecta_saldo(transaccion) -> bool:
     """True si la transacción debe/debió impactar el saldo de la billetera."""
     return (
@@ -723,8 +747,12 @@ def actualizar_transaccion(
         for key, value in update_data.items():
             setattr(transaccion, key, value)
             
+    campos_cuota = set(update_data.keys()) & {"descripcion", "categoria_id", "subcategoria_id"}
+    if campos_cuota and (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
+        cuotas_service.igualar_compra_y_cuotas(db, transaccion, campos_cuota)
+
     # Impacto en presupuestos (Aplicar con datos nuevos)
-    presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
+    _avisar_presupuesto(db, transaccion)
 
     if commit:
         db.commit()
@@ -745,6 +773,17 @@ def eliminar_transaccion(
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
     if transaccion.movimiento_deuda_id is not None:
         raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
+
+    # Si llega una cuota hija con grupo y compra (padre), seguimos con el padre desde el
+    # principio para borrar o devolver también los reintegros de la compra.
+    if transaccion.es_cuota_hija and transaccion.grupo_cuotas_id is not None:
+        grupo_hija = db.get(GrupoCuotas, transaccion.grupo_cuotas_id)
+        if grupo_hija is not None and grupo_hija.transaccion_padre_id is not None:
+            padre = db.get(Transaccion, grupo_hija.transaccion_padre_id)
+            if padre is not None and padre.usuario_id == usuario_id:
+                transaccion = padre
+                if transaccion.movimiento_deuda_id is not None:
+                    raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
     
     # Bloquear al principio la billetera de la transacción y las de sus percepciones (pago_origen_id)
     percepciones_billeteras = db.execute(
@@ -1077,7 +1116,7 @@ def confirmar_transaccion_ia(
                     ))
             
     # Impacto en presupuestos
-    presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
+    _avisar_presupuesto(db, transaccion)
 
     if commit:
         db.commit()
@@ -1098,7 +1137,7 @@ def obtener_pendientes_ia(db: Session, usuario_id: UUID, skip: int = 0, limit: i
                 OrigenTransaccion.IA_WPP,
                 OrigenTransaccion.IA_PDF,
             ]),
-            Transaccion.es_padre_cuotas == False,
+            Transaccion.es_cuota_hija == False,
         )
         .options(joinedload(Transaccion.subcategoria))
         .order_by(desc(Transaccion.fecha), desc(Transaccion.fecha_creacion))

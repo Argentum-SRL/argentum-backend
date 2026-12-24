@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import Date, String, and_, cast, func, or_, select
+from sqlalchemy import Date, String, and_, cast, func, not_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 logger = logging.getLogger(__name__)
@@ -55,8 +55,12 @@ from app.services.definiciones_service import (
     Naturaleza,
     cargar_contexto,
     con_perdones,
+    cond_compra_en_espera,
+    cond_estado_de_la_compra,
     es_espejo,
+    estado_de_la_compra,
     etiqueta_movimiento,
+    fecha_compra_un_pago,
     naturaleza,
     visible_en_historial,
 )
@@ -147,6 +151,12 @@ def listar_movimientos(
     ).scalars().all()
     padres_desc_map: Dict[UUID, str] = {
         p.grupo_cuotas_id: p.descripcion
+        for p in padres_tx
+        if p.grupo_cuotas_id is not None
+    }
+
+    fechas_compra: Dict[UUID, date] = {
+        p.grupo_cuotas_id: p.fecha
         for p in padres_tx
         if p.grupo_cuotas_id is not None
     }
@@ -250,10 +260,21 @@ def listar_movimientos(
         if billetera_ids:
             tx_conds.append(Transaccion.billetera_id.in_(billetera_ids))
 
+    en_rango = []
     if fecha_desde is not None:
-        tx_conds.append(Transaccion.fecha >= fecha_desde)
+        en_rango.append(Transaccion.fecha >= fecha_desde)
     if fecha_hasta is not None:
-        tx_conds.append(Transaccion.fecha <= fecha_hasta)
+        en_rango.append(Transaccion.fecha <= fecha_hasta)
+    if en_rango and modo == "general":
+        # La compra con tarjeta en un pago que todavía no cuenta se busca por el día de la compra
+        tx_conds.append(
+            or_(
+                and_(*en_rango, not_(cond_compra_en_espera(usuario_id, ref_hoy))),
+                cond_compra_en_espera(usuario_id, ref_hoy, fecha_desde, fecha_hasta),
+            )
+        )
+    elif en_rango:
+        tx_conds.extend(en_rango)
     if tipo is not None:
         t_val = tipo.value if hasattr(tipo, "value") else str(tipo)
         tx_conds.append(Transaccion.tipo == t_val)
@@ -268,7 +289,7 @@ def listar_movimientos(
         tx_conds.append(Transaccion.moneda == m_val)
     if estado_verificacion is not None:
         e_val = estado_verificacion.value if hasattr(estado_verificacion, "value") else str(estado_verificacion)
-        tx_conds.append(Transaccion.estado_verificacion == e_val)
+        tx_conds.append(cond_estado_de_la_compra(usuario_id, e_val))
 
     if busqueda_activa and busqueda:
         term = _normalizar_texto_busqueda(busqueda.strip())
@@ -328,6 +349,22 @@ def listar_movimientos(
 
         es_espejo_tx = es_espejo(tx)
 
+        # Compra con tarjeta en un pago: hasta que cuenta se ve el día de la compra, sin sumar
+        # ("Cuenta el 10/01"); cuando cuenta se ve ese día ("Compra del 24/12"). Siempre una fila.
+        fecha_mov = tx.fecha
+        cuenta_el = None
+        fecha_compra = None
+        dia_compra = fecha_compra_un_pago(tx, ctx, fechas_compra) if modo == "general" else None
+        if dia_compra is not None and dia_compra <= ref_hoy and dia_compra != tx.fecha:
+            fecha_compra = dia_compra
+            if tx.fecha > ref_hoy:
+                fecha_mov = dia_compra
+                cuenta_el = tx.fecha
+                if etiqueta == "Programado":
+                    etiqueta = "Compra con tarjeta" if tx.tipo == TipoTransaccion.EGRESO else "Devolución"
+                if etiqueta != "Por confirmar":
+                    aclaracion = f"Cuenta el {tx.fecha.day}/{tx.fecha:%m}"
+
         # Descripción y cuota texto
         cuota_texto = None
         descripcion = tx.descripcion or "Transacción"
@@ -363,11 +400,14 @@ def listar_movimientos(
         b_nom = nombres_visibles[b_obj.id] if b_obj else None
 
         # Evaluación de impacto en saldo
-        est_val = (
-            tx.estado_verificacion.value
-            if hasattr(tx.estado_verificacion, "value")
-            else (str(tx.estado_verificacion) if tx.estado_verificacion is not None else None)
-        )
+        if modo == "general":
+            est_val = estado_de_la_compra(tx, ctx)
+        else:
+            est_val = (
+                tx.estado_verificacion.value
+                if hasattr(tx.estado_verificacion, "value")
+                else (str(tx.estado_verificacion) if tx.estado_verificacion is not None else None)
+            )
         aplicado = (est_val != "pendiente") and (tx.fecha <= ref_hoy)
         es_credito = (tx.metodo_pago == MetodoPago.CREDITO or str(tx.metodo_pago).lower() == "credito")
         ant = movimiento_anterior_al_saldo(b_obj, tx.fecha, tx.metodo_pago) if b_obj else False
@@ -387,7 +427,9 @@ def listar_movimientos(
         raw_movimientos.append({
             "id": f"transaccion:{tx.id}",
             "clase": "transaccion",
-            "fecha": tx.fecha,
+            "fecha": fecha_mov,
+            "cuenta_el": cuenta_el,
+            "fecha_compra": fecha_compra,
             "fecha_creacion": tx.fecha_creacion,
             "descripcion": descripcion,
             "monto": monto_dec,
@@ -934,6 +976,8 @@ def listar_movimientos(
             moneda_destino=m_item["moneda_destino"],
             transaccion=tx_read,
             reintegro=m_item.get("reintegro"),
+            cuenta_el=m_item.get("cuenta_el"),
+            fecha_compra=m_item.get("fecha_compra"),
             titulo=m_item.get("titulo", m_item["descripcion"]),
             iconos=m_item.get("iconos", []),
         )

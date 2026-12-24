@@ -12,7 +12,6 @@ from fastapi import HTTPException
 from app.models.presupuesto import Presupuesto, PeriodoPresupuestoTipo, RenovacionPresupuesto, EstadoPresupuesto
 from app.models.presupuesto_categoria import PresupuestoCategoria
 from app.models.periodo_presupuesto import PeriodoPresupuesto
-from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificacionTransaccion
 from app.models.categoria import Categoria, TipoCategoria
 from app.models.subcategoria import Subcategoria
@@ -23,7 +22,12 @@ from app.core.politica_notificaciones import (
     aviso_activo,
     puede_salir_por_whatsapp,
 )
-from app.services.definiciones_service import Naturaleza, condicion_gasto, naturaleza
+from app.services.definiciones_service import (
+    Naturaleza,
+    cond_cuota_de_varias,
+    condicion_gasto,
+    naturaleza,
+)
 from app.services.notificacion_service import crear_notificacion, obtener_configuracion
 from app.services.presupuesto_alertas import (
     alertas_por_defecto,
@@ -329,13 +333,8 @@ def condicion_fijo():
         and_(Categoria.nombre == cat, Subcategoria.nombre == sub)
         for cat, sub in SUBCATEGORIAS_FIJAS
     ])
-    cant_cuotas_sq = (
-        select(GrupoCuotas.cantidad_cuotas)
-        .where(GrupoCuotas.id == Transaccion.grupo_cuotas_id)
-        .scalar_subquery()
-    )
     return or_(
-        and_(Transaccion.es_cuota_hija.is_(True), cant_cuotas_sq > 1),
+        cond_cuota_de_varias(),
         Transaccion.suscripcion_id.is_not(None),
         Transaccion.subcategoria_id.in_(
             select(Subcategoria.id)

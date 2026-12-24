@@ -219,6 +219,8 @@ def crear_cuotas(
             cst.preparar_cuota(hija, cuota_reg, billetera_cst)
         db.add(cuota_reg)
         cuotas.append(cuota_reg)
+    # La sesión no hace autoflush: sin esto grupo.cuotas se lee sin la última cuota
+    db.flush()
 
     if grupo and cuotas and desde_cuota == 1:
         grupo.primer_vencimiento = cuotas[0].fecha_vencimiento
@@ -524,6 +526,13 @@ def eliminar_cuota_individual(
     if not grupo:
         raise HTTPException(status_code=404, detail="No se encontró esa compra en cuotas.")
 
+    if grupo.cantidad_cuotas == 1:
+        from app.services import transaccion_service
+        transaccion_service.eliminar_transaccion(
+            db, usuario_id, grupo.transaccion_padre_id, commit=commit
+        )
+        return
+
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
 
@@ -551,6 +560,132 @@ def eliminar_cuota_individual(
         db.commit()
     else:
         db.flush()
+
+
+def _descripcion_hija(
+    desc_base: str,
+    numero_cuota: int,
+    cantidad_cuotas: int,
+    desc_actual: str | None = None,
+) -> str:
+    """Arma la descripción de una cuota hija conservando su sufijo (Cuota n/N)."""
+    limpia = (desc_base or "").strip()
+    if not limpia:
+        return f"Cuota {numero_cuota}/{cantidad_cuotas}"
+    if desc_actual and " (Cuota" in desc_actual:
+        parts = desc_actual.split(" (Cuota")
+        return f"{limpia} (Cuota{parts[-1]}"
+    return f"{limpia} (Cuota {numero_cuota}/{cantidad_cuotas})"
+
+
+def _limpiar_desc_un_pago(texto: str | None) -> str:
+    """Quita el sufijo '(Cuota 1/1)' o el texto literal 'Cuota 1/1' de una descripción."""
+    limpia = (texto or "").strip()
+    if limpia.lower() == "cuota 1/1":
+        return ""
+    if limpia.lower().endswith(" (cuota 1/1)"):
+        limpia = limpia[: -len(" (cuota 1/1)")].strip()
+    elif limpia.lower().endswith("(cuota 1/1)"):
+        limpia = limpia[: -len("(cuota 1/1)")].strip()
+    if limpia.lower() == "cuota 1/1":
+        return ""
+    return limpia
+
+
+def igualar_compra_y_cuotas(
+    db: Session,
+    transaccion: Transaccion,
+    campos: set[str],
+) -> None:
+    """
+    Mantiene sincronizados padre, grupo e hijas al editar descripción o categoría/subcategoría.
+    Hace db.flush() y nunca commit.
+    """
+    campos_validos = campos & {"descripcion", "categoria_id", "subcategoria_id"}
+    if not campos_validos:
+        return
+    if not (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
+        return
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+
+    grupo = None
+    if transaccion.grupo_cuotas_id is not None:
+        grupo = db.get(GrupoCuotas, transaccion.grupo_cuotas_id)
+    if grupo is None and transaccion.es_padre_cuotas:
+        grupo = db.execute(
+            select(GrupoCuotas).where(
+                GrupoCuotas.transaccion_padre_id == transaccion.id
+            )
+        ).scalar_one_or_none()
+    if grupo is None:
+        return
+
+    cuotas = db.execute(
+        select(Cuota)
+        .options(joinedload(Cuota.transaccion))
+        .where(Cuota.grupo_id == grupo.id)
+    ).scalars().all()
+    padre = db.get(Transaccion, grupo.transaccion_padre_id)
+
+    if grupo.cantidad_cuotas == 1:
+        # Compra en un pago: padre, hija y grupo quedan iguales, esté pagada o no.
+        if "descripcion" in campos_validos:
+            texto = _limpiar_desc_un_pago(transaccion.descripcion)
+            grupo.descripcion = texto
+            if padre is not None:
+                padre.descripcion = texto
+            desc_hija = _descripcion_hija(texto, 1, 1)
+            for c in cuotas:
+                if c.transaccion is not None:
+                    c.transaccion.descripcion = desc_hija
+            if transaccion.es_cuota_hija:
+                transaccion.descripcion = desc_hija
+
+        if "categoria_id" in campos_validos:
+            if padre is not None:
+                padre.categoria_id = transaccion.categoria_id
+            for c in cuotas:
+                if c.transaccion is not None:
+                    c.transaccion.categoria_id = transaccion.categoria_id
+
+        if "subcategoria_id" in campos_validos:
+            if padre is not None:
+                padre.subcategoria_id = transaccion.subcategoria_id
+            for c in cuotas:
+                if c.transaccion is not None:
+                    c.transaccion.subcategoria_id = transaccion.subcategoria_id
+
+        db.flush()
+        return
+
+    # Compra en varias cuotas: solo si se editó el padre; si se editó una hija, cambia solo ella.
+    if not transaccion.es_padre_cuotas:
+        return
+
+    if "descripcion" in campos_validos:
+        desc_clean = (transaccion.descripcion or "").strip()
+        grupo.descripcion = desc_clean
+        transaccion.descripcion = desc_clean
+        for c in cuotas:
+            if c.transaccion is not None:
+                c.transaccion.descripcion = _descripcion_hija(
+                    desc_clean,
+                    c.numero_cuota,
+                    grupo.cantidad_cuotas,
+                    c.transaccion.descripcion,
+                )
+
+    if "categoria_id" in campos_validos or "subcategoria_id" in campos_validos:
+        for c in cuotas:
+            if not c.pagada and c.transaccion is not None:
+                if "categoria_id" in campos_validos:
+                    c.transaccion.categoria_id = transaccion.categoria_id
+                if "subcategoria_id" in campos_validos:
+                    c.transaccion.subcategoria_id = transaccion.subcategoria_id
+
+    db.flush()
 
 
 def actualizar_grupo(
@@ -707,15 +842,12 @@ def actualizar_grupo(
         for c in grupo.cuotas:
             tx_hija = c.transaccion
             if tx_hija:
-                if desc_clean:
-                    if " (Cuota" in tx_hija.descripcion:
-                        parts = tx_hija.descripcion.split(" (Cuota")
-                        suffix = f" (Cuota{parts[-1]}"
-                        tx_hija.descripcion = f"{desc_clean}{suffix}"
-                    else:
-                        tx_hija.descripcion = f"{desc_clean} (Cuota {c.numero_cuota}/{grupo.cantidad_cuotas})"
-                else:
-                    tx_hija.descripcion = f"Cuota {c.numero_cuota}/{grupo.cantidad_cuotas}"
+                tx_hija.descripcion = _descripcion_hija(
+                    desc_clean,
+                    c.numero_cuota,
+                    grupo.cantidad_cuotas,
+                    tx_hija.descripcion,
+                )
 
     if data.categoria_id is not None:
         if grupo.transaccion_padre:
@@ -723,7 +855,7 @@ def actualizar_grupo(
             grupo.transaccion_padre.subcategoria_id = data.subcategoria_id
 
         for c in grupo.cuotas:
-            if not c.pagada and c.transaccion:
+            if (grupo.cantidad_cuotas == 1 or not c.pagada) and c.transaccion:
                 c.transaccion.categoria_id = data.categoria_id
                 c.transaccion.subcategoria_id = data.subcategoria_id
 

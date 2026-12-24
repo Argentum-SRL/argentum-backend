@@ -18,6 +18,7 @@ from app.core.politica_notificaciones import consejos_activos
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria
 from app.models.consejo import ConsejoEmitido, ConsejoSilenciado
+from app.models.grupo_cuotas import GrupoCuotas
 from app.models.meta import Meta, EstadoMeta
 from app.models.movimiento_meta import MovimientoMeta, TipoMovimientoMeta
 from app.models.periodo_presupuesto import PeriodoPresupuesto
@@ -521,16 +522,28 @@ def medir_pendientes(
             cond_c2 = condicion_gasto(usuario.id, desde=c2_inicio, hasta=c2_fin, moneda=consejo.moneda, hoy=hoy)
 
             txs_c1 = (
-                db.query(Transaccion, Categoria.nombre, Subcategoria.nombre)
+                db.query(
+                    Transaccion,
+                    Categoria.nombre,
+                    Subcategoria.nombre,
+                    GrupoCuotas.cantidad_cuotas,
+                )
                 .outerjoin(Categoria, Transaccion.categoria_id == Categoria.id)
                 .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
+                .outerjoin(GrupoCuotas, Transaccion.grupo_cuotas_id == GrupoCuotas.id)
                 .filter(cond_c1, Categoria.nombre == cat_nom)
                 .all()
             )
             txs_c2 = (
-                db.query(Transaccion, Categoria.nombre, Subcategoria.nombre)
+                db.query(
+                    Transaccion,
+                    Categoria.nombre,
+                    Subcategoria.nombre,
+                    GrupoCuotas.cantidad_cuotas,
+                )
                 .outerjoin(Categoria, Transaccion.categoria_id == Categoria.id)
                 .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
+                .outerjoin(GrupoCuotas, Transaccion.grupo_cuotas_id == GrupoCuotas.id)
                 .filter(cond_c2, Categoria.nombre == cat_nom)
                 .all()
             )
@@ -538,7 +551,7 @@ def medir_pendientes(
             g1 = sum(
                 (
                     Decimal(str(tx.monto))
-                    for tx, c_nom, s_nom in txs_c1
+                    for tx, c_nom, s_nom, cant_cuotas in txs_c1
                     if not fuera_de_consejos(
                         FilaGasto(
                             fecha=tx.fecha,
@@ -547,7 +560,10 @@ def medir_pendientes(
                             categoria=c_nom,
                             subcategoria=s_nom,
                             es_espejo=es_espejo(tx),
-                            es_cuota=(naturaleza(tx) is Naturaleza.CUOTA_HIJA),
+                            es_cuota=(
+                                naturaleza(tx) is Naturaleza.CUOTA_HIJA
+                                and (cant_cuotas or 0) > 1
+                            ),
                         )
                     )
                 ),
@@ -556,7 +572,7 @@ def medir_pendientes(
             g2 = sum(
                 (
                     Decimal(str(tx.monto))
-                    for tx, c_nom, s_nom in txs_c2
+                    for tx, c_nom, s_nom, cant_cuotas in txs_c2
                     if not fuera_de_consejos(
                         FilaGasto(
                             fecha=tx.fecha,
@@ -565,7 +581,10 @@ def medir_pendientes(
                             categoria=c_nom,
                             subcategoria=s_nom,
                             es_espejo=es_espejo(tx),
-                            es_cuota=(naturaleza(tx) is Naturaleza.CUOTA_HIJA),
+                            es_cuota=(
+                                naturaleza(tx) is Naturaleza.CUOTA_HIJA
+                                and (cant_cuotas or 0) > 1
+                            ),
                         )
                     )
                 ),

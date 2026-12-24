@@ -91,6 +91,8 @@ class MovimientoDashboard(BaseModel):
     cuenta_como: Optional[str] = None
     reintegro_de_id: Optional[UUID] = None
     tipo_espejo: Optional[str] = None
+    cuenta_el: Optional[str] = None
+    fecha_compra: Optional[str] = None
 
 
 class PagoDashboard(BaseModel):
