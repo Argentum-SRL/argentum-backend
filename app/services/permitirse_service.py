@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import math
+from types import SimpleNamespace
 from typing import Any, Set
 from uuid import UUID
 
@@ -474,6 +475,29 @@ def _netos_por_ciclo(
     return netos
 
 
+def _mes_comun_en_dolares(
+    db: Session, usuario: Usuario, ref_hoy: date, es_admin: bool, usa_dolares: bool
+) -> tuple[Decimal, Decimal]:
+    """
+    Lo que gasta en dólares en un mes común (sin suscripciones, con los fijos de un admin) y lo
+    que paga de suscripciones en dólares. Sirve para que pagar con tarjeta en un pago dé igual
+    que con débito. Quien no usa dólares seguido no tiene un mes común en dólares.
+    """
+    comp = calcular_compromisos_mensuales(
+        db,
+        usuario,
+        hoy=ref_hoy,
+        moneda=Moneda.USD,
+        clasificacion=None if es_admin else SimpleNamespace(streams=[]),
+    )
+    gasto = comp.fijos
+    if usa_dolares:
+        gasto += calcular_gasto_variable_tipico(
+            db, usuario, hoy=ref_hoy, moneda=Moneda.USD, streams_c=(None if es_admin else [])
+        )
+    return gasto, comp.suscripciones
+
+
 def _sumar_apartados_ahorro(
     db: Session,
     usuario_id: UUID,
@@ -573,8 +597,10 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
             monto_efectivo_cuota_sql(),
             GrupoCuotas.moneda,
             GrupoCuotas.cantidad_cuotas,
+            Transaccion.suscripcion_id,
         )
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+        .outerjoin(Transaccion, Cuota.transaccion_id == Transaccion.id)
         .where(
             GrupoCuotas.usuario_id == usuario.id,
             Cuota.pagada.is_(False),
@@ -588,11 +614,11 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     for deuda_res in resumen_deudas(db, usuario.id, hoy=ref_hoy).debes:
         for pend in deuda_res.pendientes:
             if pend.fecha > fin_ciclo and pend.monto > Decimal("0"):
-                tx_cuotas.append((pend.fecha, pend.monto, pend.moneda, None))
+                tx_cuotas.append((pend.fecha, pend.monto, pend.moneda, None, None))
 
     tiene_cuotas_usd = any(
         (mon.value if hasattr(mon, "value") else str(mon)).upper() == "USD"
-        for _, _, mon, _ in tx_cuotas
+        for _, _, mon, _, _ in tx_cuotas
     )
     if (usa_dolares or tiene_billetera_usd or tiene_cuotas_usd) and (
         cot_oficial_venta is None or cot_oficial_compra is None
@@ -600,17 +626,24 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
         raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
 
     # Una compra con tarjeta en un pago no es una cuota: es el gasto de siempre del mes en que
-    # vence, y ese gasto ya está descontado en el margen (sobrante o gasto típico).
+    # vence, y ese gasto ya está descontado en el margen (sobrante o gasto típico). Las
+    # suscripciones van aparte porque el margen también las descuenta aparte.
     cuotas_futuras: list[tuple[date, Decimal]] = []
     un_pago_futuros: list[tuple[date, Decimal]] = []
-    for f_venc, m_proy, mon, cant_cuotas in tx_cuotas:
+    susc_futuras: list[tuple[date, Decimal]] = []
+    un_pago_en_dolares = False
+    for f_venc, m_proy, mon, cant_cuotas, susc_id in tx_cuotas:
         m_dec = Decimal(str(m_proy))
         mon_str = mon.value if hasattr(mon, "value") else str(mon).upper()
         if mon_str == "USD" and cot_oficial_venta is not None:
             m_dec = (m_dec * cot_oficial_venta).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
-        (un_pago_futuros if cant_cuotas == 1 else cuotas_futuras).append((f_venc, m_dec))
+        if cant_cuotas != 1:
+            cuotas_futuras.append((f_venc, m_dec))
+            continue
+        un_pago_en_dolares = un_pago_en_dolares or mon_str == "USD"
+        (susc_futuras if susc_id is not None else un_pago_futuros).append((f_venc, m_dec))
 
     # Ciclos futuros k = 1..H (al menos 36 ciclos para horizonte amplio)
     ciclos_futuros: list[tuple[date, date]] = []
@@ -622,9 +655,20 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
 
     liberaciones = liberacion_por_mes(cuotas_futuras, ciclos_futuros)
     # Solo se descuenta aparte lo que pasa del gasto de un mes común (ej. una heladera en un pago)
+    gasto_comun, susc_comunes = gasto_variable + fijos, suscripciones
+    if un_pago_en_dolares and cot_oficial_venta is not None:
+        gasto_usd, susc_usd = _mes_comun_en_dolares(db, usuario, ref_hoy, es_admin, usa_dolares)
+        gasto_comun += gasto_usd * cot_oficial_venta
+        susc_comunes += susc_usd * cot_oficial_venta
     liberaciones = [
-        lib + max(Decimal("0.00"), un_pago - gasto_variable)
-        for lib, un_pago in zip(liberaciones, liberacion_por_mes(un_pago_futuros, ciclos_futuros))
+        (lib + max(CERO_FB, un_pago - gasto_comun) + max(CERO_FB, susc - susc_comunes)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        for lib, un_pago, susc in zip(
+            liberaciones,
+            liberacion_por_mes(un_pago_futuros, ciclos_futuros),
+            liberacion_por_mes(susc_futuras, ciclos_futuros),
+        )
     ]
 
     # 6. Colchón

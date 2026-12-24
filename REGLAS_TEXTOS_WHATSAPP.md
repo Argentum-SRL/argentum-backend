@@ -191,6 +191,7 @@ D13 Consultas:
   Gastos: Este mes (desde el {dd/mm}) gastaste {total} en {n} gastos.
           Lo que más pesó: {cat1} ({monto1}) y {cat2} ({monto2}).
   Sin gastos: Hoy no anotaste gastos.  /  Este mes (desde el {dd/mm}) no encontré gastos de _{palabra}_.  /  El mes pasado (del {dd/mm} al {dd/mm}) no anotaste gastos en {categoria}.
+  Sin gastos pero con compras que cuentan más adelante: Hoy anotaste {total}{ en {categoria} | de _{palabra}_} con tarjeta.  + renglón: Cuenta como gasto el {dd/mm}.  (varias fechas: ... cuando vence cada resumen.  Cuotas sin tarjeta: "para pagar después" en vez de "con tarjeta" y "cuando vence cada pago" en vez de "cuando vence cada resumen".)
   Ingresos y gastos del mes: Este mes (desde el {dd/mm}) entraron {ingresos} y gastaste {gastos}.
   Dólar: Dólar hoy:  + "- Blue: $1.450", "- MEP: $1.400", "- Oficial: $1.050".
   Metas: Tus metas:  + "- {meta}: {actual} de {objetivo} ({p}%)".

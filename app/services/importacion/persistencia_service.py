@@ -105,6 +105,26 @@ def calcular_import_hash(
     return hashlib.sha256(cadena_base.encode("utf-8")).hexdigest()
 
 
+def codigos_libres(
+    db: Session, usuario_id: any, tarjeta_id: any, del_resumen: list[TransaccionCruda]
+) -> dict[str, list[str]]:
+    """
+    Para cada compra del resumen completo, los códigos que todavía no están guardados. Si hay
+    dos compras iguales y una ya está, queda uno: entra la que falta, sin importar cuál se marcó.
+    """
+    vistos: Counter = Counter()
+    libres: dict[str, list[str]] = {}
+    for t in del_resumen:
+        base = calcular_import_hash(
+            usuario_id, tarjeta_id, t.fecha, t.monto, t.descripcion, t.cuota_actual
+        )
+        codigo = hash_de_repetida(base, vistos)
+        libres.setdefault(base, [])
+        if not existe_transaccion_duplicada(db, usuario_id, codigo):
+            libres[base].append(codigo)
+    return libres
+
+
 def hash_de_repetida(hash_val: str, vistos: Counter) -> str:
     """
     Dos compras iguales el mismo día en un resumen son dos compras: la segunda lleva su propio
@@ -330,7 +350,15 @@ def importar_transacciones_resumen(
     
     try:
         # Abrimos un bloque de savepoint anidado para poder hacer rollback total del lote de inserciones
-        vistos: Counter = Counter()
+        # El resumen completo manda; si se pidió algo que no está ahí, vale lo pedido
+        del_resumen = [
+            TransaccionCruda.model_validate(t)
+            for t in (getattr(importacion, "transacciones_parseadas", None) or [])
+        ]
+        libres = {
+            **codigos_libres(db, u_id, t_id, transacciones_crudas),
+            **codigos_libres(db, u_id, t_id, del_resumen),
+        }
         with db.begin_nested():
             for cruda in transacciones_crudas:
                 # Calcular primer vencimiento si es tarjeta de crédito
@@ -350,12 +378,12 @@ def importar_transacciones_resumen(
                     descripcion=cruda.descripcion,
                     cuota_numero=cruda.cuota_actual
                 )
-                hash_val = hash_de_repetida(hash_val, vistos)
-                
-                # 2. Verificar duplicado en la base de datos
-                if existe_transaccion_duplicada(db, u_id, hash_val):
+
+                # 2. Si no queda ningún código libre, esa compra ya estaba guardada
+                if not libres[hash_val]:
                     duplicadas_count += 1
                     continue
+                hash_val = libres[hash_val].pop(0)
                 
                 # 3. Determinar billetera según la moneda de la transacción
                 if cruda.moneda == "USD":

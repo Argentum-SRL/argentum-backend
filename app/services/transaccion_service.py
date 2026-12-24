@@ -763,6 +763,34 @@ def actualizar_transaccion(
     return transaccion
 
 
+def quitar_espejos_de_compra(db: Session, usuario_id: UUID, compra: Transaccion) -> None:
+    """
+    D6: si la compra se borra o se cancela entera, se borran sus espejos reintegro y los
+    espejos parte vuelven a ser un ingreso. Nunca hace commit.
+    """
+    espejos_ids = db.execute(
+        select(Transaccion.id).where(
+            Transaccion.reintegro_de_id == compra.id,
+            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+        )
+    ).scalars().all()
+    for esp_id in espejos_ids:
+        if db.get(Transaccion, esp_id) is not None:
+            eliminar_transaccion(db, usuario_id, esp_id, commit=False)
+
+    from app.services import que_es_plata_service
+    espejos_parte = db.execute(
+        select(Transaccion).where(
+            Transaccion.reintegro_de_id == compra.id,
+            Transaccion.tipo_espejo == "parte",
+        )
+    ).scalars().all()
+    for esp_parte in espejos_parte:
+        que_es_plata_service.revertir_parte(db, esp_parte)
+    if hasattr(compra, "espejos_reintegro"):
+        compra.espejos_reintegro.clear()
+
+
 def eliminar_transaccion(
     db: Session,
     usuario_id: UUID,
@@ -792,28 +820,7 @@ def eliminar_transaccion(
     billeteras_a_bloquear = [transaccion.billetera_id] + list(percepciones_billeteras)
     bloquear_billeteras(db, billeteras_a_bloquear, usuario_id)
 
-    # D6: Si se borra la compra, antes se borran sus espejos reintegro, y los espejos parte revierten a ingreso.
-    espejos_ids = db.execute(
-        select(Transaccion.id).where(
-            Transaccion.reintegro_de_id == transaccion.id,
-            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
-        )
-    ).scalars().all()
-    for esp_id in espejos_ids:
-        if db.get(Transaccion, esp_id) is not None:
-            eliminar_transaccion(db, usuario_id, esp_id, commit=False)
-
-    from app.services import que_es_plata_service
-    espejos_parte = db.execute(
-        select(Transaccion).where(
-            Transaccion.reintegro_de_id == transaccion.id,
-            Transaccion.tipo_espejo == "parte",
-        )
-    ).scalars().all()
-    for esp_parte in espejos_parte:
-        que_es_plata_service.revertir_parte(db, esp_parte)
-    if hasattr(transaccion, "espejos_reintegro"):
-        transaccion.espejos_reintegro.clear()
+    quitar_espejos_de_compra(db, usuario_id, transaccion)
 
     # Manejo de cascada para cuotas
     if transaccion.es_padre_cuotas or transaccion.es_cuota_hija:

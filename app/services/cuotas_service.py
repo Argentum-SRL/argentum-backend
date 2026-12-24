@@ -303,6 +303,13 @@ def cancelar_grupo(
         cuota.monto_proyectado = Decimal("0.00")
         cuota.monto_real = Decimal("0.00")
 
+    # Si no se pagó ninguna, la compra no existió: se van sus reintegros y lo que otro pagó
+    # como su parte vuelve a ser un ingreso, igual que al borrarla.
+    if len(cuotas_pendientes) == len(grupo.cuotas) and grupo.transaccion_padre is not None:
+        from app.services.transaccion_service import quitar_espejos_de_compra
+        quitar_espejos_de_compra(db, usuario_id, grupo.transaccion_padre)
+        grupo.transaccion_padre.reintegro_esperado = None
+
     # 5. Marcar grupo.estado = EstadoGrupoCuotas.CANCELADO
     grupo.estado = EstadoGrupoCuotas.CANCELADO
     # 6. db.commit() o flush
@@ -777,7 +784,15 @@ def actualizar_grupo(
                     detail="El monto nuevo tiene que ser más que lo que ya pagaste."
                 )
 
-        fecha_ref = data.fecha_referencia or hoy
+        # Sin fecha nueva, el día de la compra no cambia. Con cuotas ya pagas, las que faltan
+        # siguen desde el próximo vencimiento.
+        padre = grupo.transaccion_padre
+        if data.fecha_referencia is not None:
+            fecha_ref = data.fecha_referencia
+        elif tarjeta is not None and n_pagadas == 0 and padre is not None:
+            fecha_ref = padre.fecha
+        else:
+            fecha_ref = hoy
 
         # Calcular fecha del próximo vencimiento
         if tarjeta is not None:
@@ -813,8 +828,6 @@ def actualizar_grupo(
 
             if data.fecha_referencia is not None:
                 grupo.transaccion_padre.fecha = data.fecha_referencia
-            else:
-                grupo.transaccion_padre.fecha = fecha_ref
         db.flush()
 
         # Regenerar cuotas desde n_pagadas + 1 hasta cantidad_cuotas

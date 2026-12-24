@@ -42,7 +42,7 @@ from app.models.deuda import (
     MovimientoDeuda,
     TipoMovimientoDeuda,
 )
-from app.models.grupo_cuotas import GrupoCuotas
+from app.models.grupo_cuotas import EstadoGrupoCuotas, GrupoCuotas
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import (
     EstadoVerificacionTransaccion,
@@ -309,6 +309,7 @@ def _cond_cuotas_cuentan(usuario_id: UUID) -> BooleanClauseList:
             Transaccion.es_padre_cuotas.is_(False),
             Transaccion.es_cuota_hija.is_(True),
             cant_cuotas_sq >= 1,
+            Transaccion.monto != 0,  # en cero quedan las canceladas y las prepagadas
             Transaccion.grupo_cuotas_id.not_in(_grupos_sin_confirmar_sq(usuario_id)),
         ),
     )
@@ -391,6 +392,33 @@ def cond_compra_en_espera(
         Transaccion.es_cuota_hija.is_(True),
         Transaccion.fecha > hoy,
         Transaccion.grupo_cuotas_id.is_not(None),
+        Transaccion.grupo_cuotas_id.in_(grupos_sq),
+    )
+
+
+def cond_comprado_en_periodo(
+    usuario_id: UUID, desde: date, hasta: date
+) -> BooleanClauseList:
+    """
+    Condición SQLAlchemy: cuotas de compras hechas entre desde y hasta que cuentan como gasto
+    después de ese período (todavía no vencieron o vencieron más adelante). Sin reintegros.
+    """
+    grupo = aliased(GrupoCuotas)
+    padre_tx = aliased(Transaccion)
+    grupos_sq = (
+        select(grupo.id)
+        .join(padre_tx, grupo.transaccion_padre_id == padre_tx.id)
+        .where(
+            grupo.usuario_id == usuario_id,
+            padre_tx.fecha >= desde,
+            padre_tx.fecha <= hasta,
+        )
+    )
+    return and_(
+        condicion_gasto(usuario_id, hoy=date.max),
+        Transaccion.es_cuota_hija.is_(True),
+        Transaccion.reintegro_de_id.is_(None),
+        Transaccion.fecha > hasta,
         Transaccion.grupo_cuotas_id.in_(grupos_sq),
     )
 
@@ -651,6 +679,7 @@ class ContextoDefiniciones:
     # Lo carga con_perdones solo si hace falta (así nadie sin deudas suma una consulta).
     movimientos_perdon_ids: Set[UUID] = frozenset()
     grupos_sin_confirmar: Set[UUID] = frozenset()
+    grupos_cancelados: Set[UUID] = frozenset()
 
 
 def cargar_contexto(
@@ -671,6 +700,7 @@ def cargar_contexto(
             GrupoCuotas.id,
             GrupoCuotas.cantidad_cuotas,
             padre_tx.estado_verificacion,
+            GrupoCuotas.estado,
         )
         .outerjoin(padre_tx, GrupoCuotas.transaccion_padre_id == padre_tx.id)
         .where(GrupoCuotas.usuario_id == usuario_id)
@@ -725,6 +755,7 @@ def cargar_contexto(
         subcategoria_reintegros_ids=subcat_reintegros_set,
         subcategoria_paso_ids=subcat_paso_set,
         grupos_sin_confirmar=grupos_sin_confirmar,
+        grupos_cancelados=frozenset(g[0] for g in grupos if g[3] == EstadoGrupoCuotas.CANCELADO),
     )
 
 
@@ -749,6 +780,12 @@ def con_perdones(db: Session, ctx: ContextoDefiniciones, txs: Any) -> ContextoDe
     return replace(ctx, movimientos_perdon_ids=frozenset(perdones))
 
 
+def cuota_en_cero(tx: Any) -> bool:
+    """La cuota quedó en cero porque la compra se canceló o se prepagó: no cuenta ni se ve."""
+    monto = getattr(tx, "monto", None)
+    return bool(getattr(tx, "es_cuota_hija", False)) and monto is not None and monto == 0
+
+
 def _cuota_cuenta_en_memoria(tx: Any, ctx: ContextoDefiniciones) -> bool:
     """Regla de cuotas en memoria compartida entre es_gasto y es_ingreso."""
     es_padre = getattr(tx, "es_padre_cuotas", False)
@@ -761,7 +798,7 @@ def _cuota_cuenta_en_memoria(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if es_hija:
         if cant_cuotas is None or cant_cuotas < 1:
             return False
-        if gid in ctx.grupos_sin_confirmar:
+        if gid in ctx.grupos_sin_confirmar or cuota_en_cero(tx):
             return False
     return True
 
@@ -855,7 +892,7 @@ def es_gasto_por_compra(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if es_padre:
         gid = getattr(tx, "grupo_cuotas_id", None)
         cant_cuotas = ctx.grupos_cuotas_cantidades.get(gid) if gid else None
-        if cant_cuotas != 1:
+        if cant_cuotas != 1 or gid in ctx.grupos_cancelados:
             return False
 
     # 7. Estado propio nulo o confirmada
@@ -957,6 +994,7 @@ def visible_en_historial(tx: Any, ctx: ContextoDefiniciones) -> bool:
     Aplica exactamente la regla 6 de condicion_gasto:
     - No se ven los padres de cuotas (ni en 1 cuota ni en varias).
     - No se ven las hijas huérfanas sin grupo de cuotas válido.
+    - No se ven las cuotas en cero de una compra cancelada o prepagada.
     - Se ve todo lo demás (transacciones normales y cuotas hijas —de 1 o más cuotas— en su
       respectivo vencimiento o fecha de pago adelantado).
     - Deudas (7.1 T4b): el perdón anota dos transacciones del mismo monto que no mueven plata
@@ -976,7 +1014,7 @@ def visible_en_historial(tx: Any, ctx: ContextoDefiniciones) -> bool:
     if es_padre:
         return False
     elif es_hija:
-        if cant_cuotas is None or cant_cuotas < 1:
+        if cant_cuotas is None or cant_cuotas < 1 or cuota_en_cero(tx):
             return False
 
     return True
