@@ -199,7 +199,7 @@ def entorno(db: Session):
     }
 
 
-def test_1_cuota_credito_va_a_proximos_y_cuenta_al_vencer_o_adelantar(
+def test_1_cuota_credito_se_ve_el_dia_de_la_compra_y_cuenta_al_vencer_o_adelantar(
     db: Session, entorno, monkeypatch
 ):
     u = entorno["usuario"]
@@ -255,7 +255,7 @@ def test_1_cuota_credito_va_a_proximos_y_cuenta_al_vencer_o_adelantar(
         ),
     )
 
-    # 1. En noviembre (antes del 10/12): NO cuenta como egreso, está en Próximos, sin sufijo "1/1"
+    # 1. En noviembre (antes del 10/12): NO cuenta como egreso; se ve el día de la compra, sin sufijo "1/1"
     movs_nov = historial_service.listar_movimientos(
         db=db,
         usuario_id=u.id,
@@ -264,11 +264,11 @@ def test_1_cuota_credito_va_a_proximos_y_cuenta_al_vencer_o_adelantar(
         fecha_hasta=date(2026, 12, 31),
         hoy=hoy_compra,
     )
-    assert movs_nov.total_items == 0
+    assert movs_nov.total_items == 1 and movs_nov.proximos_total == 0
     assert movs_nov.totales["ARS"].gastos == Decimal("0.00")
-    assert movs_nov.proximos_total == 1
-    prox = movs_nov.proximos[0]
-    assert prox.fecha == date(2026, 12, 10)
+    prox = movs_nov.items[0]
+    assert prox.fecha == hoy_compra and prox.cuenta_como == "nada"
+    assert prox.cuenta_el == date(2026, 12, 10)
     assert prox.titulo == "Coto"
     assert prox.descripcion == "Coto"
     assert prox.cuota_texto is None
@@ -323,7 +323,7 @@ def test_1_cuota_credito_va_a_proximos_y_cuenta_al_vencer_o_adelantar(
     uso_nov_adel = presupuesto_service.uso_periodo(db, presu, per_nov, hoy=fecha_pago, usuario=u)
     assert uso_nov_adel.mostrado == Decimal("50000.00")
 
-    # 4. Si se borra el pago adelantado, la compra en 1 cuota vuelve a 10/12 (Próximos)
+    # 4. Si se borra el pago adelantado, la compra en 1 cuota vuelve a contar el 10/12 y se ve el día de la compra
     transaccion_service.eliminar_transaccion(db, u.id, res_pago.id)
     movs_rev = historial_service.listar_movimientos(
         db=db,
@@ -334,8 +334,9 @@ def test_1_cuota_credito_va_a_proximos_y_cuenta_al_vencer_o_adelantar(
         hoy=fecha_pago,
     )
     assert movs_rev.totales["ARS"].gastos == Decimal("0.00")
-    assert movs_rev.proximos_total == 1
-    assert movs_rev.proximos[0].fecha == date(2026, 12, 10)
+    assert movs_rev.proximos_total == 0
+    vuelta = next(m for m in movs_rev.items if m.titulo == "Coto")
+    assert vuelta.fecha == hoy_compra and vuelta.cuenta_el == date(2026, 12, 10)
     assert compra.id is not None
 
 

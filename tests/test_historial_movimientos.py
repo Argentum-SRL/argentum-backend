@@ -586,13 +586,13 @@ def fixtures_historial(db_session: Session):
 def test_caso_a_modo_general_sin_filtros(db_session: Session, fixtures_historial):
     """
     a) Modo general del 01/10 al 31/10, sin filtros:
-       11 ítems con estas descripciones y etiquetas exactas:
-       Súper Gasto, Farmacia Gasto, "Zapatillas 1/3" Gasto (cuota_texto "1/3"), Pago de tarjeta,
+       10 ítems (Gimnasio va en Próximos) con estas descripciones y etiquetas exactas:
+       Súper Gasto, Farmacia Compra con tarjeta (cuenta el 4/11), "Zapatillas 1/3" Gasto (cuota_texto "1/3"), Pago de tarjeta,
        "Galicia → Mercado Pago" Transferencia (neutro), Aporte a meta, Rendimiento (entra),
        Ajuste de saldo (sale, monto 1.000), Sueldo Ingreso, Kiosco Por confirmar, Gimnasio Programado.
        Cada aclaración igual al texto exacto de la decisión 4.
-       No aparecen el padre de Zapatillas ni la hija de Farmacia.
-       Totales ARS: gastos 60000.00, ingresos 200000.00, balance 140000.00; USD en 0.
+       No aparecen el padre de Zapatillas ni dos veces Farmacia.
+       Totales ARS: gastos 30000.00, ingresos 200000.00, balance 170000.00; USD en 0.
        Fechas no crecientes, primer ítem Gimnasio.
     """
     usuario = fixtures_historial["usuario"]
@@ -607,8 +607,8 @@ def test_caso_a_modo_general_sin_filtros(db_session: Session, fixtures_historial
         hoy=hoy,
     )
 
-    assert res.total_items == 9
-    assert len(res.items) == 9
+    assert res.total_items == 10
+    assert len(res.items) == 10
 
     # Fechas no crecientes y primer ítem Kiosco
     assert res.items[0].descripcion == "Kiosco"
@@ -668,10 +668,17 @@ def test_caso_a_modo_general_sin_filtros(db_session: Session, fixtures_historial
     assert items_map["Súper"].cuenta_como == "gasto"
     assert items_map["Súper"].aclaracion is None
 
-    # No aparecen el padre de Zapatillas ni el padre de Farmacia (Farmacia vence el 04/11)
+    # Farmacia (03/10, en un pago) vence el 04/11: se ve el día de la compra y todavía no suma
+    assert items_map["Farmacia"].fecha == date(2026, 10, 3)
+    assert items_map["Farmacia"].etiqueta == "Compra con tarjeta"
+    assert items_map["Farmacia"].cuenta_como == "nada"
+    assert items_map["Farmacia"].aclaracion == "Cuenta el 4/11"
+    assert items_map["Farmacia"].cuenta_el == date(2026, 11, 4)
+
+    # No aparece el padre de Zapatillas y Farmacia es una sola fila
     descs = [it.descripcion for it in res.items]
     assert "Zapatillas" not in descs
-    assert "Farmacia" not in descs
+    assert descs.count("Farmacia") == 1
     assert "Farmacia 1/1" not in descs
 
     # Totales ARS y USD (Súper 20k + Zapatillas 1/3 10k = 30k; Farmacia entra en noviembre)
@@ -684,7 +691,7 @@ def test_caso_a_modo_general_sin_filtros(db_session: Session, fixtures_historial
 
 
 def test_caso_b_paginado(db_session: Session, fixtures_historial):
-    """b) Mismo pedido con skip 0 y limit 4: 4 ítems, hay_mas True, total_items 9 y los mismos totales."""
+    """b) Mismo pedido con skip 0 y limit 4: 4 ítems, hay_mas True, total_items 10 y los mismos totales."""
     usuario = fixtures_historial["usuario"]
     hoy = date(2026, 10, 15)
 
@@ -701,14 +708,14 @@ def test_caso_b_paginado(db_session: Session, fixtures_historial):
 
     assert len(res.items) == 4
     assert res.hay_mas is True
-    assert res.total_items == 9
+    assert res.total_items == 10
     assert res.totales["ARS"].gastos == Decimal("30000.00")
     assert res.totales["ARS"].ingresos == Decimal("200000.00")
     assert res.totales["ARS"].balance == Decimal("170000.00")
 
 
 def test_caso_c_filtro_tipo_egreso(db_session: Session, fixtures_historial):
-    """c) tipo=egreso: 5 ítems, ninguno de clase distinta de "transaccion"."""
+    """c) tipo=egreso: 6 ítems, ninguno de clase distinta de "transaccion"."""
     usuario = fixtures_historial["usuario"]
     hoy = date(2026, 10, 15)
 
@@ -722,8 +729,8 @@ def test_caso_c_filtro_tipo_egreso(db_session: Session, fixtures_historial):
         hoy=hoy,
     )
 
-    assert res.total_items == 5
-    assert len(res.items) == 5
+    assert res.total_items == 6
+    assert len(res.items) == 6
     assert res.proximos_total == 1
     assert all(it.clase == "transaccion" for it in res.items)
 
@@ -986,7 +993,8 @@ def test_caso_i_get_dashboard_resumen(db_session: Session, fixtures_historial):
 
     assert "Súper" in descs
     assert "Zapatillas 1/3" in descs
-    assert "Farmacia" not in descs  # vence el 04/11 (futuro respecto de hoy 15/10)
+    farmacia = next(m for m in ultimos if m["descripcion"] == "Farmacia")
+    assert farmacia["cuenta_como"] == "nada" and farmacia["cuenta_el"]  # cuenta recién el 04/11
     assert "Gimnasio" not in descs
     assert all("etiqueta" in m and m["etiqueta"] for m in ultimos)
 
@@ -1009,7 +1017,7 @@ def test_caso_j_endpoint_movimientos(db_session: Session, fixtures_historial, mo
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["total_items"] == 9
+        assert data["total_items"] == 10
         assert data["proximos_total"] == 1
         assert data["totales"]["ARS"]["gastos"] == 30000.00
         assert data["totales"]["ARS"]["ingresos"] == 200000.00
