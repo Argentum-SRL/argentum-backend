@@ -115,9 +115,13 @@ def rehacer_pago_editado(
         if tarjeta is not None:
             # Las devoluciones a favor también cuentan para no pagar por encima de lo debido
             moneda_pago = pago.moneda_original if pago.moneda_original is not None else pago.moneda
-            pendiente = pago_resumen_service._pendiente_hasta(db, tarjeta, moneda_pago, venc)
-            if pendiente.total < Decimal("0"):
-                sobra -= pendiente.total
+            # Se mira en el último resumen que ya tiene un pago: ahí queda a favor lo que este pago desplazó
+            ids = _pagos_posteriores(db, pago, tarjeta_id)
+            pagados = db.query(Transaccion.pago_resumen_vencimiento).filter(Transaccion.id.in_(ids))
+            ultimo = max([venc, *(fila[0] for fila in pagados)])
+            a_favor = pago_resumen_service._pendiente_hasta(db, tarjeta, moneda_pago, ultimo).total
+            if a_favor < Decimal("0"):
+                sobra -= a_favor
     return sobra
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import Decimal
+import itertools
 import random
 from uuid import uuid4
 
@@ -285,6 +286,102 @@ def test_lo_que_ya_estaba_a_favor_no_cuenta(db: Session, cual):
     assert (caso.deuda(), salio(caso)) == (D("-25000"), D("250000"))
 
 
+@pytest.mark.parametrize("cuando", ["antes", "despues"])
+@pytest.mark.parametrize("de_octubre, de_noviembre", itertools.product((0, 5, 25), (0, 10, 30)))
+@pytest.mark.parametrize("pagado", [40, 100])
+def test_subir_un_pago_viejo_con_el_siguiente_ya_pagado(db: Session, pagado, de_octubre, de_noviembre, cuando):
+    """No se debe nada y hay devoluciones, antes o después del primer pago. Lo que se suma es diferencia, entero."""
+    caso = Caso(db)
+    caso.compra(0, "100000")
+    caso.compra(1, "100000")
+    if de_octubre:
+        caso.compra(0, f"-{de_octubre}000")
+    if de_noviembre and cuando == "antes":
+        caso.compra(1, f"-{de_noviembre}000")
+    primero = min(pagado, 100 - de_octubre) * 1000
+    viejo = caso.pagar(0, str(primero))
+    if de_noviembre and cuando == "despues":
+        caso.compra(1, f"-{de_noviembre}000")
+    caso.pagar(1, str(caso.deuda()))
+    assert caso.deuda() == 0
+    visto = pago_resumen_editar_service.ver_pago(db, caso.u.id, viejo.id, monto_total=D(primero + 20000))
+    assert visto.diferencia_monto == D("20000")
+    total(caso, viejo, str(primero + 20000))
+    assert (partes(caso, viejo), caso.deuda()) == ((D(primero), D("20000")), 0)
+    total(caso, viejo, str(primero))
+    assert (partes(caso, viejo), caso.deuda(), caso.saldos()) == ((D(primero), 0), 0, [])
+
+
+def test_el_siguiente_habia_cubierto_deuda_mas_vieja(db: Session):
+    """Se deben 60.000: al subir noviembre de 40.000 a 140.000 entran esos 60.000 y 40.000 son diferencia."""
+    caso = Caso(db)
+    for n, devuelto in enumerate(("0", "90000", "10000")):
+        caso.compra(n, "100000")
+        if devuelto != "0":
+            caso.compra(n, f"-{devuelto}")
+    noviembre = caso.pagar(1, "40000")
+    caso.pagar(2, "100000")
+    assert caso.deuda() == D("60000")
+    total(caso, noviembre, "90000")
+    assert (partes(caso, noviembre), caso.deuda()) == ((D("90000"), 0), D("10000"))
+    total(caso, noviembre, "140000")
+    assert (partes(caso, noviembre), caso.deuda(), salio(caso)) == ((D("100000"), D("40000")), 0, D("240000"))
+    total(caso, noviembre, "40000")
+    assert (partes(caso, noviembre), caso.deuda()) == ((D("40000"), 0), D("60000"))
+
+
+@pytest.mark.parametrize("semilla", range(12))
+def test_subir_un_pago_entre_devoluciones_grandes(db: Session, semilla):
+    """Tres resúmenes de 100.000 con devoluciones de hasta 90.000: nunca es diferencia si todavía se debe."""
+    azar = random.Random(semilla)
+    for _ in range(12):
+        caso, compras, pagos = Caso(db), [], []
+
+        def comprar(n, miles):
+            caso.compra(n, miles * 1000)
+            compras.append((n, miles * 1000))
+
+        for n in range(3):
+            comprar(n, 100)
+            if azar.random() < 0.6:
+                comprar(n, -azar.choice([10, 30, 60, 90]))
+            monto = azar.choice([20, 40, 70, 100, 130, 160]) * 1000
+            if azar.random() < 0.8 and monto <= caso.deuda(ARS, n):
+                pagos.append((caso.pagar(n, monto), n, monto))
+            if azar.random() < 0.25:
+                comprar(azar.randint(0, n), -azar.choice([10, 30]))
+        if not pagos:
+            continue
+        pago, resumen, monto = azar.choice(pagos)
+        ultimo = max(n for _p, n, _m in pagos)
+        entra = min(
+            sum(m for n, m in compras if n <= r and (r == ultimo or m > 0)) - sum(m for _p, n, m in pagos if n <= r)
+            for r in {resumen} | {n for _p, n, _m in pagos if n > resumen}
+        )
+        sube = azar.choice([10, 20, 50, 100]) * 1000
+        entra = min(max(entra, 0), sube)
+        antes = caso.deuda()
+        total(caso, pago, monto + sube)
+        assert partes(caso, pago) == (monto + entra, sube - entra), (compras, pagos, sube)
+        assert caso.deuda() == antes - entra
+
+
+@pytest.mark.parametrize("moneda, otra", [(ARS, USD), (USD, ARS)])
+def test_cambiar_la_moneda_con_el_siguiente_ya_pagado(db: Session, moneda, otra):
+    """En la otra moneda se deben 60.000 que el pago de noviembre no cubrió: el pago entra y lo demás es diferencia."""
+    caso = Caso(db)
+    for n, devuelto in enumerate(("0", "90000", "10000")):
+        caso.compra(n, "100000", otra)
+        if devuelto != "0":
+            caso.compra(n, f"-{devuelto}", otra)
+    caso.compra(1, "100000", moneda)
+    caso.pagar(2, "140000", otra)
+    pago = caso.pagar(1, "100000", moneda)
+    editar(caso, pago, True, monto_total_pago=D("100000"), moneda=otra, billetera_id=caso.cuentas[otra].id)
+    assert partes(caso, pago) == (D("60000"), D("40000"))
+    assert (caso.deuda(otra), caso.deuda(moneda)) == (0, D("100000"))
+
+
 def test_lo_que_ya_estaba_de_mas_no_se_corrige_solo(db: Session):
     """Editado antes de este arreglo: 105.000 para 100.000. Solo cuenta como diferencia lo que se suma ahora."""
     caso = Caso(db)
@@ -425,7 +522,7 @@ def test_un_pago_de_otra_persona_no_se_ve(web):
 
 # ---------------------------------------------------------------- todo mezclado
 
-def mezclar_con_diferencias(db: Session, semilla: int, con_devoluciones=False):
+def mezclar_con_diferencias(db: Session, semilla: int, con_devoluciones=0.0):
     """Se suben y se bajan totales sin mirar si entran. La plata que sale es la suma de los totales."""
     azar = random.Random(semilla)
     caso = Caso(db, azar.choice([5, 15, 20, 29, 31]), azar.choice([1, 10, 11, 28, 31]),
@@ -434,12 +531,17 @@ def mezclar_con_diferencias(db: Session, semilla: int, con_devoluciones=False):
     compras = []  # (moneda, resumen, monto), una por cuota
 
     def lugar(moneda, resumen):
-        """Lo más que se puede sumar a un pago de ese resumen: lo comprado menos lo pagado hasta cada resumen."""
-        return max(D(0), min(
-            sum((m for x, n, m in compras if x == moneda and n <= r), D(0))
-            - sum((D(v[0].monto) for v in vivos if v[1] == moneda and v[3] <= r), D(0))
-            for r in range(resumen, len(caso.vencs))
-        ))
+        """
+        Lo más que se puede sumar a un pago de ese resumen sin pagar más que la deuda: lo comprado menos lo pagado
+        hasta el último resumen con un pago. En los del medio las devoluciones no achican el lugar: pasan al siguiente.
+        """
+        vencs = {resumen} | {v[3] for v in vivos if v[1] == moneda and v[3] > resumen}
+
+        def falta(r, con_devoluciones):
+            return (sum((m for x, n, m in compras if x == moneda and n <= r and (con_devoluciones or m > 0)), D(0))
+                    - sum((D(v[0].monto) for v in vivos if v[1] == moneda and v[3] <= r), D(0)))
+
+        return max(D(0), min(falta(r, r == max(vencs)) for r in vencs))
 
     def controlar():
         for moneda, cuenta in caso.cuentas.items():
@@ -454,7 +556,7 @@ def mezclar_con_diferencias(db: Session, semilla: int, con_devoluciones=False):
         accion, moneda, resumen = azar.choice("CCPPPEEEEB"), azar.choice([ARS, ARS, USD]), azar.randrange(5)
         if accion == "C":
             monto, cuotas = D(azar.randint(1, 1_000_000)) / 100, azar.choice([1, 1, 3])
-            if con_devoluciones and azar.random() < 0.3:
+            if con_devoluciones and azar.random() < con_devoluciones:
                 monto = -(monto / azar.choice([1, 10])).quantize(D("0.01")) or D("-0.01")
             caso.compra(resumen, monto, moneda, cuotas)
             comprado[moneda] += monto * cuotas
@@ -480,7 +582,7 @@ def mezclar_con_diferencias(db: Session, semilla: int, con_devoluciones=False):
                 assert quedo == (pago_antes, dif_antes)
             elif nuevo <= pago_antes:
                 assert quedo == (nuevo, 0)
-            elif not con_devoluciones:
+            else:
                 assert quedo[0] == min(nuevo, pago_antes + entra)
         elif accion == "B" and vivos:
             caso.borrar(vivos.pop(azar.randrange(len(vivos)))[0])
@@ -500,4 +602,4 @@ def test_en_cualquier_orden(db: Session, semilla):
 
 @pytest.mark.parametrize("semilla", range(40))
 def test_en_cualquier_orden_con_devoluciones(db: Session, semilla):
-    mezclar_con_diferencias(db, semilla, con_devoluciones=True)
+    mezclar_con_diferencias(db, semilla, con_devoluciones=0.3 if semilla % 2 else 0.6)

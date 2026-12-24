@@ -43,4 +43,4 @@ def test_editar_en_cualquier_orden_pg(db, monkeypatch, semilla):
 def test_editar_de_mas_en_cualquier_orden_pg(db, monkeypatch, semilla):
     """Lo que sobra se mide y se deshace adentro de la misma operación (SAVEPOINT de verdad)."""
     fijar_hoy(monkeypatch, date(2030, 6, 1))
-    mezclar_con_diferencias(db, semilla, con_devoluciones=semilla % 2 == 1)
+    mezclar_con_diferencias(db, semilla, con_devoluciones=semilla % 2 * 0.5)
