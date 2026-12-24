@@ -35,6 +35,8 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
 
 ### Dashboard y Disponible libre (fase_dash_ciclo)
 - Las cards del dashboard web muestran lo que pasa en el ciclo actual del usuario (del inicio al fin del ciclo). "Disponible libre" resta exactamente los compromisos impagos de "Próximos pagos" sin recortar (app/services/pagos_proximos_service.py). El disponible es uno solo: pagos_proximos_service.calcular_disponible_libre. contexto_financiero_service._calcular_saldo_disponible_sync lo envuelve para WhatsApp, el contexto de la IA, tools y "¿Me lo puedo permitir?". dashboard_service.calcular_saldo_disponible_ciclo_actual no tiene llamadas (código muerto, se borra en el Bloque E).
+- El pago de un resumen cubre solo su moneda (si es un pago pesificado de dólares con pesos, cubre dólares y deja pendiente lo de pesos).
+- Una suscripción con tarjeta cuenta en próximos pagos y en el disponible libre solo si el resumen en que cae su próximo cobro vence dentro del ciclo.
 
 ### Presupuestos y metas (fase_ea_presupuestos)
 - **Fuente única del usado**: `presupuesto_service.uso_periodo` y `presupuesto_service.uso_actual` son los únicos lectores del gasto de un presupuesto (usando `calcular_gasto_en_periodo(..., hoy=...)`). `UsoPeriodo` expone `calculado`, `mostrado` (recortado a 0 si el período tiene más reintegros que gastos, D-P8), `supera_limite` y `porcentaje`.
@@ -70,6 +72,7 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
 
 ### ¿Cómo llegás a fin de mes? (fase_h2a_tarjeta_fin_de_mes)
 - Un solo número de plata libre en el inicio (el Disponible libre); el rango se calcula al fin del ciclo sumando los cobros regulares que caen dentro del ciclo; la tarjeta aparece solo con estado "completo"; la línea "Hasta tu cobro..." solo si el cobro cae dentro del ciclo; la línea del saldo del ciclo va en la tarjeta de saldo; WhatsApp usa la misma función y sin rango contesta con el libre de hoy.
+- **Cobros esperados (`app/services/cobros_esperados_service.py`)**: calcula qué cobros habituales en pesos faltan entrar mediante turnos por fuente, con tolerancia de 7 días (3 si cobra cada 7 días, 6 si cobra cada 14 días). Un cobro adelantado entra en su turno y ya cuenta como cobrado; un turno atrasado se sigue esperando hasta 7 días después y luego deja de sumarse (mientras está atrasado, `libre_hasta_cobro` queda en `None`). Soporta cobros mensuales, quincena (por días del mes o cada 14 días), semana y aguinaldo (30/6 y 18/12, o el día del año anterior si cayó en junio o diciembre). Lo cobrado parcialmente (< 70%) descuenta lo ya recibido y suma solo lo que falta. Quien cobra casi todos los días (5 o más fechas distintas cada 30 días) o sin fechas regulares no suma cobros esperados. En `fin_de_mes_textos.py`, con más de un cobro pendiente en el ciclo la tarjeta muestra los `{n}` cobros que faltan; con atraso, la tarjeta (si es uno) y WhatsApp aclaran que el cobro del `{dd/mm}` todavía no entró.
 
 ### Pesificación y transferencias (fase_ec2_front_sin_cuentas)
 - `calcular_montos_pesificacion` única en `pago_resumen_service.py`.

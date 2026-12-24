@@ -1,0 +1,522 @@
+"""
+app/services/cobros_esperados_service.py — Cobros habituales en pesos pendientes de entrar.
+
+Cada fuente de ingreso tiene turnos (fechas en que suele cobrar). Cada cobro real se asigna
+al turno más cercano dentro de la tolerancia. Un turno cubierto cuenta como cobrado aunque
+haya entrado adelantado; uno vacío se sigue esperando hasta la tolerancia después de su fecha.
+"""
+from __future__ import annotations
+
+import calendar
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from app.models.subcategoria import Subcategoria
+from app.models.transaccion import Transaccion
+from app.models.usuario import Usuario
+from app.services.definiciones_service import condicion_ingreso
+from app.services.ingreso_habitual_service import (
+    PARECIDO_MINIMO_COBRO,
+    TOLERANCIA_COBRO_DIAS,
+    ResultadoIngresoHabitual,
+    calcular_estadisticas_serie,
+    calcular_mediana,
+)
+
+
+@dataclass(frozen=True)
+class CobroEsperado:
+    """Cobro habitual pendiente de entrar en un turno."""
+    fecha: date
+    monto: Decimal
+
+
+@dataclass(frozen=True)
+class Turno:
+    """Turno de cobro con lo recibido hasta el momento (uso interno)."""
+    fecha: date
+    recibido: Decimal
+    cobros: int
+
+
+def dia_de_cobro(fechas: list[date]) -> int | None:
+    """
+    Deduce el día del mes habitual de cobro.
+    Con menos de 3 fechas devuelve None. Toma las 3 más recientes y devuelve
+    el día del medio tras ordenar esos 3 días.
+    """
+    if len(fechas) < 3:
+        return None
+    ultimas_3 = sorted(fechas)[-3:]
+    dias = sorted([f.day for f in ultimas_3])
+    return dias[1]
+
+
+def proxima_fecha_con_dia(hoy: date, dia: int) -> date:
+    """
+    Devuelve la primera fecha estrictamente posterior a hoy cuyo día es min(dia, último día de su mes).
+    """
+    ultimo_dia = calendar.monthrange(hoy.year, hoy.month)[1]
+    candidata = date(hoy.year, hoy.month, min(dia, ultimo_dia))
+    if candidata > hoy:
+        return candidata
+
+    # Avanzar al mes siguiente
+    if hoy.month == 12:
+        next_year = hoy.year + 1
+        next_month = 1
+    else:
+        next_year = hoy.year
+        next_month = hoy.month + 1
+    ultimo_dia_next = calendar.monthrange(next_year, next_month)[1]
+    return date(next_year, next_month, min(dia, ultimo_dia_next))
+
+
+def asignar_a_turnos(
+    cobros: list[tuple[date, Decimal]],
+    fechas: list[date],
+    tolerancia: int,
+) -> list[Turno]:
+    """
+    Asigna cada cobro a la fecha de turno más cercana dentro de la tolerancia
+    (en empate, la anterior). Devuelve todos los turnos ordenados por fecha.
+    """
+    fechas_ord = sorted(set(fechas))
+    if not fechas_ord:
+        return []
+
+    recibido: dict[date, Decimal] = {f: Decimal("0") for f in fechas_ord}
+    cantidad: dict[date, int] = {f: 0 for f in fechas_ord}
+
+    for fecha_cobro, monto in cobros:
+        mejor = min(fechas_ord, key=lambda ft: (abs((fecha_cobro - ft).days), ft))
+        if abs((fecha_cobro - mejor).days) <= tolerancia:
+            recibido[mejor] += monto if isinstance(monto, Decimal) else Decimal(str(monto))
+            cantidad[mejor] += 1
+
+    return [
+        Turno(fecha=f, recibido=recibido[f], cobros=cantidad[f])
+        for f in fechas_ord
+    ]
+
+
+def fechas_mensuales(dia: int, desde: date, hasta: date) -> list[date]:
+    """Devuelve el día `dia` de cada mes entre `desde` y `hasta`, acotado al último día del mes."""
+    if desde > hasta:
+        return []
+
+    resultado: list[date] = []
+    anio, mes = desde.year, desde.month
+    while (anio, mes) <= (hasta.year, hasta.month):
+        ultimo_dia = calendar.monthrange(anio, mes)[1]
+        candidata = date(anio, mes, min(dia, ultimo_dia))
+        if desde <= candidata <= hasta:
+            resultado.append(candidata)
+        if mes == 12:
+            anio += 1
+            mes = 1
+        else:
+            mes += 1
+    return resultado
+
+
+def paso_fijo(fechas: list[date]) -> int | None:
+    """
+    Devuelve 7 o 14 si los cobros siguen ese paso fijo en días.
+    Requiere al menos 5 fechas distintas (4 saltos).
+    """
+    unicas = sorted(set(fechas))
+    if len(unicas) < 5:
+        return None
+
+    saltos = [(unicas[i + 1] - unicas[i]).days for i in range(len(unicas) - 1)]
+    n_saltos = len(saltos)
+
+    en_rango_7 = sum(1 for s in saltos if 5 <= s <= 9)
+    if en_rango_7 * 4 >= n_saltos * 3:
+        return 7
+
+    en_rango_14 = sum(1 for s in saltos if 13 <= s <= 15)
+    if en_rango_14 * 4 >= n_saltos * 3:
+        conteo_semana: dict[int, int] = {}
+        for f in unicas:
+            sem = f.weekday()
+            conteo_semana[sem] = conteo_semana.get(sem, 0) + 1
+        if max(conteo_semana.values()) * 4 >= len(unicas) * 3:
+            return 14
+
+    return None
+
+
+def _inicio_circular(dias_ordenados: list[int]) -> int:
+    """Devuelve el día que sigue al salto circular más grande en un círculo de 31."""
+    if len(dias_ordenados) == 1:
+        return dias_ordenados[0]
+
+    mejor_salto = -1
+    inicio = dias_ordenados[0]
+    n = len(dias_ordenados)
+    for i in range(n):
+        actual = dias_ordenados[i]
+        siguiente = dias_ordenados[(i + 1) % n]
+        salto = (siguiente - actual) % 31
+        if salto > mejor_salto:
+            mejor_salto = salto
+            inicio = siguiente
+    return inicio
+
+
+def _procesar_grupo_dias(fechas_grupo: list[date]) -> list[int]:
+    """Parte recursivamente un grupo de fechas en el círculo de 31 y devuelve sus días válidos."""
+    if not fechas_grupo:
+        return []
+
+    dias_distintos = sorted({f.day for f in fechas_grupo})
+    inicio = _inicio_circular(dias_distintos)
+
+    fechas_por_mes: dict[tuple[int, int], set[date]] = {}
+    posiciones_cobros: list[int] = []
+    for f in fechas_grupo:
+        pos = (f.day - inicio) % 31
+        posiciones_cobros.append(pos)
+        f_corrida = f - timedelta(days=inicio - 1)
+        mes_grupo = (f_corrida.year, f_corrida.month)
+        fechas_por_mes.setdefault(mes_grupo, set()).add(f)
+
+    posiciones_distintas = sorted(set(posiciones_cobros))
+    cants_por_mes = [Decimal(len(fs)) for fs in fechas_por_mes.values()]
+    mediana_fechas = calcular_mediana(cants_por_mes)
+
+    if mediana_fechas >= Decimal("2") and (posiciones_distintas[-1] - posiciones_distintas[0]) > 7:
+        idx_corte = max(
+            range(len(posiciones_distintas) - 1),
+            key=lambda i: posiciones_distintas[i + 1] - posiciones_distintas[i],
+        )
+        corte = posiciones_distintas[idx_corte]
+        parte_1 = [f for f in fechas_grupo if (f.day - inicio) % 31 <= corte]
+        parte_2 = [f for f in fechas_grupo if (f.day - inicio) % 31 > corte]
+        return _procesar_grupo_dias(parte_1) + _procesar_grupo_dias(parte_2)
+
+    if len(fechas_por_mes) < 3:
+        return []
+
+    posiciones_cobros.sort()
+    pos_mediana_baja = posiciones_cobros[(len(posiciones_cobros) - 1) // 2]
+    dia_grupo = (inicio + pos_mediana_baja - 1) % 31 + 1
+    return [dia_grupo]
+
+
+def dias_del_mes(cobros: list[tuple[date, Decimal]]) -> list[int]:
+    """Deduce los días del mes habituales de cobro agrupando en un círculo de 31."""
+    if not cobros:
+        return []
+    fechas = [f for f, _ in cobros]
+    return sorted(set(_procesar_grupo_dias(fechas)))
+
+
+def monto_del_turno(
+    turnos: list[Turno],
+    hoy: date,
+    tolerancia: int,
+    regular: bool,
+    monto_regular: Decimal | None,
+) -> Decimal:
+    """Estima cuánto se espera cobrar por turno mirando los turnos con cobros."""
+    con_cobros = [t for t in sorted(turnos, key=lambda t: t.fecha) if t.cobros > 0]
+    if not con_cobros:
+        return monto_regular if monto_regular is not None else Decimal("0")
+
+    se_saco_ultimo = False
+    if len(con_cobros) >= 2:
+        ultimo = con_cobros[-1]
+        anterior = con_cobros[-2]
+        abierto = hoy <= ultimo.fecha + timedelta(days=tolerancia)
+        incompleto = ultimo.recibido < anterior.recibido * PARECIDO_MINIMO_COBRO
+        inflado = ultimo.cobros > anterior.cobros and ultimo.recibido > anterior.recibido
+        if abierto and (incompleto or inflado):
+            con_cobros.pop()
+            se_saco_ultimo = True
+
+    if regular:
+        if se_saco_ultimo:
+            return con_cobros[-1].recibido
+        return monto_regular if monto_regular is not None else con_cobros[-1].recibido
+
+    ultimos = [t.recibido for t in con_cobros[-3:]]
+    _, _, cv = calcular_estadisticas_serie(ultimos)
+    if cv <= Decimal("0.15"):
+        return ultimos[-1]
+    return min(ultimos)
+
+
+def pendientes_de_turnos(
+    turnos: list[Turno],
+    hoy: date,
+    tolerancia: int,
+    monto: Decimal,
+) -> list[CobroEsperado]:
+    """Devuelve lo que falta cobrar de cada turno abierto o futuro."""
+    if monto <= Decimal("0"):
+        return []
+
+    desde_espera = hoy - timedelta(days=tolerancia)
+    umbral = monto * PARECIDO_MINIMO_COBRO
+    pendientes: list[CobroEsperado] = []
+
+    for turno in turnos:
+        if turno.fecha < desde_espera:
+            continue
+        if turno.recibido >= umbral:
+            continue
+        faltante = monto - turno.recibido
+        if faltante > Decimal("0"):
+            pendientes.append(CobroEsperado(fecha=turno.fecha, monto=faltante))
+
+    return pendientes
+
+
+def pendientes_de_fuente(
+    cobros: list[tuple[date, Decimal]],
+    hoy: date,
+    hasta: date,
+    regular: bool,
+    monto_regular: Decimal | None,
+) -> list[CobroEsperado]:
+    """Calcula los cobros esperados de una fuente a partir de sus cobros de los últimos 120 días."""
+    if not cobros:
+        return []
+
+    desde_turnos = hoy - timedelta(days=150)
+
+    if regular:
+        fechas = [f for f, _ in cobros]
+        dia = dia_de_cobro(fechas)
+        if dia is None:
+            return []
+        fechas_turnos = fechas_mensuales(dia, desde_turnos, hasta)
+        tolerancia = TOLERANCIA_COBRO_DIAS
+        turnos = asignar_a_turnos(cobros, fechas_turnos, tolerancia)
+        monto = monto_del_turno(turnos, hoy, tolerancia, regular=True, monto_regular=monto_regular)
+        return sorted(pendientes_de_turnos(turnos, hoy, tolerancia, monto), key=lambda c: c.fecha)
+
+    fechas_distintas = sorted({f for f, _ in cobros})
+    paso = paso_fijo(fechas_distintas)
+    if paso is not None:
+        conteo_fase: dict[int, int] = {}
+        ultima_fase: dict[int, date] = {}
+        for f in fechas_distintas:
+            r = f.toordinal() % paso
+            conteo_fase[r] = conteo_fase.get(r, 0) + 1
+            ultima_fase[r] = f
+        fase = max(conteo_fase, key=lambda r: (conteo_fase[r], ultima_fase[r]))
+
+        offset = (fase - desde_turnos.toordinal()) % paso
+        actual = desde_turnos + timedelta(days=offset)
+        fechas_turnos_paso: list[date] = []
+        while actual <= hasta:
+            fechas_turnos_paso.append(actual)
+            actual += timedelta(days=paso)
+
+        tolerancia = (paso - 1) // 2
+        turnos = asignar_a_turnos(cobros, fechas_turnos_paso, tolerancia)
+
+        cerrados = [t for t in turnos if t.fecha + timedelta(days=tolerancia) < hoy]
+        if len(cerrados) >= 2 and cerrados[-1].cobros == 0 and cerrados[-2].cobros == 0:
+            return []
+
+        monto = monto_del_turno(turnos, hoy, tolerancia, regular=False, monto_regular=monto_regular)
+        return sorted(pendientes_de_turnos(turnos, hoy, tolerancia, monto), key=lambda c: c.fecha)
+
+    # Si cobra casi todos los días (5 o más fechas distintas cada 30 días), no se puede predecir cuándo
+    dias_ventana = min(120, max(30, (hoy - fechas_distintas[0]).days))
+    if len(fechas_distintas) * 30 >= 5 * dias_ventana:
+        return []
+
+    dias = dias_del_mes(cobros)
+    if not dias:
+        return []
+
+    fechas_por_dia = {d: fechas_mensuales(d, desde_turnos, hasta) for d in dias}
+    todas_fechas = sorted({f for lista in fechas_por_dia.values() for f in lista})
+    tolerancia = TOLERANCIA_COBRO_DIAS
+    turnos_todos = asignar_a_turnos(cobros, todas_fechas, tolerancia)
+
+    cobros_asignados = sum(t.cobros for t in turnos_todos)
+    if cobros_asignados * 4 < len(cobros) * 3:
+        return []
+
+    turno_por_fecha = {t.fecha: t for t in turnos_todos}
+    pendientes: list[CobroEsperado] = []
+    for d in dias:
+        turnos_dia = [turno_por_fecha[f] for f in fechas_por_dia[d]]
+        monto_dia = monto_del_turno(turnos_dia, hoy, tolerancia, regular=False, monto_regular=None)
+        pendientes.extend(pendientes_de_turnos(turnos_dia, hoy, tolerancia, monto_dia))
+
+    pendientes.sort(key=lambda c: c.fecha)
+    return pendientes
+
+
+def _semestre_y_anio_aguinaldo(fecha: date) -> tuple[int, int] | None:
+    """Devuelve (semestre, año del turno) para una fecha de aguinaldo, o None."""
+    if fecha.month in (5, 6, 7):
+        return (1, fecha.year)
+    if fecha.month in (11, 12):
+        return (2, fecha.year)
+    if fecha.month == 1:
+        return (2, fecha.year - 1)
+    return None
+
+
+def aguinaldo_pendiente(
+    fechas_aguinaldo: list[date],
+    monto: Decimal,
+    hoy: date,
+    hasta: date,
+) -> CobroEsperado | None:
+    """Devuelve el primer turno de aguinaldo pendiente dentro de la ventana, o None."""
+    if monto <= Decimal("0") or not fechas_aguinaldo:
+        return None
+
+    limite_365 = hoy - timedelta(days=365)
+    if not any(limite_365 <= f <= hoy for f in fechas_aguinaldo):
+        return None
+
+    desde_espera = hoy - timedelta(days=TOLERANCIA_COBRO_DIAS)
+    if desde_espera > hasta:
+        return None
+
+    for anio in range(desde_espera.year, hasta.year + 1):
+        for semestre, mes_turno, dia_default in ((1, 6, 30), (2, 12, 18)):
+            anteriores = [
+                f
+                for f in fechas_aguinaldo
+                if (sa := _semestre_y_anio_aguinaldo(f)) is not None
+                and sa[0] == semestre
+                and sa[1] < anio
+            ]
+            dia_turno = dia_default
+            if anteriores:
+                ultimo = max(anteriores)
+                if ultimo.month == mes_turno:
+                    dia_turno = ultimo.day
+            fecha_turno = date(anio, mes_turno, dia_turno)
+
+            if fecha_turno < desde_espera or fecha_turno > hasta:
+                continue
+            cobrado = any(abs((f - fecha_turno).days) <= 45 for f in fechas_aguinaldo)
+            if not cobrado:
+                return CobroEsperado(fecha=fecha_turno, monto=monto)
+
+    return None
+
+
+def _id_texto(valor: Any) -> str | None:
+    """Normaliza un UUID o texto de id a string canónico para comparar en memoria."""
+    if valor is None or valor == "":
+        return None
+    try:
+        return str(UUID(str(valor)))
+    except (ValueError, AttributeError):
+        return str(valor)
+
+
+def cobros_pendientes(
+    db: Session,
+    usuario: Usuario,
+    res_ingreso: ResultadoIngresoHabitual,
+    hoy: date,
+    hasta: date,
+) -> list[CobroEsperado]:
+    """
+    Calcula todos los cobros habituales en pesos pendientes de entrar hasta `hasta`,
+    incluyendo quincenas, cobros semanales y aguinaldo. Solo lectura.
+    """
+    fuentes_por_par: dict[tuple[str | None, str | None], list[Any]] = {}
+    for f in res_ingreso.fuentes:
+        par = (_id_texto(f.categoria_id), _id_texto(f.subcategoria_id))
+        fuentes_por_par.setdefault(par, []).append(f)
+
+    if not fuentes_por_par and not res_ingreso.tiene_aguinaldo:
+        return []
+
+    cond = condicion_ingreso(
+        usuario_id=usuario.id,
+        desde=hoy - timedelta(days=400),
+        hasta=hoy,
+        moneda="ARS",
+        hoy=hoy,
+    )
+    filas = (
+        db.query(
+            Transaccion.fecha,
+            Transaccion.monto,
+            Transaccion.categoria_id,
+            Transaccion.subcategoria_id,
+            Subcategoria.nombre,
+        )
+        .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
+        .filter(cond)
+        .all()
+    )
+
+    desde_120 = hoy - timedelta(days=120)
+    cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
+    fechas_aguinaldo: list[date] = []
+
+    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre in filas:
+        fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
+        if (subcat_nombre or "").strip().lower() == "aguinaldo":
+            fechas_aguinaldo.append(fecha_tx)
+            continue
+        if fecha_tx >= desde_120:
+            monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
+            par = (_id_texto(cat_id), _id_texto(subcat_id))
+            cobros_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
+
+    pendientes: list[CobroEsperado] = []
+    for par, lista in fuentes_por_par.items():
+        es_regular = (
+            len(lista) == 1
+            and not getattr(lista[0], "es_desdoblada", False)
+            and lista[0].tipo == "regular"
+        )
+        monto_regular = (
+            Decimal(str(lista[0].monto))
+            if (es_regular and lista[0].monto is not None)
+            else None
+        )
+        cobros_fuente = cobros_por_par.get(par, [])
+        pendientes.extend(
+            pendientes_de_fuente(cobros_fuente, hoy, hasta, es_regular, monto_regular)
+        )
+
+    if res_ingreso.tiene_aguinaldo:
+        monto_ag = (
+            Decimal(str(res_ingreso.proximo_aguinaldo_monto))
+            if res_ingreso.proximo_aguinaldo_monto is not None
+            else Decimal("0")
+        )
+        if monto_ag <= Decimal("0"):
+            suma_sueldo = sum(
+                (
+                    Decimal(str(f.monto))
+                    for f in res_ingreso.fuentes
+                    if "sueldo" in (getattr(f, "subcategoria_nombre", None) or "").lower()
+                    and f.monto is not None
+                ),
+                Decimal("0"),
+            )
+            monto_ag = (suma_sueldo * Decimal("0.50")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        ag = aguinaldo_pendiente(fechas_aguinaldo, monto_ag, hoy, hasta)
+        if ag is not None:
+            pendientes.append(ag)
+
+    pendientes.sort(key=lambda c: c.fecha)
+    return pendientes

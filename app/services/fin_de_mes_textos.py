@@ -112,11 +112,23 @@ def _armar_filas_tarjeta(
     else:
         texto_cuenta = f"Partís de {_m(r.libre_ars)} libres hoy, sin pagos pendientes antes del cierre."
 
+    cobros_en_ciclo = int(getattr(r, "cobros_en_ciclo", 1))
+    cobro_atrasado = bool(getattr(r, "cobro_atrasado", False))
+
     notas_cuenta: List[str] = []
     if r.cobra_en_ciclo and r.proximo_ingreso and r.ingreso_esperado > Decimal("0"):
-        notas_cuenta.append(
-            f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}: +{_m(r.ingreso_esperado)}."
-        )
+        if cobros_en_ciclo > 1:
+            notas_cuenta.append(
+                f"Suma los {cobros_en_ciclo} cobros habituales que te faltan: +{_m(r.ingreso_esperado)}."
+            )
+        elif cobro_atrasado:
+            notas_cuenta.append(
+                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}, que todavía no entró: +{_m(r.ingreso_esperado)}."
+            )
+        else:
+            notas_cuenta.append(
+                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}: +{_m(r.ingreso_esperado)}."
+            )
     if dias_restantes == 0:
         notas_cuenta.append("Como hoy cierra tu ciclo, ya no resta gastos estimados.")
     elif gasto_bajo is not None and gasto_alto is not None:
@@ -225,8 +237,25 @@ def textos_tarjeta(r: Any) -> Optional[Dict[str, Any]]:
     fin_ciclo = r.fin_ciclo
     proximo_ingreso = r.proximo_ingreso
 
+    cobros_en_ciclo = int(getattr(r, "cobros_en_ciclo", 1))
+    cobro_atrasado = bool(getattr(r, "cobro_atrasado", False))
+
     if r.cobra_en_ciclo and proximo_ingreso:
-        subtitulo = f"Es con lo que llegarías al {fin_ciclo:%d/%m}, contando tu cobro del {proximo_ingreso:%d/%m}."
+        if cobros_en_ciclo > 1:
+            subtitulo = (
+                f"Es con lo que llegarías al {fin_ciclo:%d/%m}, "
+                f"contando los {cobros_en_ciclo} cobros que te faltan."
+            )
+        elif cobro_atrasado:
+            subtitulo = (
+                f"Es con lo que llegarías al {fin_ciclo:%d/%m}, "
+                f"contando tu cobro del {proximo_ingreso:%d/%m}, que todavía no entró."
+            )
+        else:
+            subtitulo = (
+                f"Es con lo que llegarías al {fin_ciclo:%d/%m}, "
+                f"contando tu cobro del {proximo_ingreso:%d/%m}."
+            )
     else:
         subtitulo = f"Es con lo que llegarías al {fin_ciclo:%d/%m}, cuando termina tu ciclo."
 
@@ -278,8 +307,14 @@ def mensaje_wpp(r: Any) -> str:
         if r.veces is not None and r.veces >= 1:
             lineas.append(f"En {r.veces} de tus últimos {r.ciclos} meses no te alcanzó.")
 
-        if r.cobra_en_ciclo and r.proximo_ingreso and r.libre_hasta_cobro is not None:
-            lineas.append(f"Hasta tu cobro del {r.proximo_ingreso:%d/%m} te quedan {_m(r.libre_hasta_cobro)} libres.")
+        cobro_atrasado = bool(getattr(r, "cobro_atrasado", False))
+        if r.cobra_en_ciclo and r.proximo_ingreso:
+            if cobro_atrasado:
+                lineas.append(f"Cuento tu cobro del {r.proximo_ingreso:%d/%m}, que todavía no entró.")
+            elif r.libre_hasta_cobro is not None:
+                lineas.append(
+                    f"Hasta tu cobro del {r.proximo_ingreso:%d/%m} te quedan {_m(r.libre_hasta_cobro)} libres."
+                )
 
         cob_txt = linea_cobertura(r.factor_cobertura)
         if cob_txt is not None:

@@ -29,13 +29,15 @@ from app.models.suscripcion import EstadoSuscripcion, FrecuenciaSuscripcion, Sus
 from app.models.transaccion import EstadoVerificacionTransaccion, MetodoPago, OrigenTransaccion, TipoTransaccion, Transaccion
 from app.models.usuario import AuthProvider, CicloTipo, EstadoUsuario, Moneda, RolUsuario, Usuario
 from app.services import fin_de_mes_service
+from app.services.cobros_esperados_service import (
+    dia_de_cobro,
+    proxima_fecha_con_dia,
+)
 from app.services.fin_de_mes_service import (
     calcular_fin_de_mes,
     cobra_en_ciclo,
-    dia_de_cobro,
     fecha_limite,
     ingresos_en_ciclo,
-    proxima_fecha_con_dia,
     rango_fin_de_mes,
     redondear_mil,
 )
