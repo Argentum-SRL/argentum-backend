@@ -22,6 +22,13 @@ def monto_efectivo_cuota(cuota: Cuota | Any) -> Decimal:
     return monto if isinstance(monto, Decimal) else Decimal(str(monto))
 
 
+def cambiar_monto_cuota(cuota: Cuota, monto: Decimal) -> None:
+    """Pone el monto nuevo en la cuota; si tenía un monto real cargado, cambia también ese."""
+    cuota.monto_proyectado = monto
+    if cuota.monto_real is not None:
+        cuota.monto_real = monto
+
+
 def monto_efectivo_cuota_sql():
     """
     Expresión SQL para obtener el monto efectivo de una cuota.

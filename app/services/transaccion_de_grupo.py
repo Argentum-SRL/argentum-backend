@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import NoReturn, Optional
+from typing import Any, NoReturn, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -18,7 +18,7 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
 from app.services import presupuesto_service
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
-from app.utils.cuotas import calcular_plan_cuotas, monto_efectivo_cuota
+from app.utils.cuotas import calcular_plan_cuotas, cambiar_monto_cuota, monto_efectivo_cuota
 
 # Deudas (7.1 T1): un movimiento de una deuda se cambia o se borra desde Deudas, para que la
 # deuda y la cuenta no queden distintas. Acá solo se cambian la descripción y la categoría.
@@ -88,6 +88,40 @@ def _es_prepagada(cuota: Cuota) -> bool:
     """La cuota quedó en 0 porque su plata salió en el movimiento del prepago."""
     hija = cuota.transaccion
     return bool(cuota.pagada and hija is not None and hija.monto == 0 and monto_efectivo_cuota(cuota) > 0)
+
+
+def cuotas_pagadas_de_compra(
+    db: Session, compra: Optional[Transaccion]
+) -> Optional[dict[str, Any]]:
+    """Las cuotas pagadas en un resumen de una compra con tarjeta, sin las prepagadas."""
+    if compra is None or compra.tarjeta_id is None:
+        return None
+    cuotas = _cuotas_de_compra(db, compra)
+    pagadas = {
+        str(c.numero_cuota): str(c.transaccion_pago_id) if c.transaccion_pago_id is not None else None
+        for c in cuotas
+        if c.pagada and not _es_prepagada(c)
+    }
+    if not pagadas:
+        return None
+    grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)
+    return {
+        "tarjeta_id": str(compra.tarjeta_id),
+        "cuotas": int(grupo.cantidad_cuotas),
+        "pagadas": pagadas,
+    }
+
+
+def registrar_cuotas_pagadas(
+    db: Session, anot: AnotacionDivision, compra: Optional[Transaccion]
+) -> None:
+    """Guarda en datos_pago['cuotas_pagadas'] las cuotas pagadas antes de borrar la compra."""
+    registro = cuotas_pagadas_de_compra(db, compra)
+    if registro is None:
+        return
+    datos = dict(anot.datos_pago or {})
+    datos["cuotas_pagadas"] = [*(datos.get("cuotas_pagadas") or []), registro]
+    anot.datos_pago = datos
 
 
 def prestados_ya_pagados(
@@ -204,9 +238,7 @@ def corregir_monto_con_tarjeta(db: Session, compra: Transaccion, monto: Decimal)
     for cuota in _cuotas_de_compra(db, compra):
         es_ultima = cuota.numero_cuota == grupo.cantidad_cuotas
         nuevo = plan["ultima_cuota"] if es_ultima else plan["monto_cuota"]
-        cuota.monto_proyectado = nuevo
-        if cuota.monto_real is not None:
-            cuota.monto_real = nuevo
+        cambiar_monto_cuota(cuota, nuevo)
         if cuota.transaccion is not None:
             cuota.transaccion.monto = nuevo
     grupo.monto_total = grupo.total_financiado = compra.monto = plan["total_financiado"]

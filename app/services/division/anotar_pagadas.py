@@ -1,7 +1,7 @@
 """
 Cuotas ya pagadas en un resumen de tarjeta para compras creadas por división (7.14 D3 parte 4).
 
-Antes de borrar una compra creada por el grupo se anota en datos_pago["cuotas_pagadas"] qué cuotas
+Antes de borrar una compra creada por el grupo se anota (transaccion_de_grupo.registrar_cuotas_pagadas) en datos_pago["cuotas_pagadas"] qué cuotas
 estaban pagadas y con qué movimiento de pago. Al rehacer la compra con la misma tarjeta y la misma
 cantidad de cuotas, las cuotas anotadas vuelven a quedar pagadas con el mismo pago (si todavía
 existe) y la fecha de su cuota hija se adelanta a la del pago igual que en pagar_resumen_tarjeta.
@@ -26,58 +26,7 @@ from app.models.transaccion import Transaccion
 from app.services import presupuesto_service
 from app.services.division import errores
 from app.services.division.errores import ErrorDivision
-from app.utils.cuotas import monto_efectivo_cuota
-
-
-def cuotas_pagadas_de_compra(
-    db: Session, compra: Optional[Transaccion]
-) -> Optional[dict[str, Any]]:
-    """Extrae las cuotas pagadas en resumen (sin prepagadas en 0) de una compra creada."""
-    if compra is None or compra.tarjeta_id is None or compra.grupo_cuotas_id is None:
-        return None
-    gc = db.get(GrupoCuotas, compra.grupo_cuotas_id)
-    if gc is None:
-        return None
-    cuotas = list(
-        db.scalars(
-            select(Cuota).where(Cuota.grupo_id == gc.id).order_by(Cuota.numero_cuota)
-        ).all()
-    )
-    pagadas: dict[str, Optional[str]] = {}
-    for cuota in cuotas:
-        if not cuota.pagada:
-            continue
-        # Las prepagadas (hija en 0 con monto efectivo > 0) ya tienen su propio camino.
-        if (
-            cuota.transaccion is not None
-            and cuota.transaccion.monto == 0
-            and monto_efectivo_cuota(cuota) > 0
-        ):
-            continue
-        pagadas[str(cuota.numero_cuota)] = (
-            str(cuota.transaccion_pago_id) if cuota.transaccion_pago_id is not None else None
-        )
-    if not pagadas:
-        return None
-    return {
-        "tarjeta_id": str(compra.tarjeta_id),
-        "cuotas": int(gc.cantidad_cuotas),
-        "pagadas": pagadas,
-    }
-
-
-def registrar_cuotas_pagadas(
-    db: Session, anot: AnotacionDivision, compra: Optional[Transaccion]
-) -> None:
-    """Guarda en anot.datos_pago['cuotas_pagadas'] las cuotas pagadas antes de borrar la compra."""
-    registro = cuotas_pagadas_de_compra(db, compra)
-    if registro is None:
-        return
-    dp = dict(anot.datos_pago or {})
-    lista = list(dp.get("cuotas_pagadas") or [])
-    lista.append(registro)
-    dp["cuotas_pagadas"] = lista
-    anot.datos_pago = dp
+from app.services.transaccion_de_grupo import cuotas_pagadas_de_compra
 
 
 def _filtrar_registro_vivo(db: Session, registro: dict[str, Any]) -> Optional[dict[str, Any]]:

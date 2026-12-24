@@ -47,6 +47,7 @@ from app.services.division.anotar_reintegro import (
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
 from app.services.fila_manual_service import crear_fila_manual
+from app.services.transaccion_de_grupo import registrar_cuotas_pagadas
 from app.utils.fecha import hoy_argentina
 
 SIN_CAMBIO = object()
@@ -104,7 +105,7 @@ def _deshacer_anotacion(
         transaccion_service.quitar_fila_marcada(db, tx)
 
     if compra_creada is not None:
-        ap.registrar_cuotas_pagadas(db, anot, compra_creada)
+        registrar_cuotas_pagadas(db, anot, compra_creada)
         compra_creada.anotacion_division_id = None
         anot.transaccion_id = None
         anot.transaccion_creada = False

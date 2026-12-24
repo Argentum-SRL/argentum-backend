@@ -37,6 +37,7 @@ from app.services.transaccion_de_grupo import (
     corregir_monto_con_tarjeta,
     frenar_si_es_de_grupo,
     prestados_ya_pagados,
+    registrar_cuotas_pagadas,
     reintegro_repartido,
 )
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
@@ -94,7 +95,6 @@ def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
             fila.anotacion_division_id = None
     if anot is not None and anot.congelada and anot.transaccion_creada:
         # Si vuelvo al grupo y la compra se rehace, lo que ya pagué no se pide de nuevo.
-        from app.services.division.anotar_pagadas import registrar_cuotas_pagadas
         registrar_cuotas_pagadas(db, anot, compra)
     compra.anotacion_division_id = None
     if anot is not None:
