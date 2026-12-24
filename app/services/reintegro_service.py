@@ -42,15 +42,14 @@ from app.services.fila_manual_service import crear_fila_manual
 from app.services.notificacion_service import crear_notificacion
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_reintegro_pendiente
+from app.services.transaccion_de_grupo import TEXTO_REINTEGRO_DE_GRUPO, reintegro_repartido
 from app.services.transaccion_service import (
-    TEXTO_REINTEGRO_DE_GRUPO,
     _afecta_saldo,
     _queda_pendiente_por_fecha,
     _validar_moneda_coincide,
     eliminar_transaccion,
     obtener_transaccion,
     quitar_fila_marcada,
-    reintegro_repartido,
 )
 from app.utils.fecha import hoy_argentina
 

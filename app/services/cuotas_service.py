@@ -44,7 +44,7 @@ def _frenar_si_es_de_grupo(db: Session, grupo: GrupoCuotas, eliminar: bool) -> N
     if not _es_grupo_de_division(db, grupo):
         return
     from app.models.division import AnotacionDivision
-    from app.services.transaccion_service import de_grupo_borrado, frenar_compra_suelta
+    from app.services.transaccion_de_grupo import de_grupo_borrado, frenar_compra_suelta
 
     compra = db.get(Transaccion, grupo.transaccion_padre_id)
     anot = db.get(AnotacionDivision, compra.anotacion_division_id)
@@ -84,7 +84,7 @@ def realinear_pares(db: Session, compra: Transaccion | None) -> None:
     from app.models.deuda import ROL_PRESTADO
     from app.models.division import AnotacionDivision
     from app.models.grupo_cuotas import EstadoGrupoCuotas
-    from app.services.transaccion_service import mover_fila_de_par
+    from app.services.transaccion_de_grupo import mover_fila_de_par
 
     anot = db.get(AnotacionDivision, compra.anotacion_division_id)
     grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)

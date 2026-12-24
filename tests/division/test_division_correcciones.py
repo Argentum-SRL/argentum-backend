@@ -28,6 +28,7 @@ from app.services import (
     que_es_plata_service,
     reintegro_service,
     saldo_programado_service,
+    transaccion_de_grupo,
     transaccion_service,
     whatsapp_service,
 )
@@ -367,7 +368,7 @@ def test_co2_eliminar_restaurar_y_borrar_el_grupo(sdb, monkeypatch):
     fila = _que_empieza(sdb, "Te quedó del reintegro")
     _frena(
         lambda: transaccion_service.eliminar_transaccion(sdb, esc["ana"].id, fila.id),
-        transaccion_service.TEXTO_DE_UN_REINTEGRO,
+        transaccion_de_grupo.TEXTO_DE_UN_REINTEGRO,
     )
     reintegro_service.eliminar_reintegro(sdb, esc["ana"].id, compra.id)
     assert numeros(sdb, esc) == AN1
@@ -383,7 +384,7 @@ def test_co2_eliminar_restaurar_y_borrar_el_grupo(sdb, monkeypatch):
 
 @pytest.mark.parametrize("repartir, texto", [
     (True, transaccion_service.TEXTO_REINTEGRO_DE_GRUPO),
-    (False, transaccion_service.TEXTO_DE_UN_REINTEGRO),
+    (False, transaccion_de_grupo.TEXTO_DE_UN_REINTEGRO),
 ])
 def test_co3_las_filas_del_reintegro_no_cambian_de_plata(sdb, monkeypatch, repartir, texto):
     """Monto, fecha o cuenta frenan en el reintegro y en lo de más; el nombre se puede cambiar."""

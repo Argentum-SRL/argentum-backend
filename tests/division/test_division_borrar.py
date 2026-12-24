@@ -17,7 +17,7 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import TipoTransaccion, Transaccion
 from app.models.usuario import Usuario
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
-from app.services import cuotas_service, transaccion_service, usuario_service
+from app.services import cuotas_service, transaccion_de_grupo, transaccion_service, usuario_service
 from app.services.division import errores
 from app.services.division.textos import texto_evento
 from tests.division.ayuda_anotar import (
@@ -249,17 +249,17 @@ def test_bg7_guardas_con_el_grupo_borrado(sdb, monkeypatch):
     espejo = next(t for t in _txs(sdb) if t.reintegro_de_id == compra.id)
     prestado = next(t for t in _txs(sdb) if t.rol_deuda == "prestado")
     antes = foto(sdb)
-    assert transaccion_service.TEXTO_GRUPO_BORRADO == (
+    assert transaccion_de_grupo.TEXTO_GRUPO_BORRADO == (
         "Este movimiento viene de un grupo borrado. Eliminalo y cargalo de nuevo."
     )
     for texto in (
-        transaccion_service.TEXTO_GRUPO_BORRADO, transaccion_service.TEXTO_GRUPO_BORRADO_PARTE,
-        transaccion_service.TEXTO_GRUPO_SALIDO_PARTE, transaccion_service.TEXTO_MENOS_QUE_LO_DE_OTROS,
+        transaccion_de_grupo.TEXTO_GRUPO_BORRADO, transaccion_de_grupo.TEXTO_GRUPO_BORRADO_PARTE,
+        transaccion_de_grupo.TEXTO_GRUPO_SALIDO_PARTE, transaccion_de_grupo.TEXTO_MENOS_QUE_LO_DE_OTROS,
     ):
         assert problemas_texto_web(texto) == []
     casos = [
-        ("patch", compra, {"monto": "1"}, transaccion_service.TEXTO_MENOS_QUE_LO_DE_OTROS),
-        ("patch", compra, {"monto": "9000", "tipo": "ingreso"}, transaccion_service.TEXTO_GRUPO_BORRADO_PARTE),
+        ("patch", compra, {"monto": "1"}, transaccion_de_grupo.TEXTO_MENOS_QUE_LO_DE_OTROS),
+        ("patch", compra, {"monto": "9000", "tipo": "ingreso"}, transaccion_de_grupo.TEXTO_GRUPO_BORRADO_PARTE),
     ]
     for fila in (espejo, prestado, mi_gasto, pedido):
         casos.append(("patch", fila, {"monto": "1"}, transaccion_service.TEXTO_DEUDA_EDITAR))
@@ -310,7 +310,7 @@ def test_bg7b_compra_en_cuotas_con_el_grupo_borrado(sdb, monkeypatch):
         with pytest.raises(HTTPException) as exc:
             operar()
         assert (exc.value.status_code, exc.value.detail) == (
-            400, transaccion_service.TEXTO_GRUPO_BORRADO_PARTE
+            400, transaccion_de_grupo.TEXTO_GRUPO_BORRADO_PARTE
         )
         sdb.rollback()
         assert foto(sdb) == antes
@@ -489,7 +489,7 @@ def test_bg13_corregir_el_monto_de_una_compra(sdb, monkeypatch):
     assert numeros(sdb, esc) == (D("-10500.00"), D("3833.34"), CERO, D("6666.66"), CERO)
     # Hasta la parte de los otros se puede; menos no.
     r = esc["api"].patch(url, json={"monto": "6666.65"})
-    assert (r.status_code, mensaje_error(r)) == (400, transaccion_service.TEXTO_MENOS_QUE_LO_DE_OTROS)
+    assert (r.status_code, mensaje_error(r)) == (400, transaccion_de_grupo.TEXTO_MENOS_QUE_LO_DE_OTROS)
     sdb.rollback()
     assert esc["api"].patch(url, json={"monto": "6666.66"}).status_code == 200
     assert numeros(sdb, esc) == (D("-6666.66"), CERO, CERO, D("6666.66"), CERO)
@@ -545,5 +545,5 @@ def test_bg16_con_el_grupo_vivo_no_se_corrige_a_mano(sdb, monkeypatch):
     url = f"/transacciones/{cena['mi_anotacion']['transaccion_id']}"
     for cambio in ({"monto": "10500"}, {"fecha": "2026-12-20"}):
         r = esc["api"].patch(url, json=cambio)
-        assert (r.status_code, mensaje_error(r)) == (400, transaccion_service.TEXTO_GRUPO_EDITAR)
+        assert (r.status_code, mensaje_error(r)) == (400, transaccion_de_grupo.TEXTO_GRUPO_EDITAR)
         sdb.rollback()

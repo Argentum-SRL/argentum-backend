@@ -28,7 +28,8 @@ from app.services.definiciones_service import (
     cond_billetera_operativa,
     es_billetera_de_inversion,
 )
-from app.services.transaccion_service import frenar_si_es_de_grupo, obtener_transaccion
+from app.services.transaccion_de_grupo import frenar_si_es_de_grupo
+from app.services.transaccion_service import obtener_transaccion
 
 
 OPCIONES = ("me_pagaron", "parte_de_gasto", "paso_por_mi_cuenta")

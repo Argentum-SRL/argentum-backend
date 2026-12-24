@@ -26,6 +26,7 @@ from app.schemas.transaccion import TransaccionUpdate
 from app.services import (
     cuotas_service,
     que_es_plata_service,
+    transaccion_de_grupo,
     transaccion_service,
     usuario_service,
     whatsapp_service,
@@ -153,7 +154,7 @@ def test_ag1_escrituras_de_deudas_frenan_en_deuda_de_grupo(sdb, monkeypatch):
 def test_ag2_guardas_transacciones_cuotas_que_es_plata_y_reparto(sdb, monkeypatch):
     """AG2: cada guarda del punto 7 con su texto sobre compra, espejo, prestado, mi gasto y cuota hija."""
     # Reglas de texto web sobre las constantes nuevas de transacciones.
-    for txt in (transaccion_service.TEXTO_GRUPO_EDITAR, transaccion_service.TEXTO_GRUPO_ELIMINAR):
+    for txt in (transaccion_de_grupo.TEXTO_GRUPO_EDITAR, transaccion_de_grupo.TEXTO_GRUPO_ELIMINAR):
         assert problemas_texto_web(txt) == []
 
     esc = armar_escenario(sdb, monkeypatch)
@@ -211,24 +212,24 @@ def test_ag2_guardas_transacciones_cuotas_que_es_plata_y_reparto(sdb, monkeypatc
                 sdb, esc["ana"].id, tx_id, TransaccionUpdate(monto=D("1234.00")), commit=False
             )
         assert exc_ed.value.status_code == 400
-        assert exc_ed.value.detail == transaccion_service.TEXTO_GRUPO_EDITAR
+        assert exc_ed.value.detail == transaccion_de_grupo.TEXTO_GRUPO_EDITAR
 
         with pytest.raises(HTTPException) as exc_el:
             transaccion_service.eliminar_transaccion(sdb, esc["ana"].id, tx_id, commit=False)
         assert exc_el.value.status_code == 400
-        assert exc_el.value.detail == transaccion_service.TEXTO_GRUPO_ELIMINAR
+        assert exc_el.value.detail == transaccion_de_grupo.TEXTO_GRUPO_ELIMINAR
 
     # Guardas de cuotas_service.
     gc_id = compra_cuotas.grupo_cuotas_id
     with pytest.raises(HTTPException) as exc_can:
         cuotas_service.cancelar_grupo(sdb, gc_id, esc["ana"].id, commit=False)
     assert (exc_can.value.status_code, exc_can.value.detail) == (
-        400, transaccion_service.TEXTO_GRUPO_ELIMINAR
+        400, transaccion_de_grupo.TEXTO_GRUPO_ELIMINAR
     )
     with pytest.raises(HTTPException) as exc_ind:
         cuotas_service.eliminar_cuota_individual(sdb, esc["ana"].id, cuota_hija.id, commit=False)
     assert (exc_ind.value.status_code, exc_ind.value.detail) == (
-        400, transaccion_service.TEXTO_GRUPO_ELIMINAR
+        400, transaccion_de_grupo.TEXTO_GRUPO_ELIMINAR
     )
     from app.models.grupo_cuotas import GrupoCuotas
     gc = sdb.get(GrupoCuotas, gc_id)
@@ -241,7 +242,7 @@ def test_ag2_guardas_transacciones_cuotas_que_es_plata_y_reparto(sdb, monkeypatc
         with pytest.raises(HTTPException) as exc_g:
             cuotas_service.actualizar_grupo(sdb, gc, upd, commit=False)
         assert (exc_g.value.status_code, exc_g.value.detail) == (
-            400, transaccion_service.TEXTO_GRUPO_EDITAR
+            400, transaccion_de_grupo.TEXTO_GRUPO_EDITAR
         )
 
     # Guardas de que_es_plata_service: responder y gastos_para_vincular.
@@ -257,7 +258,7 @@ def test_ag2_guardas_transacciones_cuotas_que_es_plata_y_reparto(sdb, monkeypatc
     with pytest.raises(HTTPException) as exc_qp1:
         que_es_plata_service.responder(sdb, esc["ana"].id, pedido.id, "me_pagaron", commit=False)
     assert (exc_qp1.value.status_code, exc_qp1.value.detail) == (
-        400, transaccion_service.TEXTO_GRUPO_EDITAR
+        400, transaccion_de_grupo.TEXTO_GRUPO_EDITAR
     )
     with pytest.raises(HTTPException) as exc_qp2:
         que_es_plata_service.responder(

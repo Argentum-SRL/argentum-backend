@@ -32,6 +32,8 @@ DUENOS_NATURALEZA = frozenset(
     {
         "app/services/definiciones_service.py",
         "app/services/transaccion_service.py",
+        # Se separó de transaccion_service el 23/12/2026 (tope de 1.300 líneas); mismo código.
+        "app/services/transaccion_de_grupo.py",
         "app/services/cuotas_service.py",
         "app/services/pago_resumen_service.py",
         "app/services/meta_service.py",

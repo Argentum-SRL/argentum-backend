@@ -37,7 +37,7 @@ from app.services.definiciones_service import (
     naturaleza,
 )
 from app.services.rate_limit_service import verificar_rate_limit
-from app.services.transaccion_service import es_de_un_grupo
+from app.services.transaccion_de_grupo import es_de_un_grupo
 from app.utils.fecha import hoy_argentina
 from app.utils.telefono import normalizar_telefono_ar
 from app.utils.texto import normalizar_texto

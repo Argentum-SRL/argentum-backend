@@ -20,6 +20,7 @@ from app.services import (
     historial_service,
     ingreso_habitual_service,
     que_es_plata_service,
+    transaccion_de_grupo,
     transaccion_service,
 )
 from app.services.definiciones_service import cargar_contexto, visible_en_historial
@@ -225,10 +226,10 @@ def test_pa5_guardas_categoria_que_es_plata_cobros_y_whatsapp(sdb, monkeypatch):
         transaccion_service.actualizar_transaccion(
             sdb, esc["ana"].id, ing.id, TransaccionUpdate(monto=D("12000")), commit=False
         )
-    assert exc_ed.value.detail == transaccion_service.TEXTO_GRUPO_EDITAR
+    assert exc_ed.value.detail == transaccion_de_grupo.TEXTO_GRUPO_EDITAR
     with pytest.raises(HTTPException) as exc_el:
         transaccion_service.eliminar_transaccion(sdb, esc["ana"].id, ing.id, commit=False)
-    assert exc_el.value.detail == transaccion_service.TEXTO_GRUPO_ELIMINAR
+    assert exc_el.value.detail == transaccion_de_grupo.TEXTO_GRUPO_ELIMINAR
 
     # Cambiar categoría/subcategoría cambia la de sus partes.
     sub_regalos = esc["cats"]["otros_ingreso"]["Regalos"].id
@@ -242,7 +243,7 @@ def test_pa5_guardas_categoria_que_es_plata_cobros_y_whatsapp(sdb, monkeypatch):
     for tx_id in (ing.id, parte_tx.id):
         with pytest.raises(HTTPException) as exc_q:
             que_es_plata_service.responder(sdb, esc["ana"].id, tx_id, "paso_por_mi_cuenta", commit=False)
-        assert exc_q.value.detail == transaccion_service.TEXTO_GRUPO_EDITAR
+        assert exc_q.value.detail == transaccion_de_grupo.TEXTO_GRUPO_EDITAR
 
     # Cobro de deuda común rechaza ambas.
     for tx_id in (ing.id, parte_tx.id):
@@ -251,8 +252,8 @@ def test_pa5_guardas_categoria_que_es_plata_cobros_y_whatsapp(sdb, monkeypatch):
         assert exc_c.value.mensaje == err_deudas.DE_GRUPO
 
     # WhatsApp: es_de_un_grupo da True.
-    assert transaccion_service.es_de_un_grupo(sdb, ing_db) is True
-    assert transaccion_service.es_de_un_grupo(sdb, sdb.get(Transaccion, parte_tx.id)) is True
+    assert transaccion_de_grupo.es_de_un_grupo(sdb, ing_db) is True
+    assert transaccion_de_grupo.es_de_un_grupo(sdb, sdb.get(Transaccion, parte_tx.id)) is True
 
     # Al borrar el grupo con dejar, las guardas pasan a TEXTO_DEUDA_*.
     assert esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1").status_code == 204
@@ -348,7 +349,7 @@ def test_pa8_eliminar_la_deuda_de_un_grupo_borrado_se_lleva_la_parte(sdb, monkey
     deuda_id = sdb.scalar(select(Deuda.id).where(Deuda.usuario_id == esc["ana"].id))
     assert api.delete(f"/deudas/{deuda_id}").status_code in (200, 204)
     assert numeros(sdb, esc) == (D("1000.00"), D("9000.00"), D("10000.00"), CERO, CERO)
-    assert transaccion_service.es_de_un_grupo(sdb, sdb.get(Transaccion, ing.id)) is False
+    assert transaccion_de_grupo.es_de_un_grupo(sdb, sdb.get(Transaccion, ing.id)) is False
 
 
 @pytest.mark.parametrize("mismo_grupo", [True, False])
@@ -380,7 +381,7 @@ def test_pa9_pago_de_un_grupo_borrado_con_una_parte_de_un_pase(sdb, monkeypatch,
         transaccion_service.eliminar_transaccion(sdb, uid, pago.id, commit=False)
     assert exc.value.detail == (
         transaccion_service.TEXTO_DEUDA_ELIMINAR if mismo_grupo
-        else transaccion_service.TEXTO_GRUPO_ELIMINAR
+        else transaccion_de_grupo.TEXTO_GRUPO_ELIMINAR
     )
     sdb.rollback()
     assert numeros(sdb, esc) == antes
