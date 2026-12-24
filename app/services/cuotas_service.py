@@ -303,12 +303,14 @@ def cancelar_grupo(
         cuota.monto_proyectado = Decimal("0.00")
         cuota.monto_real = Decimal("0.00")
 
-    # Si no se pagó ninguna, la compra no existió: se van sus reintegros y lo que otro pagó
-    # como su parte vuelve a ser un ingreso, igual que al borrarla.
+    # Si no se pagó ninguna, la compra no existió: se van sus reintegros. Cancelar no mueve plata:
+    # el reintegro que ya entró a una cuenta y lo que otro pagó como su parte quedan como ingreso.
     if len(cuotas_pendientes) == len(grupo.cuotas) and grupo.transaccion_padre is not None:
         from app.services.transaccion_service import quitar_espejos_de_compra
-        quitar_espejos_de_compra(db, usuario_id, grupo.transaccion_padre)
+        from app.services.reintegro_service import _archivar_notificacion_reintegro
+        quitar_espejos_de_compra(db, usuario_id, grupo.transaccion_padre, sin_mover_plata=True)
         grupo.transaccion_padre.reintegro_esperado = None
+        _archivar_notificacion_reintegro(db, usuario_id, grupo.transaccion_padre.id)
 
     # 5. Marcar grupo.estado = EstadoGrupoCuotas.CANCELADO
     grupo.estado = EstadoGrupoCuotas.CANCELADO

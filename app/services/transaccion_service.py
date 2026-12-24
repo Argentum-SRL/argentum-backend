@@ -763,11 +763,15 @@ def actualizar_transaccion(
     return transaccion
 
 
-def quitar_espejos_de_compra(db: Session, usuario_id: UUID, compra: Transaccion) -> None:
+def quitar_espejos_de_compra(
+    db: Session, usuario_id: UUID, compra: Transaccion, sin_mover_plata: bool = False
+) -> None:
     """
     D6: si la compra se borra o se cancela entera, se borran sus espejos reintegro y los
     espejos parte vuelven a ser un ingreso. Nunca hace commit.
+    sin_mover_plata (cancelar): el reintegro que ya entró a una cuenta también queda como ingreso.
     """
+    from app.services import que_es_plata_service
     espejos_ids = db.execute(
         select(Transaccion.id).where(
             Transaccion.reintegro_de_id == compra.id,
@@ -775,10 +779,15 @@ def quitar_espejos_de_compra(db: Session, usuario_id: UUID, compra: Transaccion)
         )
     ).scalars().all()
     for esp_id in espejos_ids:
-        if db.get(Transaccion, esp_id) is not None:
-            eliminar_transaccion(db, usuario_id, esp_id, commit=False)
+        espejo = db.get(Transaccion, esp_id)
+        if espejo is None:
+            continue
+        if sin_mover_plata and _afecta_saldo(espejo) and espejo.saldo_aplicado:
+            que_es_plata_service.revertir_parte(db, espejo)
+            espejo.subcategoria_id = None  # Lo devolvió un comercio o un banco, no una persona
+            continue
+        eliminar_transaccion(db, usuario_id, esp_id, commit=False)
 
-    from app.services import que_es_plata_service
     espejos_parte = db.execute(
         select(Transaccion).where(
             Transaccion.reintegro_de_id == compra.id,
