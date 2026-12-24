@@ -211,7 +211,7 @@ def _avisar_interno(
     link = deep_link_grupo(grupo.id)
 
     # Eventos de actualización en tiempo real (van incluso con avisos='nunca').
-    es_plata = evento.entidad in ("gasto", "pase")
+    es_plata = evento.entidad in ("gasto", "pase") or evento.tipo == "grupo_borrado"
     uids_rt = {p.usuario_id for p in activos if p.usuario_id is not None}
     extra_uid = ctx.get("extra_realtime_uid")
     if extra_uid is not None and (quien is None or extra_uid != quien.usuario_id):

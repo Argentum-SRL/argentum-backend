@@ -304,8 +304,10 @@ def test_bg7b_compra_en_cuotas_con_el_grupo_borrado(sdb, monkeypatch):
     for operar in (
         lambda: cuotas_service.cancelar_grupo(sdb, grupo_id, uid, commit=False),
         lambda: cuotas_service.eliminar_cuota_individual(sdb, uid, hija.id, commit=False),
+        # El monto solo se corrige (BT8); la fecha no.
         lambda: cuotas_service.actualizar_grupo(
-            sdb, grupo, GrupoCuotasUpdate(monto_total_nuevo=D("35000")), commit=False),
+            sdb, grupo, GrupoCuotasUpdate(
+                monto_total_nuevo=D("35000"), fecha_referencia=date(2026, 12, 23)), commit=False),
     ):
         with pytest.raises(HTTPException) as exc:
             operar()

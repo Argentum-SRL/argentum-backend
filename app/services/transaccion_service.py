@@ -34,7 +34,9 @@ from app.services.transaccion_de_grupo import (
     _compra_de_grupo_de,
     _frenar_reintegro_de_grupo,
     _seguir_la_fecha_de_la_compra,
+    corregir_monto_con_tarjeta,
     frenar_si_es_de_grupo,
+    prestados_ya_pagados,
     reintegro_repartido,
 )
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
@@ -71,8 +73,9 @@ def quitar_fila_marcada(db: Session, tx: Transaccion) -> None:
 def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
     """
     Antes de eliminar la compra de un grupo ya borrado: sus partes de otros y lo que sobró de su
-    reintegro se van con ella y lo prestado queda como un movimiento más de la deuda (sin marca, a la vista). Si además otro me
-    cubrió, "Pagó otro" y "Te cubrieron" siguen marcados: se van juntos con la deuda.
+    reintegro se van con ella y lo prestado queda como un movimiento más de la deuda (sin marca, a
+    la vista), salvo el de las cuotas ya pagadas, que se va porque esa plata ya salió. Si además
+    otro me cubrió, "Pagó otro" y "Te cubrieron" siguen marcados: se van juntos con la deuda.
     """
     anot = db.get(AnotacionDivision, compra.anotacion_division_id)
     filas = db.execute(
@@ -83,11 +86,16 @@ def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
     ).scalars().all()
     dp = anot.datos_pago or {} if anot is not None else {}
     de_mas, desc_mas = dp.get("reintegro_de_mas", []), dp.get("descuento_de_mas", [])
+    ya_pagados = prestados_ya_pagados(db, compra, anot, list(filas))
     for fila in filas:
-        if fila.reintegro_de_id == compra.id or str(fila.id) in de_mas:
+        if fila.reintegro_de_id == compra.id or str(fila.id) in de_mas or fila.id in ya_pagados:
             quitar_fila_marcada(db, fila)
         elif fila.rol_deuda == ROL_PRESTADO or str(fila.id) in desc_mas:
             fila.anotacion_division_id = None
+    if anot is not None and anot.congelada and anot.transaccion_creada:
+        # Si vuelvo al grupo y la compra se rehace, lo que ya pagué no se pide de nuevo.
+        from app.services.division.anotar_pagadas import registrar_cuotas_pagadas
+        registrar_cuotas_pagadas(db, anot, compra)
     compra.anotacion_division_id = None
     if anot is not None:
         anot.transaccion_id = None
@@ -632,6 +640,9 @@ def actualizar_transaccion(
     if cambian and not corrige_compra:
         frenar_si_es_de_grupo(db, transaccion, eliminar=False)
         _frenar_reintegro_de_grupo(db, transaccion)
+    if corrige_compra and transaccion.tarjeta_id is not None:
+        corregir_monto_con_tarjeta(db, transaccion, Decimal(str(cambian["monto"])))
+        data = TransaccionUpdate(**{c: v for c, v in datos_grupo.items() if c != "monto"})
     if transaccion.movimiento_deuda_id is not None:
         datos_deuda = data.model_dump(exclude_unset=True)
         if any(

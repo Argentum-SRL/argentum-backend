@@ -55,6 +55,22 @@ def _frenar_si_es_de_grupo(db: Session, grupo: GrupoCuotas, eliminar: bool) -> N
     raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_EDITAR)
 
 
+def _corregir_monto_de_grupo_borrado(db: Session, grupo: GrupoCuotas, data: GrupoCuotasUpdate) -> bool:
+    """El total de una compra con tarjeta de un grupo borrado se corrige igual que en Movimientos."""
+    otros = (data.tarjeta_id, data.billetera_id, data.fecha_referencia)
+    if data.monto_total_nuevo is None or any(v is not None for v in otros):
+        return False
+    if not _es_grupo_de_division(db, grupo):
+        return False
+    from app.services.transaccion_de_grupo import _compra_corregible, corregir_monto_con_tarjeta
+
+    compra = db.get(Transaccion, grupo.transaccion_padre_id)
+    if not _compra_corregible(db, compra, {"monto": data.monto_total_nuevo}):
+        return False
+    corregir_monto_con_tarjeta(db, compra, data.monto_total_nuevo)
+    return True
+
+
 def _recordar_prepago(db: Session, compra: Transaccion, prepago: Transaccion) -> None:
     """
     Guarda en la anotación qué movimiento prepagó una compra creada por un grupo: mientras exista,
@@ -707,6 +723,9 @@ def actualizar_grupo(
 
     hoy = hoy_argentina()
     usuario_id = grupo.usuario_id
+
+    if _corregir_monto_de_grupo_borrado(db, grupo, data):
+        data = data.model_copy(update={"monto_total_nuevo": None})
 
     if (
         data.monto_total_nuevo is not None
