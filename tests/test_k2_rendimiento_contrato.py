@@ -346,14 +346,17 @@ def crear_entorno_contrato(monkeypatch: Any | None = None):
 
 
 def _sin_datos_de_deuda(valor):
-    """Saca rol_deuda y movimiento_deuda_id (7.1 T7b, posteriores a la referencia) si van vacíos."""
+    """Saca campos posteriores a la referencia cuando vienen en su valor por defecto."""
     if isinstance(valor, list):
         return [_sin_datos_de_deuda(v) for v in valor]
     if isinstance(valor, dict):
         return {
             k: _sin_datos_de_deuda(v)
             for k, v in valor.items()
-            if not (k in ("rol_deuda", "movimiento_deuda_id") and v is None)
+            if not (
+                (k in ("rol_deuda", "movimiento_deuda_id", "presupuesto_id") and v is None)
+                or (k == "excluir_presupuestos" and v is False)
+            )
         }
     return valor
 
