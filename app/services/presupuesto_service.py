@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import calendar
 from typing import Optional, List
-from sqlalchemy import select, func, or_, desc, and_, delete as sa_delete
+from sqlalchemy import select, func, or_, desc, and_, delete as sa_delete, update as sa_update
 from sqlalchemy.orm import Session, joinedload, selectinload
 from fastapi import HTTPException
 
@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 def _validar_categorias_presupuesto(db: Session, categorias_input: List, usuario_id: Optional[UUID] = None) -> None:
     if not categorias_input:
-        raise HTTPException(status_code=400, detail="Elegí al menos una categoría.")
+        return
 
     cat_ids = {c.categoria_id for c in categorias_input if c.categoria_id}
     subcat_ids = {c.subcategoria_id for c in categorias_input if getattr(c, 'subcategoria_id', None)}
@@ -257,6 +257,37 @@ def _sumar_filas_gasto(
     )
 
 
+def condicion_presupuesto(
+    presupuesto_id: Optional[UUID],
+    categorias_input: List,
+):
+    """
+    Regla única de pertenencia de una transacción a un presupuesto (híbrido):
+    1. excluir_presupuestos=True -> nunca entra en ningún presupuesto.
+    2. tx.presupuesto_id == presupuesto_id -> entra siempre (asignación manual directa,
+       aunque no coincida la categoría o el presupuesto no tenga categorías).
+    3. tx.presupuesto_id IS NULL y coincide con categorías/subcategorías -> entra automático.
+    4. tx.presupuesto_id apunta a otro presupuesto -> no entra por categoría.
+    """
+    ramas = []
+    if presupuesto_id is not None:
+        ramas.append(Transaccion.presupuesto_id == presupuesto_id)
+    conds_cat = condiciones_categorias(categorias_input)
+    if conds_cat:
+        ramas.append(
+            and_(
+                Transaccion.presupuesto_id.is_(None),
+                or_(*conds_cat),
+            )
+        )
+    if not ramas:
+        return None
+    return and_(
+        Transaccion.excluir_presupuestos.is_(False),
+        or_(*ramas),
+    )
+
+
 def calcular_gasto_en_periodo(
     db: Session,
     usuario_id: UUID,
@@ -267,9 +298,10 @@ def calcular_gasto_en_periodo(
     usuario: Optional[Usuario] = None,
     hoy: Optional[date] = None,
     condicion_extra=None,
+    presupuesto_id: Optional[UUID] = None,
 ) -> GastoPresupuesto:
-    conditions = condiciones_categorias(categorias_input)
-    if not conditions:
+    cond_presu = condicion_presupuesto(presupuesto_id, categorias_input)
+    if cond_presu is None:
         return GastoPresupuesto(Decimal("0"))
 
     presu_moneda_str = "ARS"
@@ -281,7 +313,7 @@ def calcular_gasto_en_periodo(
 
     ref_hoy = hoy or hoy_argentina()
     cond = condicion_gasto(usuario_id, desde=fecha_inicio, hasta=fecha_fin, hoy=ref_hoy)
-    where_clauses = [cond, or_(*conditions)]
+    where_clauses = [cond, cond_presu]
     if condicion_extra is not None:
         where_clauses.append(condicion_extra)
 
@@ -303,20 +335,21 @@ def contar_compras_en_periodo(
     fecha_inicio: date,
     fecha_fin: date,
     hoy: Optional[date] = None,
+    presupuesto_id: Optional[UUID] = None,
 ) -> int:
     """
-    Cuenta las compras confirmadas de egreso del usuario en el período que cumplen
-    con las condiciones de categoría del presupuesto, con monto > 0 y reintegro nulo.
+    Cuenta las compras confirmadas de egreso del usuario en el período que pertenecen
+    al presupuesto (por asignación manual o categoría), con monto > 0 y reintegro nulo.
     """
-    conditions = condiciones_categorias(categorias_input)
-    if not conditions:
+    cond_presu = condicion_presupuesto(presupuesto_id, categorias_input)
+    if cond_presu is None:
         return 0
 
     ref_hoy = hoy or hoy_argentina()
     cond = condicion_gasto(usuario_id, desde=fecha_inicio, hasta=fecha_fin, hoy=ref_hoy)
     query = select(func.count(Transaccion.id)).where(
         cond,
-        or_(*conditions),
+        cond_presu,
         Transaccion.monto > Decimal("0"),
         Transaccion.reintegro_de_id.is_(None),
     )
@@ -364,6 +397,7 @@ def gasto_fijo_en_periodo(
         usuario=usuario,
         hoy=hoy,
         condicion_extra=condicion_fijo(),
+        presupuesto_id=presupuesto.id,
     )
 
 
@@ -395,6 +429,7 @@ def uso_periodo(
         moneda=presupuesto.moneda,
         usuario=usr,
         hoy=ref_hoy,
+        presupuesto_id=presupuesto.id,
     )
     mostrado = calculado if calculado >= Decimal("0") else GastoPresupuesto(Decimal("0"))
     limite = Decimal(str(periodo.monto_limite))
@@ -799,6 +834,11 @@ def eliminar_presupuesto(
         )
 
     db.execute(
+        sa_update(Transaccion)
+        .where(Transaccion.presupuesto_id == id)
+        .values(presupuesto_id=None)
+    )
+    db.execute(
         sa_delete(PeriodoPresupuesto).where(
             PeriodoPresupuesto.presupuesto_id == id
         )
@@ -815,6 +855,45 @@ def eliminar_presupuesto(
         db.commit()
     else:
         db.flush()
+
+
+def listar_transacciones_presupuesto(
+    db: Session,
+    usuario_id: UUID,
+    presupuesto_id: UUID,
+    hoy: Optional[date] = None,
+) -> List[Transaccion]:
+    """
+    Devuelve las transacciones exactas que cuentan en el período activo del presupuesto
+    (tanto por asignación manual directa como por categoría, respetando exclusiones).
+    """
+    ref_hoy = hoy or hoy_argentina()
+    presupuesto = obtener_presupuesto(db, usuario_id, presupuesto_id)
+    periodo = obtener_periodo_activo(db, presupuesto, hoy=ref_hoy)
+    if periodo is None:
+        return []
+
+    cond_presu = condicion_presupuesto(presupuesto.id, presupuesto.categorias)
+    if cond_presu is None:
+        return []
+
+    cond = condicion_gasto(
+        usuario_id,
+        desde=periodo.fecha_inicio,
+        hasta=periodo.fecha_fin,
+        hoy=ref_hoy,
+    )
+    stmt = (
+        select(Transaccion)
+        .options(
+            joinedload(Transaccion.categoria),
+            joinedload(Transaccion.subcategoria),
+            joinedload(Transaccion.billetera),
+        )
+        .where(cond, cond_presu)
+        .order_by(desc(Transaccion.fecha), desc(Transaccion.fecha_creacion))
+    )
+    return list(db.execute(stmt).scalars().all())
 
 
 def purgar_presupuestos_eliminados(db: Session) -> int:
@@ -877,6 +956,8 @@ def registrar_impacto_presupuesto(
         return
     if transaccion.tipo != TipoTransaccion.EGRESO:
         return
+    if getattr(transaccion, "excluir_presupuestos", False):
+        return
     nat_tx = naturaleza(transaccion)
     if nat_tx in (Naturaleza.APORTE_META, Naturaleza.RETIRO_META):
         return
@@ -910,17 +991,22 @@ def registrar_impacto_presupuesto(
         if sub:
             tx_cat_id = sub.categoria_id
 
+    tx_presu_id = getattr(transaccion, "presupuesto_id", None)
+
     for presu in presupuestos:
         aplica = False
-        for c in presu.categorias:
-            if c.subcategoria_id is not None:
-                if transaccion.subcategoria_id == c.subcategoria_id:
-                    aplica = True
-                    break
-            elif c.categoria_id is not None:
-                if tx_cat_id == c.categoria_id:
-                    aplica = True
-                    break
+        if tx_presu_id is not None:
+            aplica = presu.id == tx_presu_id
+        else:
+            for c in presu.categorias:
+                if c.subcategoria_id is not None:
+                    if transaccion.subcategoria_id == c.subcategoria_id:
+                        aplica = True
+                        break
+                elif c.categoria_id is not None:
+                    if tx_cat_id == c.categoria_id:
+                        aplica = True
+                        break
 
         if not aplica:
             continue

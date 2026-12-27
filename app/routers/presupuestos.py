@@ -20,6 +20,7 @@ from app.schemas.presupuesto import (
     SugerenciaRubro,
     SugerenciaRubroResponse,
 )
+from app.schemas.transaccion import TransaccionRead
 from app.services import presupuesto_service, presupuesto_sugerencias
 from app.services.presupuesto_sugerencias_reglas import linea_ritmo
 from app.services.consejos_reglas import m
@@ -247,6 +248,15 @@ def eliminar_presupuesto(
 ):
     presupuesto_service.eliminar_presupuesto(db, usuario.id, id)
     return {"detail": "Presupuesto eliminado."}
+
+@router.get("/{id}/transacciones", response_model=List[TransaccionRead])
+def obtener_transacciones_presupuesto(
+    id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    return presupuesto_service.listar_transacciones_presupuesto(db, usuario.id, id)
+
 
 @router.get("/{id}/historial", response_model=List[PeriodoPresupuestoResponse])
 def obtener_historial(

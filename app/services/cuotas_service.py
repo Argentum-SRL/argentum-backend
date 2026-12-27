@@ -199,7 +199,9 @@ def crear_cuotas(
             suscripcion_id=transaccion_padre.suscripcion_id,
             grupo_cuotas_id=grupo.id,
             origen=transaccion_padre.origen,
-            estado_verificacion=estado_hija
+            estado_verificacion=estado_hija,
+            presupuesto_id=getattr(transaccion_padre, "presupuesto_id", None),
+            excluir_presupuestos=bool(getattr(transaccion_padre, "excluir_presupuestos", False)),
         )
         db.add(hija)
         db.flush()

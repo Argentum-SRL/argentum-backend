@@ -84,6 +84,8 @@ class TransaccionBase(BaseModel):
     movimiento_meta_id: UUID | None = None
     reintegro_esperado: DecimalJSON | None = None
     reintegro_de_id: UUID | None = None
+    presupuesto_id: UUID | None = None
+    excluir_presupuestos: bool = False
 
 
 class TransaccionCreate(TransaccionBase):
@@ -120,6 +122,8 @@ class TransaccionUpdate(BaseModel):
     pago_origen_id: UUID | None = None
     suscripcion_id: UUID | None = None
     movimiento_meta_id: UUID | None = None
+    presupuesto_id: UUID | None = None
+    excluir_presupuestos: bool | None = None
 
     @field_validator("descripcion")
     @classmethod
