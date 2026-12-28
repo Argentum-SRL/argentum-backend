@@ -14,13 +14,13 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.historial_suscripcion import HistorialSuscripcion
 from app.models.suscripcion import EstadoSuscripcion, Suscripcion
-from app.models.transaccion import MetodoPago, Transaccion
+from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services.cobro_suscripcion_service import _resolver_monto_y_conversion
 from app.services.compromisos_service import obtener_precio_vigente_memoria
@@ -34,6 +34,7 @@ from app.services.definiciones_service import (
 )
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.fin_de_mes_service import rango_fin_de_mes
+from app.services.gasto_cotidiano_service import gasto_cotidiano
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.suscripcion_service import calcular_costo_mensual
 
@@ -229,46 +230,11 @@ def finales_de_quien_cobra_en_dolares(
     Finales de fin de mes en pesos para quien cobra en dólares y no tiene ingreso en pesos.
     calcular_fin_de_mes los deja vacíos (estado "sin_ingreso") porque solo mira el ingreso
     en pesos; acá se arman con la misma cuenta (rango_fin_de_mes) y el mismo gasto por ciclo
-    (pesos, sin crédito, sin suscripciones y sin cuotas). Quien llama les suma los dólares.
+    (gasto_cotidiano_service, a precios de hoy). Quien llama les suma los dólares.
     """
-    primera = db.execute(
-        select(func.min(Transaccion.fecha)).where(Transaccion.usuario_id == usuario.id)
-    ).scalar()
-    if primera is None:
+    ciclos = list(gasto_cotidiano(db, usuario, fdm.inicio_ciclo, fdm.fin_ciclo, hoy).sin_facturas)
+    if not ciclos:
         return ()
-
-    ciclos_fechas: list[tuple[date, date]] = []
-    fin_k = fdm.inicio_ciclo - timedelta(days=1)
-    for _ in range(12):
-        inicio_k, fin_k_calc = get_ciclo_fechas(usuario, fin_k)
-        if inicio_k < primera:
-            break
-        ciclos_fechas.append((inicio_k, fin_k_calc))
-        fin_k = inicio_k - timedelta(days=1)
-    if not ciclos_fechas:
-        return ()
-
-    cond = condicion_gasto(
-        usuario.id, ciclos_fechas[-1][0], ciclos_fechas[0][1], moneda="ARS", hoy=hoy
-    )
-    filas = db.execute(
-        select(Transaccion.fecha, func.sum(Transaccion.monto))
-        .where(
-            cond,
-            or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
-            Transaccion.suscripcion_id.is_(None),
-            Transaccion.es_cuota_hija.is_(False),
-        )
-        .group_by(Transaccion.fecha)
-    ).all()
-
-    ciclos: list[tuple[Decimal, int]] = []
-    for inicio_k, fin_k_calc in ciclos_fechas:
-        gasto_k = sum(
-            (Decimal(str(m)) for f, m in filas if inicio_k <= f <= fin_k_calc and m is not None),
-            Decimal("0"),
-        )
-        ciclos.append((gasto_k, (fin_k_calc - inicio_k).days + 1))
 
     rango = rango_fin_de_mes(
         libre=fdm.libre_ars,

@@ -29,13 +29,12 @@ from app.models.suscripcion import EstadoSuscripcion, FrecuenciaSuscripcion, Sus
 from app.models.transaccion import EstadoVerificacionTransaccion, MetodoPago, OrigenTransaccion, TipoTransaccion, Transaccion
 from app.models.usuario import AuthProvider, CicloTipo, EstadoUsuario, Moneda, RolUsuario, Usuario
 from app.services import fin_de_mes_service
+from app.services.cobros_esperados_service import dia_de_cobro
 from app.services.fin_de_mes_service import (
     calcular_fin_de_mes,
     cobra_en_ciclo,
-    dia_de_cobro,
     fecha_limite,
     ingresos_en_ciclo,
-    proxima_fecha_con_dia,
     rango_fin_de_mes,
     redondear_mil,
 )
@@ -159,14 +158,6 @@ def test_dia_de_cobro():
     assert dia_de_cobro([date(2026, 8, 24), date(2026, 9, 26), date(2026, 10, 25)]) == 25
     assert dia_de_cobro([date(2026, 7, 1), date(2026, 8, 24), date(2026, 9, 26), date(2026, 10, 25)]) == 25
     assert dia_de_cobro([date(2026, 8, 3), date(2026, 9, 5), date(2026, 10, 28)]) == 5
-
-
-def test_proxima_fecha_con_dia():
-    assert proxima_fecha_con_dia(date(2026, 11, 2), 5) == date(2026, 11, 5)
-    assert proxima_fecha_con_dia(date(2026, 11, 5), 5) == date(2026, 12, 5)
-    assert proxima_fecha_con_dia(date(2026, 11, 2), 31) == date(2026, 11, 30)
-    assert proxima_fecha_con_dia(date(2026, 11, 30), 31) == date(2026, 12, 31)
-    assert proxima_fecha_con_dia(date(2027, 1, 31), 30) == date(2027, 2, 28)
 
 
 def test_fecha_limite():

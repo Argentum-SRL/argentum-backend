@@ -32,7 +32,7 @@ from app.models.suscripcion import EstadoSuscripcion, Suscripcion
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion, Transaccion, EstadoVerificacionTransaccion
 from app.models.usuario import Usuario
-from app.services import factura_service
+from app.services import calendario_tarjeta_service, factura_service
 from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.deudas import PagoPendiente, resumen_deudas
 from app.services.dolar_service import obtener_cotizacion_por_fecha
@@ -59,12 +59,15 @@ def listar_pagos_proximos(
     """
     Lista todos los pagos y cobros comprometidos hasta el fin del ciclo actual (sin recorte).
     Incluye:
-    a. Suscripciones activas con próximo cobro <= fecha_fin_ciclo (incluye vencidas impagas).
+    a. Suscripciones activas con próximo cobro <= fecha_fin_ciclo (incluye vencidas impagas);
+       si tienen tarjeta, solo si el resumen en que cae el cobro vence <= fecha_fin_ciclo.
     b. Cuotas sueltas (sin tarjeta) impagas con vencimiento <= fecha_fin_ciclo.
     c. Por tarjeta activa, el resumen de calcular_resumen_actual si su vencimiento <= fecha_fin_ciclo,
-       descontando cuotas cubiertas por pagos de resumen registrados.
+       descontando cuotas cubiertas por pagos de resumen registrados de su misma moneda
+       (o moneda original si fue pesificado).
     d. Si el resumen de una tarjeta vence después del fin del ciclo pero quedan cuotas de resúmenes anteriores
-       vencidas y sin pagar (no cubiertas), incluye un ítem 'Resumen •••• XXXX' vencido.
+       vencidas y sin pagar (no cubiertas), o lo que falta de uno pagado en parte, incluye un ítem
+       'Resumen •••• XXXX' vencido.
     e. Facturas de items_proximos_pagos con límite = fecha_fin_ciclo.
     f. Lo que debés con fecha hasta fecha_fin_ciclo (incluye lo atrasado), tipo "deuda" (7.1 T4).
     """
@@ -113,10 +116,30 @@ def listar_pagos_proximos(
         latest_monto_sq.label("monto"),
         func.coalesce(latest_moneda_sq, cast(literal(moneda_p), String)).label("moneda"),
         Suscripcion.proximo_cobro.label("fecha"),
+        Suscripcion.tarjeta_id.label("tarjeta_id"),
     ).where(s_stmt_where)
 
     subs_rows = db.execute(s_stmt).all()
+    subs_tarjeta_ids = {r.tarjeta_id for r in subs_rows if r.tarjeta_id is not None}
+    tarjetas_subs: Dict[UUID, TarjetaCredito] = {}
+    if subs_tarjeta_ids:
+        tarjetas_subs = {
+            t.id: t
+            for t in db.query(TarjetaCredito)
+            .filter(TarjetaCredito.id.in_(subs_tarjeta_ids))
+            .all()
+        }
+
     for r in subs_rows:
+        # Una suscripción con tarjeta sale de la cuenta al vencer su resumen, no el día del cobro
+        if r.tarjeta_id is not None:
+            tarjeta_sub = tarjetas_subs.get(r.tarjeta_id)
+            if tarjeta_sub is not None:
+                _, venc_resumen = calendario_tarjeta_service.resumen_de_compra(
+                    tarjeta_sub, r.fecha
+                )
+                if venc_resumen > fecha_fin_ciclo:
+                    continue
         dias_rest = (r.fecha - hoy).days
         proximos_pagos.append({
             "id": r.id,
@@ -234,8 +257,13 @@ def listar_pagos_proximos(
         if tid:
             cuotas_por_tarjeta.setdefault(tid, []).append(c)
 
-    # Identificar pagos de resumen registrados para descontar cuotas cubiertas (solo confirmada o nulo)
-    pago_resumen_stmt = select(Transaccion.tarjeta_id, Transaccion.pago_resumen_vencimiento).where(
+    # Identificar pagos de resumen registrados por tarjeta y moneda cubierta (solo confirmada o nulo)
+    pago_resumen_stmt = select(
+        Transaccion.tarjeta_id,
+        Transaccion.pago_resumen_vencimiento,
+        Transaccion.moneda,
+        Transaccion.moneda_original,
+    ).where(
         Transaccion.usuario_id == usuario.id,
         Transaccion.tipo == TipoTransaccion.EGRESO,
         Transaccion.tarjeta_id.isnot(None),
@@ -246,11 +274,16 @@ def listar_pagos_proximos(
         ),
     )
     pagos_resumen = db.execute(pago_resumen_stmt).all()
-    max_pago_por_tarjeta: Dict[UUID, date] = {}
-    for tid, f_venc in pagos_resumen:
+    max_pago_por_tarjeta: Dict[tuple[UUID, str], date] = {}
+    for tid, f_venc, m_pago, m_orig in pagos_resumen:
         if f_venc and tid:
-            if tid not in max_pago_por_tarjeta or f_venc > max_pago_por_tarjeta[tid]:
-                max_pago_por_tarjeta[tid] = f_venc
+            m_cubierta = m_orig if m_orig is not None else m_pago
+            m_cubierta_val = (
+                m_cubierta.value if hasattr(m_cubierta, "value") else str(m_cubierta)
+            ).upper()
+            clave = (tid, m_cubierta_val)
+            if clave not in max_pago_por_tarjeta or f_venc > max_pago_por_tarjeta[clave]:
+                max_pago_por_tarjeta[clave] = f_venc
 
     for tarjeta in tarjetas:
         resumen_t = calcular_resumen_actual(db, tarjeta, cuotas_preloaded=cuotas_por_tarjeta.get(tarjeta.id, []))
@@ -263,7 +296,8 @@ def listar_pagos_proximos(
         otra_sufijo = "-usd" if otra_moneda == "USD" else "-ars"
         otra_nombre_moneda = "(en dólares)" if otra_moneda == "USD" else "(en pesos)"
         percepcion_tarjeta = getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
-        max_pago = max_pago_por_tarjeta.get(tarjeta.id)
+        max_pago = max_pago_por_tarjeta.get((tarjeta.id, tarjeta_moneda_val))
+        max_pago_otra = max_pago_por_tarjeta.get((tarjeta.id, otra_moneda))
 
         # Caso 2c: El resumen vence dentro del ciclo actual
         if d_venc <= fecha_fin_ciclo:
@@ -314,13 +348,13 @@ def listar_pagos_proximos(
                     total_otra = Decimal(str(getattr(resumen_t, "total_actual_ars", 0) or 0))
 
             cuotas_cubiertas_otra = Decimal("0.00")
-            if max_pago:
+            if max_pago_otra:
                 for ra in getattr(resumen_t, "resumenes_anteriores", []):
                     for c_ant in ra.cuotas:
-                        if not c_ant.pagada and c_ant.fecha_vencimiento <= max_pago and c_ant.moneda == otra_moneda:
+                        if not c_ant.pagada and c_ant.fecha_vencimiento <= max_pago_otra and c_ant.moneda == otra_moneda:
                             cuotas_cubiertas_otra += Decimal(str(c_ant.monto))
                 for c_act in getattr(resumen_t, "cuotas_resumen_actual", []):
-                    if not c_act.pagada and c_act.fecha_vencimiento <= max_pago and c_act.moneda == otra_moneda:
+                    if not c_act.pagada and c_act.fecha_vencimiento <= max_pago_otra and c_act.moneda == otra_moneda:
                         cuotas_cubiertas_otra += Decimal(str(c_act.monto))
 
             monto_otra_final = max(Decimal("0.00"), total_otra - cuotas_cubiertas_otra)
@@ -356,9 +390,14 @@ def listar_pagos_proximos(
                             continue
                         cuotas_vencidas_impagas.append(c_ant)
 
-            if cuotas_vencidas_impagas:
-                monto_total_vencido = sum(Decimal(str(c.monto)) for c in cuotas_vencidas_impagas)
-                venc_mas_viejo = min(c.fecha_vencimiento for c in cuotas_vencidas_impagas)
+            saldos_en_parte = _saldos_de_resumenes_vencidos(resumen_t, tarjeta_moneda_val, fecha_fin_ciclo)
+            if cuotas_vencidas_impagas or saldos_en_parte:
+                monto_total_vencido = sum(
+                    (Decimal(str(c.monto)) for c in cuotas_vencidas_impagas), Decimal("0.00")
+                ) + sum((m for _, m in saldos_en_parte), Decimal("0.00"))
+                venc_mas_viejo = min(
+                    [c.fecha_vencimiento for c in cuotas_vencidas_impagas] + [f for f, _ in saldos_en_parte]
+                )
                 dias_rest = (venc_mas_viejo - hoy).days
 
                 proximos_pagos.append({
@@ -383,13 +422,19 @@ def listar_pagos_proximos(
             for ra in getattr(resumen_t, "resumenes_anteriores", []):
                 for c_ant in ra.cuotas:
                     if not c_ant.pagada and c_ant.moneda == otra_moneda:
-                        if max_pago and c_ant.fecha_vencimiento <= max_pago:
+                        if max_pago_otra and c_ant.fecha_vencimiento <= max_pago_otra:
                             continue
                         cuotas_vencidas_impagas_otra.append(c_ant)
 
-            if cuotas_vencidas_impagas_otra:
-                monto_total_vencido_otra = sum(Decimal(str(c.monto)) for c in cuotas_vencidas_impagas_otra)
-                venc_mas_viejo_otra = min(c.fecha_vencimiento for c in cuotas_vencidas_impagas_otra)
+            saldos_en_parte_otra = _saldos_de_resumenes_vencidos(resumen_t, otra_moneda, fecha_fin_ciclo)
+            if cuotas_vencidas_impagas_otra or saldos_en_parte_otra:
+                monto_total_vencido_otra = sum(
+                    (Decimal(str(c.monto)) for c in cuotas_vencidas_impagas_otra), Decimal("0.00")
+                ) + sum((m for _, m in saldos_en_parte_otra), Decimal("0.00"))
+                venc_mas_viejo_otra = min(
+                    [c.fecha_vencimiento for c in cuotas_vencidas_impagas_otra]
+                    + [f for f, _ in saldos_en_parte_otra]
+                )
                 dias_rest_otra = (venc_mas_viejo_otra - hoy).days
 
                 proximos_pagos.append({
@@ -425,6 +470,21 @@ def listar_pagos_proximos(
     )
 
     return proximos_pagos
+
+
+def _saldos_de_resumenes_vencidos(
+    resumen: Any, moneda: str, hasta: date
+) -> List[tuple[date, Decimal]]:
+    """
+    Lo que falta de los resúmenes pagados en parte que vencen hasta `hasta`, con su vencimiento.
+    Se debe igual que un resumen sin pagar: no vuelve a ser plata libre al pasar la fecha.
+    """
+    bloque = (getattr(resumen, "totales_por_moneda", None) or {}).get(moneda)
+    return [
+        (s.fecha_vencimiento_origen, Decimal(str(s.monto_restante)))
+        for s in getattr(bloque, "items_saldo_arrastrado", None) or []
+        if s.fecha_vencimiento_origen <= hasta and s.monto_restante > 0
+    ]
 
 
 def _nombre_pago_deuda(p: PagoPendiente) -> str:
