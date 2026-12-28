@@ -503,6 +503,14 @@ def listar_pagos_proximos(
         key=lambda x: (0 if x["dias_restantes"] < 0 else 1, x["fecha_cobro"])
     )
 
+    # 7. No mostrar restos menores a $1 en pesos ni a US$0,01 en dólares (8.26 d).
+    proximos_pagos = [
+        p
+        for p in proximos_pagos
+        if Decimal(str(p.get("monto") or 0))
+        >= (Decimal("0.01") if str(p.get("moneda") or "").upper() == "USD" else Decimal("1"))
+    ]
+
     return proximos_pagos
 
 

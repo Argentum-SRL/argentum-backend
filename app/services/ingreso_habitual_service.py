@@ -61,6 +61,14 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
+from app.services.cobros_aprendidos_service import (
+    MES_RARO_ALTO,
+    MES_RARO_BAJO,
+    con_el_cobro_de_este_mes,
+    lo_mas_bajo,
+    lo_que_suele_cobrar,
+    proxima_fecha_aguinaldo,
+)
 from app.services.definiciones_service import (
     ContextoDefiniciones,
     cargar_contexto,
@@ -381,37 +389,7 @@ def _buscar_ingreso_temprano(
             monto_base_sac = fuente_reg.monto if fuente_reg else Decimal("0")
 
         proximo_aguinaldo_monto = (monto_base_sac * Decimal("0.50")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
-        if hoy.month <= 6:
-            semestre_objetivo = 1
-            ag_sem = [t for t in txs_aguinaldo if t.fecha.month in (5, 6, 7) and t.fecha <= hoy]
-            if ag_sem:
-                ultimo_ag = sorted(ag_sem, key=lambda x: x.fecha)[-1]
-                dia, mes = ultimo_ag.fecha.day, ultimo_ag.fecha.month
-            else:
-                dia, mes = 30, 6
-            proximo_aguinaldo_fecha = date(hoy.year, mes, dia)
-            if proximo_aguinaldo_fecha < hoy:
-                semestre_objetivo = 2
-        else:
-            semestre_objetivo = 2
-
-        if semestre_objetivo == 2:
-            ag_sem = [t for t in txs_aguinaldo if t.fecha.month in (11, 12, 1) and t.fecha <= hoy]
-            if ag_sem:
-                ultimo_ag = sorted(ag_sem, key=lambda x: x.fecha)[-1]
-                dia, mes = ultimo_ag.fecha.day, ultimo_ag.fecha.month
-            else:
-                dia, mes = 18, 12
-            proximo_aguinaldo_fecha = date(hoy.year, mes, dia)
-            if proximo_aguinaldo_fecha < hoy:
-                ag_sem1 = [t for t in txs_aguinaldo if t.fecha.month in (5, 6, 7) and t.fecha <= hoy]
-                if ag_sem1:
-                    u = sorted(ag_sem1, key=lambda x: x.fecha)[-1]
-                    dia1, mes1 = u.fecha.day, u.fecha.month
-                else:
-                    dia1, mes1 = 30, 6
-                proximo_aguinaldo_fecha = date(hoy.year + 1, mes1, dia1)
+        proximo_aguinaldo_fecha = proxima_fecha_aguinaldo([t.fecha for t in txs_aguinaldo], hoy)
 
     return ResultadoIngresoHabitual(
         moneda=moneda_str,
@@ -643,51 +621,55 @@ def _calcular_ingreso_habitual_moneda_pura(
         if ratio_presencia < Decimal("0.80"):
             continue
 
-        # Clasificar tipo y monto
+        # Clasificar tipo y monto usando lo_que_suele_cobrar sobre los últimos 12 ciclos con cobros
+        ultimos_12 = ciclos_completos[-12:]
+        totales_12: List[Decimal] = []
+        for c in ultimos_12:
+            c_idx = mapa_ciclo_a_idx[c]
+            txs_c = [t for t in cand["txs"] if asig_serie.get(str(t.id)) == c_idx]
+            txs_sel = cand["selector"](txs_c)
+            if txs_sel:
+                totales_12.append(sum(t.monto for t in txs_sel))
+
+        # Cantidad de cobros por ciclo en la ventana de 6, descartando un único mes raro si lo hubo
+        cants_validas = cant_cobros_ventana
+        if len(totales_ventana) >= 4:
+            med_vent = calcular_mediana(totales_ventana)
+            raros = [
+                i
+                for i, v in enumerate(totales_ventana)
+                if v < med_vent * MES_RARO_BAJO or v > med_vent * MES_RARO_ALTO
+            ]
+            if len(raros) == 1:
+                cants_validas = [c for i, c in enumerate(cant_cobros_ventana) if i != raros[0]]
+        max_cobros_ciclo = max(cants_validas) if cants_validas else 0
+
+        estimado = lo_que_suele_cobrar(totales_12)
+        monto_est, tipo_est = estimado if estimado is not None else (Decimal("0"), "variable")
+
+        # Varios cobros, en distinta cantidad cada mes y con totales que saltan: que los últimos 3
+        # se parezcan es casualidad
         _, _, cv_vent = calcular_estadisticas_serie(totales_ventana)
-        max_cobros_ciclo = max(cant_cobros_ventana) if cant_cobros_ventana else 0
+        cambia_la_cantidad = len(set(cants_validas[-3:])) > 1
+        if max_cobros_ciclo > 1 and cambia_la_cantidad and cv_vent > Decimal("0.15"):
+            monto_est, tipo_est = lo_mas_bajo(totales_12), "variable"
 
-        # Obtener el último cobro contando el ciclo actual
-        txs_todos = cand["txs"]
-        txs_act_sel = []
-        if ciclo_actual:
+        # Con un cobro por ciclo, el de este mes ya dice cuánto cobra
+        if tipo_est == "parejo" and max_cobros_ciclo <= 1 and ciclo_actual:
             act_idx = mapa_ciclo_a_idx[ciclo_actual]
-            txs_actual = [t for t in txs_todos if asig_serie.get(str(t.id)) == act_idx]
+            txs_actual = [t for t in cand["txs"] if asig_serie.get(str(t.id)) == act_idx]
             txs_act_sel = cand["selector"](txs_actual)
+            if txs_act_sel:
+                cobro_actual = sorted(txs_act_sel, key=lambda x: x.fecha)[-1].monto
+                monto_est, tipo_est = con_el_cobro_de_este_mes(totales_12, monto_est, cobro_actual)
 
-        if txs_act_sel:
-            ultimo_cobro = sorted(txs_act_sel, key=lambda x: x.fecha)[-1].monto
-        else:
-            txs_pasadas_sel: List[Any] = []
-            for c in ventana_serie:
-                c_idx = mapa_ciclo_a_idx[c]
-                txs_c = [t for t in txs_todos if asig_serie.get(str(t.id)) == c_idx]
-                txs_pasadas_sel.extend(cand["selector"](txs_c))
-            ultimo_cobro = sorted(txs_pasadas_sel, key=lambda x: x.fecha)[-1].monto if txs_pasadas_sel else Decimal("0")
-
-        if max_cobros_ciclo <= 1 and cv_vent <= Decimal("0.10"):
-            tipo_fuente = "regular"
-            monto_fuente = ultimo_cobro
-        elif cv_vent <= Decimal("0.15"):
-            tipo_fuente = "intermitente"
-            monto_fuente = calcular_mediana(totales_ventana)
-        else:
+        if tipo_est != "parejo":
             tipo_fuente = "variable"
-            ultimos_12 = ciclos_completos[-12:]
-            totales_12: List[Decimal] = []
-            for c in ultimos_12:
-                c_idx = mapa_ciclo_a_idx[c]
-                txs_c = [t for t in cand["txs"] if asig_serie.get(str(t.id)) == c_idx]
-                txs_sel = cand["selector"](txs_c)
-                if txs_sel:
-                    totales_12.append(sum(t.monto for t in txs_sel))
-            if len(totales_12) >= 4:
-                bajos = sorted(totales_12)[:3]
-                monto_fuente = (sum(bajos) / Decimal("3")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            elif totales_12:
-                monto_fuente = min(totales_12)
-            else:
-                monto_fuente = Decimal("0")
+        elif max_cobros_ciclo <= 1:
+            tipo_fuente = "regular"
+        else:
+            tipo_fuente = "intermitente"
+        monto_fuente = monto_est
 
         fuentes_habituales.append(FuenteIngreso(
             categoria_id=str(cand["categoria_id"]) if cand["categoria_id"] else None,
@@ -757,38 +739,7 @@ def _calcular_ingreso_habitual_moneda_pura(
             monto_base_sac = fuente_reg.monto if fuente_reg else Decimal("0")
 
         proximo_aguinaldo_monto = (monto_base_sac * Decimal("0.50")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
-        # Semestre próximo y fecha esperada
-        if hoy.month <= 6:
-            semestre_objetivo = 1
-            ag_sem = [t for t in txs_aguinaldo if t.fecha.month in (5, 6, 7) and t.fecha <= hoy]
-            if ag_sem:
-                ultimo_ag = sorted(ag_sem, key=lambda x: x.fecha)[-1]
-                dia, mes = ultimo_ag.fecha.day, ultimo_ag.fecha.month
-            else:
-                dia, mes = 30, 6
-            proximo_aguinaldo_fecha = date(hoy.year, mes, dia)
-            if proximo_aguinaldo_fecha < hoy:
-                semestre_objetivo = 2
-        else:
-            semestre_objetivo = 2
-
-        if semestre_objetivo == 2:
-            ag_sem = [t for t in txs_aguinaldo if t.fecha.month in (11, 12, 1) and t.fecha <= hoy]
-            if ag_sem:
-                ultimo_ag = sorted(ag_sem, key=lambda x: x.fecha)[-1]
-                dia, mes = ultimo_ag.fecha.day, ultimo_ag.fecha.month
-            else:
-                dia, mes = 18, 12
-            proximo_aguinaldo_fecha = date(hoy.year, mes, dia)
-            if proximo_aguinaldo_fecha < hoy:
-                ag_sem1 = [t for t in txs_aguinaldo if t.fecha.month in (5, 6, 7) and t.fecha <= hoy]
-                if ag_sem1:
-                    u = sorted(ag_sem1, key=lambda x: x.fecha)[-1]
-                    dia1, mes1 = u.fecha.day, u.fecha.month
-                else:
-                    dia1, mes1 = 30, 6
-                proximo_aguinaldo_fecha = date(hoy.year + 1, mes1, dia1)
+        proximo_aguinaldo_fecha = proxima_fecha_aguinaldo([t.fecha for t in txs_aguinaldo], hoy)
 
     return ResultadoIngresoHabitual(
         moneda=moneda_str,

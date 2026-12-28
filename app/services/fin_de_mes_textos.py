@@ -51,6 +51,16 @@ def texto_rango(bajo: Optional[Decimal], alto: Optional[Decimal]) -> str:
     return f"Entre {_m(bajo)} y {_m(alto)}"
 
 
+def _nota_techo(r: Any) -> Optional[str]:
+    """Aclaración del extremo alto cuando suele entrar algo más sin fecha fija (>= $1.000)."""
+    ingreso_posible = Decimal(str(getattr(r, "ingreso_posible", Decimal("0")) or Decimal("0")))
+    ingreso_esperado = Decimal(str(getattr(r, "ingreso_esperado", Decimal("0")) or Decimal("0")))
+    diferencia = ingreso_posible - ingreso_esperado
+    if diferencia < Decimal("1000"):
+        return None
+    return f"Suele entrarte algo más, hasta {_m_aprox(diferencia)}. No lo cuento como seguro."
+
+
 def _armar_progreso_ciclo(r: Any) -> Dict[str, Any]:
     """Calcula el avance temporal del ciclo actual para la barra de progreso."""
     dias_totales = max(
@@ -129,6 +139,9 @@ def _armar_filas_tarjeta(
             notas_cuenta.append(
                 f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}: +{_m(r.ingreso_esperado)}."
             )
+    nota_techo = _nota_techo(r)
+    if nota_techo is not None:
+        notas_cuenta.append(nota_techo)
     if dias_restantes == 0:
         notas_cuenta.append("Como hoy cierra tu ciclo, ya no resta gastos estimados.")
     elif gasto_bajo is not None and gasto_alto is not None:
@@ -316,6 +329,10 @@ def mensaje_wpp(r: Any) -> str:
                 lineas.append(
                     f"Hasta tu cobro del {r.proximo_ingreso:%d/%m} te quedan {_m(r.libre_hasta_cobro)} libres."
                 )
+
+        nota_techo = _nota_techo(r)
+        if nota_techo is not None:
+            lineas.append(nota_techo)
 
         cob_txt = linea_cobertura(r.factor_cobertura)
         if cob_txt is not None:

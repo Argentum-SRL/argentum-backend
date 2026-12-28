@@ -24,6 +24,9 @@ SALTO_MINIMO_MENSUAL = 14
 SALTO_MAXIMO_MENSUAL = 45
 TOLERANCIA_ATRASO_DIAS = 7
 CV_MAXIMO_PAREJO = Decimal("0.10")
+# Un mes es raro si queda fuera de estas veces de lo común
+MES_RARO_BAJO = Decimal("0.5")
+MES_RARO_ALTO = Decimal("1.5")
 CERO = Decimal("0.00")
 
 _REGLAS_POR_NOMBRE: tuple[str, ...] = (
@@ -511,6 +514,15 @@ def techo_de_fuente(
     return _techo_por_bloques(recientes, hoy, hasta)
 
 
+def lo_mas_bajo(totales: Sequence[Decimal]) -> Decimal:
+    """Monto prudente de quien cobra variable: promedio de los 3 meses más bajos de los últimos 12
+    o, con menos de 4 meses, el más bajo."""
+    ultimos_doce = sorted(totales[-12:])
+    if len(ultimos_doce) < 4:
+        return _redondear_centavos(ultimos_doce[0])
+    return _redondear_centavos(sum(ultimos_doce[:3], Decimal("0")) / Decimal("3"))
+
+
 def lo_que_suele_cobrar(totales: Sequence[Decimal]) -> tuple[Decimal, str] | None:
     """
     Estima el monto habitual y tipo ("parejo" | "variable") a partir de totales de meses
@@ -524,8 +536,8 @@ def lo_que_suele_cobrar(totales: Sequence[Decimal]) -> tuple[Decimal, str] | Non
 
     if len(ventana) >= 4:
         mediana = _mediana_decimal(ventana)
-        limite_bajo = mediana * Decimal("0.5")
-        limite_alto = mediana * Decimal("1.5")
+        limite_bajo = mediana * MES_RARO_BAJO
+        limite_alto = mediana * MES_RARO_ALTO
         indices_raros = [
             indice
             for indice, valor in enumerate(ventana)
@@ -543,7 +555,51 @@ def lo_que_suele_cobrar(totales: Sequence[Decimal]) -> tuple[Decimal, str] | Non
         if promedio > Decimal("0") and coeficiente_variacion <= CV_MAXIMO_PAREJO:
             return _redondear_centavos(ultimos_tres[-1]), "parejo"
 
-    ultimos_doce = sorted(serie[-12:])
-    cantidad_bajos = min(3, len(ultimos_doce))
-    promedio_bajos = sum(ultimos_doce[:cantidad_bajos], Decimal("0")) / Decimal(cantidad_bajos)
-    return _redondear_centavos(promedio_bajos), "variable"
+    return lo_mas_bajo(serie), "variable"
+
+
+def con_el_cobro_de_este_mes(
+    totales: Sequence[Decimal], estimado: Decimal, actual: Decimal
+) -> tuple[Decimal, str]:
+    """
+    Lo que suele cobrar alguien parejo que ya cobró este mes. Si el cobro se parece a lo estimado
+    (entre la mitad y una vez y media) vale ese, así un aumento se nota enseguida. Si no, se mira
+    como un mes más: un error de carga se descarta y quien cobra distinto cada mes es variable.
+    """
+    if estimado * MES_RARO_BAJO <= actual <= estimado * MES_RARO_ALTO:
+        return _redondear_centavos(actual), "parejo"
+    return lo_que_suele_cobrar([*totales, actual]) or (_redondear_centavos(actual), "variable")
+
+
+def proxima_fecha_aguinaldo(fechas: list[date], hoy: date) -> date:
+    """
+    Devuelve la próxima fecha esperada de aguinaldo a partir de las fechas ya cobradas.
+    Si el último aguinaldo del segundo semestre cayó en enero (es el de diciembre anterior),
+    usa el 18/12. `aguinaldo_pendiente` no la usa porque tiene su propia ventana y tolerancia.
+    """
+    pasadas = [fecha for fecha in fechas if fecha <= hoy]
+
+    def _fecha_semestre_1(anio: int) -> date:
+        sem_1 = [fecha for fecha in pasadas if fecha.month in (5, 6, 7)]
+        if sem_1:
+            ultimo = max(sem_1)
+            return date(anio, ultimo.month, ultimo.day)
+        return date(anio, 6, 30)
+
+    def _fecha_semestre_2(anio: int) -> date:
+        sem_2 = [fecha for fecha in pasadas if fecha.month in (11, 12, 1)]
+        if sem_2:
+            ultimo = max(sem_2)
+            if ultimo.month != 1:
+                return date(anio, ultimo.month, ultimo.day)
+        return date(anio, 12, 18)
+
+    if hoy.month <= 6:
+        candidata = _fecha_semestre_1(hoy.year)
+        if candidata >= hoy:
+            return candidata
+
+    candidata_2 = _fecha_semestre_2(hoy.year)
+    if candidata_2 >= hoy:
+        return candidata_2
+    return _fecha_semestre_1(hoy.year + 1)

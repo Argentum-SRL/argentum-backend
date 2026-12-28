@@ -205,7 +205,7 @@ def test_lo_que_suele_cobrar_casos_principales(serie_miles, esperado):
 def test_lo_que_suele_cobrar_vacio_y_pocos_meses():
     assert lo_que_suele_cobrar([]) is None
     assert lo_que_suele_cobrar(_miles([1000])) == (Decimal("1000000.00"), "variable")
-    assert lo_que_suele_cobrar(_miles([1000, 1200])) == (Decimal("1100000.00"), "variable")
+    assert lo_que_suele_cobrar(_miles([1000, 1200])) == (Decimal("1000000.00"), "variable")
 
 
 def test_techo_mensual_fijo_por_delante_y_ya_cobrado():

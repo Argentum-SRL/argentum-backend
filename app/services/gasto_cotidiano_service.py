@@ -113,8 +113,13 @@ def _pagado_de_estas_facturas(
     pagado: list[dict[UUID, Decimal]] = [{} for _ in cerrados]
     for fecha, monto, cat_id, subcat_id, descripcion in filas:
         de_hoy = deflactar_monto(Decimal(str(monto)), fecha, hoy, ipc, Moneda.ARS).monto
-        factura = next(
-            (f for f in facturas if _es_de_la_factura(f, cat_id, subcat_id, descripcion, de_hoy)), None
+        coinciden = [
+            f for f in facturas if _es_de_la_factura(f, cat_id, subcat_id, descripcion, de_hoy)
+        ]
+        factura = (
+            min(coinciden, key=lambda f: abs(Decimal(str(f.monto)) - de_hoy))
+            if coinciden
+            else None
         )
         ciclo = next((i for i, (ini, fin) in enumerate(cerrados) if ini <= fecha <= fin), None)
         if factura is None or ciclo is None:

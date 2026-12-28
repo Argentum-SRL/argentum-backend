@@ -29,8 +29,15 @@ from app.models.billetera import Billetera
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
+from app.services.cobros_aprendidos_service import (
+    DIAS_VENTANA_TECHO,
+    MES_RARO_ALTO,
+    MES_RARO_BAJO,
+    techo_de_fuente,
+)
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import cond_plata_para_gastar, condicion_ingreso
+from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.ingreso_habitual_service import (
     PARECIDO_MINIMO_COBRO,
     TOLERANCIA_COBRO_DIAS,
@@ -262,7 +269,11 @@ def monto_del_turno(
 
     if regular:
         if se_saco_ultimo:
-            return con_cobros[-1].recibido
+            # El anterior, salvo que haya sido un mes raro (un bono, un error de carga)
+            anterior = con_cobros[-1].recibido
+            comun = calcular_mediana([t.recibido for t in con_cobros[-3:]])
+            es_comun = comun * MES_RARO_BAJO <= anterior <= comun * MES_RARO_ALTO
+            return anterior if es_comun else comun
         return monto_regular if monto_regular is not None else con_cobros[-1].recibido
 
     ultimos = [t.recibido for t in con_cobros[-3:]]
@@ -449,10 +460,12 @@ def sin_los_que_ya_entraron(
     hoy: date,
 ) -> list[CobroEsperado]:
     """
-    Saca los cobros que ya tenían que haber entrado (fecha <= hoy) si cerca de su fecha entró otra
-    plata: 70% o más de lo que falta entre `ingresos` (los que no son de una fuente habitual) y
-    `ajustes` (los "Actualizar saldo", con signo), o 40% o más solo con los ajustes. Cada peso tapa
-    un solo cobro. Ante la duda no se suma: contar un sueldo dos veces es peor que no esperarlo.
+    Saca los cobros que ya entraron por otro lado dentro de su tolerancia.
+    Si el cobro es de hoy o anterior (fecha <= hoy), se da por cobrado cuando entre `ingresos`
+    (no habituales) y `ajustes` ("Actualizar saldo", con signo) suman 70% o más, o cuando los
+    ajustes cubren 40% o más de lo que queda después de descontar lo cargado como ingreso.
+    Si es de los próximos días (fecha > hoy), solo cuentan los ajustes y se pide 70% o más
+    (un ingreso cargado aparte no lo tapa antes de su fecha). Cada peso tapa un solo cobro.
     """
     resto_ajustes = [[fecha, monto] for fecha, monto in sorted(ajustes)]
     resto = [[fecha, monto] for fecha, monto in sorted(ingresos)] + resto_ajustes
@@ -464,11 +477,16 @@ def sin_los_que_ya_entraron(
             (r[1] for r in resto_ajustes if abs((r[0] - cobro.fecha).days) <= cobro.tolerancia),
             Decimal("0"),
         )
+        # Lo cargado como ingreso ya está: de "Actualizar saldo" se mira solo lo que falta (8.26 g).
+        cargado = max(entro - por_ajustes, Decimal("0")) if cobro.fecha <= hoy else Decimal("0")
+        resto_cobro = max(cobro.monto - cargado, Decimal("0"))
+        # Antes de la fecha se pide más parecido: todavía no tenía por qué haber entrado (8.26 a).
+        minimo_ajuste = MINIMO_EN_ACTUALIZAR_SALDO if cobro.fecha <= hoy else PARECIDO_MINIMO_COBRO
         ya_entro = (
-            entro >= cobro.monto * PARECIDO_MINIMO_COBRO
-            or por_ajustes >= cobro.monto * MINIMO_EN_ACTUALIZAR_SALDO
+            (cobro.fecha <= hoy and entro >= cobro.monto * PARECIDO_MINIMO_COBRO)
+            or por_ajustes >= resto_cobro * minimo_ajuste
         )
-        if cobro.fecha > hoy or not ya_entro:
+        if not ya_entro:
             quedan.append(cobro)
             continue
         a_tapar = min(cobro.monto, entro)
@@ -480,15 +498,20 @@ def sin_los_que_ya_entraron(
 
 
 def _ajustes_de_saldo(
-    db: Session, usuario: Usuario, desde: date, hoy: date
+    db: Session,
+    usuario: Usuario,
+    desde: date,
+    hoy: date,
+    moneda: Moneda | str = Moneda.ARS,
 ) -> list[tuple[date, Decimal]]:
-    """Lo que sumó o restó cada "Actualizar saldo" en pesos y no se explicó después con movimientos."""
+    """Lo que sumó o restó cada "Actualizar saldo" en esa moneda y no se explicó después."""
+    moneda_enum = moneda if isinstance(moneda, Moneda) else Moneda[str(moneda).upper()]
     filas = (
         db.query(AjusteSaldo.fecha, AjusteSaldo.monto, AjusteSaldo.absorbido)
         .join(Billetera, AjusteSaldo.billetera_id == Billetera.id)
         .filter(
             Billetera.usuario_id == usuario.id,
-            Billetera.moneda == Moneda.ARS,
+            Billetera.moneda == moneda_enum,
             cond_plata_para_gastar(),
             AjusteSaldo.fecha >= desde,
             AjusteSaldo.fecha <= hoy,
@@ -574,30 +597,183 @@ def inicios_de_ciclo(usuario: Usuario, desde: date, hasta: date) -> list[date]:
     return inicios
 
 
+def _sin_los_tapados_en_dolares(
+    db: Session,
+    usuario: Usuario,
+    pendientes_por_par: list[tuple[tuple[str | None, str | None], list[CobroEsperado]]],
+    hoy: date,
+) -> list[CobroEsperado]:
+    """
+    Saca los cobros en pesos que ese mes entraron en dólares (8.26 b): mismo par
+    (categoría, subcategoría), a 7 días o menos de su fecha y >= 70% al dólar oficial compra
+    de ese día. Cada cobro en dólares tapa uno solo. Sin ingresos en dólares no consulta
+    cotizaciones; sin cotización de ese día ni anterior no tapa nada.
+    """
+    con_pendientes = [(par, lista) for par, lista in pendientes_por_par if lista]
+    if not con_pendientes:
+        return []
+
+    pares_buscados = {par for par, _ in con_pendientes}
+    min_fecha = min(c.fecha for _, lista in con_pendientes for c in lista)
+    cond_usd = condicion_ingreso(
+        usuario_id=usuario.id,
+        desde=min_fecha - timedelta(days=TOLERANCIA_COBRO_DIAS),
+        hasta=hoy,
+        moneda="USD",
+        hoy=hoy,
+    )
+    filas_usd = (
+        db.query(
+            Transaccion.fecha,
+            Transaccion.monto,
+            Transaccion.categoria_id,
+            Transaccion.subcategoria_id,
+        )
+        .filter(cond_usd)
+        .all()
+    )
+    usd_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
+    fechas_usd: set[date] = set()
+    for f_raw, m_raw, cat_id, subcat_id in filas_usd:
+        par = (_id_texto(cat_id), _id_texto(subcat_id))
+        if par not in pares_buscados:
+            continue
+        fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
+        monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
+        usd_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
+        fechas_usd.add(fecha_tx)
+
+    if not fechas_usd:
+        return [c for _, lista in con_pendientes for c in lista]
+
+    cotizaciones = obtener_cotizaciones_por_fechas(db, "oficial", fechas_usd)
+    pesos_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
+    for par, lista_usd in usd_por_par.items():
+        convertidos: list[tuple[date, Decimal]] = []
+        for fecha_tx, monto_usd in sorted(lista_usd):
+            cot = cotizaciones.get(fecha_tx)
+            if cot is None or cot.compra is None:
+                continue
+            convertidos.append((fecha_tx, monto_usd * Decimal(str(cot.compra))))
+        if convertidos:
+            pesos_por_par[par] = convertidos
+
+    quedan: list[CobroEsperado] = []
+    for par, lista in con_pendientes:
+        disponibles = pesos_por_par.get(par, [])
+        usados: set[int] = set()
+        for cobro in sorted(lista, key=lambda c: c.fecha):
+            minimo = cobro.monto * PARECIDO_MINIMO_COBRO
+            candidatos = [
+                (abs((f_usd - cobro.fecha).days), f_usd, idx)
+                for idx, (f_usd, en_pesos) in enumerate(disponibles)
+                if idx not in usados
+                and abs((f_usd - cobro.fecha).days) <= TOLERANCIA_COBRO_DIAS
+                and en_pesos >= minimo
+            ]
+            if candidatos:
+                _, _, elegido = min(candidatos)
+                usados.add(elegido)
+            else:
+                quedan.append(cobro)
+    return quedan
+
+
+def techo_de_cobros(
+    db: Session,
+    usuario: Usuario,
+    hoy: date,
+    hasta: date,
+    moneda: Moneda | str = "ARS",
+) -> Decimal:
+    """
+    Suma el techo de cobros posibles entre mañana y `hasta` agrupando los ingresos de los
+    últimos 200 días (sin Aguinaldo) por (categoría, subcategoría). Un ingreso que entró una sola
+    vez no dice que suela entrar: no suma. Solo lectura.
+    """
+    if hasta <= hoy:
+        return Decimal("0")
+
+    moneda_str = moneda.value if hasattr(moneda, "value") else str(moneda).upper()
+    cond = condicion_ingreso(
+        usuario_id=usuario.id,
+        desde=hoy - timedelta(days=DIAS_VENTANA_TECHO),
+        hasta=hoy,
+        moneda=moneda_str,
+        hoy=hoy,
+    )
+    filas = (
+        db.query(
+            Transaccion.fecha,
+            Transaccion.monto,
+            Transaccion.categoria_id,
+            Transaccion.subcategoria_id,
+            Subcategoria.nombre,
+        )
+        .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
+        .filter(cond)
+        .all()
+    )
+
+    cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
+    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre in filas:
+        if (subcat_nombre or "").strip().lower() == "aguinaldo":
+            continue
+        fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
+        monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
+        par = (_id_texto(cat_id), _id_texto(subcat_id))
+        cobros_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
+
+    return sum(
+        (
+            techo_de_fuente(cobros, hoy, hasta)
+            for cobros in cobros_por_par.values()
+            if len(cobros) > 1
+        ),
+        Decimal("0"),
+    )
+
+
 def cobros_pendientes(
     db: Session,
     usuario: Usuario,
     res_ingreso: ResultadoIngresoHabitual,
     hoy: date,
     hasta: date,
+    moneda: Moneda | str = "ARS",
 ) -> list[CobroEsperado]:
+    """Los cobros habituales en esa moneda que faltan entrar hasta `hasta`. Solo lectura."""
+    return cobros_pendientes_y_tapados(db, usuario, res_ingreso, hoy, hasta, moneda)[0]
+
+
+def cobros_pendientes_y_tapados(
+    db: Session,
+    usuario: Usuario,
+    res_ingreso: ResultadoIngresoHabitual,
+    hoy: date,
+    hasta: date,
+    moneda: Moneda | str = "ARS",
+) -> tuple[list[CobroEsperado], list[CobroEsperado]]:
     """
-    Calcula todos los cobros habituales en pesos pendientes de entrar hasta `hasta`,
-    incluyendo quincenas, cobros semanales y aguinaldo. Solo lectura.
+    Calcula todos los cobros habituales en la moneda indicada pendientes de entrar hasta `hasta`,
+    incluyendo quincenas, cobros semanales y aguinaldo, y aparte los de una fuente que ya entraron
+    por otro lado (otra categoría, "Actualizar saldo" o dólares): el techo tampoco los cuenta.
+    Solo lectura.
     """
+    moneda_str = moneda.value if hasattr(moneda, "value") else str(moneda).upper()
     fuentes_por_par: dict[tuple[str | None, str | None], list[Any]] = {}
     for f in res_ingreso.fuentes:
         par = (_id_texto(f.categoria_id), _id_texto(f.subcategoria_id))
         fuentes_por_par.setdefault(par, []).append(f)
 
     if not fuentes_por_par and not res_ingreso.tiene_aguinaldo:
-        return []
+        return [], []
 
     cond = condicion_ingreso(
         usuario_id=usuario.id,
         desde=hoy - timedelta(days=400),
         hasta=hoy,
-        moneda="ARS",
+        moneda=moneda_str,
         hoy=hoy,
     )
     filas = (
@@ -631,7 +807,7 @@ def cobros_pendientes(
                 otra_plata.append((fecha_tx, monto_tx))
 
     inicios = inicios_de_ciclo(usuario, hoy - timedelta(days=150), hasta)
-    pendientes: list[CobroEsperado] = []
+    pendientes_por_par: list[tuple[tuple[str | None, str | None], list[CobroEsperado]]] = []
     for par, lista in fuentes_por_par.items():
         es_regular = (
             len(lista) == 1
@@ -645,11 +821,16 @@ def cobros_pendientes(
         )
         tope = Decimal(str(lista[0].monto)) if len(lista) == 1 and lista[0].tipo == "variable" else None
         cobros_fuente = cobros_por_par.get(par, [])
-        pendientes.extend(
-            pendientes_de_fuente(
-                cobros_fuente, hoy, hasta, es_regular, monto_regular, inicios, tope
-            )
+        pendientes_fuente = pendientes_de_fuente(
+            cobros_fuente, hoy, hasta, es_regular, monto_regular, inicios, tope
         )
+        pendientes_por_par.append((par, pendientes_fuente))
+
+    de_fuentes = [c for _, lista in pendientes_por_par for c in lista]
+    if moneda_str == "ARS":
+        pendientes = _sin_los_tapados_en_dolares(db, usuario, pendientes_por_par, hoy)
+    else:
+        pendientes = list(de_fuentes)
 
     if res_ingreso.tiene_aguinaldo:
         monto_ag = (
@@ -675,9 +856,10 @@ def cobros_pendientes(
             pendientes.append(ag)
 
     pendientes.sort(key=lambda c: c.fecha)
-    if any(p.fecha <= hoy for p in pendientes):
+    if any(p.fecha <= hoy + timedelta(days=p.tolerancia) for p in pendientes):
         ajustes = _ajustes_de_saldo(
-            db, usuario, hoy - timedelta(days=2 * TOLERANCIA_COBRO_DIAS), hoy
+            db, usuario, hoy - timedelta(days=2 * TOLERANCIA_COBRO_DIAS), hoy, moneda_str
         )
         pendientes = sin_los_que_ya_entraron(pendientes, otra_plata, ajustes, hoy)
-    return pendientes
+    quedan = {id(c) for c in pendientes}
+    return pendientes, [c for c in de_fuentes if id(c) not in quedan]

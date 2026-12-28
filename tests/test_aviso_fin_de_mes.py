@@ -59,9 +59,12 @@ class DummyResultadoFinDeMes:
     fin_ciclo: date
     libre_ars: Decimal
     libre_usd: Decimal
+    hoy: date = date(2026, 11, 5)
     datos_viejos: bool = False
-    compromisos_ars: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("1000"), "fecha": date(2026, 11, 20)}])
-    compromisos_usd: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("100"), "fecha": date(2026, 11, 20)}])
+    compromisos_ars: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("1000"), "fecha_cobro": "2026-11-20"}])
+    compromisos_usd: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("100"), "fecha_cobro": "2026-11-20"}])
+    cobros_ars: tuple = ()
+    cobros_usd: tuple = ()
 
 
 # ==============================================================================
@@ -163,20 +166,19 @@ def test_texto_aviso_fin_de_mes_puras():
     fin = date(2026, 11, 30)
 
     t1 = texto_aviso_fin_de_mes(Decimal("40000"), "ARS", fin)
-    assert t1 == "Ojo: con lo que tenés hoy te faltan $40.000 para cubrir lo que vence hasta el 30/11."
+    assert t1 == "Ojo: el 30/11 te faltarían $40.000 para cubrir lo que vence."
     assert len(t1) <= 90 and "\n" not in t1
 
     t2 = texto_aviso_fin_de_mes(Decimal("123456789"), "ARS", fin)
-    assert t2 == "Ojo: con lo que tenés hoy te faltan $123.456.789 para cubrir lo que vence hasta el 30/11."
-    assert len(t2) == 89
+    assert t2 == "Ojo: el 30/11 te faltarían $123.456.789 para cubrir lo que vence."
     assert len(t2) <= 90 and "\n" not in t2
 
     t3 = texto_aviso_fin_de_mes(Decimal("1234567890"), "ARS", fin)
-    assert t3 == "Ojo: te faltan $1.234.567.890 para cubrir lo que vence hasta el 30/11."
+    assert t3 == "Ojo: el 30/11 te faltarían $1.234.567.890 para cubrir lo que vence."
     assert len(t3) <= 90 and "\n" not in t3
 
     t4 = texto_aviso_fin_de_mes(Decimal("500"), "USD", fin)
-    assert t4 == "Ojo: en dólares te faltan US$500 para cubrir lo que vence hasta el 30/11."
+    assert t4 == "Ojo: el 30/11 te faltarían US$500 para cubrir lo que vence en dólares."
     assert len(t4) <= 90 and "\n" not in t4
 
 
@@ -196,7 +198,7 @@ def test_monedas_aviso_puras():
 
 def test_avisos_que_corresponden_puras():
     fin = date(2026, 11, 30)
-    un_comp = {"tipo": "suscripcion", "monto": Decimal("1000"), "fecha": date(2026, 11, 20)}
+    un_comp = {"tipo": "suscripcion", "monto": Decimal("1000"), "fecha_cobro": "2026-11-20"}
     r_prueba = DummyResultadoFinDeMes(
         inicio_ciclo=date(2026, 11, 1),
         fin_ciclo=fin,
@@ -213,14 +215,14 @@ def test_avisos_que_corresponden_puras():
     assert a2[0][0] == "ARS"
     assert a2[1][0] == "USD"
     assert a2[1][1] == Decimal("500")
-    assert a2[1][2] == "Ojo: en dólares te faltan US$500 para cubrir lo que vence hasta el 30/11."
+    assert a2[1][2] == "Ojo: el 20/11 te faltarían US$500 para cubrir lo que vence en dólares."
 
     # con_saldo {"ARS"} -> solo ARS
     a1 = avisos_que_corresponden(r_prueba, ("ARS", "USD"), con_saldo=frozenset({"ARS"}))
     assert len(a1) == 1
     assert a1[0][0] == "ARS"
     assert a1[0][1] == Decimal("40000")
-    assert a1[0][2] == "Ojo: con lo que tenés hoy te faltan $40.000 para cubrir lo que vence hasta el 30/11."
+    assert a1[0][2] == "Ojo: el 20/11 te faltarían $40.000 para cubrir lo que vence."
 
     # con_saldo vacío -> []
     assert avisos_que_corresponden(r_prueba, ("ARS", "USD"), con_saldo=frozenset()) == []
@@ -443,7 +445,7 @@ def test_avisar_fin_de_mes_base_parcheada(db: Session, monkeypatch):
     ).first()
     assert notif is not None
     assert notif.nivel == NivelNotificacion.FINANCIERA_IMPORTANTE
-    assert notif.mensaje == "Ojo: con lo que tenés hoy te faltan $40.000 para cubrir lo que vence hasta el 30/11."
+    assert notif.mensaje == "Ojo: el 20/11 te faltarían $40.000 para cubrir lo que vence."
     assert notif.canal_web is True
     assert notif.canal_whatsapp is True
     assert notif.deep_link == "/app/dashboard"
@@ -453,6 +455,7 @@ def test_avisar_fin_de_mes_base_parcheada(db: Session, monkeypatch):
         "inicio_ciclo": "2026-11-01",
         "fin_ciclo": "2026-11-30",
         "faltante": "40000",
+        "dia": "2026-11-20",
     }
 
     # Otra vez el mismo día -> 0
@@ -521,7 +524,7 @@ def test_avisar_fin_de_mes_base_parcheada(db: Session, monkeypatch):
     assert notif_web.canal_web is True
     assert notif_web.canal_whatsapp is False
 
-    # D con libre_ars 0 y libre_usd -500 -> 1, mensaje "Ojo: en dólares te faltan US$500 para cubrir lo que vence hasta el 30/11.", grupo "PROYECCION_NEGATIVA_USD_20261101"
+    # D con libre_ars 0 y libre_usd -500 -> 1, mensaje "Ojo: el 20/11 te faltarían US$500 para cubrir lo que vence en dólares.", grupo "PROYECCION_NEGATIVA_USD_20261101"
     resultado_mock.inicio_ciclo = date(2026, 11, 1)
     resultado_mock.fin_ciclo = date(2026, 11, 30)
     resultado_mock.libre_ars = Decimal("0")
@@ -532,7 +535,7 @@ def test_avisar_fin_de_mes_base_parcheada(db: Session, monkeypatch):
         Notificacion.grupo_agrupacion == "PROYECCION_NEGATIVA_USD_20261101",
     ).first()
     assert notif_d is not None
-    assert notif_d.mensaje == "Ojo: en dólares te faltan US$500 para cubrir lo que vence hasta el 30/11."
+    assert notif_d.mensaje == "Ojo: el 20/11 te faltarían US$500 para cubrir lo que vence en dólares."
 
     # D (principal USD) sin billetera USD con saldo cargado -> 0
     u_d_sin = _crear_usuario_test(db, "d_sin@test.com", Moneda.USD, False)
@@ -647,7 +650,7 @@ def test_paridad_sin_parche(db: Session, monkeypatch):
         Notificacion.tipo == TipoNotificacion.PROYECCION_NEGATIVA,
     ).first()
     assert notif is not None
-    assert notif.mensaje == "Ojo: con lo que tenés hoy te faltan $40.000 para cubrir lo que vence hasta el 30/11."
+    assert notif.mensaje == "Ojo: el 20/11 te faltarían $40.000 para cubrir lo que vence."
 
     # Misma P con datos viejos (frescura parcheada con datos_viejos True) -> 0
     monkeypatch.setattr(

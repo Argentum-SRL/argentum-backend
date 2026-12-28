@@ -192,7 +192,7 @@ def me_falta_plata(
         raise errores.ErrorDeuda(errores.MONTO_CERO)
     if plazo not in PLAZOS:
         raise errores.ErrorDeuda(errores.PLAZO_FUERA)
-    cobro = proximo_cobro(usuario, hoy)
+    cobro = proximo_cobro(db, usuario, hoy)
     dias = max((cobro - hoy).days, 1) if plazo == 0 else plazo * 30
     tna = tasa_estimada(db, TipoDeuda.PRESTAMO, hoy)
     ingreso = obtener_ingreso_habitual(db, usuario, hoy=hoy, moneda=Moneda.ARS).monto

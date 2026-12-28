@@ -225,6 +225,7 @@ D14 ¿Me lo puedo permitir? y fin de mes: quedan como los dejó T1, con estos ca
   Nota de interés: Lo calculé sin interés. Si tiene, decime cuánto por año (por ejemplo, 60%).
   Precio pendiente (solo WhatsApp): Decime cuánto sale. Por ejemplo: _¿me puedo permitir algo de 300.000 en 6 cuotas?_   (cuotas: Decime en cuántas cuotas. Por ejemplo: ... )
   Fin de mes: "Puede que no hayas cargado todo: el rango ya lo tiene en cuenta." → Como puede faltar algo por cargar, te doy un número más bajo y uno más alto.
+  Fin de mes, cobros posibles sin fecha fija (diferencia de $1.000 o más): Suele entrarte algo más, hasta {monto redondeado al mil}. No lo cuento como seguro.
   En fin de mes, los avisos ("Ojo:") van al final, después de la línea de dólares.
 D15 Avisos de una línea:
   Saldo, un movimiento: Ojo: es de antes del {dd/mm}: cuenta en el mes, pero no cambia tu saldo.
@@ -234,7 +235,8 @@ D15 Avisos de una línea:
   Saldo, varias cuentas en cualquier otro caso: Ojo: {n} son de antes de que cargaras tus saldos: cuentan en el mes, pero no los cambian.
   Resumen sin pagar: Ojo: el resumen de {tarjeta corta} de {monto} venció el {dd/mm} y sigue sin pagar.  (varios: Ojo: tenés {n} resúmenes sin pagar; el más viejo venció el {dd/mm}.)
     Con consumos en pesos y en dólares, {monto} dice los dos sin sumarlos: $50.000 y US$200. Lo mismo en "Resumen de tarjeta" de Lo que vence.
-  Frescura y fin de mes: quedan como están.
+  Frescura: queda como está.
+  Fin de mes (compartido con la web, N18; desde el 28/12/2026): Ojo: el {d/mm} te faltarían {monto} para cubrir lo que vence.  (dólares: Ojo: el {d/mm} te faltarían {monto} para cubrir lo que vence en dólares.)
   Lo que vence (7.1 T5; una sola vez por recordatorio, después del de resumen sin pagar y del de personas; {cuándo} es "hoy", "mañana" o "el {dd/mm}"; si pasa de 90 caracteres se recorta el nombre con "…"):
     Cuota de un préstamo: Ojo: {cuándo} vence la cuota {n} de tu préstamo de {nombre}: {monto exacto}.
     Adelanto de sueldo: Ojo: {cuándo} se descuenta tu adelanto de sueldo de {nombre}: {monto}.

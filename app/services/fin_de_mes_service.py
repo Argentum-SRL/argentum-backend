@@ -21,7 +21,11 @@ from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import Moneda, Usuario
-from app.services.cobros_esperados_service import cobros_pendientes
+from app.services.cobros_esperados_service import (
+    cobros_pendientes,
+    cobros_pendientes_y_tapados,
+    techo_de_cobros,
+)
 from app.services.conciliacion_service import calcular_saldo_teorico
 from app.services.contrato_numero_service import ContratoNumero, cobertura_usuario
 from app.services.dashboard_service import get_ciclo_fechas
@@ -113,6 +117,10 @@ class ResultadoFinDeMes:
     cobros_en_ciclo: int = 1
     cobro_atrasado: bool = False
     a_precios_de_hoy: bool = False
+    ingreso_posible: Decimal = Decimal("0")
+    ingreso_sin_fecha: bool = False
+    cobros_ars: tuple[tuple[date, Decimal], ...] = ()
+    cobros_usd: tuple[tuple[date, Decimal], ...] = ()
 
     @property
     def mostrar_tarjeta(self) -> bool:
@@ -216,6 +224,7 @@ def rango_fin_de_mes(
     cobertura: int | None,
     ingreso_deducible: bool,
     datos_viejos: bool,
+    extra_alto: Decimal = Decimal("0"),
 ) -> ResultadoRango:
     """
     Calcula el rango empírico de saldo a fin de mes y el riesgo como frecuencia de insuficiencia.
@@ -280,12 +289,12 @@ def rango_fin_de_mes(
 
     if len(ciclos) < 10:
         rango_bajo = redondear_mil(finales[0])
-        rango_alto = redondear_mil(finales[-1])
+        rango_alto = redondear_mil(finales[-1] + extra_alto)
         gasto_restante_bajo = max(Decimal("0"), redondear_mil(restantes[0]))
         gasto_restante_alto = max(Decimal("0"), redondear_mil(restantes[-1]))
     else:
         rango_bajo = redondear_mil(percentil(finales, Decimal("0.10")))
-        rango_alto = redondear_mil(percentil(finales, Decimal("0.90")))
+        rango_alto = redondear_mil(percentil(finales, Decimal("0.90")) + extra_alto)
         gasto_restante_bajo = max(Decimal("0"), redondear_mil(percentil(restantes, Decimal("0.10"))))
         gasto_restante_alto = max(Decimal("0"), redondear_mil(percentil(restantes, Decimal("0.90"))))
 
@@ -331,10 +340,10 @@ def calcular_fin_de_mes(
     ingreso_deducible = res_ingreso.monto is not None
 
     hasta = max(fin_ciclo, fecha_ref + timedelta(days=62))
-    pendientes = (
-        cobros_pendientes(db, usuario, res_ingreso, fecha_ref, hasta)
+    pendientes, tapados = (
+        cobros_pendientes_y_tapados(db, usuario, res_ingreso, fecha_ref, hasta)
         if ingreso_deducible
-        else []
+        else ([], [])
     )
 
     proximo_ingreso = pendientes[0].fecha if pendientes else None
@@ -369,10 +378,32 @@ def calcular_fin_de_mes(
         if ingreso_deducible
         else Decimal("0")
     )
+    # Lo que ya entró por otro lado (otra categoría, "Actualizar saldo" o dólares) no puede volver a entrar
+    ya_entro = sum((c.monto for c in tapados if c.fecha <= fin_ciclo), Decimal("0"))
+    techo = techo_de_cobros(db, usuario, fecha_ref, fin_ciclo) - ya_entro
+    ingreso_posible = max(ingreso_esperado, techo)
+    cobros_ars = tuple(
+        (p.fecha, p.monto)
+        for p in pendientes_ciclo
+        if fecha_ref <= p.fecha <= fin_ciclo
+    )
+    cobros_usd: tuple[tuple[date, Decimal], ...] = ()
+    if libre_usd < Decimal("0"):
+        res_ingreso_usd = obtener_ingreso_habitual(db, usuario, hoy=fecha_ref, moneda="USD")
+        if res_ingreso_usd.monto is not None:
+            pendientes_usd = cobros_pendientes(
+                db, usuario, res_ingreso_usd, fecha_ref, fin_ciclo, moneda="USD"
+            )
+            cobros_usd = tuple(
+                (p.fecha, p.monto)
+                for p in pendientes_usd
+                if fecha_ref <= p.fecha <= fin_ciclo
+            )
 
     # 5. Gasto del día a día de los ciclos anteriores (a precios de hoy) y del actual
     cotidiano = gasto_cotidiano(db, usuario, inicio_ciclo, fin_ciclo, fecha_ref)
     ciclos = list(cotidiano.ciclos)
+    sin_facturas = list(cotidiano.sin_facturas)
     gasto_cotidiano_actual = cotidiano.actual
 
     # 6. Cobertura, frescura y rango
@@ -381,13 +412,20 @@ def calcular_fin_de_mes(
     dias_totales = max((fin_ciclo - inicio_ciclo).days + 1, 1)
     dias_transcurridos = max(1, min((fecha_ref - inicio_ciclo).days + 1, dias_totales))
     dias_restantes = max((fin_ciclo - fecha_ref).days, 0)
+    ingreso_sin_fecha = (
+        not ingreso_deducible
+        and not frescura.datos_viejos
+        and ingreso_posible > Decimal("0")
+        and len(sin_facturas) >= 3
+    )
     rango = rango_fin_de_mes(
         libre=libre_ars + ingreso_esperado,
         dias_restantes=dias_restantes,
-        ciclos=list(cotidiano.sin_facturas),
+        ciclos=sin_facturas,
         cobertura=cobertura,
-        ingreso_deducible=ingreso_deducible,
+        ingreso_deducible=ingreso_deducible or ingreso_sin_fecha,
         datos_viejos=frescura.datos_viejos,
+        extra_alto=ingreso_posible - ingreso_esperado,
     )
 
     ritmo_diario_actual = (gasto_cotidiano_actual / Decimal(dias_transcurridos)).quantize(
@@ -485,5 +523,9 @@ def calcular_fin_de_mes(
         cobros_en_ciclo=cobros_en_ciclo,
         cobro_atrasado=atrasado,
         a_precios_de_hoy=cotidiano.a_precios_de_hoy,
+        ingreso_posible=ingreso_posible,
+        ingreso_sin_fecha=ingreso_sin_fecha,
+        cobros_ars=cobros_ars,
+        cobros_usd=cobros_usd,
     )
 

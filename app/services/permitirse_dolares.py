@@ -35,8 +35,10 @@ from app.services.definiciones_service import (
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.fin_de_mes_service import rango_fin_de_mes
 from app.services.gasto_cotidiano_service import gasto_cotidiano
+from app.services.gasto_filas import indices_ipc
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.suscripcion_service import calcular_costo_mensual
+from app.utils.finanzas import deflactar_monto
 
 CENTAVO = Decimal("0.01")
 
@@ -159,10 +161,12 @@ def movimientos_dolares_en_pesos(
     hoy: date,
     compra_hoy: Decimal,
     ids_excluidos: set[UUID] | None = None,
+    ipc: dict[str, Decimal] | None = None,
 ) -> list[tuple[Decimal, Decimal, int]]:
     """
     Para cada ciclo, (ingresos, gastos variables, cantidad de movimientos) en dólares,
-    pasados a pesos con el dólar oficial compra del día de cada movimiento.
+    pasados a pesos con el dólar oficial compra del día de cada movimiento y llevados a
+    precios de hoy con el índice IPC (sin índice quedan como están).
     El gasto variable sigue el criterio de gastos_variables_por_ciclo: sin cuotas de compras
     de 2 o más cuotas, sin suscripciones y sin los fijos que se le pasan en ids_excluidos.
     """
@@ -202,9 +206,11 @@ def movimientos_dolares_en_pesos(
 
     fechas = {t.fecha for t in ingresos} | {t.fecha for t in gastos_variables}
     compra = _compra_por_fechas(db, fechas, compra_hoy) if fechas else {}
+    ipc_map = indices_ipc(db) if ipc is None else ipc
 
     def en_pesos(t: Any) -> Decimal:
-        return Decimal(str(t.monto)) * compra[t.fecha]
+        pesos = Decimal(str(t.monto)) * compra[t.fecha]
+        return deflactar_monto(pesos, t.fecha, hoy, ipc_map, Moneda.ARS).monto
 
     salida: list[tuple[Decimal, Decimal, int]] = []
     for inicio, fin in ciclos:

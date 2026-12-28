@@ -86,7 +86,10 @@ N16 Resumen sin pagar:
   ¿Ya lo pagaste?
   Si ya se pagó una de las dos monedas, {monto} es solo lo de la otra.
 N17 Cobros de suscripción que faltaban: Se anotaron {n} cobros de {nombre} que faltaban.   Con 1: Se anotó 1 cobro de {nombre} que faltaba.
-N18 Aviso de fin de mes (PROYECCION_NEGATIVA): queda igual (texto_aviso_fin_de_mes, compartido con WhatsApp).
+N18 Aviso de fin de mes (PROYECCION_NEGATIVA, texto_aviso_fin_de_mes, compartido con WhatsApp; desde el 28/12/2026):
+  Pesos: Ojo: el {fecha} te faltarían {monto} para cubrir lo que vence.
+  Dólares: Ojo: el {fecha} te faltarían {monto} para cubrir lo que vence en dólares.
+  {fecha} es el día del peor faltante (d/mm); 90 caracteres como máximo.
 N19 Aviso del mes de una cuenta (AVISO_CUENTA, V6, decisiones 16A, 1A y 2A; como mucho uno por mes, el de más plata; deep_link /app/billeteras/{id de la cuenta}):
   No rinde: {monto} de {cuenta} no rinden nada.
   Tope: {monto} de {cuenta} están por encima del tope y no rinden.
@@ -124,6 +127,7 @@ E. CARTELITOS
 4. Cartelito con botón (action): el botón dice la acción con una palabra ("Deshacer").
 5. Errores del servidor (backend): todo texto que el servidor manda como error a la web cumple estas reglas: el detail de HTTPException, el message de un error con el formato del proyecto ({"error": {"message": ...}}), los mensajes de los manejadores de errores de app/main.py, las constantes que se usan como detail y los mensajes de las excepciones que un router devuelve con str(e). Los textos de cada error están en TABLA_ERRORES_SERVIDOR.txt del backend.
 6. Compra con tarjeta en un pago, en la lista de Transacciones y en Inicio (src/utils/cuentaTarjeta.ts): "Cuenta el {d/mm}" mientras no suma y "Compra del {d/mm}" cuando ya cuenta. Es una etiqueta corta al lado de la categoría: sin punto final. Si se compró en dólares y se pagó con pesos, el monto va en pesos y la etiqueta suma los dólares: "Compra del {d/mm} · {dólares}", o solo los dólares en una cuota. En el detalle de la compra: "Pagado con pesos: {pesos}", con "(estimado)" si no se cargó cuánto salió.
+7. Tarjeta ¿Cómo llegás a fin de mes? (fin_de_mes_textos): cuando suele entrar algo más sin fecha fija (diferencia de $1.000 o más entre lo posible y lo esperado), la nota que explica el extremo alto dice: Suele entrarte algo más, hasta {monto redondeado al mil}. No lo cuento como seguro.
 
 
 F. CÓMO SE GUARDA Y SE MUESTRA UN AVISO

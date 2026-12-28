@@ -41,6 +41,7 @@ from app.services.definiciones_service import (
     ids_con_su_cuota,
 )
 from app.services.fin_de_mes_service import calcular_fin_de_mes, redondear_mil
+from app.services.gasto_filas import indices_ipc
 from app.services.inflacion_esperada_service import inflacion_esperada
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.metas_cuentas_service import aportado_fuera
@@ -67,6 +68,7 @@ from app.services.permitirse_textos import textos_permitirse
 from app.services.presupuestos_excel_datos import nombre_hoja_ciclo
 from app.services.tools_service import PlanCuotas, calcular_plan_cuotas
 from app.utils.fecha import hoy_argentina
+from app.utils.finanzas import deflactar_monto
 
 
 # ==============================================================================
@@ -441,17 +443,20 @@ def _netos_por_ciclo(
     usa_dolares: bool,
     compra_hoy: Decimal,
     ids_fijos_usd: Set[UUID],
+    ipc: dict[str, Decimal] | None = None,
 ) -> list[Decimal]:
     """
     Para cada ciclo cerrado de los últimos 12 que tuvo movimientos: ingreso del ciclo menos
-    gasto variable del ciclo (qué es ingreso y qué es gasto lo decide definiciones_service).
+    gasto variable del ciclo a precios de hoy (deflactar_monto; sin índice queda como está).
+    Cada ingreso se ajusta con su fecha y el gasto del ciclo con la fecha del medio del ciclo.
     Con dólares de todos los días se suman los ingresos y gastos en dólares, pasados a pesos
-    con el dólar oficial compra del día de cada movimiento. El saldo inicial nunca entra.
+    con el dólar oficial compra de su día y a precios de hoy. El saldo inicial nunca entra.
     """
     ciclos = _ciclos_cerrados_con_historia(db, usuario, ref_hoy, 12)[: len(gastos_ciclos)]
     if not ciclos:
         return []
 
+    ipc_map = indices_ipc(db) if ipc is None else ipc
     cond_ing = condicion_ingreso(
         usuario.id, ciclos[-1][0], ciclos[0][1], moneda=Moneda.ARS, hoy=ref_hoy
     )
@@ -459,7 +464,7 @@ def _netos_por_ciclo(
 
     if usa_dolares:
         en_dolares = movimientos_dolares_en_pesos(
-            db, usuario, ciclos, ref_hoy, compra_hoy, ids_fijos_usd
+            db, usuario, ciclos, ref_hoy, compra_hoy, ids_fijos_usd, ipc=ipc_map
         )
     else:
         en_dolares = [(Decimal("0"), Decimal("0"), 0)] * len(ciclos)
@@ -467,10 +472,18 @@ def _netos_por_ciclo(
     netos: list[Decimal] = []
     for (inicio, fin), gasto, usd in zip(ciclos, gastos_ciclos, en_dolares):
         ing_usd, gas_usd, cant_usd = usd
-        cobros = [Decimal(str(m)) for f, m in filas if inicio <= f <= fin]
-        gasto_dec = Decimal(str(gasto))
-        if not cobros and gasto_dec == Decimal("0") and cant_usd == 0:
+        cobros = [
+            deflactar_monto(Decimal(str(m)), f, ref_hoy, ipc_map, Moneda.ARS).monto
+            for f, m in filas
+            if inicio <= f <= fin
+        ]
+        gasto_raw = Decimal(str(gasto))
+        if not cobros and gasto_raw == Decimal("0") and cant_usd == 0:
             continue  # ciclo sin movimientos
+        fecha_medio = inicio + timedelta(days=(fin - inicio).days // 2)
+        gasto_dec = deflactar_monto(
+            gasto_raw, fecha_medio, ref_hoy, ipc_map, Moneda.ARS
+        ).monto
         neto = sum(cobros, Decimal("0")) + ing_usd - gasto_dec - gas_usd
         netos.append(neto.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     return netos
@@ -540,8 +553,9 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     fdm = calcular_fin_de_mes(db, usuario, hoy=ref_hoy)
     libre = fdm.libre_ars
     fin_ciclo = fdm.fin_ciclo
-    estado_fdm = fdm.estado
-    finales = getattr(fdm.rango, "finales", ()) or ()
+    sin_fecha = bool(getattr(fdm, "ingreso_sin_fecha", False))
+    estado_fdm = "sin_ingreso" if sin_fecha else fdm.estado
+    finales = () if sin_fecha else (getattr(fdm.rango, "finales", ()) or ())
     dias_sin_cargar = fdm.dias_sin_cargar
 
     # 2. Ingreso habitual
@@ -696,6 +710,7 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     # 6c. Lo que le sobra por mes (decisión 4A) y margen de cada ciclo futuro
     ids_fijos = _ids_de_fijos(db, usuario, ref_hoy, es_admin)
     compra_para_ciclos = cot_oficial_compra if cot_oficial_compra is not None else Decimal("0")
+    ipc = indices_ipc(db)
     netos = _netos_por_ciclo(
         db,
         usuario,
@@ -704,6 +719,7 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
         usa_dolares,
         compra_para_ciclos,
         ids_fijos["USD"],
+        ipc=ipc,
     )
     sobrante = sobrante_prudente(netos)
     if ingreso is not None:

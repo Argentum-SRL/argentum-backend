@@ -214,9 +214,48 @@ def crear_deuda_persona(
     return deuda
 
 
-def proximo_cobro(usuario: Usuario, desde: date) -> date:
-    """Próximo día de cobro: el día en que empieza el mes siguiente de la persona."""
+def proximo_cobro(db: Session, usuario: Usuario, desde: date) -> date:
+    """
+    Próximo día de cobro de la fuente mayor en pesos posterior a `desde`.
+    Si no hay ingreso habitual en pesos o no surge ninguna fecha posterior, devuelve
+    el comienzo del ciclo siguiente de la persona.
+    """
+    from dataclasses import replace
+
+    from app.services.cobros_esperados_service import cobros_pendientes
     from app.services.dashboard_service import get_ciclo_fechas
+    from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+
+    res = obtener_ingreso_habitual(db, usuario, hoy=desde, moneda=Moneda.ARS)
+    fuentes = getattr(res, "fuentes", None) or []
+    if res.monto is not None and fuentes:
+        grupos: dict[tuple[str | None, str | None], list] = {}
+        for fuente in fuentes:
+            clave = (fuente.categoria_id, fuente.subcategoria_id)
+            grupos.setdefault(clave, []).append(fuente)
+
+        fuentes_mayor = max(
+            grupos.values(),
+            key=lambda lista: sum((Decimal(str(f.monto)) for f in lista), Decimal("0")),
+        )
+        solo_mayor = replace(
+            res,
+            fuentes=fuentes_mayor,
+            tiene_aguinaldo=False,
+            proximo_aguinaldo_fecha=None,
+            proximo_aguinaldo_monto=None,
+        )
+        pendientes = cobros_pendientes(
+            db,
+            usuario,
+            solo_mayor,
+            hoy=desde,
+            hasta=desde + timedelta(days=62),
+            moneda="ARS",
+        )
+        posteriores = [c.fecha for c in pendientes if c.fecha > desde]
+        if posteriores:
+            return posteriores[0]
 
     _inicio, fin = get_ciclo_fechas(usuario, desde)
     return fin + timedelta(days=1)
@@ -252,7 +291,7 @@ def crear_adelanto(
     capital = _monto(monto)
     fecha = _fecha_recibido(fecha, hoy)
     billetera = _cuenta(db, usuario.id, billetera_id, moneda)
-    cobro = fecha_cobro or proximo_cobro(usuario, fecha)
+    cobro = fecha_cobro or proximo_cobro(db, usuario, fecha)
     validar_fecha_cobro(cobro, fecha)
     tna = tasa_estimada(db, TipoDeuda.ADELANTO_SUELDO, hoy) if moneda == Moneda.ARS else None
     deuda = Deuda(
