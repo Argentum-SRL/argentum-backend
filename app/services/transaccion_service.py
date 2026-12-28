@@ -738,6 +738,9 @@ def actualizar_transaccion(
             b_obj = db.get(Billetera, b_id) if b_id else None
             data.metodo_pago = MetodoPago.EFECTIVO if (b_obj and getattr(b_obj, "es_efectivo", False)) else MetodoPago.TRANSFERENCIA
 
+    compra = cuotas_service.compra_de(db, transaccion)
+    categoria_antes = (compra.categoria_id, compra.subcategoria_id) if compra is not None else None
+
     impacto_saldo_cambia = any([
         data.monto is not None,
         data.tipo is not None,
@@ -829,6 +832,8 @@ def actualizar_transaccion(
         campos_cuota.add("presupuesto_id")
     if campos_cuota and (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
         cuotas_service.igualar_compra_y_cuotas(db, transaccion, campos_cuota)
+    if compra is not None:
+        cuotas_service.llevar_categoria_a_reintegros(db, compra, categoria_antes)
 
     # Impacto en presupuestos (Aplicar con datos nuevos)
     _avisar_presupuesto(db, transaccion)

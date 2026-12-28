@@ -603,6 +603,39 @@ def limpiar_desc_un_pago(texto: str | None) -> str:
     return limpia
 
 
+def compra_de(db: Session, transaccion: Transaccion) -> Transaccion | None:
+    """
+    La compra a la que se le edita algo: ella misma, o el padre si es la cuota de una compra en un pago.
+    None si es una cuota suelta de varias: ahí cambia solo esa cuota.
+    """
+    if not transaccion.es_cuota_hija:
+        return transaccion
+    grupo = db.get(GrupoCuotas, transaccion.grupo_cuotas_id) if transaccion.grupo_cuotas_id else None
+    if grupo is None or grupo.cantidad_cuotas != 1:
+        return None
+    return db.get(Transaccion, grupo.transaccion_padre_id)
+
+
+def llevar_categoria_a_reintegros(db: Session, compra: Transaccion, antes: tuple) -> None:
+    """
+    El reintegro y la parte que devolvió otro van en la categoría de la compra: si cambia, la siguen.
+    antes: (categoria_id, subcategoria_id) de la compra antes del cambio. El que tiene otra categoría
+    fue cambiado a mano y no se toca. No mueve plata y nunca hace commit.
+    """
+    from sqlalchemy import select
+
+    if compra.tipo != TipoTransaccion.EGRESO or antes == (compra.categoria_id, compra.subcategoria_id):
+        return
+    espejos = db.execute(
+        select(Transaccion).where(Transaccion.reintegro_de_id == compra.id)
+    ).scalars().all()
+    for espejo in espejos:
+        if (espejo.categoria_id, espejo.subcategoria_id) == antes:
+            espejo.categoria_id = compra.categoria_id
+            espejo.subcategoria_id = compra.subcategoria_id
+    db.flush()
+
+
 def igualar_compra_y_cuotas(
     db: Session,
     transaccion: Transaccion,
@@ -885,8 +918,11 @@ def actualizar_grupo(
 
     if data.categoria_id is not None:
         if grupo.transaccion_padre:
-            grupo.transaccion_padre.categoria_id = data.categoria_id
-            grupo.transaccion_padre.subcategoria_id = data.subcategoria_id
+            compra = grupo.transaccion_padre
+            antes = (compra.categoria_id, compra.subcategoria_id)
+            compra.categoria_id = data.categoria_id
+            compra.subcategoria_id = data.subcategoria_id
+            llevar_categoria_a_reintegros(db, compra, antes)
 
         for c in grupo.cuotas:
             if (grupo.cantidad_cuotas == 1 or not c.pagada) and c.transaccion:
