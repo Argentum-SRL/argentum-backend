@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import Decimal as D
+import gc
 import random
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.models.cuota import Cuota
@@ -295,6 +296,119 @@ def test_reintegro_en_resumen_pagado_en_parte_se_puede_pasar(db, e, monkeypatch)
     v.reintegro(compra, "25000", resumen="pagado")
     assert (v.gasto(dia, dia), v.gasto(*ANIO)) == (D(75000), D(75000))
     assert v.foto()[:3] == foto
+
+
+# ---------------------------------------------------------------- Subir un pago con otro que quedó sobrando
+
+@pytest.fixture
+def varios_saldos(db):  # noqa: F811
+    """SQLite arma completo un índice que en Postgres solo mira los saldos activos."""
+    db.execute(text("DROP INDEX uq_saldos_arrastrados_tarjeta_resumen_moneda_activo"))
+    db.commit()
+
+
+@MONEDAS
+@pytest.mark.parametrize("como", ["baja_y_sube", "compra_tarde", "de_una"])
+@pytest.mark.parametrize("borra", [False, True], ids=["sin_borrar", "borrada"])
+def test_subir_un_pago_con_una_compra_pagada_y_borrada(  # noqa: F811
+    db, e, monkeypatch, varios_saldos, usd, como, borra,
+):
+    """Noviembre tiene una compra pagada y después borrada. Lo que sobra de ese pago no es gasto del de octubre."""
+    fijar_hoy(monkeypatch, LEJOS)
+    v = Vida(db, e, usd)
+    v.comprar(OCTUBRE, "100000")
+    octubre = v.pagar(OCTUBRE, "100000")
+    mala = v.comprar(NOVIEMBRE, "60000")
+    v.pagar(NOVIEMBRE, "60000")
+    if borra:
+        v.borrar(mala)
+    nuevo = "105000"
+    if como == "baja_y_sube":
+        v.editar(octubre, "90000")
+    elif como == "compra_tarde":
+        v.comprar(OCTUBRE, "10000", dias=1)
+        nuevo = "115000"
+    v.editar(octubre, nuevo)
+    assert (v.diferencia(octubre), v.deuda()) == (5000, 0)
+
+
+@pytest.fixture
+def relee_al_deshacer(db, monkeypatch):  # noqa: F811
+    """Al medir, lo ya guardado se suelta de la memoria y se vuelve a leer, como pasa a veces en el servidor."""
+    original = pago_resumen_service.deshacer_pago_resumen
+
+    def deshacer(*args, **kwargs):
+        if db.in_nested_transaction():
+            gc.collect()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pago_resumen_service, "deshacer_pago_resumen", deshacer)
+
+
+@MONEDAS
+@pytest.mark.parametrize("sube", ["5000", "0.01", "90000"])
+@pytest.mark.parametrize("corrige", [False, True], ids=["de_una", "noviembre_corregido"])
+def test_subir_un_pago_cuya_compra_se_borro(  # noqa: F811
+    db, e, monkeypatch, varios_saldos, relee_al_deshacer, usd, sube, corrige,
+):
+    """
+    El pago de 60.000 quedó sin compra y después entró otra de 100.000, con 40.000 pagados en noviembre.
+    Al subirlo cubre los 60.000 que faltan: no puede quedar gasto de más y deuda a la vez.
+    """
+    fijar_hoy(monkeypatch, LEJOS)
+    v = Vida(db, e, usd)
+    mala = v.comprar(OCTUBRE, "60000")
+    octubre = v.pagar(OCTUBRE, "60000")
+    v.borrar(mala)
+    v.comprar(OCTUBRE, "100000", dias=1)
+    noviembre = v.pagar(NOVIEMBRE, "30000" if corrige else "40000")
+    if corrige:
+        v.editar(noviembre, "40000")
+    assert v.deuda() == 60000
+    v.editar(octubre, D(60000) + D(sube))
+    assert (v.diferencia(octubre), v.deuda()) == (D(sube), 0)
+
+
+@pytest.mark.parametrize("semilla", range(40))
+def test_subir_pagos_con_compras_borradas_al_azar(db, e, monkeypatch, varios_saldos, semilla):  # noqa: F811
+    subir_pagos_al_azar(db, e, monkeypatch, semilla)
+
+
+def subir_pagos_al_azar(db, e, monkeypatch, semilla):  # noqa: F811
+    """
+    Con compras ya pagadas que se borran, al subir un pago: lo que no queda como diferencia baja la deuda,
+    y si queda diferencia es porque ya no se debe nada de ese resumen ni de los anteriores.
+    """
+    fijar_hoy(monkeypatch, LEJOS)
+    azar = random.Random(semilla)
+    v = Vida(db, e, usd=semilla % 3 == 0)
+    compras, pagos = [], []
+    for _paso in range(18):
+        accion, resumen = azar.choice("CCCCRPPPXXEEEEE"), azar.randrange(4)
+        if accion == "C":
+            cuotas = azar.choice([1, 1, 3])
+            compras.append(v.comprar(resumen, azar.randint(1, 90) * 3000, dias=azar.randrange(12), cuotas=cuotas))
+        elif accion == "R" and compras:  # la compra con devolución no se borra
+            compra = compras.pop(azar.randrange(len(compras)))
+            v.reintegro(compra, (D(compra.monto) * azar.choice([10, 50]) / 100).quantize(D("0.01")))
+        elif accion == "P":
+            pendiente = pago_resumen_service._pendiente_hasta(db, v.tarjeta, v.moneda, v.vencs[resumen]).total
+            if pendiente > 0:
+                parte = (pendiente * azar.choice([30, 60, 100, 100]) / 100).quantize(D("0.01"))
+                pagos.append(v.pagar(resumen, parte))
+        elif accion == "X" and compras:
+            v.borrar(compras.pop(azar.randrange(len(compras))))
+        elif accion == "E" and pagos:
+            pago = azar.choice(pagos)
+            deuda, habia = v.deuda(), v.diferencia(pago)
+            sube = D(azar.choice([1, 500, 5000, 30000, 120000]))
+            v.editar(pago, D(pago.monto) + habia + sube)
+            nueva = v.diferencia(pago) - habia
+            assert nueva <= sube
+            assert deuda - v.deuda() >= sube - nueva
+            if nueva > 0:
+                assert pago_resumen_service._pendiente_hasta(
+                    db, v.tarjeta, v.moneda, pago.pago_resumen_vencimiento).total <= 0
 
 
 # ---------------------------------------------------------------- 3. Presupuestos y avisos

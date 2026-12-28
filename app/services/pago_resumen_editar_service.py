@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, SessionTransaction, joinedload
 
 from app.models.billetera import Billetera
 from app.models.categoria import Categoria
@@ -86,23 +86,54 @@ def _pagos_posteriores(
     return {row[0] for row in filas}
 
 
-def rehacer_pago_editado(
+def rehacer_pago_editado(db: Session, pago: Transaccion, buscar_lugar: bool) -> Decimal:
+    """Deshace el pago editado y los que dependían de él, y los vuelve a aplicar. Ver _medir_de_mas."""
+    return _medir_de_mas(db, pago, buscar_lugar)[1]
+
+
+def _pendiente_del_pago(db: Session, pago: Transaccion, tarjeta_id: UUID | None) -> Decimal:
+    """
+    Lo que falta pagar en la moneda del pago hasta el último resumen que ya tiene un pago: ahí queda lo que
+    este pago desplazó. En negativo, lo que quedó a favor por devoluciones.
+    """
+    venc = pago.pago_resumen_vencimiento
+    tarjeta = db.get(TarjetaCredito, tarjeta_id) if tarjeta_id is not None and venc is not None else None
+    if tarjeta is None:
+        return Decimal("0")
+    moneda_pago = pago.moneda_original if pago.moneda_original is not None else pago.moneda
+    ids = _pagos_posteriores(db, pago, tarjeta_id)
+    pagados = db.query(Transaccion.pago_resumen_vencimiento).filter(Transaccion.id.in_(ids))
+    ultimo = max([venc, *(fila[0] for fila in pagados)])
+    return pago_resumen_service._pendiente_hasta(db, tarjeta, moneda_pago, ultimo).total
+
+
+def _a_favor(db: Session, pago: Transaccion, tarjeta_id: UUID | None) -> Decimal:
+    """Las devoluciones a favor también cuentan para no pagar por encima de lo debido."""
+    return max(Decimal("0"), -_pendiente_del_pago(db, pago, tarjeta_id))
+
+
+def _medir_de_mas(
     db: Session,
     pago: Transaccion,
     buscar_lugar: bool,
-) -> Decimal:
+    siempre: bool = False,
+) -> tuple[Decimal, Decimal]:
     """
-    Deshace el pago editado y los que dependían de él, y los vuelve a aplicar.
-    Si sobra y buscar_lugar es True, intenta hacer lugar rehaciendo también los pagos posteriores.
-    Con buscar_lugar devuelve todo lo que está de más: lo que sobró y lo que queda a favor por devoluciones.
+    Vuelve a aplicar el pago y los que dependían de él, y devuelve lo que está de más medido de dos formas:
+    sin tocar los pagos posteriores y rehaciéndolos también. La segunda suma lo que sobre de esos otros pagos.
+    Con buscar_lugar, si sobra se rehacen los posteriores y se cuenta lo que queda a favor por devoluciones.
+    Con siempre=True los rehace aunque no sobre, para comparar dos montos con la misma medida.
     """
     tarjeta_id = pago_resumen_service.tarjeta_del_pago(db, pago)
     sin_tocar = pago_resumen_service.devoluciones_a_favor(db, tarjeta_id)
     otros = pago_resumen_service.deshacer_pago_resumen(db, pago)
     pago_resumen_service._reabrir_cuotas(db, {pago.id})
     db.flush()
-    sobra = pago_resumen_service.reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
-    if sobra > Decimal("0") and buscar_lugar:
+    solo = sobra = pago_resumen_service.reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
+    if not buscar_lugar:
+        return solo, sobra
+    solo += _a_favor(db, pago, tarjeta_id)
+    if siempre or sobra > Decimal("0"):
         posteriores = _pagos_posteriores(db, pago, tarjeta_id)
         if posteriores:
             # Incluye los pagos del primer intento por si alguno quedó sin vínculos al sobrar
@@ -111,24 +142,7 @@ def rehacer_pago_editado(
             pago_resumen_service._reabrir_cuotas(db, {pago.id})
             db.flush()
             sobra = pago_resumen_service.reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
-    venc = pago.pago_resumen_vencimiento
-    if (
-        buscar_lugar
-        and tarjeta_id is not None
-        and venc is not None
-    ):
-        tarjeta = db.get(TarjetaCredito, tarjeta_id)
-        if tarjeta is not None:
-            # Las devoluciones a favor también cuentan para no pagar por encima de lo debido
-            moneda_pago = pago.moneda_original if pago.moneda_original is not None else pago.moneda
-            # Se mira en el último resumen que ya tiene un pago: ahí queda a favor lo que este pago desplazó
-            ids = _pagos_posteriores(db, pago, tarjeta_id)
-            pagados = db.query(Transaccion.pago_resumen_vencimiento).filter(Transaccion.id.in_(ids))
-            ultimo = max([venc, *(fila[0] for fila in pagados)])
-            a_favor = pago_resumen_service._pendiente_hasta(db, tarjeta, moneda_pago, ultimo).total
-            if a_favor < Decimal("0"):
-                sobra -= a_favor
-    return sobra
+    return solo, sobra + _a_favor(db, pago, tarjeta_id)
 
 
 def cambiar_fecha_pago(db: Session, pago: Transaccion) -> None:
@@ -177,6 +191,12 @@ def tipo_de_diferencia(db: Session, dif: Transaccion) -> str:
     return "compras_no_cargadas"
 
 
+def _volver_atras(db: Session, punto: SessionTransaction) -> None:
+    """Deshace la prueba y olvida lo leído durante ella: lo que se volvió a cargar ahí quedaría con datos de la prueba."""
+    punto.rollback()
+    db.expire_all()
+
+
 def repartir_monto(
     db: Session,
     pago: Transaccion,
@@ -200,24 +220,25 @@ def repartir_monto(
     punto = db.begin_nested()
     setattr(pago, campo, intentado)
     db.flush()
-    sobra = rehacer_pago_editado(db, pago, buscar_lugar=True)
+    solo, sobra = _medir_de_mas(db, pago, buscar_lugar=True)
     if sobra <= Decimal("0"):
         punto.commit()
         return Decimal("0")
-    punto.rollback()
+    _volver_atras(db, punto)
 
     # Si no cambió de moneda, medir cuánto sobraba ya antes (no se corrige acá)
     if not cambio_moneda:
         punto_antes = db.begin_nested()
         setattr(pago, campo, monto_viejo)
         db.flush()
-        sobra_antes = rehacer_pago_editado(db, pago, buscar_lugar=True)
-        punto_antes.rollback()
+        solo_antes, sobra_antes = _medir_de_mas(db, pago, buscar_lugar=True, siempre=True)
+        _volver_atras(db, punto_antes)
     else:
-        sobra_antes = Decimal("0")
+        solo_antes = sobra_antes = Decimal("0")
 
     tope = intentado if cambio_moneda else intentado - monto_viejo
-    extra = max(Decimal("0"), min(sobra - sobra_antes, tope))
+    # Lo que sobra de otros pagos no es de esta suba: vale la medida más chica
+    extra = max(Decimal("0"), min(solo - solo_antes, sobra - sobra_antes, tope))
     nuevo_valor = intentado - extra
     setattr(pago, campo, nuevo_valor)
     if nuevo_valor <= Decimal("0"):
@@ -227,7 +248,13 @@ def repartir_monto(
         raise HTTPException(status_code=400, detail=f"No hay nada por pagar en {nom_moneda}.")
 
     db.flush()
-    if cambio_moneda or nuevo_valor != monto_viejo:
+    # Si toda la suba quedó de más, el pago solo se rehace cuando todavía se debe algo que ya podía cubrir
+    tarjeta_id = pago_resumen_service.tarjeta_del_pago(db, pago)
+    if (
+        cambio_moneda
+        or nuevo_valor != monto_viejo
+        or _pendiente_del_pago(db, pago, tarjeta_id) > Decimal("0")
+    ):
         rehacer_pago_editado(db, pago, buscar_lugar=True)
     return extra
 
