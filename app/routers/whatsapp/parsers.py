@@ -226,7 +226,7 @@ def _parsear_fecha_texto(texto: str | None) -> date | None:
         pass
 
     # 2. Formato textual: 'el 18 de septiembre', 'del 27 de septiembre'
-    m_textual = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+de\s+(\d{4}))?\b", t)
+    m_textual = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+del?\s+(\d{4}))?\b", t)
     if m_textual:
         dia = int(m_textual.group(1))
         mes_raw = normalizar_texto(m_textual.group(2))
@@ -286,8 +286,9 @@ def resolver_fecha_correccion(fecha_val: str | date) -> tuple[date | None, str |
     fecha, aviso = _resolver_y_validar_fecha(fecha_val)
     if aviso is None:
         return fecha, None
-    motivo = _FECHA_FUTURA if aviso.startswith(_FECHA_FUTURA) else _FECHA_VIEJA
-    return None, f"{motivo}: queda como estaba."
+    if aviso.startswith(_FECHA_FUTURA):
+        return None, f"{_FECHA_FUTURA}: queda como estaba."
+    return None, f"{_FECHA_VIEJA}. Cambialo en miargentum.com"
 
 
 def ajustar_anio_sin_decir(entidades: dict, mensaje: str) -> None:
@@ -309,8 +310,12 @@ def ajustar_anio_sin_decir(entidades: dict, mensaje: str) -> None:
             continue
         if (fecha - hoy).days <= DIAS_ADELANTE_SIN_ANIO:
             continue
-        anio_escrito = rf"(?:[/.-]|\bdel?\s+)(?:{fecha.year}|(?<=\d[/.-]){fecha.year % 100:02d})\b"
-        if re.search(anio_escrito, mensaje or "", re.IGNORECASE):
+        anio_escrito = (
+            rf"(?:[/.-]|\bdel?\s+)(?:{fecha.year}|(?<=\d[/.-]){fecha.year % 100:02d})\b"
+            rf"|\b{_MESES_RIOPLATENSE[fecha.month - 1]}\s+{fecha.year}\b(?!\s*(?:pesos|dolares))"
+            r"|\bde\s+este\s+ano\b"
+        )
+        if re.search(anio_escrito, normalizar_texto(mensaje)):
             continue
         corregida = fecha_sin_anio(fecha.day, fecha.month, hoy)
         if corregida and (hoy - corregida).days <= _DIAS_ATRAS_MAXIMO:

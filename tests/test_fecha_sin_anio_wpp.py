@@ -33,7 +33,7 @@ MESES = (
     "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 )
 FUTURA = "Todavía no pasó esa fecha: queda como estaba."
-VIEJA = "Solo anoto hasta 60 días para atrás: queda como estaba."
+VIEJA = "Solo anoto hasta 60 días para atrás. Cambialo en miargentum.com"
 
 
 # ---------------------------------------------------------------- la regla
@@ -102,6 +102,7 @@ def test_cualquier_dia_de_los_ultimos_60_se_entiende_todo_el_anio(monkeypatch):
         ("28/12/26", date(2026, 12, 28)),
         ("28/12/2027", date(2027, 12, 28)),
         ("28 de diciembre de 2025", date(2025, 12, 28)),
+        ("28 de diciembre del 2025", date(2025, 12, 28)),
         ("2026-12-28", date(2026, 12, 28)),
         ("ayer", date(2027, 1, 2)),
         ("anteayer", date(2027, 1, 1)),
@@ -126,6 +127,10 @@ def test_parsear_fecha_texto_en_enero(monkeypatch, texto, esperada):
         (ENE_3, "gasté 5000 el 28/12/27", "2027-12-28", "2027-12-28"),
         (ENE_3, "gasté 5000 el 28 de diciembre de 2027", "2027-12-28", "2027-12-28"),
         (ENE_3, "gasté 5000 el 28 de diciembre del 2027", "2027-12-28", "2027-12-28"),
+        (ENE_3, "5000 de kiosco el 28 de diciembre 2027", "2027-12-28", "2027-12-28"),
+        (ENE_3, "el 28/12 de este año pago 5000", "2027-12-28", "2027-12-28"),
+        (ENE_3, "el 28 de diciembre 2027 pesos de kiosco", "2027-12-28", "2026-12-28"),
+        (ENE_3, "este año arranqué mal, gasté 5000 el 28/12", "2027-12-28", "2026-12-28"),
         # De verdad futuras: no se tocan
         (ENE_3, "el 15/3 pago 5000 de luz", "2027-03-15", "2027-03-15"),
         (ENE_3, "el 20/1 pago 5000 de luz", "2027-01-20", "2027-01-20"),
@@ -200,6 +205,15 @@ def test_corregir_en_enero_un_gasto_de_diciembre(db, monkeypatch, frase):
         ("no, fue el 20/1", FUTURA),
         ("no, fue el 15/9", VIEJA),
         ("ese gasto es del 1 de octubre", VIEJA),
+        ("fue el 15/9", VIEJA),
+        ("no, fue 15/9", VIEJA),
+        ("me equivoqué, fue el 15 de septiembre", VIEJA),
+        ("en realidad fue el 15/9 del año pasado", VIEJA),
+        ("no, eran 3000 y fue el 15/9", VIEJA),
+        ("no, eran 3 lucas y fue el 15/9", VIEJA),
+        ("no, fue el 15/9 y eran 3000 pesos", VIEJA),
+        ("no, fue con Santander el 15/9", VIEJA),
+        ("no, fue el 15/9 con Santander", VIEJA),
     ],
 )
 def test_corregir_con_fecha_que_no_se_puede_usar_avisa_y_no_cambia(db, monkeypatch, frase, aviso):
@@ -207,7 +221,48 @@ def test_corregir_con_fecha_que_no_se_puede_usar_avisa_y_no_cambia(db, monkeypat
     decir("gasté 5000 en el kiosco ayer", _ia("2027-01-02"))
     assert decir(frase) == aviso
     decir("sí")
-    assert _unico(db).fecha == date(2027, 1, 2)
+    tx = _unico(db)
+    assert (tx.fecha, tx.monto) == (date(2027, 1, 2), Decimal("5000"))
+
+
+NO_ES_CORRECCION = [
+    (DIC_28, "la luz era de 25000 y vence el 10/1"),
+    (DIC_28, "el alquiler era de 350.000, vence el 10 de enero"),
+    (DIC_28, "no, la cuota del auto era de 90.000 y vence el 5/1"),
+    (DIC_28, "el cumple de mamá era el 10/1, 20000 de regalo"),
+    (DIC_28, "¿cuánto era el saldo el 15/9?"),
+    (DIC_28, "cuánto era el gasto del 15/9"),
+    (DIC_28, "cuánto era el gasto del 20/12"),
+    (DIC_28, "el resumen era el 10/1"),
+    (DIC_28, "no, netflix es el 15 de enero"),
+    (ENE_3, "la luz era de 25000 y vence el 15/1"),
+    (ENE_3, "cuánto era el gasto del 28/12"),
+    (ENE_3, "¿cuánto era el saldo el 28/12?"),
+    (ENE_3, "no, la primera cuota es el 10/2"),
+    (ENE_3, "no sé si el cumple es el 15/3"),
+    (ENE_3, "no, el alquiler vence el 15/3"),
+    (ENE_3, "es el 15/3"),
+    (ENE_3, "era el 15/9?"),
+    (ENE_3, "no era con galicia el gasto de 5000 del 15/9"),
+]
+
+
+@pytest.mark.parametrize("anterior", ["hoy", "ayer"])
+@pytest.mark.parametrize("hoy,frase", NO_ES_CORRECCION)
+def test_lo_que_no_es_correccion_llega_a_la_ia_y_se_anota(db, monkeypatch, hoy, frase, anterior):
+    """Con el gasto anterior de hoy o de ayer, el mensaje no se pierde con el aviso de fecha."""
+    decir = _bot(db, monkeypatch, hoy)
+    antes = hoy - timedelta(days=anterior == "ayer")
+    decir("gasté 5000 en el kiosco", _ia(antes.isoformat()))
+    ia = _ia()
+    ia["entidades"]["monto"] = 25000
+    resp = decir(frase, ia)
+    # Directo o con propuesta, según cuánto se parece el mensaje a un gasto
+    if resp == "¿Anoto $25.000 en Kiosco desde Galicia?":
+        resp = decir("sí")
+    assert resp == "Listo, anoté $25.000 en Kiosco desde Galicia."
+    montos = {int(t.monto): t.fecha for t in db.execute(select(Transaccion)).scalars()}
+    assert montos == {5000: antes, 25000: hoy}
 
 
 def test_corregir_por_la_ia_con_fecha_que_no_se_puede_usar(db, monkeypatch):
