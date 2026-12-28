@@ -35,7 +35,7 @@ from app.services import whatsapp_service
 from app.services.deudas import resumen_deudas
 from app.services.recordatorios_service import sigue_pendiente
 from app.utils.fecha import hoy_argentina
-from app.utils.formato import formatear_monto
+from app.utils.formato import formatear_monto, formatear_montos
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,10 @@ def linea_recordatorio(datos: dict[str, Any], hoy: date) -> str:
     if tipo == "cuota" and numero is not None:
         return _con_nombre(lambda n: f"Ojo: {cuando} vence la cuota {numero} de {n}: {exacto}.", nombre)
     if tipo == "resumen_tarjeta":
-        return _con_nombre(lambda n: f"Ojo: {cuando} vence el resumen de {n}: {redondo}.", nombre)
+        # Desde el 28/12/2026 llega por moneda; los avisos de antes traen un solo monto
+        por_moneda = {m: Decimal(str(v)) for m, v in (datos.get("montos") or {moneda: monto}).items()}
+        total = formatear_montos(por_moneda, con_decimales=False)
+        return _con_nombre(lambda n: f"Ojo: {cuando} vence el resumen de {n}: {total}.", nombre)
     return _con_nombre(lambda n: f"Ojo: {cuando} vence {n}: {exacto}.", nombre)
 
 

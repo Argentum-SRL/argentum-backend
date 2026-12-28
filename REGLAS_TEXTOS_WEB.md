@@ -52,6 +52,7 @@ N4 Meta cumplida:
 N5 Factura: a 3 días: La factura de {descripcion} de {monto exacto} vence el {fecha}.   El día: La factura de {descripcion} de {monto exacto} vence hoy.
 N6 Resumen de tarjeta por vencer: El resumen de tu {tarjeta} cierra el {fecha cierre} y vence el {fecha vencimiento}.
    El día (7.1 T5): El resumen de tu {tarjeta} vence hoy: {monto}.
+   Con consumos en las dos monedas, {monto} dice las dos, primero los pesos: $50.000 y US$200. Solo en dólares: US$200. Nunca se suman. Vale también para N16.
 N7 Cuota sin tarjeta por vencer: La cuota {n} de {total} de {descripcion} vence el {fecha}: {monto exacto}.
    Desde V6, si la compra es sin tarjeta (Mercado Crédito y parecidos): La cuota {n} de {total} de {descripcion} sale de {cuenta} el {fecha}: {monto exacto}. (deep_link /app/transacciones?tab=cuotas)
    El día (7.1 T5): "hoy" en vez de "el {fecha}".
@@ -83,6 +84,7 @@ N15 Reintegro pendiente: ¿Te llegó el reintegro de {monto} de {descripcion}?  
 N16 Resumen sin pagar:
   El resumen de tu {tarjeta} venció el {fecha}: {monto}.
   ¿Ya lo pagaste?
+  Si ya se pagó una de las dos monedas, {monto} es solo lo de la otra.
 N17 Cobros de suscripción que faltaban: Se anotaron {n} cobros de {nombre} que faltaban.   Con 1: Se anotó 1 cobro de {nombre} que faltaba.
 N18 Aviso de fin de mes (PROYECCION_NEGATIVA): queda igual (texto_aviso_fin_de_mes, compartido con WhatsApp).
 N19 Aviso del mes de una cuenta (AVISO_CUENTA, V6, decisiones 16A, 1A y 2A; como mucho uno por mes, el de más plata; deep_link /app/billeteras/{id de la cuenta}):

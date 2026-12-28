@@ -6,10 +6,11 @@ from calendar import monthrange
 from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
 from sqlalchemy import extract
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 logger = logging.getLogger(__name__)
 
+from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
 from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
@@ -21,6 +22,7 @@ from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, EstadoSaldoArras
 from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 from app.models.usuario import Moneda
 from app.services import calendario_tarjeta_service, fechas_resumen_service
+from app.services.textos_avisos_web import texto_resumen_impago
 from app.schemas.tarjeta_credito import (
     TarjetaCreditoCreate,
     TarjetaCreditoUpdate,
@@ -134,6 +136,13 @@ def resumen_tiene_pago(
     return pago_confirmado is not None
 
 
+def mensaje_resumen_impago(db: Session, tarjeta: TarjetaCredito, vencimiento: date) -> str | None:
+    """El aviso de lo que queda sin ningún pago en ese resumen. None si no queda nada."""
+    detalle = obtener_detalle_resumen_vencimiento(db, tarjeta.id, vencimiento)
+    montos = montos_resumen_impago(detalle, tarjeta.moneda)
+    return texto_resumen_impago(nombre_tarjeta_wpp(tarjeta), vencimiento, montos) if montos else None
+
+
 def obtener_resumen_impago(db: Session, tarjeta: TarjetaCredito) -> dict | None:
     """
     Si la tarjeta tiene un resumen vencido sin pago confirmado y con monto > 0,
@@ -175,22 +184,21 @@ def obtener_resumen_impago(db: Session, tarjeta: TarjetaCredito) -> dict | None:
     if not vencimiento:
         return None
 
-    # Pago confirmado o nulo para este vencimiento
-    if resumen_tiene_pago(db, tarjeta.id, vencimiento):
-        return None
-
     detalle = obtener_detalle_resumen_vencimiento(db, tarjeta.id, vencimiento)
-    monto_sin_pagar = Decimal(str(detalle.get("monto_deuda_restante", Decimal("0"))))
-    if monto_sin_pagar <= Decimal("0"):
+    montos = montos_resumen_impago(detalle, tarjeta.moneda)
+    if not montos:
         return None
 
-    moneda_str = tarjeta.moneda.value if hasattr(tarjeta.moneda, "value") else str(tarjeta.moneda)
+    # Se ofrece pagar de a una moneda: primero la de la tarjeta
+    propia = _valor_moneda(tarjeta.moneda)
+    moneda_str = propia if propia in montos else next(iter(montos))
     return {
         "vencimiento": vencimiento,
-        "monto": monto_sin_pagar,
+        "monto": montos[moneda_str],
         "moneda": moneda_str,
         "notificacion_id": notif.id,
-        "mensaje": notif.mensaje,
+        # Con lo que falta hoy: el aviso guardado puede nombrar una moneda que ya se pagó
+        "mensaje": texto_resumen_impago(nombre_tarjeta_wpp(tarjeta), vencimiento, montos),
     }
 
 
@@ -598,18 +606,17 @@ def obtener_detalle_resumen_vencimiento(
         ),
     ).all()
 
-    monto_pagado = sum(t.monto for t in transacciones_pago)
-
-    saldo_arrastrado = None
+    saldos: list[SaldoArrastradoTarjeta] = []
     from app.services.resumen_tarjeta_service import _tabla_saldo_arrastrado_existe
     if _tabla_saldo_arrastrado_existe(db):
-        saldo_arrastrado = db.query(SaldoArrastradoTarjeta).filter(
+        saldos = db.query(SaldoArrastradoTarjeta).filter(
             SaldoArrastradoTarjeta.tarjeta_id == tarjeta_id,
             SaldoArrastradoTarjeta.fecha_vencimiento_resumen == fecha_vencimiento
-        ).first()
+        ).all()
 
     cuotas = (
         db.query(Cuota)
+        .options(joinedload(Cuota.grupo))
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
         .filter(
             GrupoCuotas.tarjeta_id == tarjeta_id,
@@ -617,29 +624,80 @@ def obtener_detalle_resumen_vencimiento(
         )
         .all()
     )
-    monto_cuotas = sum(
-        monto_efectivo_cuota(c)
-        for c in cuotas
-    )
 
-    if saldo_arrastrado:
-        monto_facturado = monto_pagado + saldo_arrastrado.monto_restante
-        monto_deuda_restante = saldo_arrastrado.monto_restante if saldo_arrastrado.estado == EstadoSaldoArrastrado.ACTIVO else Decimal("0")
+    # Pesos y dólares nunca se suman: cada moneda tiene su detalle, y la de la tarjeta va además suelta
+    por_moneda = {
+        moneda: _detalle_resumen_en(moneda, tarjeta, transacciones_pago, saldos, cuotas)
+        for moneda in (Moneda.ARS.value, Moneda.USD.value)
+    }
+    propia = por_moneda[_valor_moneda(tarjeta.moneda)]
+    return {
+        "monto_facturado": propia["monto_facturado"],
+        "monto_pagado": propia["monto_pagado"],
+        "monto_deuda_restante": propia["monto_deuda_restante"],
+        "transacciones_pago": transacciones_pago,
+        "saldo_arrastrado": propia["saldo_arrastrado"],
+        "por_moneda": por_moneda,
+    }
+
+
+def _valor_moneda(moneda) -> str:
+    return moneda.value if hasattr(moneda, "value") else str(moneda)
+
+
+def _detalle_resumen_en(
+    moneda: str,
+    tarjeta: TarjetaCredito,
+    pagos: list[Transaccion],
+    saldos: list[SaldoArrastradoTarjeta],
+    cuotas: list[Cuota],
+) -> dict:
+    """Lo facturado, lo pagado y lo que falta de un resumen en una sola moneda."""
+    # Un pago en pesos de consumos en dólares cuenta por los dólares que pagó
+    pagos_moneda = [
+        p.monto_original if p.moneda_original is not None else p.monto
+        for p in pagos
+        if _valor_moneda(p.moneda_original or p.moneda) == moneda
+    ]
+    monto_pagado = sum(pagos_moneda, Decimal("0"))
+    cuotas_moneda = [
+        c for c in cuotas if _valor_moneda((c.grupo.moneda if c.grupo else None) or tarjeta.moneda) == moneda
+    ]
+    saldos_moneda = [s for s in saldos if _valor_moneda(s.moneda) == moneda]
+    activo = next((s for s in saldos_moneda if s.estado == EstadoSaldoArrastrado.ACTIVO), None)
+    saldo = activo or (saldos_moneda[0] if saldos_moneda else None)
+
+    if saldo is not None:
+        monto_facturado = monto_pagado + saldo.monto_restante
+        monto_deuda_restante = activo.monto_restante if activo is not None else Decimal("0")
     else:
-        monto_facturado = monto_cuotas
-        cuotas_impagas = sum(
-            monto_efectivo_cuota(c)
-            for c in cuotas if not c.pagada
+        monto_facturado = sum((monto_efectivo_cuota(c) for c in cuotas_moneda), Decimal("0"))
+        monto_deuda_restante = sum(
+            (monto_efectivo_cuota(c) for c in cuotas_moneda if not c.pagada), Decimal("0")
         )
-        monto_deuda_restante = cuotas_impagas
-
     return {
         "monto_facturado": monto_facturado,
         "monto_pagado": monto_pagado,
         "monto_deuda_restante": monto_deuda_restante,
-        "transacciones_pago": transacciones_pago,
-        "saldo_arrastrado": saldo_arrastrado
+        "saldo_arrastrado": saldo,
+        "tiene_pago": bool(pagos_moneda),
     }
+
+
+def montos_resumen_impago(detalle: dict, moneda_tarjeta) -> dict[str, Decimal]:
+    """
+    Lo que falta pagar por moneda de un resumen que no tiene ningún pago en esa moneda.
+    Pesos y dólares se pagan por separado: pagar los pesos no da por pagados los dólares.
+    """
+    por_moneda = detalle.get("por_moneda") or {
+        _valor_moneda(moneda_tarjeta): {"monto_deuda_restante": detalle.get("monto_deuda_restante")}
+    }
+    montos = {
+        moneda: Decimal(str(datos.get("monto_deuda_restante") or 0))
+        for moneda, datos in por_moneda.items()
+        if not datos.get("tiene_pago")
+    }
+    return {moneda: monto for moneda, monto in montos.items() if monto > Decimal("0")}
 
 
 def calcular_presion_futura(
@@ -657,7 +715,6 @@ def calcular_presion_futura(
     from dateutil.relativedelta import relativedelta
     from decimal import Decimal
     from collections import defaultdict
-    from sqlalchemy.orm import joinedload
 
     hoy = hoy_argentina()
     fecha_limite = hoy + relativedelta(months=meses)
@@ -692,7 +749,7 @@ def calcular_presion_futura(
         .all()
     )
 
-    # Agrupar por (año, mes) de vencimiento, luego por tarjeta
+    # Agrupar por (año, mes) de vencimiento, luego por tarjeta y moneda de la compra
     por_mes = defaultdict(lambda: defaultdict(Decimal))
 
     for cuota in cuotas:
@@ -702,7 +759,8 @@ def calcular_presion_futura(
 
         mes_key = (cuota.fecha_vencimiento.year, cuota.fecha_vencimiento.month)
         monto = monto_efectivo_cuota(cuota)
-        por_mes[mes_key][grupo.tarjeta_id] += monto
+        moneda = _valor_moneda(grupo.moneda or tarjeta_map[grupo.tarjeta_id].moneda)
+        por_mes[mes_key][(grupo.tarjeta_id, moneda)] += monto
 
     # Construir la respuesta ordenada
     resultado_meses = []
@@ -715,7 +773,7 @@ def calcular_presion_futura(
         total_mes_ars = Decimal("0")
         total_mes_usd = Decimal("0")
 
-        for tarjeta_id, monto in por_mes[mes_key].items():
+        for (tarjeta_id, moneda), monto in por_mes[mes_key].items():
             tarjeta = tarjeta_map.get(tarjeta_id)
             if not tarjeta:
                 continue
@@ -723,11 +781,11 @@ def calcular_presion_futura(
                 "tarjeta_id": str(tarjeta_id),
                 "tarjeta_nombre": tarjeta.nombre,
                 "total": float(monto),
-                "moneda": tarjeta.moneda.value,
+                "moneda": moneda,
             })
-            if tarjeta.moneda == Moneda.ARS:
+            if moneda == Moneda.ARS.value:
                 total_mes_ars += monto
-            elif tarjeta.moneda == Moneda.USD:
+            else:
                 total_mes_usd += monto
 
         # Ordenar tarjetas por monto descendente

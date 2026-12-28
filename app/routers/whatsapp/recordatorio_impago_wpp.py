@@ -5,7 +5,6 @@ como aviso de última línea dentro del buzón de respuesta de WhatsApp.
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
 import logging
 from typing import Any
 from uuid import UUID
@@ -25,7 +24,7 @@ from app.routers.whatsapp.db_lookups import (
     _buscar_slot_filling_activo,
 )
 from app.services import tarjeta_service, whatsapp_service
-from app.utils.formato import formatear_monto
+from app.utils.formato import formatear_montos
 
 logger = logging.getLogger(__name__)
 obtener_detalle_resumen_vencimiento = tarjeta_service.obtener_detalle_resumen_vencimiento
@@ -127,14 +126,8 @@ def agregar_recordatorio_impago(
                 continue
 
             detalle = obtener_detalle_resumen_vencimiento(db, tarjeta_id, venc)
-            if isinstance(detalle, dict):
-                deuda = detalle.get("monto_deuda_restante", Decimal("0"))
-            elif isinstance(detalle, (list, tuple)):
-                deuda = detalle[0]
-            else:
-                deuda = Decimal("0")
-
-            if deuda is None or deuda <= Decimal("0"):
+            montos = tarjeta_service.montos_resumen_impago(detalle, tarjeta.moneda)
+            if not montos:
                 for n in notifs_grupo:
                     n.enviada_whatsapp = True
                 notificaciones_descartadas.extend(notifs_grupo)
@@ -143,7 +136,7 @@ def agregar_recordatorio_impago(
             resumenes_validos.append({
                 "tarjeta": tarjeta,
                 "vencimiento": venc,
-                "deuda": deuda,
+                "montos": montos,
                 "notificaciones": notifs_grupo,
             })
 
@@ -161,11 +154,7 @@ def agregar_recordatorio_impago(
 
         if len(resumenes_validos) == 1:
             r = resumenes_validos[0]
-            monto_fmt = formatear_monto(
-                r["deuda"],
-                r["tarjeta"].moneda,
-                con_decimales=False,
-            )
+            monto_fmt = formatear_montos(r["montos"], con_decimales=False)
             venc_fmt = r["vencimiento"].strftime("%d/%m")
             nom = nombre_tarjeta_wpp(r["tarjeta"]) or r["tarjeta"].nombre
             prefijo = "Ojo: el resumen de "

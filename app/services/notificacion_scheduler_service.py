@@ -108,14 +108,21 @@ def _job_notificaciones_cuotas(db_session_factory):
                 if fecha_vencimiento_resumen not in fechas:
                     continue
 
-                total_resumen = resumen.total_comprometido_resumen_actual
-
-                if not total_resumen or float(total_resumen) <= 0:
+                # Pesos y dólares por separado: puede haber consumos en una moneda o en las dos
+                montos_resumen = {
+                    moneda: total
+                    for moneda, total in (
+                        ("ARS", resumen.total_actual_ars),
+                        ("USD", resumen.total_actual_usd),
+                    )
+                    if total and total > 0
+                }
+                if not montos_resumen:
                     continue
 
                 if fecha_vencimiento_resumen == hoy:
                     mensaje = texto_resumen_tarjeta_vence_hoy(
-                        nombre_tarjeta_wpp(tarjeta), total_resumen, tarjeta.moneda
+                        nombre_tarjeta_wpp(tarjeta), montos_resumen
                     )
                 else:
                     mensaje = texto_resumen_tarjeta_vence(
@@ -145,8 +152,7 @@ def _job_notificaciones_cuotas(db_session_factory):
                         "recordatorio": {
                             "tipo": "resumen_tarjeta",
                             "nombre": nombre_tarjeta_wpp(tarjeta),
-                            "monto": str(total_resumen),
-                            "moneda": getattr(tarjeta.moneda, "value", str(tarjeta.moneda)),
+                            "montos": {moneda: str(total) for moneda, total in montos_resumen.items()},
                             "fecha": fecha_vencimiento_resumen.isoformat(),
                         },
                     },

@@ -7,7 +7,7 @@ from typing import Any, Mapping, Sequence, Union
 
 from app.core.reglas_texto_web import fecha_dm
 from app.models.usuario import Moneda
-from app.utils.formato import formatear_monto
+from app.utils.formato import formatear_monto, formatear_montos
 
 Monto = Union[Decimal, float, int]
 
@@ -76,13 +76,20 @@ def texto_resumen_tarjeta_vence(
     )
 
 
+def _monto_del_resumen(monto: Union[Monto, Mapping[str, Monto]], moneda: Union[Moneda, str]) -> str:
+    """El monto de un resumen. Con consumos en las dos monedas llega por moneda: "$50.000 y US$200"."""
+    if isinstance(monto, Mapping):
+        return formatear_montos(monto, con_decimales=False)
+    return formatear_monto(monto, moneda, con_decimales=False)
+
+
 def texto_resumen_tarjeta_vence_hoy(
     tarjeta_nombre: str,
-    monto: Monto,
+    monto: Union[Monto, Mapping[str, Monto]],
     moneda: Union[Moneda, str] = Moneda.ARS,
 ) -> str:
     """N6, el día del vencimiento (7.1 T5): con lo que hay que pagar."""
-    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    monto_fmt = _monto_del_resumen(monto, moneda)
     return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}."
 
 
@@ -363,11 +370,11 @@ def texto_reintegro_pendiente(
 def texto_resumen_impago(
     tarjeta_nombre: str,
     fecha_vencimiento: date,
-    monto: Monto,
+    monto: Union[Monto, Mapping[str, Monto]],
     moneda: Union[Moneda, str] = Moneda.ARS,
 ) -> str:
     """N16: Resumen de tarjeta impago."""
-    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    monto_fmt = _monto_del_resumen(monto, moneda)
     return (
         f"El resumen de tu {tarjeta_nombre} "
         f"venció el {fecha_dm(fecha_vencimiento)}: {monto_fmt}.\n"

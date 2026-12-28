@@ -679,7 +679,11 @@ def actualizar_transaccion(
     from app.services.plazo_fijo_service import controlar_plazo_fijo
     controlar_plazo_fijo(billetera)
     
-    _validar_moneda_coincide(data.moneda if data.moneda is not None else transaccion.moneda, billetera)
+    # Igual que al crear: una compra con tarjeta puede ser en dólares con la cuenta en pesos
+    tarjeta_final = data.tarjeta_id if "tarjeta_id" in data.model_fields_set else transaccion.tarjeta_id
+    metodo_final = data.metodo_pago if data.metodo_pago is not None else transaccion.metodo_pago
+    if tarjeta_final is None or metodo_final != MetodoPago.CREDITO:
+        _validar_moneda_coincide(data.moneda if data.moneda is not None else transaccion.moneda, billetera)
 
     # Validar tarjeta si se actualiza tarjeta_id
     if data.tarjeta_id is not None:

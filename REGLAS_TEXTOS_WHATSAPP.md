@@ -217,6 +217,7 @@ D15 Avisos de una línea:
   Saldo, varias cuentas, misma fecha de saldo y todos anteriores: Ojo: son de antes del {dd/mm}: cuentan en el mes, pero no cambian tus saldos.
   Saldo, varias cuentas en cualquier otro caso: Ojo: {n} son de antes de que cargaras tus saldos: cuentan en el mes, pero no los cambian.
   Resumen sin pagar: Ojo: el resumen de {tarjeta corta} de {monto} venció el {dd/mm} y sigue sin pagar.  (varios: Ojo: tenés {n} resúmenes sin pagar; el más viejo venció el {dd/mm}.)
+    Con consumos en pesos y en dólares, {monto} dice los dos sin sumarlos: $50.000 y US$200. Lo mismo en "Resumen de tarjeta" de Lo que vence.
   Frescura y fin de mes: quedan como están.
   Lo que vence (7.1 T5; una sola vez por recordatorio, después del de resumen sin pagar y del de personas; {cuándo} es "hoy", "mañana" o "el {dd/mm}"; si pasa de 90 caracteres se recorta el nombre con "…"):
     Cuota de un préstamo: Ojo: {cuándo} vence la cuota {n} de tu préstamo de {nombre}: {monto exacto}.

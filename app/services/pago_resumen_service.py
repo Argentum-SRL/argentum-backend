@@ -41,6 +41,7 @@ from app.services.resumen_tarjeta_service import (
 )
 from app.services.tarjeta_service import (
     get_info_transaccion,
+    mensaje_resumen_impago,
 )
 from app.services import calendario_tarjeta_service
 from app.services.definiciones_service import (
@@ -727,8 +728,10 @@ def pagar_resumen_tarjeta(
         else:
             saldo_restante_final = None
 
-        # Archivar notificaciones RESUMEN_IMPAGO de este resumen
+        # Archivar notificaciones RESUMEN_IMPAGO de este resumen, o dejar en ellas solo la otra moneda si falta pagarla
         from app.models.notificacion import Notificacion, TipoNotificacion
+        db.flush()
+        mensaje_otra_moneda = mensaje_resumen_impago(db, tarjeta, limite_vencimiento)
         notifs_impago = db.query(Notificacion).filter(
             Notificacion.usuario_id == usuario_id,
             Notificacion.entidad_id == tarjeta.id,
@@ -741,7 +744,9 @@ def pagar_resumen_tarjeta(
                 es_de_este_resumen = True
             elif n.datos_template and n.datos_template.get("vencimiento") == limite_vencimiento.isoformat():
                 es_de_este_resumen = True
-            if es_de_este_resumen:
+            if es_de_este_resumen and mensaje_otra_moneda is not None:
+                n.mensaje = mensaje_otra_moneda
+            elif es_de_este_resumen:
                 n.archivada = True
 
         if commit:

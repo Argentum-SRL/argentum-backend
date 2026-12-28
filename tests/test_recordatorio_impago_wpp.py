@@ -148,7 +148,7 @@ def test_caso_a_un_resumen_visa(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("50000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("50000")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -178,7 +178,7 @@ def test_caso_b_se_llama_de_nuevo_despues_de_despachar(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("50000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("50000")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -206,7 +206,7 @@ def test_caso_c_archivada_sin_aviso(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("50000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("50000")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -228,7 +228,7 @@ def test_caso_d_deuda_cero_sin_aviso_y_marcada(db_session, monkeypatch):
     # obtener_detalle devuelve deuda 0
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("0"), "ARS", True, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("0")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -278,8 +278,8 @@ def test_caso_f_dos_resumenes_distintos(db_session, monkeypatch):
     def _mock_detalle(db, tarjeta_id, venc, *args, **kwargs):
         tarj = db.query(TarjetaCredito).filter(TarjetaCredito.id == tarjeta_id).first()
         if tarj and "mastercard" in tarj.nombre.lower():
-            return (Decimal("20000"), "ARS", False, False)
-        return (Decimal("50000"), "ARS", False, False)
+            return {"monto_deuda_restante": Decimal("20000")}
+        return {"monto_deuda_restante": Decimal("50000")}
 
     monkeypatch.setattr("app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento", _mock_detalle)
     mock_enviar = MagicMock(return_value=True)
@@ -309,7 +309,7 @@ def test_caso_g_mismo_resumen_notificaciones_multiples(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("50000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("50000")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -348,7 +348,7 @@ def test_caso_h_cuatro_resumenes(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("10000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("10000")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -398,7 +398,7 @@ def test_caso_j_enviar_registrado_falla_o_lanza(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("50000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("50000")},
     )
 
     # 1. _enviar_registrado devuelve False
@@ -436,7 +436,7 @@ def test_caso_k_recorte_nombre_largo(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("1234567.89"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("1234567.89")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -463,7 +463,7 @@ def test_caso_l_sin_buzon_abierto(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("50000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("50000")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
@@ -484,7 +484,7 @@ def test_caso_m_buzon_sin_respuesta_no_manda_ni_marca(db_session, monkeypatch):
 
     monkeypatch.setattr(
         "app.routers.whatsapp.recordatorio_impago_wpp.obtener_detalle_resumen_vencimiento",
-        lambda *args, **kwargs: (Decimal("50000"), "ARS", False, False),
+        lambda *args, **kwargs: {"monto_deuda_restante": Decimal("50000")},
     )
     mock_enviar = MagicMock(return_value=True)
     monkeypatch.setattr(whatsapp_service, "_enviar_registrado", mock_enviar)
