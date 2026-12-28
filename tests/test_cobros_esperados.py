@@ -283,6 +283,19 @@ def test_semanal_que_dejo_de_cobrar(db):  # noqa: F811
 # Irregulares: no se inventa una fecha
 # ------------------------------------------------------------------------------
 
+def test_quincena_que_dejo_de_cobrar(db):  # noqa: F811
+    """Último cobro el 20/10. Con dos quincenas sin cobrar no se espera más; con una sola, sí."""
+    p = Persona(db).cobra(*[(date(2026, m, d), D("500000")) for m in range(5, 11) for d in (5, 20)])
+    assert p.esperado(date(2026, 11, 14)) == D("500000")
+    for hoy in dias(date(2026, 11, 28), date(2026, 12, 31)):
+        assert p.esperado(hoy) == 0, hoy
+
+
+def test_quincena_que_falto_una_vez(db):  # noqa: F811
+    cobros = [(date(2026, m, d), D("500000")) for m in range(5, 12) for d in (5, 20) if (m, d) != (11, 20)]
+    assert Persona(db).cobra(*cobros).esperado(date(2026, 12, 1)) == MILLON
+
+
 def test_changas_sin_fecha_no_suman(db):  # noqa: F811
     fechas = [(8, 3), (8, 9), (8, 26), (9, 12), (9, 15), (9, 29), (10, 2), (10, 21), (10, 23),
               (11, 6), (11, 17), (11, 30), (12, 11)]

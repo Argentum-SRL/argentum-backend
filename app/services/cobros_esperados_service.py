@@ -295,6 +295,12 @@ def pendientes_de_turnos(
     return pendientes
 
 
+def _dejo_de_cobrar(turnos: list[Turno], hoy: date, tolerancia: int) -> bool:
+    """Dos turnos seguidos vencidos y sin ningún cobro: no se espera más plata de esa fuente."""
+    cerrados = [t for t in turnos if t.fecha + timedelta(days=tolerancia) < hoy]
+    return len(cerrados) >= 2 and cerrados[-1].cobros == 0 and cerrados[-2].cobros == 0
+
+
 def _fechas_confiables(fechas: list[date], fechas_por_dia: dict[int, list[date]]) -> bool:
     """
     Dice si los cobros siguen de verdad esos días: 3 de cada 4 tienen que caer cerca de uno. Cerca
@@ -392,8 +398,7 @@ def pendientes_de_fuente(
         tolerancia = (paso - 1) // 2
         turnos = asignar_a_turnos(cobros, fechas_turnos_paso, tolerancia)
 
-        cerrados = [t for t in turnos if t.fecha + timedelta(days=tolerancia) < hoy]
-        if len(cerrados) >= 2 and cerrados[-1].cobros == 0 and cerrados[-2].cobros == 0:
+        if _dejo_de_cobrar(turnos, hoy, tolerancia):
             return []
 
         monto = monto_del_turno(turnos, hoy, tolerancia, regular=False, monto_regular=monto_regular)
@@ -416,6 +421,8 @@ def pendientes_de_fuente(
     todas_fechas = sorted({f for lista in fechas_por_dia.values() for f in lista})
     tolerancia = TOLERANCIA_COBRO_DIAS
     turnos_todos = asignar_a_turnos(cobros, todas_fechas, tolerancia)
+    if _dejo_de_cobrar(turnos_todos, hoy, tolerancia):
+        return []
 
     turno_por_fecha = {t.fecha: t for t in turnos_todos}
     pendientes: list[CobroEsperado] = []
