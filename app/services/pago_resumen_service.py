@@ -240,17 +240,36 @@ def _pendiente_hasta(
     )
 
 
-def _fechar_cuota_pagada(db: Session, cuota: Cuota, fecha_pago: date | None) -> None:
-    """Si el pago es anterior al vencimiento, adelanta la fecha contable de la hija."""
+def _fechar_cuota_pagada(cuota: Cuota, fecha_pago: date | None) -> None:
+    """Si el pago es anterior al vencimiento, adelanta la fecha contable de la hija. No avisa nada."""
     tx_hija = getattr(cuota, "transaccion", None)
     fecha_hija = getattr(tx_hija, "fecha", None)
     if isinstance(fecha_hija, date) and isinstance(fecha_pago, date) and fecha_hija > fecha_pago:
         tx_hija.fecha = fecha_pago
-        # Vale también para la compra en un pago: desde ese día cuenta como gasto
-        from app.services import presupuesto_service
-        presupuesto_service.registrar_impacto_presupuesto(
-            db, tx_hija, revertir=False, commit=False
+
+
+def avisar_compras_adelantadas(db: Session, pagos_ids: set[UUID]) -> None:
+    """
+    Avisa del presupuesto por las compras (en un pago o en cuotas) que esos pagos hicieron contar antes de vencer.
+    Va aparte de aplicar el pago porque el aviso puede salir por WhatsApp: se llama una sola vez, con los
+    pagos ya como quedan, y nunca al calcular cómo quedarían.
+    """
+    if not pagos_ids:
+        return
+    from app.services import presupuesto_service
+
+    db.flush()
+    hijas = (
+        db.query(Transaccion)
+        .join(Cuota, Cuota.transaccion_id == Transaccion.id)
+        .filter(
+            Cuota.transaccion_pago_id.in_(pagos_ids),
+            Transaccion.fecha < Cuota.fecha_vencimiento,
         )
+        .all()
+    )
+    for hija in hijas:
+        presupuesto_service.registrar_impacto_presupuesto(db, hija, revertir=False, commit=False)
 
 
 def _aplicar_pago(
@@ -311,7 +330,7 @@ def _aplicar_pago(
         # Si se paga el resumen antes del vencimiento, adelantamos la fecha contable
         # de la cuota hija a la fecha del pago manteniendo Cuota.fecha_vencimiento intacto
         # para el historial del resumen y una reversión exacta si se elimina el pago.
-        _fechar_cuota_pagada(db, cuota, fecha_pago)
+        _fechar_cuota_pagada(cuota, fecha_pago)
 
     saldo_generado = None
     impago_resumen = max(monto_cuotas, Decimal("0")) - monto_disponible
@@ -700,6 +719,7 @@ def pagar_resumen_tarjeta(
         cuotas_cerradas, saldo_generado = _aplicar_pago(
             db, tarjeta, tx, moneda_a_pagar, limite_vencimiento, monto_pago, pendiente
         )
+        avisar_compras_adelantadas(db, {tx.id})
         if monto_pago < total_a_pagar:
             saldo_restante_final = total_a_pagar - monto_pago
         elif pendiente.saldo_actual is not None:

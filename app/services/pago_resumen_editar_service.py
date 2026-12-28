@@ -147,7 +147,7 @@ def cambiar_fecha_pago(db: Session, pago: Transaccion) -> None:
             and getattr(tx_hija, "fecha", None) != cuota.fecha_vencimiento
         ):
             tx_hija.fecha = cuota.fecha_vencimiento
-        pago_resumen_service._fechar_cuota_pagada(db, cuota, pago.fecha)
+        pago_resumen_service._fechar_cuota_pagada(cuota, pago.fecha)
 
 
 def diferencias_del_pago(db: Session, pago: Transaccion) -> list[Transaccion]:
@@ -491,12 +491,15 @@ def alinear_pago_editado(
     """
     db.flush()
     cambio_fecha = pago.fecha != fecha_vieja
-    if edicion is not None and edicion.moneda_original is not None:
-        aplicar_edicion_moneda_original(db, usuario_id, pago, edicion, data, cambio_fecha)
-        return
-
     cambio_monto = pago.monto != monto_viejo
     cambio_moneda = pago.moneda != moneda_vieja
+    if edicion is not None and edicion.moneda_original is not None:
+        dolares_viejos = pago.monto_original
+        aplicar_edicion_moneda_original(db, usuario_id, pago, edicion, data, cambio_fecha)
+        if cambio_fecha or pago.monto_original != dolares_viejos:
+            _avisar_lo_adelantado(db, pago)
+        return
+
     extra = Decimal("0")
     if cambio_monto or cambio_moneda:
         extra = repartir_monto(db, pago, monto_viejo, cambio_moneda)
@@ -512,6 +515,16 @@ def alinear_pago_editado(
         cambiar_fecha_pago(db, pago)
     if edicion is not None:
         ajustar_diferencia(db, usuario_id, pago, edicion, extra, data)
+    if cambio_monto or cambio_moneda or cambio_fecha:
+        _avisar_lo_adelantado(db, pago)
+
+
+def _avisar_lo_adelantado(db: Session, pago: Transaccion) -> None:
+    """Avisa del presupuesto con la edición terminada: por este pago y los posteriores que pudo mover."""
+    tarjeta_id = pago_resumen_service.tarjeta_del_pago(db, pago)
+    pago_resumen_service.avisar_compras_adelantadas(
+        db, {pago.id} | _pagos_posteriores(db, pago, tarjeta_id)
+    )
 
 
 def ver_pago(

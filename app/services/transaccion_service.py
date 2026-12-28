@@ -1123,6 +1123,7 @@ def eliminar_transaccion(
         pago_resumen_service.reaplicar_pagos(
             db, pagos_a_reaplicar, tarjeta_id_pago, sin_tocar=sin_tocar
         )
+        pago_resumen_service.avisar_compras_adelantadas(db, {p.id for p in pagos_a_reaplicar})
 
     # Transaccion normal
     if _afecta_saldo(transaccion) and transaccion.saldo_aplicado:
