@@ -84,23 +84,72 @@ def _monto_ia_escrito(mensaje: str, monto_ia: Decimal | None) -> bool:
     return _extraer_precio_contado(mensaje) != monto_ia
 
 
-def _total_por_unidades(m_norm: str, monto_rx: str, monto_ia: Decimal | None) -> Decimal | None:
+_MESES_RX = (
+    r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)"
+)
+_DIAS_RX = r"(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)"
+# Números que no cuentan lo comprado: fechas, horas y medidas ("el 10", "a las 18", "talle 42")
+_RX_NO_ES_CANTIDAD = re.compile(
+    rf"\b(?:el|del|al)\s+(?:dia\s+|{_DIAS_RX}\s+)?\d{{1,2}}\b(?![.,]?\d|\s*%)(?:\s+de\s+{_MESES_RX})?"
+    rf"|\b{_DIAS_RX}\s+\d{{1,2}}\b(?![.,]?\d)|\b\d{{1,2}}\s+de\s+{_MESES_RX}\b"
+    r"|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b"
+    r"|\b(?:a\s+(?:la|las)|tipo(?:\s+las)?)\s+\d{1,2}(?:[:.]\d{2})?\b(?:\s*(?:hs|horas|media|cuarto|am|pm)\b)?"
+    r"|\b\d{1,2}(?::\d{2}|\s*(?:hs|horas|am|pm)\b)"
+    r"|\bhace\s+(?:como\s+|unos\s+|unas\s+)?\w+\s+(?:dias?|semanas?|mes(?:es)?|horas?|minutos?|anos?)\b"
+    r"|\b(?:talles?|numero|nro|rodado)\s*\d+\b"
+    r"|\b(?:de\s+)?\d+\s+(?:pulgadas|litros?|lts?|kg|kilos?|gr|gramos|cm|metros?|mts?|frigorias|plazas|cuerpos|watts|gb|ml|cc|anos)\b"
+)
+_CANTIDADES = {
+    "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+    "doce": 12, "docena": 12,
+}
+_CADA_UNA = r"(?:cada\s+un[oa]|c/u)"
+_EN_CUOTAS = r"\d+\s*(?:cuotas?|pagos?)\b"
+
+
+def _total_por_unidades(
+    m_norm: str, monto_rx: str, monto_ia: Decimal | None, cuotas: int
+) -> tuple[Decimal | None, bool]:
     """
     Total de "4 cubiertas a 100000 cada una": ahí "cada una" es cada cubierta, no cada cuota.
     Sin "cada una" ("2 remeras de 20000") se multiplica solo si la IA también entendió ese total.
+    Sin cantidad ("remeras a 20000 cada una en 3 cuotas") el total es ese precio. Si la IA entendió
+    otro total que no sale de ahí, el segundo valor es True: hay que preguntar.
     """
-    pat = re.search(
-        rf"(?<![\d.,/$])(\d{{1,2}})\s+(?!cuotas?\b|pagos?\b|de\b)(?:[a-z]+\s+){{1,3}}?"
-        rf"(?:a|de|por)\s+({monto_rx})(\s+(?:cada\s+un[oa]|c/u))?(?!\S)",
-        m_norm,
+    texto = " ".join(_RX_NO_ES_CANTIDAD.sub(" ", m_norm).split())
+    numero = rf"(\d{{1,2}}|{'|'.join(_CANTIDADES)})"
+    # "2 packs de 6 birras a 9000 cada uno" son 2, no 6
+    texto = re.sub(rf"\b{numero}(\s+[a-z]+\s+)de\s+\d{{1,2}}\s+(?!cuotas?\b|pagos?\b)(?=[a-z])", r"\1\2", texto)
+    # Se saltea el modelo ("2 iphone 15 a 900000 cada uno") y vale la cantidad que tiene el precio de "cada una"
+    todas = re.findall(
+        rf"(?<![\d.,/$\w])(?={numero}\s+(?:de\s+(?!\d))?(?:(?!cuotas?\b|pagos?\b|de\b)[a-z]+\s+){{1,4}}?"
+        rf"(?:\d{{1,3}}\s+(?=(?:a|por)\s))?(?:a|de|por)\s+({monto_rx})(\s+{_CADA_UNA})?(?=[\s,.;]|$))",
+        texto,
     )
-    if not pat or re.search(r"\bcuotas?\b|\bpagos?\b", pat.group(0)):
-        return None
-    precio = _parsear_monto_texto_cuota(pat.group(2).strip())
-    if precio is None:
-        return None
-    total = int(pat.group(1)) * precio
-    return total if pat.group(3) or total == monto_ia else None
+    contadas = next((c for c in todas if c[2]), todas[0] if todas else None)
+    if contadas:
+        cantidad, precio_txt, cada_una = contadas
+    else:
+        sueltas = re.search(
+            rf"(?:a|de|por)\s+({monto_rx})\s+{_CADA_UNA}(?:\s+(?:por|x)\s+{numero})?\s*,?\s+(?:en\s+)?{_EN_CUOTAS}",
+            texto,
+        )
+        if not sueltas or re.search(rf"{_EN_CUOTAS}.*{re.escape(sueltas.group(0))}", texto):
+            return None, False
+        precio_txt, cantidad = sueltas.groups()
+        cada_una = True
+    precio = _parsear_monto_texto_cuota(precio_txt.strip())
+    if not precio:
+        return None, False
+    total = (_CANTIDADES.get(cantidad) or int(cantidad or 1)) * precio
+    if not cada_una:
+        return (total if total == monto_ia else None), False
+    if monto_ia in (None, precio, total):
+        return total, False
+    # La IA sumó otra cosa ("2 remeras y 3 medias a 20000 cada una"): vale si son unidades enteras
+    if monto_ia > precio and monto_ia % precio == 0 and monto_ia != precio * cuotas:
+        return monto_ia, False
+    return None, True
 
 
 def _interpretar_cuotas(
@@ -136,7 +185,11 @@ def _interpretar_cuotas(
             return cant, monto_cuota, monto_total, False, None
 
     pat_gen = re.search(r"(?:en\s+)?(\d+)\s*(?:cuotas?|pagos?)", m_norm)
-    total_unidades = _total_por_unidades(m_norm, monto_rx, monto_ia)
+    total_unidades, preguntar = (
+        _total_por_unidades(m_norm, monto_rx, monto_ia, int(pat_gen.group(1))) if pat_gen else (None, False)
+    )
+    if preguntar and 1 < int(pat_gen.group(1)) <= 48:
+        return int(pat_gen.group(1)), None, None, True, None
     if pat_gen and total_unidades is None:
         cant_gen = int(pat_gen.group(1))
         pat_cada = re.search(
@@ -156,10 +209,14 @@ def _interpretar_cuotas(
             if m_val is None and monto_ia is not None:
                 m_val = monto_ia
             if m_val is not None:
+                total_cuotas = cant_gen * m_val
+                if "cada una" in pat_cada.group(0) and monto_ia not in (None, m_val, total_cuotas):
+                    # "2 zapatillas en 3 cuotas a 50000 cada una" y la IA entendió $100.000
+                    return cant_gen, None, None, True, None
                 return (
                     cant_gen,
                     m_val,
-                    Decimal(str(cant_gen)) * m_val,
+                    total_cuotas,
                     False,
                     None,
                 )

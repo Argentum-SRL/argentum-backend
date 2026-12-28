@@ -66,6 +66,20 @@ MENU_VISAS = "\n1. Visa Galicia •••• 1506\n2. Visa Santander •••�
         ("compré 4 cubiertas a 100000 cada una en 6 cuotas", 100000, 6, 400000),
         ("compré 2 zapatillas a 90000 c/u en 3 cuotas", 90000, 3, 180000),
         ("compré en 3 cuotas 2 remeras a 20000 cada una", 20000, 3, 40000),
+        # El día, la hora y las medidas no son cuántas compró
+        ("el 10 compré zapatillas a 50000 cada una en 3 cuotas", 50000, 3, 50000),
+        ("el 10/12 compré zapatillas a 50000 cada una en 3 cuotas", 50000, 3, 50000),
+        ("el 10 de diciembre compré zapatillas a 50000 cada una en 3 cuotas", 50000, 3, 50000),
+        ("a las 10 compré remeras a 20000 cada una en 3 cuotas", 20000, 3, 20000),
+        ("hace 5 días compré remeras a 20000 cada una en 3 cuotas", 20000, 3, 20000),
+        ("compré buzos a 30000 cada uno el 25 en 3 cuotas", 30000, 3, 30000),
+        ("compré remeras talle 42 a 20000 cada una en 3 cuotas", 20000, 3, 20000),
+        ("el 10 compré 2 remeras a 20000 cada una en 3 cuotas", 20000, 3, 40000),
+        ("a las 10 y media compré 2 remeras a 20000 cada una en 3 cuotas", 20000, 3, 40000),
+        ("compré 6 medias a 5000 cada una el 5/12 en 3 cuotas", 5000, 3, 30000),
+        ("2 teles de 50 pulgadas a 300000 cada una en 6 cuotas", 300000, 6, 600000),
+        ("compré 2 iphone 15 a 900000 cada uno en 3 cuotas", 900000, 3, 1800000),
+        ("compré dos remeras a 20000 cada una en 3 cuotas", 20000, 3, 40000),
         ("2 entradas de 50000 en 3 cuotas", 100000, 3, 100000),
         ("2 entradas de 50000 en 3 cuotas", 50000, 3, 50000),
     ],
@@ -75,6 +89,13 @@ def test_monto_de_la_compra_en_cuotas(mensaje, de_la_ia, cuotas, total):
     cant, cuota, tot, ambiguo, error = _interpretar_cuotas(mensaje, ia)
     assert (cant, tot, ambiguo, error) == (cuotas, D(str(total)), False, None)
     assert abs(cuota * cant - tot) < 1
+
+
+def test_si_la_ia_entendio_otro_total_pregunta():
+    """La persona dijo $50.000 cada una y la IA $150.000: no se anota ninguno por la duda."""
+    msg = "el 10 compré zapatillas a 50000 cada una en 3 cuotas"
+    assert _interpretar_cuotas(msg, D(150000))[3] is True
+    assert _interpretar_cuotas("2 zapatillas en 3 cuotas a 50000 cada una", D(100000))[3] is True
 
 
 def test_monto_en_muchas_formas_de_decirlo():
