@@ -8,6 +8,10 @@ haya entrado adelantado; uno vacío se sigue esperando hasta la tolerancia despu
 El turno de un cobro mensual es un día del mes o, si le acierta igual o mejor, el comienzo del
 ciclo: a quien cobra el primer, el cuarto o el último día hábil el día del mes le cambia, y con
 un día fijo se le sumaría un sueldo de más al final del ciclo.
+
+Un turno que ya llegó y sigue vacío se da por cobrado si esos días entró otra plata parecida que no
+es de una fuente habitual, o un "Actualizar saldo" la sumó: muchos corrigen el saldo en vez de cargar
+el sueldo, o el sueldo queda en otra categoría, y sin esto esa plata se contaría dos veces.
 """
 from __future__ import annotations
 
@@ -20,11 +24,13 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.models.ajuste_saldo import AjusteSaldo
+from app.models.billetera import Billetera
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import Transaccion
-from app.models.usuario import Usuario
+from app.models.usuario import Moneda, Usuario
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import condicion_ingreso
+from app.services.definiciones_service import cond_plata_para_gastar, condicion_ingreso
 from app.services.ingreso_habitual_service import (
     PARECIDO_MINIMO_COBRO,
     TOLERANCIA_COBRO_DIAS,
@@ -36,9 +42,10 @@ from app.services.ingreso_habitual_service import (
 
 @dataclass(frozen=True)
 class CobroEsperado:
-    """Cobro habitual pendiente de entrar en un turno."""
+    """Cobro habitual pendiente de entrar en un turno (`tolerancia`, en días)."""
     fecha: date
     monto: Decimal
+    tolerancia: int = TOLERANCIA_COBRO_DIAS
 
 
 @dataclass(frozen=True)
@@ -281,7 +288,9 @@ def pendientes_de_turnos(
             continue
         faltante = monto - turno.recibido
         if faltante > Decimal("0"):
-            pendientes.append(CobroEsperado(fecha=turno.fecha, monto=faltante))
+            pendientes.append(
+                CobroEsperado(fecha=turno.fecha, monto=faltante, tolerancia=tolerancia)
+            )
 
     return pendientes
 
@@ -421,6 +430,52 @@ def pendientes_de_fuente(
     return pendientes
 
 
+def sin_los_que_ya_entraron(
+    pendientes: list[CobroEsperado],
+    otra_plata: list[tuple[date, Decimal]],
+    hoy: date,
+) -> list[CobroEsperado]:
+    """
+    Saca los cobros que ya tenían que haber entrado (fecha <= hoy) si cerca de su fecha entró otra
+    plata por el 70% o más de lo que falta. `otra_plata` son los ingresos que no son de una fuente
+    habitual y los "Actualizar saldo" (con signo). Cada peso tapa un solo cobro. Ante la duda no se
+    suma: contar un sueldo dos veces es peor que no esperarlo.
+    """
+    resto = [[fecha, monto] for fecha, monto in sorted(otra_plata)]
+    quedan: list[CobroEsperado] = []
+    for cobro in sorted(pendientes, key=lambda c: c.fecha):
+        cerca = [r for r in resto if abs((r[0] - cobro.fecha).days) <= cobro.tolerancia]
+        entro = sum((r[1] for r in cerca), Decimal("0"))
+        if cobro.fecha > hoy or entro < cobro.monto * PARECIDO_MINIMO_COBRO:
+            quedan.append(cobro)
+            continue
+        a_tapar = min(cobro.monto, entro)
+        for r in cerca:
+            usado = min(max(r[1], Decimal("0")), a_tapar)
+            r[1] -= usado
+            a_tapar -= usado
+    return quedan
+
+
+def _ajustes_de_saldo(
+    db: Session, usuario: Usuario, desde: date, hoy: date
+) -> list[tuple[date, Decimal]]:
+    """Lo que sumó o restó cada "Actualizar saldo" en pesos y no se explicó después con movimientos."""
+    filas = (
+        db.query(AjusteSaldo.fecha, AjusteSaldo.monto, AjusteSaldo.absorbido)
+        .join(Billetera, AjusteSaldo.billetera_id == Billetera.id)
+        .filter(
+            Billetera.usuario_id == usuario.id,
+            Billetera.moneda == Moneda.ARS,
+            cond_plata_para_gastar(),
+            AjusteSaldo.fecha >= desde,
+            AjusteSaldo.fecha <= hoy,
+        )
+        .all()
+    )
+    return [(f, Decimal(str(m)) - Decimal(str(a or 0))) for f, m, a in filas]
+
+
 def _semestre_y_anio_aguinaldo(fecha: date) -> tuple[int, int] | None:
     """Devuelve (semestre, año del turno) para una fecha de aguinaldo, o None."""
     if fecha.month in (5, 6, 7):
@@ -538,6 +593,7 @@ def cobros_pendientes(
 
     desde_120 = hoy - timedelta(days=120)
     cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
+    otra_plata: list[tuple[date, Decimal]] = []
     fechas_aguinaldo: list[date] = []
 
     for f_raw, m_raw, cat_id, subcat_id, subcat_nombre in filas:
@@ -549,6 +605,8 @@ def cobros_pendientes(
             monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
             par = (_id_texto(cat_id), _id_texto(subcat_id))
             cobros_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
+            if par not in fuentes_por_par:
+                otra_plata.append((fecha_tx, monto_tx))
 
     inicios = inicios_de_ciclo(usuario, hoy - timedelta(days=150), hasta)
     pendientes: list[CobroEsperado] = []
@@ -595,4 +653,9 @@ def cobros_pendientes(
             pendientes.append(ag)
 
     pendientes.sort(key=lambda c: c.fecha)
+    if any(p.fecha <= hoy for p in pendientes):
+        otra_plata.extend(
+            _ajustes_de_saldo(db, usuario, hoy - timedelta(days=2 * TOLERANCIA_COBRO_DIAS), hoy)
+        )
+        pendientes = sin_los_que_ya_entraron(pendientes, otra_plata, hoy)
     return pendientes
