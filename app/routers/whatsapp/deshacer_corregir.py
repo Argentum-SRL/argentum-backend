@@ -10,7 +10,12 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.jerga import multiplicador_de, sufijo_multiplicador_rx
+from app.core.jerga import (
+    monedas_dolares_rx,
+    monedas_pesos_rx,
+    multiplicador_de,
+    sufijo_multiplicador_rx,
+)
 from app.models.billetera import Billetera
 from app.models.categoria import Categoria
 from app.models.conversacion_wpp import ConversacionWpp
@@ -38,7 +43,7 @@ from app.core.reglas_texto_wpp import fecha_corta_wpp, nombre_tarjeta_wpp
 from app.routers.whatsapp.parsers import (
     _parsear_fecha_texto,
     _parsear_monto_argentino,
-    _resolver_y_validar_fecha,
+    resolver_fecha_correccion,
 )
 from app.routers.whatsapp.resolvers_cascada import (
     ALIAS_BILLETERAS,
@@ -467,6 +472,50 @@ def _confirmar_propuesta_corregir(
 
 
 
+_RX_MES = (
+    r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)"
+)
+_RX_FECHA_ESCRITA = (
+    r"(?:\b(?:el|del)\s+\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?"
+    r"|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?"
+    rf"|\b(?:(?:el|del)\s+)?\d{{1,2}}\s+de\s+{_RX_MES}(?:\s+del?\s+\d{{4}})?)\b"
+    r"(?:\s+del?\s+(?:este\s+ano|ano\s+pasado)\b)?"
+)
+# Lo único que puede acompañar a la fecha cuando la frase entera es una corrección
+_RX_PALABRAS_CORRECCION = (
+    r"\b(?:me\s+equivoque|en\s+realidad|perdon|corregi(?:lo)?|cambia(?:lo)?|"
+    r"(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo)|no|eso|es|eran?|fue)\b"
+)
+_RX_PREGUNTA = r"^¿?\s*(?:cuant[oa]s?|cuando|cual(?:es)?)\b"
+
+
+def _solo_corrige_fecha(norm: str, con_monto: bool, con_cuenta: bool) -> bool:
+    """
+    True si la frase entera es la corrección ("no, fue el 15/9", "eran 3000 y fue el 15/9").
+    "La luz era de 25000 y vence el 10/1" o "¿cuánto era el saldo el 15/9?" no lo son: con una
+    fecha que no se puede usar, esos mensajes siguen su camino sin el aviso.
+    """
+    if "?" in norm or not re.search(
+        r"\b(?:eran?|fue)\b|\b(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo)\s+es\b", norm
+    ):
+        return False
+    resto, hay_fecha = re.subn(_RX_FECHA_ESCRITA, " ", norm, count=1)
+    if not hay_fecha:
+        return False
+    if con_monto:
+        monedas = rf"(?:{monedas_pesos_rx()}|{monedas_dolares_rx()})"
+        resto = re.sub(
+            rf"(?:\bde\s+)?\$?\d[\d.,]*(?:\s*{sufijo_multiplicador_rx()}\b)?(?:\s*{monedas}\b)?",
+            " ", resto,
+        )
+    if con_cuenta:
+        resto = re.sub(
+            r"\b(?:con|en|desde)\s+(?!realidad\b)[a-z0-9]+(?:\s+[a-z0-9]+){0,2}?(?=\s+(?:es|era|fue)\b|\s*[,.;]|\s*$)",
+            " ", resto,
+        )
+    return not re.search(r"\w", re.sub(_RX_PALABRAS_CORRECCION, " ", resto))
+
+
 def _detectar_correccion_ultimo_movimiento(
     mensaje: str,
     usuario_id: UUID,
@@ -690,11 +739,23 @@ def _detectar_correccion_ultimo_movimiento(
         if m_fecha_gen and (tiene_no_inicial or tiene_frase_explicita):
             candidato_fecha_str = m_fecha_gen.group(1).strip()
 
+    # "no, eran 12.10": es el monto con centavos, no el 12 de octubre
+    if "monto" in cambios and re.fullmatch(r"\d{1,2}\.\d{1,2}", candidato_fecha_str or ""):
+        candidato_fecha_str = None
+
+    # "¿cuánto era el gasto del 20/12?" pregunta, no corrige
+    if re.search(_RX_PREGUNTA, norm):
+        candidato_fecha_str = None
+
     if candidato_fecha_str:
         f_obj = _parsear_fecha_texto(candidato_fecha_str)
         if f_obj:
-            f_val, _ = _resolver_y_validar_fecha(f_obj)
-            if f_val != tx_actual.fecha:
+            f_val, aviso_fecha = resolver_fecha_correccion(f_obj)
+            if aviso_fecha and _solo_corrige_fecha(
+                norm, "monto" in cambios, b_encontrada is not None
+            ):
+                return True, {}, aviso_fecha
+            if f_val and f_val != tx_actual.fecha:
                 cambios["fecha"] = f_val.isoformat()
 
     # 4. Detectar categoría: "eso era supermercado", "era supermercado", "era en supermercado"

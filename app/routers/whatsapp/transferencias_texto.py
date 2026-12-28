@@ -18,6 +18,7 @@ from app.core.jerga import (
     sufijo_multiplicador_rx,
 )
 from app.routers.whatsapp.montos_palabras import buscar_monto, monto_en_palabras
+from app.utils.fecha import fecha_dicha
 
 _DIAS_SEMANA = {
     "lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3,
@@ -101,50 +102,22 @@ def extraer_fecha(texto: str, hoy: date) -> tuple[date | None, str]:
     if m_num:
         dia = int(m_num.group(1))
         mes = int(m_num.group(2))
-        anio_raw = m_num.group(3)
-        if anio_raw:
-            anio = int(anio_raw)
-            if anio < 100:
-                anio += 2000
-        else:
-            anio = hoy.year
-            try:
-                f_cand = date(anio, mes, dia)
-                if (f_cand - hoy).days > 31:
-                    anio -= 1
-            except ValueError:
-                pass
-        try:
-            f_val = date(anio, mes, dia)
+        f_val = fecha_dicha(dia, mes, m_num.group(3), hoy)
+        if f_val:
             sin = norm[:m_num.start()] + " " + norm[m_num.end():]
             return f_val, " ".join(sin.split())
-        except ValueError:
-            pass
 
     # 4. Formato textual "el D de <mes>" con "de AAAA" opcional
     m_text = re.search(r"\bel\s+(\d{1,2})\s+de\s+([a-z]+)(?:\s+de\s+(\d{4}))?\b", norm)
     if m_text:
         dia = int(m_text.group(1))
         mes_nom = m_text.group(2)
-        anio_raw = m_text.group(3)
         if mes_nom in _MESES:
             mes = _MESES.index(mes_nom) + 1
-            if anio_raw:
-                anio = int(anio_raw)
-            else:
-                anio = hoy.year
-                try:
-                    f_cand = date(anio, mes, dia)
-                    if (f_cand - hoy).days > 31:
-                        anio -= 1
-                except ValueError:
-                    pass
-            try:
-                f_val = date(anio, mes, dia)
+            f_val = fecha_dicha(dia, mes, m_text.group(3), hoy)
+            if f_val:
                 sin = norm[:m_text.start()] + " " + norm[m_text.end():]
                 return f_val, " ".join(sin.split())
-            except ValueError:
-                pass
 
     return None, " ".join(norm.split())
 

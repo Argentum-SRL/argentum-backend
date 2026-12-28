@@ -23,3 +23,33 @@ def ahora_argentina() -> datetime:
 def hoy_argentina() -> date:
     """Retorna la fecha actual (date) en zona horaria de Argentina."""
     return ahora_argentina().date()
+
+
+# Hasta cuántos días para adelante un día y mes sin año siguen siendo de este año.
+DIAS_ADELANTE_SIN_ANIO = 31
+
+
+def fecha_sin_anio(dia: int, mes: int, hoy: date) -> date | None:
+    """
+    Fecha de un día y mes dichos sin año ("28/12"): la de este año, salvo que falten
+    más de 31 días para que llegue; ahí es la del año pasado (el 3 de enero, "28/12" es
+    el diciembre que terminó). Devuelve None si ese día no existe.
+    """
+    try:
+        fecha = date(hoy.year, mes, dia)
+        if (fecha - hoy).days > DIAS_ADELANTE_SIN_ANIO:
+            fecha = date(hoy.year - 1, mes, dia)
+    except ValueError:
+        return None
+    return fecha
+
+
+def fecha_dicha(dia: int, mes: int, anio: str | None, hoy: date) -> date | None:
+    """Fecha con el año como lo escribió la persona ("2026", "26") o sin año (fecha_sin_anio)."""
+    if not anio:
+        return fecha_sin_anio(dia, mes, hoy)
+    n = int(anio)
+    try:
+        return date(n + 2000 if n < 100 else n, mes, dia)
+    except ValueError:
+        return None

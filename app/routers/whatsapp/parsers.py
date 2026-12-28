@@ -18,7 +18,7 @@ from app.core.jerga import (
 )
 from app.core.reglas_texto_wpp import fecha_corta_wpp
 from app.utils.formato import formatear_monto
-from app.utils.fecha import hoy_argentina
+from app.utils.fecha import DIAS_ADELANTE_SIN_ANIO, fecha_dicha, fecha_sin_anio, hoy_argentina
 from app.models.transaccion import Moneda
 from app.utils.texto import normalizar_texto
 
@@ -205,6 +205,7 @@ def _parsear_fecha_texto(texto: str | None) -> date | None:
     - Numérico: '27/09', '18/09/2026', 'del 27/09'
     - Textual: 'el 18 de septiembre', '23 de septiembre'
     - Relativo: 'hoy', 'ayer', 'anteayer'
+    Sin año vale la regla de fecha_sin_anio: en enero, '28/12' es el diciembre que terminó.
     """
     if not texto:
         return None
@@ -225,32 +226,27 @@ def _parsear_fecha_texto(texto: str | None) -> date | None:
         pass
 
     # 2. Formato textual: 'el 18 de septiembre', 'del 27 de septiembre'
-    m_textual = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+de\s+(\d{4}))?\b", t)
+    m_textual = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+del?\s+(\d{4}))?\b", t)
     if m_textual:
         dia = int(m_textual.group(1))
         mes_raw = normalizar_texto(m_textual.group(2))
-        anio = int(m_textual.group(3)) if m_textual.group(3) else hoy.year
         if mes_raw in _MESES_RIOPLATENSE:
             mes = _MESES_RIOPLATENSE.index(mes_raw) + 1
-            try:
-                return date(anio, mes, dia)
-            except ValueError:
-                pass
+            fecha = fecha_dicha(dia, mes, m_textual.group(3), hoy)
+            if fecha:
+                return fecha
 
     # 3. Formato numérico: 'del 27/09', '27/09', '27/09/2026'
     m_num = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b", t)
     if m_num:
-        dia = int(m_num.group(1))
-        mes = int(m_num.group(2))
-        anio = int(m_num.group(3)) if m_num.group(3) else hoy.year
-        if anio < 100:
-            anio += 2000
-        try:
-            return date(anio, mes, dia)
-        except ValueError:
-            pass
+        return fecha_dicha(int(m_num.group(1)), int(m_num.group(2)), m_num.group(3), hoy)
 
     return None
+
+
+_FECHA_FUTURA = "Todavía no pasó esa fecha"
+_FECHA_VIEJA = "Solo anoto hasta 60 días para atrás"
+_DIAS_ATRAS_MAXIMO = 60
 
 
 def _resolver_y_validar_fecha(fecha_val: str | date | None) -> tuple[date, str | None]:
@@ -273,16 +269,57 @@ def _resolver_y_validar_fecha(fecha_val: str | date | None) -> tuple[date, str |
         if fecha_candidata is None:
             return hoy, None
 
-    limite_antiguedad = hoy - timedelta(days=60)
+    limite_antiguedad = hoy - timedelta(days=_DIAS_ATRAS_MAXIMO)
     if fecha_candidata > hoy:
-        return hoy, "Todavía no pasó esa fecha: va con fecha de hoy."
+        return hoy, f"{_FECHA_FUTURA}: va con fecha de hoy."
     elif fecha_candidata < limite_antiguedad:
-        return (
-            hoy,
-            "Solo anoto hasta 60 días para atrás: va con fecha de hoy.",
-        )
+        return hoy, f"{_FECHA_VIEJA}: va con fecha de hoy."
     else:
         return fecha_candidata, None
+
+
+def resolver_fecha_correccion(fecha_val: str | date) -> tuple[date | None, str | None]:
+    """
+    Fecha nueva al corregir un movimiento ya anotado. Si no se puede usar (futura o de más
+    de 60 días), devuelve (None, aviso): el movimiento queda como estaba, nunca pasa a hoy.
+    """
+    fecha, aviso = _resolver_y_validar_fecha(fecha_val)
+    if aviso is None:
+        return fecha, None
+    if aviso.startswith(_FECHA_FUTURA):
+        return None, f"{_FECHA_FUTURA}: queda como estaba."
+    return None, f"{_FECHA_VIEJA}. Cambialo en miargentum.com"
+
+
+def ajustar_anio_sin_decir(entidades: dict, mensaje: str) -> None:
+    """
+    La IA devuelve siempre la fecha con año, aunque la persona no lo haya dicho. Si quedó a
+    más de 31 días para adelante, ese año no está escrito en el mensaje y con la regla de
+    fecha_sin_anio es una fecha que se puede anotar, vale esa (el 3 de enero, "28/12" es el
+    diciembre que terminó). Una fecha de verdad futura queda igual y se avisa como siempre.
+    Recorre el movimiento principal y los adicionales. Modifica el diccionario in-place.
+    """
+    hoy = hoy_argentina()
+    adicionales = entidades.get("transacciones_adicionales")
+    for item in (entidades, *(adicionales if isinstance(adicionales, list) else ())):
+        if not isinstance(item, dict) or not item.get("fecha"):
+            continue
+        try:
+            fecha = date.fromisoformat(str(item["fecha"]))
+        except ValueError:
+            continue
+        if (fecha - hoy).days <= DIAS_ADELANTE_SIN_ANIO:
+            continue
+        anio_escrito = (
+            rf"(?:[/.-]|\bdel?\s+)(?:{fecha.year}|(?<=\d[/.-]){fecha.year % 100:02d})\b"
+            rf"|\b{_MESES_RIOPLATENSE[fecha.month - 1]}\s+{fecha.year}\b(?!\s*(?:pesos|dolares))"
+            r"|\bde\s+este\s+ano\b"
+        )
+        if re.search(anio_escrito, normalizar_texto(mensaje)):
+            continue
+        corregida = fecha_sin_anio(fecha.day, fecha.month, hoy)
+        if corregida and (hoy - corregida).days <= _DIAS_ATRAS_MAXIMO:
+            item["fecha"] = corregida.isoformat()
 
 
 def _formatear_fecha_natural(fecha_obj: date) -> str | None:
