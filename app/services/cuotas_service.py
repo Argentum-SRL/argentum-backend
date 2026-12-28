@@ -403,7 +403,10 @@ def prepagar_grupo(
         es_cuota_hija=False,
         es_padre_cuotas=False,
         origen=OrigenTransaccion.MANUAL,
-        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA
+        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
+        # El presupuesto elegido para la compra (o quedar afuera de todos) sigue valiendo
+        presupuesto_id=(grupo.transaccion_padre.presupuesto_id if grupo.transaccion_padre else None),
+        excluir_presupuestos=bool(grupo.transaccion_padre and grupo.transaccion_padre.excluir_presupuestos),
     )
 
     # Debitar billetera mediante la puerta única
@@ -620,20 +623,38 @@ def compra_de(db: Session, transaccion: Transaccion) -> Transaccion | None:
     return db.get(Transaccion, grupo.transaccion_padre_id)
 
 
+def espejos_que_siguen(db: Session, compra: Transaccion) -> list[Transaccion]:
+    """
+    Los reintegros y partes devueltas que cambian de categoría o presupuesto con la compra. En varias
+    cuotas, las pagas quedan donde estaban; lo que se devolvió junto con ellas (su cuota ya paga o,
+    si entró a una cuenta, su fecha ya pasada) también: si no, el lugar nuevo resta más de lo que suma.
+    """
+    from sqlalchemy import select
+
+    espejos = db.execute(
+        select(Transaccion).where(Transaccion.reintegro_de_id == compra.id)
+    ).scalars().all()
+    grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id) if compra.grupo_cuotas_id else None
+    if not espejos or grupo is None or grupo.cantidad_cuotas == 1 or not any(c.pagada for c in grupo.cuotas):
+        return list(espejos)
+    pagos = dict(db.execute(
+        select(Cuota.grupo_id, Cuota.pagada).where(
+            Cuota.grupo_id.in_([e.grupo_cuotas_id for e in espejos if e.grupo_cuotas_id])
+        )
+    ).all())
+    hoy = hoy_argentina()
+    return [e for e in espejos if not pagos.get(e.grupo_cuotas_id, e.grupo_cuotas_id is None and e.fecha <= hoy)]
+
+
 def llevar_categoria_a_reintegros(db: Session, compra: Transaccion, antes: tuple) -> None:
     """
     El reintegro y la parte que devolvió otro van en la categoría de la compra: si cambia, la siguen.
     antes: (categoria_id, subcategoria_id) de la compra antes del cambio. El que tiene otra categoría
     fue cambiado a mano y no se toca. No mueve plata y nunca hace commit.
     """
-    from sqlalchemy import select
-
     if compra.tipo != TipoTransaccion.EGRESO or antes == (compra.categoria_id, compra.subcategoria_id):
         return
-    espejos = db.execute(
-        select(Transaccion).where(Transaccion.reintegro_de_id == compra.id)
-    ).scalars().all()
-    for espejo in espejos:
+    for espejo in espejos_que_siguen(db, compra):
         if (espejo.categoria_id, espejo.subcategoria_id) == antes:
             espejo.categoria_id = compra.categoria_id
             espejo.subcategoria_id = compra.subcategoria_id

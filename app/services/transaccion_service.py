@@ -870,10 +870,7 @@ def actualizar_transaccion(
     if cambia_presupuesto_cfg:
         transaccion.presupuesto_id = presu_norm
         transaccion.excluir_presupuestos = excluir_norm
-        espejos_tx = db.execute(
-            select(Transaccion).where(Transaccion.reintegro_de_id == transaccion.id)
-        ).scalars().all()
-        for esp in espejos_tx:
+        for esp in cuotas_service.espejos_que_siguen(db, transaccion):
             esp.presupuesto_id = presu_norm
             esp.excluir_presupuestos = excluir_norm
 
