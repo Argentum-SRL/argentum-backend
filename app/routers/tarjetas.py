@@ -26,6 +26,7 @@ from app.schemas.tarjeta_credito import (
 from app.services import (
     calendario_tarjeta_service,
     debito_automatico_service,
+    deuda_apartada_service,
     pago_resumen_service,
     reintegro_service,
     resumen_tarjeta_service,
@@ -192,7 +193,13 @@ def get_resumen_tarjeta(
     if not tarjeta:
         raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
 
-    return resumen_tarjeta_service.calcular_resumen_actual(db, tarjeta)
+    resumen = resumen_tarjeta_service.calcular_resumen_actual(db, tarjeta)
+    if tarjeta.debito_automatico:
+        # Marca si queda deuda vencida anterior al débito automático por pagar a mano.
+        resumen.vencido_a_mano = bool(
+            deuda_apartada_service.deuda_apartada(db, tarjeta.id).lista
+        )
+    return resumen
 
 
 @router.get("/{tarjeta_id}/resumen-de-compra", response_model=ResumenDeCompraResponse)

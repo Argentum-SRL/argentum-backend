@@ -1113,7 +1113,13 @@ def _aplicar_por_resumen(
     """Reparte un pago del resumen más viejo al suyo. Devuelve lo que sobra."""
     monto_restante = monto
     venc_pago = pago.pago_resumen_vencimiento
+    # Lo que falta del resumen que se está pagando nunca queda apartado para ese mismo pago
     sin_tocar_pago = sin_tocar
+    if sin_tocar and _tabla_saldo_arrastrado_existe(db):
+        propios = db.query(SaldoArrastradoTarjeta).filter(SaldoArrastradoTarjeta.id.in_(sin_tocar)).all()
+        sin_tocar_pago = sin_tocar - {
+            s.id for s in propios if es_del_mismo_resumen(tarjeta, s.fecha_vencimiento_resumen, venc_pago)
+        }
     pendiente_inicial = _pendiente_hasta(db, tarjeta, moneda, venc_pago, sin_tocar=sin_tocar_pago)
     if pendiente_inicial.total < monto_restante:
         # Este pago no usa devoluciones: quedan para el pago siguiente o a favor
@@ -1121,7 +1127,7 @@ def _aplicar_por_resumen(
             c.id for c in pendiente_inicial.cuotas if monto_efectivo_cuota(c) < Decimal("0")
         }
         if devoluciones:
-            sin_tocar_pago = (sin_tocar or set()) | devoluciones
+            sin_tocar_pago = (sin_tocar_pago or set()) | devoluciones
             pendiente_inicial = _pendiente_hasta(
                 db, tarjeta, moneda, venc_pago, sin_tocar=sin_tocar_pago
             )

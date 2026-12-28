@@ -280,3 +280,22 @@ def test_vidas_al_azar(db, e, monkeypatch, semilla):  # noqa: F811
         assert v.deuda() + v.salio() == comprado
     assert (v.deuda(), v.salio()) == (comprado, 0)
     assert all(not c.pagada for c in v.cuotas())
+
+
+def test_la_tarjeta_avisa_que_lo_vencido_se_paga_a_mano(v, monkeypatch, web):
+    """El aviso sale solo con el débito prendido y mientras quede algo de antes; lo nuevo que resta no cuenta."""
+    def avisa():
+        return web.get(f"/tarjetas/{v.tarjeta.id}/resumen").json()["vencido_a_mano"]
+
+    assert avisa() is False
+    prender(v, debito_automatico_monto="minimo", debito_automatico_vencidos="pendientes")
+    assert avisa() is True
+    v.pagar(NOVIEMBRE, "109999")
+    assert avisa() is True
+    v.pagar(NOVIEMBRE, "1")
+    assert avisa() is False
+    correr(v, monkeypatch, v.vencs[DICIEMBRE])
+    fijar_hoy(monkeypatch, v.vencs[DICIEMBRE] + timedelta(days=2))
+    assert (v.deuda(), avisa()) == (D(63000), False)
+    prender(v, debito_automatico=False)
+    assert avisa() is False

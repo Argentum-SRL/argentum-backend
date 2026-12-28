@@ -155,6 +155,8 @@ class ResumenTarjeta(BaseModel):
     cuotas_resumen_siguiente: list[CuotaResumen]
     resumenes_futuros: list[ResumenFuturo]
     resumenes_anteriores: list[ResumenAnterior] = []
+    # Hay deuda ya vencida de antes de prender el débito automático que se paga a mano.
+    vencido_a_mano: bool = False
 
 
 class CuotaPendienteOtraMoneda(BaseModel):
