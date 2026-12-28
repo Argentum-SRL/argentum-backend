@@ -151,6 +151,7 @@ D10 Corregir:
   Hecho: Listo, pasé {1 gasto | {n} gastos} a {subcategoria}.   Memoria no: Listo, solo esta vez.   Anteriores no: Listo, quedan como estaban.
   No entendí qué cambiar: No entendí qué querés cambiar. Por ejemplo: _eran 3000_ o _fue con Santander_.
   Reintegro en el medio: Primero sacá el reintegro en miargentum.com y después cambiá la cuenta.
+  Fecha que no se puede usar: Todavía no pasó esa fecha: queda como estaba.  /  Solo anoto hasta 60 días para atrás: queda como estaba.
 D11 Transferencias entre cuentas (el modelo a seguir; quedan igual salvo lo que choca con B y C):
   Listo. Pasaste {monto} de {origen} a {destino}{fecha}.   (con comisión: ", con {monto} de comisión")
   Propuesta: ¿Paso {monto} de {origen} a {destino}{fecha}?   Con cuenta nueva: Creé {cuenta}. ¿Paso {monto} de {origen} a {destino}?

@@ -38,7 +38,7 @@ from app.core.reglas_texto_wpp import fecha_corta_wpp, nombre_tarjeta_wpp
 from app.routers.whatsapp.parsers import (
     _parsear_fecha_texto,
     _parsear_monto_argentino,
-    _resolver_y_validar_fecha,
+    resolver_fecha_correccion,
 )
 from app.routers.whatsapp.resolvers_cascada import (
     ALIAS_BILLETERAS,
@@ -690,11 +690,17 @@ def _detectar_correccion_ultimo_movimiento(
         if m_fecha_gen and (tiene_no_inicial or tiene_frase_explicita):
             candidato_fecha_str = m_fecha_gen.group(1).strip()
 
+    # "no, eran 12.10": es el monto con centavos, no el 12 de octubre
+    if "monto" in cambios and re.fullmatch(r"\d{1,2}\.\d{1,2}", candidato_fecha_str or ""):
+        candidato_fecha_str = None
+
     if candidato_fecha_str:
         f_obj = _parsear_fecha_texto(candidato_fecha_str)
         if f_obj:
-            f_val, _ = _resolver_y_validar_fecha(f_obj)
-            if f_val != tx_actual.fecha:
+            f_val, aviso_fecha = resolver_fecha_correccion(f_obj)
+            if aviso_fecha and m_op_fecha:
+                return True, {}, aviso_fecha
+            if f_val and f_val != tx_actual.fecha:
                 cambios["fecha"] = f_val.isoformat()
 
     # 4. Detectar categoría: "eso era supermercado", "era supermercado", "era en supermercado"
