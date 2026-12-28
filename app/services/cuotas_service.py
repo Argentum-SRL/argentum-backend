@@ -609,10 +609,11 @@ def igualar_compra_y_cuotas(
     campos: set[str],
 ) -> None:
     """
-    Mantiene sincronizados padre, grupo e hijas al editar descripción o categoría/subcategoría.
+    Mantiene sincronizados padre, grupo e hijas al editar descripción, categoría/subcategoría o el
+    presupuesto elegido (presupuesto_id y excluir_presupuestos van siempre juntos).
     Hace db.flush() y nunca commit.
     """
-    campos_validos = campos & {"descripcion", "categoria_id", "subcategoria_id"}
+    campos_validos = campos & {"descripcion", "categoria_id", "subcategoria_id", "presupuesto_id"}
     if not campos_validos:
         return
     if not (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
@@ -668,6 +669,16 @@ def igualar_compra_y_cuotas(
                 if c.transaccion is not None:
                     c.transaccion.subcategoria_id = transaccion.subcategoria_id
 
+        if "presupuesto_id" in campos_validos:
+            # También sus reintegros: restan en el mismo presupuesto que la compra.
+            espejos = db.execute(
+                select(Transaccion).where(Transaccion.reintegro_de_id == grupo.transaccion_padre_id)
+            ).scalars().all()
+            for tx in (padre, *(c.transaccion for c in cuotas), *espejos):
+                if tx is not None:
+                    tx.presupuesto_id = transaccion.presupuesto_id
+                    tx.excluir_presupuestos = transaccion.excluir_presupuestos
+
         db.flush()
         return
 
@@ -695,6 +706,12 @@ def igualar_compra_y_cuotas(
                     c.transaccion.categoria_id = transaccion.categoria_id
                 if "subcategoria_id" in campos_validos:
                     c.transaccion.subcategoria_id = transaccion.subcategoria_id
+
+    if "presupuesto_id" in campos_validos:
+        for c in cuotas:
+            if not c.pagada and c.transaccion is not None:
+                c.transaccion.presupuesto_id = transaccion.presupuesto_id
+                c.transaccion.excluir_presupuestos = transaccion.excluir_presupuestos
 
     db.flush()
 

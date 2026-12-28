@@ -825,6 +825,8 @@ def actualizar_transaccion(
             esp.excluir_presupuestos = excluir_norm
 
     campos_cuota = set(update_data.keys()) & {"descripcion", "categoria_id", "subcategoria_id"}
+    if cambia_presupuesto_cfg:
+        campos_cuota.add("presupuesto_id")
     if campos_cuota and (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
         cuotas_service.igualar_compra_y_cuotas(db, transaccion, campos_cuota)
 
