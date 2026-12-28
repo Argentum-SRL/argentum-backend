@@ -18,8 +18,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.grupo_cuotas import GrupoCuotas
+from app.models.historial_suscripcion import HistorialSuscripcion
+from app.models.suscripcion import EstadoSuscripcion, Suscripcion
 from app.models.transaccion import MetodoPago, Transaccion
 from app.models.usuario import Moneda, Usuario
+from app.services.cobro_suscripcion_service import _resolver_monto_y_conversion
+from app.services.compromisos_service import obtener_precio_vigente_memoria
+from app.services.cotizacion_reciente import TEXTO_SIN_DOLAR, CotizacionNoDisponibleError
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
     Naturaleza,
@@ -30,6 +35,7 @@ from app.services.definiciones_service import (
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.fin_de_mes_service import rango_fin_de_mes
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+from app.services.suscripcion_service import calcular_costo_mensual
 
 CENTAVO = Decimal("0.01")
 
@@ -39,6 +45,42 @@ class DatosDolares:
     """Lo que el motor necesita saber de los dólares de la persona."""
     usa: bool
     ingreso_usd: Decimal | None
+
+
+def suscripciones_en_dolares(
+    db: Session, usuario: Usuario, venta: Decimal | None, hoy: date
+) -> Decimal:
+    """
+    Lo que pagan por mes, en pesos, las suscripciones con precio en dólares. Si se cobran en una
+    cuenta o tarjeta en pesos valen lo mismo que al cobrarlas (cobro_suscripcion_service); si se
+    cobran en dólares, el dólar oficial, como las cuotas en dólares.
+    """
+    activas = {
+        s.id: s for s in db.execute(
+            select(Suscripcion)
+            .where(Suscripcion.usuario_id == usuario.id, Suscripcion.estado == EstadoSuscripcion.ACTIVA)
+        ).scalars()
+    }
+    historial = db.execute(
+        select(HistorialSuscripcion).where(
+            HistorialSuscripcion.suscripcion_id.in_(activas), HistorialSuscripcion.moneda == Moneda.USD
+        )
+    ).scalars().all() if activas else []
+    total = Decimal("0.00")
+    for sid, suscripcion in activas.items():
+        precio = obtener_precio_vigente_memoria(sid, historial, hoy, "USD")
+        if precio is None:
+            continue
+        cuenta = suscripcion.billetera or (suscripcion.tarjeta.billetera if suscripcion.tarjeta else None)
+        mensual = calcular_costo_mensual(suscripcion.frecuencia, precio.monto)
+        en_pesos = (
+            _resolver_monto_y_conversion(db, mensual, Moneda.USD, Moneda.ARS, hoy)
+            if cuenta is not None and cuenta.moneda == Moneda.ARS else None
+        )
+        if en_pesos is None and venta is None:
+            raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
+        total += en_pesos[0] if en_pesos else (mensual * venta).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+    return total
 
 
 def _ciclos_cerrados_recientes(

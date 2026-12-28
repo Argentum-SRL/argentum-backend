@@ -48,6 +48,7 @@ from app.services.permitirse_dolares import (
     datos_dolares,
     finales_de_quien_cobra_en_dolares,
     movimientos_dolares_en_pesos,
+    suscripciones_en_dolares,
 )
 from app.services.permitirse_evaluacion import (
     evaluar_cuotas_cuentas,
@@ -477,11 +478,11 @@ def _netos_por_ciclo(
 
 def _mes_comun_en_dolares(
     db: Session, usuario: Usuario, ref_hoy: date, es_admin: bool, usa_dolares: bool
-) -> tuple[Decimal, Decimal]:
+) -> Decimal:
     """
-    Lo que gasta en dólares en un mes común (sin suscripciones, con los fijos de un admin) y lo
-    que paga de suscripciones en dólares. Sirve para que pagar con tarjeta en un pago dé igual
-    que con débito. Quien no usa dólares seguido no tiene un mes común en dólares.
+    Lo que gasta en dólares en un mes común (sin suscripciones, con los fijos de un admin).
+    Sirve para que pagar con tarjeta en un pago dé igual que con débito. Quien no usa dólares
+    seguido no tiene un mes común en dólares.
     """
     comp = calcular_compromisos_mensuales(
         db,
@@ -495,7 +496,7 @@ def _mes_comun_en_dolares(
         gasto += calcular_gasto_variable_tipico(
             db, usuario, hoy=ref_hoy, moneda=Moneda.USD, streams_c=(None if es_admin else [])
         )
-    return gasto, comp.suscripciones
+    return gasto
 
 
 def _sumar_apartados_ahorro(
@@ -590,6 +591,9 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
     )
     tiene_billetera_usd = bill_usd_nonzero > 0
 
+    # Las suscripciones con precio en dólares también se descuentan todos los meses
+    suscripciones += suscripciones_en_dolares(db, usuario, cot_oficial_venta, ref_hoy)
+
     # Calendario de cuotas existentes hijas no pagadas que vencen después del fin de ciclo actual
     tx_cuotas = db.execute(
         select(
@@ -655,13 +659,13 @@ def recolectar(db: Session, usuario: Usuario, hoy: date | None = None) -> DatosP
 
     liberaciones = liberacion_por_mes(cuotas_futuras, ciclos_futuros)
     # Solo se descuenta aparte lo que pasa del gasto de un mes común (ej. una heladera en un pago)
-    gasto_comun, susc_comunes = gasto_variable + fijos, suscripciones
+    gasto_comun = gasto_variable + fijos
     if un_pago_en_dolares and cot_oficial_venta is not None:
-        gasto_usd, susc_usd = _mes_comun_en_dolares(db, usuario, ref_hoy, es_admin, usa_dolares)
-        gasto_comun += gasto_usd * cot_oficial_venta
-        susc_comunes += susc_usd * cot_oficial_venta
+        gasto_comun += cot_oficial_venta * _mes_comun_en_dolares(
+            db, usuario, ref_hoy, es_admin, usa_dolares
+        )
     liberaciones = [
-        (lib + max(CERO_FB, un_pago - gasto_comun) + max(CERO_FB, susc - susc_comunes)).quantize(
+        (lib + max(CERO_FB, un_pago - gasto_comun) + max(CERO_FB, susc - suscripciones)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         for lib, un_pago, susc in zip(

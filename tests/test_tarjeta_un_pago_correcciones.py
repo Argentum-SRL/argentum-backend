@@ -72,8 +72,9 @@ def _dolar_a_mil(db):
         dia += timedelta(days=1)
 
 
-def _suscripcion(db, e, monto, tarjeta, desde, moneda=Moneda.ARS, frecuencia=FrecuenciaSuscripcion.MENSUAL):
-    usd = moneda == Moneda.USD
+def _suscripcion(db, e, monto, tarjeta, desde, moneda=Moneda.ARS, frecuencia=FrecuenciaSuscripcion.MENSUAL,
+                 en_pesos=False):
+    usd = moneda == Moneda.USD and not en_pesos
     s = Suscripcion(
         id=uuid4(), usuario_id=e["usuario"].id, nombre="Servicio", proximo_cobro=desde, estado=EstadoSuscripcion.ACTIVA,
         frecuencia=frecuencia, categoria_id=e["otros"].id,
@@ -119,12 +120,51 @@ def test_permitirse_fijos_de_un_admin(db, e, tarjeta):
 
 @pytest.mark.parametrize("tarjeta", [False, True])
 def test_permitirse_suscripcion_en_dolares(db, e, tarjeta):
+    """8.17: U$S 10 al dólar oficial (1.100) son 11.000 menos todos los meses, con débito o con tarjeta."""
     sueldo(db, e)
     _dolar_a_mil(db)
     for mes in range(5, 13):
         _debito(db, e, date(2026, mes, 10), "300000", "Coto")
     _suscripcion(db, e, 10, tarjeta, date(2026, 4, 12) if tarjeta else date(2026, 5, 10), moneda=Moneda.USD)
-    assert _margenes(db, e) == [D("700000.00")] * 3
+    assert _margenes(db, e) == [D("689000.00")] * 3
+
+
+@pytest.mark.parametrize("tarjeta", [False, True])
+@pytest.mark.parametrize("con_dolar_tarjeta,margen", [(False, "689500.00"), (True, "686000.00")])
+def test_permitirse_suscripcion_en_dolares_que_se_cobra_en_pesos(db, e, tarjeta, con_dolar_tarjeta, margen):
+    """8.17: el mes que ya tiene la cuota y los que siguen descuentan lo mismo que se cobra."""
+    sueldo(db, e)
+    _dolar_a_mil(db)
+    if con_dolar_tarjeta:
+        db.add(CotizacionDolar(id=uuid4(), fecha=date(2026, 4, 1), tipo="tarjeta", compra=D(1400), venta=D(1400), promedio=D(1400)))
+    for mes in range(5, 13):
+        _debito(db, e, date(2026, mes, 10), "300000", "Coto")
+    _suscripcion(db, e, 10, tarjeta, date(2026, 4, 12) if tarjeta else date(2026, 5, 10), moneda=Moneda.USD, en_pesos=True)
+    assert _margenes(db, e) == [D(margen)] * 3
+
+
+def test_permitirse_suscripciones_en_dolares_segun_frecuencia_y_estado(db, e):
+    """Anual se reparte en el año, la pausada no cuenta y se suman las de pesos."""
+    sueldo(db, e)
+    _dolar_a_mil(db)
+    for mes in range(5, 13):
+        _debito(db, e, date(2026, mes, 10), "300000", "Coto")
+    futura = date(2027, 6, 10)
+    _suscripcion(db, e, 120, False, futura, moneda=Moneda.USD, frecuencia=FrecuenciaSuscripcion.ANUAL)
+    _suscripcion(db, e, 50, False, futura, moneda=Moneda.USD).estado = EstadoSuscripcion.PAUSADA
+    _suscripcion(db, e, 5000, False, futura)
+    assert _margenes(db, e) == [D("684000.00")] * 3
+
+
+def test_permitirse_suscripcion_en_dolares_sin_cotizacion_lo_dice(db, e):
+    """Sin el valor del dólar no se inventa ni se deja afuera."""
+    from app.services.cotizacion_reciente import CotizacionNoDisponibleError
+
+    e["usd"].saldo_inicial = e["usd"].saldo_actual = D(0)
+    sueldo(db, e)
+    _suscripcion(db, e, 10, False, date(2027, 1, 10), moneda=Moneda.USD)
+    with pytest.raises(CotizacionNoDisponibleError):
+        _margenes(db, e)
 
 
 def test_permitirse_la_heladera_no_se_tapa_con_las_suscripciones(db, e):
