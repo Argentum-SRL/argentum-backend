@@ -310,7 +310,11 @@ def cancelar_grupo(
     if len(cuotas_pendientes) == len(grupo.cuotas) and grupo.transaccion_padre is not None:
         from app.services.transaccion_service import quitar_espejos_de_compra
         from app.services.reintegro_service import _archivar_notificacion_reintegro
+        from app.services import pago_resumen_compra_service
+        # Un reintegro pudo entrar en un resumen pagado antes que la primera cuota
+        pagos_sueltos = pago_resumen_compra_service.soltar_pagos_de_compra(db, grupo.transaccion_padre)
         quitar_espejos_de_compra(db, usuario_id, grupo.transaccion_padre, sin_mover_plata=True)
+        pago_resumen_compra_service.reaplicar_pagos_sueltos(db, pagos_sueltos)
         grupo.transaccion_padre.reintegro_esperado = None
         _archivar_notificacion_reintegro(db, usuario_id, grupo.transaccion_padre.id)
 

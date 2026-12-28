@@ -936,7 +936,7 @@ def eliminar_transaccion(
     transaccion_id: UUID,
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
 ):
-    from app.services import factura_service
+    from app.services import factura_service, pago_resumen_compra_service
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
     if transaccion.movimiento_deuda_id is not None:
         raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
@@ -958,6 +958,11 @@ def eliminar_transaccion(
     ).scalars().all()
     billeteras_a_bloquear = [transaccion.billetera_id] + list(percepciones_billeteras)
     bloquear_billeteras(db, billeteras_a_bloquear, usuario_id)
+
+    # Si un pago del resumen ya incluía la compra, se deshace ahora y se vuelve a aplicar sin ella
+    pagos_sueltos = []
+    if transaccion.es_padre_cuotas and transaccion.reintegro_de_id is None:
+        pagos_sueltos = pago_resumen_compra_service.soltar_pagos_de_compra(db, transaccion)
 
     quitar_espejos_de_compra(db, usuario_id, transaccion)
 
@@ -1022,7 +1027,8 @@ def eliminar_transaccion(
             if id_hijas:
                 db.execute(delete(Transaccion).where(Transaccion.id.in_(id_hijas)))
             db.execute(delete(Transaccion).where(Transaccion.id == id_padre))
-            
+            pago_resumen_compra_service.reaplicar_pagos_sueltos(db, pagos_sueltos)
+
             if commit:
                 db.commit()
             else:
@@ -1085,18 +1091,7 @@ def eliminar_transaccion(
     pagos_a_reaplicar = pago_resumen_service.deshacer_pago_resumen(db, transaccion)
 
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
-    cuotas_revertir = (
-        db.query(Cuota)
-        .options(joinedload(Cuota.transaccion))
-        .filter(Cuota.transaccion_pago_id == transaccion.id)
-        .all()
-    )
-    for c in cuotas_revertir:
-        c.pagada = False
-        c.transaccion_pago_id = None
-        tx_hija = getattr(c, "transaccion", None)
-        if tx_hija is not None and isinstance(c.fecha_vencimiento, date) and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento:
-            tx_hija.fecha = c.fecha_vencimiento
+    pago_resumen_service._reabrir_cuotas(db, {transaccion.id})
 
     # Si se elimina un pago de resumen, las compras que lo recordaban por su reintegro lo olvidan
     if es_pago_resumen:
