@@ -382,6 +382,32 @@ def texto_resumen_impago(
     )
 
 
+def texto_debito_automatico(
+    tarjeta_nombre: str,
+    montos: Mapping[str, Monto],
+    cuentas: list[str],
+    minimo: bool,
+    estimado: bool,
+) -> str:
+    """Aviso web cuando se anota solo el pago por débito automático de una tarjeta."""
+    monto_fmt = formatear_montos(montos)
+    cuenta_txt = " y ".join(cuentas)
+    if minimo:
+        return (
+            f"Se anotó el pago mínimo de tu {tarjeta_nombre}: {monto_fmt} (estimado).\n"
+            f"Salió de {cuenta_txt}. Si te cobraron otro monto, corregilo."
+        )
+    if estimado:
+        return (
+            f"Se anotó el pago de tu {tarjeta_nombre}: {monto_fmt} (estimado).\n"
+            f"Salió de {cuenta_txt}. Si te cobraron otro monto, corregilo."
+        )
+    return (
+        f"Se anotó el pago de tu {tarjeta_nombre}: {monto_fmt}.\n"
+        f"Salió de {cuenta_txt}. Si no fue así, borralo."
+    )
+
+
 def texto_cobros_suscripcion_faltaban(cantidad: int, nombre: str) -> str:
     """N17: Cobros de suscripción que faltaban."""
     if cantidad == 1:

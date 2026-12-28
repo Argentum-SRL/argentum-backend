@@ -107,7 +107,7 @@ def test_importar_la_segunda_igual_despues(db, e):
 # --- dólares
 @pytest.mark.parametrize("pagar", [None, date(2026, 11, 20)])
 def test_dolares_en_tarjeta_en_pesos_pagados_con_pesos(db, e, monkeypatch, pagar):
-    """Compra en dólares con la Visa en pesos, pagada con pesos: cuenta una vez, en dólares, sin otro gasto en pesos."""
+    """Compra en dólares con la Visa en pesos, pagada con pesos: cuenta una vez, en pesos, por lo que salió."""
     u = e["usuario"]; fijar_hoy(monkeypatch, date(2026, 11, 5))
     transaccion_service.crear_transaccion(db, u.id, TransaccionCreate(tipo=TipoTransaccion.EGRESO, monto=D(100), moneda=Moneda.USD, fecha=date(2026, 11, 5),
         descripcion="Steam", categoria_id=e["otros"].id, metodo_pago=MetodoPago.CREDITO, billetera_id=e["usd"].id, tarjeta_id=e["tarjeta"].id,
@@ -121,7 +121,7 @@ def test_dolares_en_tarjeta_en_pesos_pagados_con_pesos(db, e, monkeypatch, pagar
         condicion_gasto(u.id, date(2026, 11, 1), date(2026, 12, 31), hoy=hoy))).scalars()]
     v = db.execute(select(Cuota)).scalar_one().fecha_vencimiento
     print(fs, v)
-    assert fs == [(pagar or v, "USD", D(100))]
+    assert fs == [(pagar, "ARS", D(150000)) if pagar else (v, "USD", D(100))]
 
 
 # --- $0 al cancelar

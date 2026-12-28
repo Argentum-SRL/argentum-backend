@@ -241,6 +241,8 @@ def test_rp6_sigue_en_el_vencimiento_original(caso: Caso, modo):
         "donde": "pagado",
         "vencimiento_pagado": NOV,
         "vencimiento_siguiente": ENE,
+        "destino": "resumen",
+        "billetera_id": None,
     }
 
     transaccion_service.eliminar_transaccion(caso.db, caso.usuario.id, pago.id)
@@ -479,7 +481,8 @@ def test_rp21_api(caso: Caso, pagado, client):
     """RP21: la web pregunta dónde está, quita, carga y elige."""
     compra, pago_id = pagado
     ruta = f"/transacciones/{compra.id}/reintegro"
-    en_pagado = {"donde": "pagado", "vencimiento_pagado": "2026-11-04", "vencimiento_siguiente": "2026-12-04"}
+    en_pagado = {"donde": "pagado", "vencimiento_pagado": "2026-11-04", "vencimiento_siguiente": "2026-12-04",
+                 "destino": "resumen", "billetera_id": None}
     assert client.get(f"{ruta}/resumen").json() == en_pagado
     assert client.delete(ruta).status_code == 200
     quitado = client.get(f"{ruta}/resumen").json()
@@ -497,7 +500,8 @@ def test_rp22_api_sin_nada_para_elegir(caso: Caso, client):
     """RP22: si no estuvo en un resumen pagado, la web no tiene nada que preguntar."""
     compra = caso.comprar()
     ruta = f"/transacciones/{compra.id}/reintegro"
-    nada = {"donde": None, "vencimiento_pagado": None, "vencimiento_siguiente": None}
+    nada = {"donde": None, "vencimiento_pagado": None, "vencimiento_siguiente": None,
+            "destino": "resumen", "billetera_id": None}
     assert client.get(f"{ruta}/resumen").json() == nada
     caso.cargar(compra)
     assert client.get(f"{ruta}/resumen").json() == nada

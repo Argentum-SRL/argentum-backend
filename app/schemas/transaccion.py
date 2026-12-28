@@ -48,6 +48,8 @@ class ReintegroRead(BaseModel):
     estado: Literal["pendiente", "recibido"]
     monto: DecimalJSON
     fecha_recibido: date | None = None
+    destino: Literal["resumen", "cuenta"] | None = None
+    billetera_id: UUID | None = None
 
 
 class ReintegroPayload(BaseModel):
@@ -55,12 +57,16 @@ class ReintegroPayload(BaseModel):
     recibido: bool
     fecha_recibido: date | None = None
     resumen: Literal["pagado", "siguiente"] | None = None
+    destino: Literal["resumen", "cuenta"] | None = None
+    billetera_id: UUID | None = None
 
 
 class ReintegroResumenRead(BaseModel):
     donde: Literal["pagado", "siguiente"] | None = None
     vencimiento_pagado: date | None = None
     vencimiento_siguiente: date | None = None
+    destino: Literal["resumen", "cuenta"] | None = None
+    billetera_id: UUID | None = None
 
 
 class TransaccionBase(BaseModel):

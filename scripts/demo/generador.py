@@ -42,6 +42,7 @@ from app.services import (
     dolar_service,
     meta_service,
     pago_resumen_service,
+    pesificacion_service,
     que_es_plata_service,
     reintegro_service,
     rendimiento_billetera_service,
@@ -1106,14 +1107,18 @@ def _cargar_datos(
     # 14. Pagos de resumen de Visa Galicia ya vencidos hasta hoy
     for cierre, vto in calendario_tarjeta_service.resumenes(cat.t_visa, date(2026, 5, 1), date(2027, 8, 31)):
         if vto <= hoy:
-            existe_pago = db.execute(
-                select(Transaccion.id).where(
-                    Transaccion.usuario_id == usuario.id,
-                    Transaccion.tarjeta_id == cat.t_visa.id,
-                    Transaccion.pago_resumen_vencimiento == vto,
-                )
-            ).first()
-            if not existe_pago:
+            # Los dólares (ChatGPT) también se pagan con pesos: queda estimado con el dólar de ese día
+            for moneda in (Moneda.ARS, Moneda.USD):
+                existe_pago = db.execute(
+                    select(Transaccion.id).where(
+                        Transaccion.usuario_id == usuario.id,
+                        Transaccion.tarjeta_id == cat.t_visa.id,
+                        Transaccion.pago_resumen_vencimiento == vto,
+                        func.coalesce(Transaccion.moneda_original, Transaccion.moneda) == moneda,
+                    )
+                ).first()
+                if existe_pago:
+                    continue
                 try:
                     pago_resumen_service.pagar_resumen_tarjeta(
                         db=db,
@@ -1121,8 +1126,15 @@ def _cargar_datos(
                         tarjeta_id=cat.t_visa.id,
                         fecha_pago=vto,
                         fecha_resumen=vto,
+                        moneda=moneda,
                         billetera_id=cat.b_galicia.id,
-                        pesificar=True,
+                        pesificar=moneda == Moneda.USD,
+                        # Sin ningún dólar guardado (base recién creada) usa $1.000 más el 30%
+                        cotizacion_personalizada=(
+                            Decimal("1000.00")
+                            if pesificacion_service.cotizacion_mas_cercana(db, vto) is None
+                            else None
+                        ),
                     )
                 except Exception as e:
                     logger.debug("No se pudo pagar resumen a %s: %s", vto, e)

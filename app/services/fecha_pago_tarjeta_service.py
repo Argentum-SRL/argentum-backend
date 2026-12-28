@@ -420,6 +420,9 @@ def fechar_lo_pagado(db: Session, pagos_ids: set[UUID]) -> None:
             pago = pagos_por_id.get(cuota.transaccion_pago_id)
             if pago is not None:
                 fechar_cuota_pagada(cuota, pago.fecha)
+        from app.services.gasto_en_pesos_service import pasar_a_pesos_lo_pagado
+
+        pasar_a_pesos_lo_pagado(db, pagos_ids)
         return
 
     conjunto = set(pagos_ids) | pagos_en_parte_relacionados(db, pagos_ids)
@@ -455,6 +458,10 @@ def fechar_lo_pagado(db: Session, pagos_ids: set[UUID]) -> None:
         dia = cache_dias[clave]
         if dia is not None:
             fechar_cuota_pagada(cuota, dia)
+
+    from app.services.gasto_en_pesos_service import pasar_a_pesos_lo_pagado
+
+    pasar_a_pesos_lo_pagado(db, conjunto)
 
 
 def avisar_compras_adelantadas(db: Session, pagos_ids: set[UUID]) -> None:

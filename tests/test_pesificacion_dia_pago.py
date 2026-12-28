@@ -293,7 +293,7 @@ def test_te8_cotizacion_pesificacion_resolucion(db: Session):
 def test_te8_pagar_resumen_dia_pago_y_post_vencimiento(db: Session):
     _cargar_cotizaciones_te8(db)
 
-    # Caso 1: fecha_pago 20/10/2026 -> pago $145.000,00 y percepción $43.500,00
+    # Caso 1: fecha_pago 20/10/2026 -> un solo pago de $188.500,00: $145.000,00 más $43.500,00 de percepción
     u1, b1, t1, _ = _crear_escenario_tarjeta_usd(db)
     tx_pago_20 = pago_resumen_service.pagar_resumen_tarjeta(
         db=db,
@@ -305,10 +305,10 @@ def test_te8_pagar_resumen_dia_pago_y_post_vencimiento(db: Session):
         billetera_id=b1.id,
         pesificar=True,
     )
-    assert tx_pago_20.monto == Decimal("145000.00")
+    assert tx_pago_20.monto == Decimal("188500.00")
     assert getattr(tx_pago_20, "monto_percepcion") == Decimal("43500.00")
 
-    # Caso 2: fecha_pago 28/10/2026 -> pago $146.000,00 y percepción $43.800,00
+    # Caso 2: fecha_pago 28/10/2026 -> un solo pago de $189.800,00: $146.000,00 más $43.800,00 de percepción
     u2, b2, t2, _ = _crear_escenario_tarjeta_usd(db)
     tx_pago_28 = pago_resumen_service.pagar_resumen_tarjeta(
         db=db,
@@ -320,7 +320,7 @@ def test_te8_pagar_resumen_dia_pago_y_post_vencimiento(db: Session):
         billetera_id=b2.id,
         pesificar=True,
     )
-    assert tx_pago_28.monto == Decimal("146000.00")
+    assert tx_pago_28.monto == Decimal("189800.00")
     assert getattr(tx_pago_28, "monto_percepcion") == Decimal("43800.00")
 
 
@@ -366,7 +366,4 @@ def test_te8_sin_cotizacion_error_exacto(db: Session):
             pesificar=True,
         )
     assert exc_info.value.status_code == 400
-    assert (
-        exc_info.value.detail
-        == "No está el dólar oficial del 20/10. Ingresá la cotización a mano."
-    )
+    assert exc_info.value.detail == "Decinos cuánto te salió en pesos."

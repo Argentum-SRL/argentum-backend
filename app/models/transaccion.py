@@ -248,10 +248,13 @@ class Transaccion(Base):
             ]
             if espejos_reintegro_puros:
                 espejo = espejos_reintegro_puros[0]
+                es_resumen = espejo.metodo_pago == MetodoPago.CREDITO
                 return {
                     "estado": "recibido",
                     "monto": abs(espejo.monto),
                     "fecha_recibido": espejo.fecha,
+                    "destino": "resumen" if es_resumen else "cuenta",
+                    "billetera_id": None if es_resumen else espejo.billetera_id,
                 }
         if getattr(self, "reintegro_esperado", None) is not None:
             return {

@@ -24,7 +24,7 @@ from app.models.importacion import (
     CorreccionImportacion,
     TipoCorreccion
 )
-from app.services import cuotas_service
+from app.services import cuotas_service, gasto_en_pesos_service
 from app.services.importacion.schemas import TransaccionCruda
 
 
@@ -612,6 +612,8 @@ def importar_transacciones_resumen(
                                 cuota.pagada = True
                                 tx_hija = cuota.transaccion
                                 if tx_hija:
+                                    # Si se había pagado con pesos, vuelve a dólares para tomar el monto del resumen
+                                    gasto_en_pesos_service.volver_a_la_deuda(cuota)
                                     tx_hija.monto = monto_round
                                     if cruda.categoria_id:
                                         tx_hija.categoria_id = cruda.categoria_id
@@ -620,6 +622,11 @@ def importar_transacciones_resumen(
                                     tx_hija.import_hash = hash_val
                                     tx_hija.importacion_id = imp_id
                                     tx_hija.titular_pdf = cruda.titular_seccion
+                                if cuota.transaccion_pago_id is not None:
+                                    db.flush()
+                                    gasto_en_pesos_service.pasar_a_pesos_lo_pagado(
+                                        db, {cuota.transaccion_pago_id}
+                                    )
                                 cuota_encontrada = True
                                 break
                         

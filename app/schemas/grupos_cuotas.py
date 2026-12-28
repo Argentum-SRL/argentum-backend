@@ -17,7 +17,11 @@ class GrupoCuotasResumen(BaseModel):
     vencimiento_adelanto: date | None = None
     total_pagado: DecimalJSON
     total_pendiente: DecimalJSON
+    # Compra en dólares pagada con pesos: lo que salió hasta ahora y si algo de eso es estimado
+    pagado_en_pesos: DecimalJSON | None = None
+    pesos_estimados: bool = False
     moneda: str
+    tarjeta_id: UUID | None = None
     tarjeta_nombre: str | None = None
     # VG: compra en cuotas sin tarjeta (Mercado Crédito y parecidos) y la cuenta de la que salen
     sin_tarjeta: bool = False

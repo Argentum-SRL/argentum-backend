@@ -129,8 +129,10 @@ def test_permitirse_suscripcion_en_dolares(db, e, tarjeta):
     assert _margenes(db, e) == [D("689000.00")] * 3
 
 
-@pytest.mark.parametrize("tarjeta", [False, True])
-@pytest.mark.parametrize("con_dolar_tarjeta,margen", [(False, "689500.00"), (True, "686000.00")])
+@pytest.mark.parametrize("tarjeta,con_dolar_tarjeta,margen", [
+    (False, False, "689500.00"), (False, True, "686000.00"),
+    # Con tarjeta entra al resumen en dólares: vale el dólar oficial, como las cuotas en dólares
+    (True, False, "689000.00"), (True, True, "689000.00")])
 def test_permitirse_suscripcion_en_dolares_que_se_cobra_en_pesos(db, e, tarjeta, con_dolar_tarjeta, margen):
     """8.17: el mes que ya tiene la cuota y los que siguen descuentan lo mismo que se cobra."""
     sueldo(db, e)
@@ -160,8 +162,8 @@ def test_permitirse_suscripciones_en_dolares_segun_frecuencia_y_estado(db, e):
     "antes,ahora,margen",
     [
         ((10, Moneda.USD), (15000, Moneda.ARS), "685000.00"),
-        ((12000, Moneda.ARS), (10, Moneda.USD), "689500.00"),
-        ((10, Moneda.USD), (20, Moneda.USD), "679000.00"),
+        ((12000, Moneda.ARS), (10, Moneda.USD), ("689500.00", "689000.00")),  # con débito, con tarjeta
+        ((10, Moneda.USD), (20, Moneda.USD), ("679000.00", "678000.00")),
         ((12000, Moneda.ARS), (15000, Moneda.ARS), "685000.00"),
     ],
 )
@@ -175,7 +177,7 @@ def test_permitirse_suscripcion_que_cambio_de_precio_o_de_moneda(db, e, antes, a
     s = _suscripcion(db, e, antes[0], tarjeta, date(2027, 6, 10), moneda=antes[1], en_pesos=True)
     db.add(HistorialSuscripcion(id=uuid4(), suscripcion_id=s.id, monto=D(ahora[0]), moneda=ahora[1],
                                 vigente_desde=date(2026, 12, 1)))
-    assert _margenes(db, e) == [D(margen)] * 3
+    assert _margenes(db, e) == [D(margen if isinstance(margen, str) else margen[tarjeta])] * 3
 
 
 def test_permitirse_suscripcion_en_dolares_sin_cotizacion_lo_dice(db, e):

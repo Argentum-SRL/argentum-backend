@@ -15,8 +15,6 @@ from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.reglas_texto_web import fecha_dm
-
 from app.models.billetera import Billetera
 from app.models.categoria import Categoria
 from app.models.cuota import Cuota
@@ -49,7 +47,13 @@ from app.services.definiciones_service import (
     cond_cuenta_automatica,
     es_billetera_de_inversion,
 )
-from app.services.pesificacion_service import cotizacion_pesificacion
+from app.services.pesificacion_service import (
+    TIPO_ESTIMADO,
+    TIPO_INFORMADO,
+    cotizacion_mas_cercana,
+    cotizacion_pesificacion,
+)
+from app.services.gasto_en_pesos_service import volver_a_la_deuda
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
@@ -400,6 +404,7 @@ def pagar_resumen_tarjeta(
     cotizacion_personalizada: Decimal | None = None,
     monto_pesos_personalizado: Decimal | None = None,
     monto_percepcion_personalizado: Decimal | None = None,
+    total_pesos: Decimal | None = None,
     diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] = "cargos_banco",
     diferencia_categoria_id: UUID | None = None,
     diferencia_subcategoria_id: UUID | None = None,
@@ -475,6 +480,7 @@ def pagar_resumen_tarjeta(
     es_pesificacion = False
     monto_convertido = None
     monto_percepcion = None
+    monto_pesos_total = None
     cotizacion = None
     tipo_dolar = None
 
@@ -574,33 +580,67 @@ def pagar_resumen_tarjeta(
                     ),
                 )
 
-            # Cotización dólar oficial vendedor del día del pago (o del vencimiento si es posterior)
-            if cotizacion_personalizada is not None and cotizacion_personalizada > Decimal("0"):
-                cotizacion = cotizacion_personalizada
+            porcentaje_percep = getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
+            hay_personalizado = (
+                (cotizacion_personalizada is not None and cotizacion_personalizada > Decimal("0"))
+                or (monto_pesos_personalizado is not None and monto_pesos_personalizado > Decimal("0"))
+                or (monto_percepcion_personalizado is not None and monto_percepcion_personalizado >= Decimal("0"))
+            )
+
+            if total_pesos is not None and total_pesos > Decimal("0"):
+                monto_pesos_total = total_pesos.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                monto_convertido = None
+                monto_percepcion = None
+                tipo_dolar = TIPO_INFORMADO
+            elif hay_personalizado:
+                if cotizacion_personalizada is not None and cotizacion_personalizada > Decimal("0"):
+                    cot_base = cotizacion_personalizada
+                else:
+                    cot_base, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+                    if cot_base is None:
+                        cot_base = cotizacion_mas_cercana(db, fecha_ref)
+                    if cot_base is None:
+                        if monto_pesos_personalizado is not None and monto_pesos_personalizado > Decimal("0"):
+                            cot_base = Decimal("0")
+                        else:
+                            raise HTTPException(
+                                status_code=400,
+                                detail="Decinos cuánto te salió en pesos.",
+                            )
+                calculos_pesif = calcular_montos_pesificacion(
+                    monto_usd=monto_pago,
+                    cotizacion=cot_base,
+                    porcentaje_percepcion=porcentaje_percep,
+                    monto_pesos=monto_pesos_personalizado,
+                    monto_percepcion=monto_percepcion_personalizado,
+                )
+                monto_convertido = calculos_pesif["monto_convertido"]
+                monto_percepcion = calculos_pesif["monto_percepcion"]
+                monto_pesos_total = calculos_pesif["total"]
+                tipo_dolar = TIPO_INFORMADO
             else:
-                cotizacion, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
-                if cotizacion is None:
+                cot_base, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+                if cot_base is None:
+                    cot_base = cotizacion_mas_cercana(db, fecha_ref)
+                if cot_base is None:
                     raise HTTPException(
                         status_code=400,
-                        detail=(
-                            f"No está el dólar oficial del {fecha_dm(fecha_ref)}. "
-                            "Ingresá la cotización a mano."
-                        ),
+                        detail="Decinos cuánto te salió en pesos.",
                     )
+                calculos_pesif = calcular_montos_pesificacion(
+                    monto_usd=monto_pago,
+                    cotizacion=cot_base,
+                    porcentaje_percepcion=porcentaje_percep,
+                )
+                monto_convertido = calculos_pesif["monto_convertido"]
+                monto_percepcion = calculos_pesif["monto_percepcion"]
+                monto_pesos_total = calculos_pesif["total"]
+                tipo_dolar = TIPO_ESTIMADO
 
-            tipo_dolar = "oficial"
-            porcentaje_percep = getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
-            calculos_pesif = calcular_montos_pesificacion(
-                monto_usd=monto_pago,
-                cotizacion=cotizacion,
-                porcentaje_percepcion=porcentaje_percep,
-                monto_pesos=monto_pesos_personalizado,
-                monto_percepcion=monto_percepcion_personalizado,
+            cotizacion = (monto_pesos_total / monto_pago).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
             )
-            monto_convertido = calculos_pesif["monto_convertido"]
-            monto_percepcion = calculos_pesif["monto_percepcion"]
-
-            monto_debito = monto_convertido
+            monto_debito = monto_pesos_total
             moneda_debito = Moneda.ARS
 
     # 6. Buscar categoría "Banco" y subcategorías
@@ -652,30 +692,9 @@ def pagar_resumen_tarjeta(
             tipo_dolar_usado=tipo_dolar if es_pesificacion else None
         )
         tx = transaccion_service.crear_transaccion(db, usuario_id, tx_data, commit=False)
-
-        # Tarea 4: Registrar percepción impositiva como gasto propio si hubo pesificación
-        tx_percepcion = None
-        if es_pesificacion and monto_percepcion is not None and monto_percepcion > Decimal("0"):
-            subcat_impuestos = _subcategoria_impuestos_banco(db, categoria)
-
-            tx_percepcion_data = TransaccionCreate(
-                tipo=TipoTransaccion.EGRESO,
-                monto=monto_percepcion,
-                moneda=Moneda.ARS,
-                fecha=fecha_transaccion,
-                descripcion=f"Percepción compras exterior ({porcentaje_percep:.0f}%) - Pago resumen {nombre_tarjeta}",
-                categoria_id=categoria.id if categoria else None,
-                subcategoria_id=subcat_impuestos.id if subcat_impuestos else (subcategoria.id if subcategoria else None),
-                metodo_pago=MetodoPago.DEBITO,
-                billetera_id=billetera_pago_id,
-                tarjeta_id=tarjeta.id,
-                es_cuota_hija=False,
-                es_padre_cuotas=False,
-                origen=OrigenTransaccion.MANUAL,
-                estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
-                pago_origen_id=tx.id
-            )
-            tx_percepcion = transaccion_service.crear_transaccion(db, usuario_id, tx_percepcion_data, commit=False)
+        if es_pesificacion:
+            # Crear el movimiento lo deja siempre como "tarjeta": acá importa si es informado o estimado
+            tx.tipo_dolar_usado = tipo_dolar
 
         # Registrar egreso por excedente/diferencia vinculada al pago si hubo monto mayor al total
         if excedente is not None and excedente > Decimal("0"):
@@ -763,10 +782,10 @@ def pagar_resumen_tarjeta(
         setattr(tx, "monto_diferencia", excedente)
 
         if es_pesificacion:
-            setattr(tx, "transaccion_percepcion_id", tx_percepcion.id if tx_percepcion else None)
+            setattr(tx, "transaccion_percepcion_id", None)
             setattr(tx, "monto_percepcion", monto_percepcion)
             setattr(tx, "monto_convertido_pesos", monto_convertido)
-            setattr(tx, "monto_pesos_total", (monto_convertido + monto_percepcion) if monto_percepcion else monto_convertido)
+            setattr(tx, "monto_pesos_total", monto_pesos_total)
             setattr(tx, "monto_original", monto_pago)
             setattr(tx, "moneda_original", moneda_str)
             setattr(tx, "cotizacion_aplicada", cotizacion)
@@ -792,6 +811,7 @@ def _reabrir_cuotas(db: Session, pagos_ids: set[UUID] | list[UUID]) -> None:
     for c in cuotas:
         c.pagada = False
         c.transaccion_pago_id = None
+        volver_a_la_deuda(c)
         tx_hija = getattr(c, "transaccion", None)
         if (
             tx_hija is not None
@@ -1167,7 +1187,9 @@ def simular_pesificacion(
         cot_val = cotizacion
         cot_disponible = True
     else:
-        cot_val, _ = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+        cot_val, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+        if cot_val is None:
+            cot_val = cotizacion_mas_cercana(db, fecha_ref)
         cot_disponible = (cot_val is not None)
 
     if cot_disponible and cot_val is not None:

@@ -137,6 +137,7 @@ D9 Borrar:
   ¿Borro el reintegro de {monto} de {compra}?
   Si borrar arrastra otra cosa, una línea ANTES de la pregunta: Si lo borro, también se borra su reintegro de {monto}.  /  Si lo borro, los {monto} que te devolvieron vuelven a ser un cobro.
   Hecho: Listo, lo borré.  /  Listo, borré los {n} gastos.  /  Listo, borré los {n} pases.  /  Listo, borré el reintegro.
+  Si la compra ya estaba en un resumen pagado y sobra plata en ese pago, una línea al final (una sola vez aunque sean varios): Quedó de más en el pago del resumen: corregilo en miargentum.com
   Nada que borrar: No hay nada para borrar.
   Más de 30 minutos: Pasaron más de 30 minutos. Borralo en miargentum.com
   Nada anotado por acá: No anotaste nada por acá en los últimos 30 minutos. Borralo en miargentum.com
@@ -271,6 +272,7 @@ D16 Facturas y fotos:
        Resumen de tarjeta: El pago del resumen se carga en miargentum.com, no por acá.
 D17 Reintegros y "¿Qué es esta plata?":
   Listo, anoté el reintegro de {monto} de {compra}{fecha}.
+  Compra con tarjeta cuyo reintegro entró a una cuenta (la última vez de esa tarjeta fue a esa cuenta): Listo, anoté el reintegro de {monto} de {compra}{fecha} en {cuenta}.
   Si no era esa compra, decime _borrá eso_.
   ¿Cuánto te devolvieron? Por ejemplo: _me devolvieron 25000 del súper_.
   ¿De qué compra?  /  ¿De qué gasto?   + lista numerada "1. Súper $100.000" (con fecha: "2. Súper $80.000 · ayer"), sin "Respondé con el número.".

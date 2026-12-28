@@ -450,6 +450,18 @@ def _corregir_pago_pesificado(
                 )
 
 
+def borrar_compra(
+    db: Session,
+    usuario_id: UUID,
+    transaccion_id: UUID,
+) -> bool:
+    """
+    Borra una transacción sin hacer commit y devuelve True si algún pago
+    del resumen de tarjeta quedó de más.
+    """
+    return bool(_borrar_y_medir(db, usuario_id, transaccion_id))
+
+
 def pagos_que_sobran(
     db: Session,
     usuario_id: UUID,

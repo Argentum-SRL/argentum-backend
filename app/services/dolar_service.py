@@ -14,8 +14,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.cotizacion_dolar import CotizacionDolar
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda
+from app.services.definiciones_service import Naturaleza, naturaleza
 from app.utils.fecha import hoy_argentina
 
 logger = logging.getLogger(__name__)
@@ -296,17 +298,25 @@ def sugerir_pesos_para_usd(
     monto_usd: Decimal,
     fecha: date | None = None,
     con_percepcion: bool = True,
+    porcentaje: Decimal | None = None,
 ) -> dict[str, Any]:
     """
     Calcula sugerencia de cotización oficial, percepción y monto en pesos para un monto en dólares.
     Retorna un diccionario con claves: cotizacion, percepcion, monto_pesos, cotizacion_tarjeta.
-    cotizacion, monto_pesos y cotizacion_tarjeta son Decimal o None; percepcion es int.
+    cotizacion, monto_pesos y cotizacion_tarjeta son Decimal o None; percepcion es int o float.
     """
     fecha_consulta = fecha or hoy_argentina()
     cotizacion_obj = obtener_cotizacion_por_fecha(
         db, tipo="oficial", fecha_consulta=fecha_consulta
     )
-    percepcion = settings.PERCEPCION_EXTERIOR_PORCENTAJE if con_percepcion else 0
+    if porcentaje is not None:
+        percep_dec = Decimal(str(porcentaje))
+        percepcion: int | float = (
+            int(percep_dec) if percep_dec == int(percep_dec) else float(percep_dec)
+        )
+    else:
+        percepcion = settings.PERCEPCION_EXTERIOR_PORCENTAJE if con_percepcion else 0
+        percep_dec = Decimal(str(percepcion))
 
     if cotizacion_obj is None or cotizacion_obj.venta is None:
         return {
@@ -317,7 +327,7 @@ def sugerir_pesos_para_usd(
         }
 
     venta = Decimal(str(cotizacion_obj.venta))
-    factor = Decimal("1") + (Decimal(str(percepcion)) / Decimal("100"))
+    factor = Decimal("1") + (percep_dec / Decimal("100"))
     cotizacion_tarjeta = (venta * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     monto_pesos = (monto_usd * venta * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -361,8 +371,28 @@ def sugerir_pesos_del_movimiento(
             "cotizacion_tarjeta": cambio,
             "origen": "movimiento",
         }
+    porcentaje_pago: Decimal | None = None
+    if (
+        tx is not None
+        and tx.usuario_id == usuario_id
+        and naturaleza(tx) is Naturaleza.PAGO_RESUMEN
+        and tx.moneda == Moneda.ARS
+        and tx.moneda_original == Moneda.USD
+    ):
+        from app.services.resumen_tarjeta_service import tiene_impuesto_aparte
+
+        if tiene_impuesto_aparte(db, tx.id):
+            porcentaje_pago = Decimal("0")
+        elif tx.tarjeta_id is not None:
+            tarjeta = db.get(TarjetaCredito, tx.tarjeta_id)
+            if tarjeta is not None:
+                porcentaje_pago = Decimal(str(tarjeta.percepcion_moneda_extranjera))
     hoy = hoy_argentina()
     sugerencia = sugerir_pesos_para_usd(
-        db, monto_usd, fecha=min(fecha or hoy, hoy), con_percepcion=con_percepcion
+        db,
+        monto_usd,
+        fecha=min(fecha or hoy, hoy),
+        con_percepcion=con_percepcion,
+        porcentaje=porcentaje_pago,
     )
     return {**sugerencia, "origen": "dia"}

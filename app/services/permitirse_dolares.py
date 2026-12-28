@@ -53,8 +53,8 @@ def suscripciones_en_dolares(
 ) -> Decimal:
     """
     Lo que pagan por mes, en pesos, las suscripciones con precio en dólares. Si se cobran en una
-    cuenta o tarjeta en pesos valen lo mismo que al cobrarlas (cobro_suscripcion_service); si se
-    cobran en dólares, el dólar oficial, como las cuotas en dólares.
+    cuenta en pesos valen lo mismo que al cobrarlas (cobro_suscripcion_service); si se cobran en
+    dólares o con tarjeta (entran al resumen en dólares), el dólar oficial, como las cuotas en dólares.
     """
     activas = {
         s.id: s for s in db.execute(
@@ -70,7 +70,7 @@ def suscripciones_en_dolares(
         precio = obtener_precio_vigente_memoria(sid, historial, hoy, "USD")
         if precio is None:
             continue
-        cuenta = suscripcion.billetera or (suscripcion.tarjeta.billetera if suscripcion.tarjeta else None)
+        cuenta = suscripcion.billetera if suscripcion.tarjeta_id is None else None
         mensual = calcular_costo_mensual(suscripcion.frecuencia, precio.monto)
         en_pesos = (
             _resolver_monto_y_conversion(db, mensual, Moneda.USD, Moneda.ARS, hoy)

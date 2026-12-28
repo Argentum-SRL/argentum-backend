@@ -347,6 +347,8 @@ def registrar_reintegro(
         recibido=data.recibido,
         fecha_recibido=data.fecha_recibido,
         resumen=data.resumen,
+        destino=data.destino,
+        billetera_id=data.billetera_id,
     )
 
 

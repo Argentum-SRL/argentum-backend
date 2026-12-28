@@ -17,7 +17,8 @@ class PeriodoDashboard(BaseModel):
 
 class BalanceMoneda(BaseModel):
     ingresos: float = Field(..., ge=0, description="Total de ingresos en el ciclo")
-    egresos: float = Field(..., ge=0, description="Total de egresos en el ciclo")
+    # Puede ser negativo: en el ciclo te devolvieron más de lo que gastaste
+    egresos: float = Field(..., description="Total de egresos en el ciclo")
     balance: float = Field(..., description="Balance neto (ingresos - egresos)")
     variacion_vs_ciclo_anterior: Optional[float] = Field(default=None, description="Porcentaje de variación respecto al ciclo previo")
     linea_metas: Optional[str] = Field(default=None, description="Texto explicativo del aporte neto a metas debajo del balance")
@@ -91,6 +92,7 @@ class MovimientoDashboard(BaseModel):
     cuenta_como: Optional[str] = None
     reintegro_de_id: Optional[UUID] = None
     tipo_espejo: Optional[str] = None
+    monto_dolares: Optional[float] = None
     cuenta_el: Optional[str] = None
     fecha_compra: Optional[str] = None
 
@@ -119,7 +121,7 @@ class PagoDashboard(BaseModel):
 class CategoriaGastoItem(BaseModel):
     categoria_id: Optional[str] = None
     categoria_nombre: str
-    monto: float = Field(..., ge=0, description="Monto real gastado en el ciclo")
+    monto: float = Field(..., description="Monto real gastado en el ciclo (negativo si te devolvieron más)")
 
 
 class RestoCategoriasItem(BaseModel):

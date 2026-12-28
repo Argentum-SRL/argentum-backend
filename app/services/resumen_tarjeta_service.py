@@ -6,9 +6,11 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import Decimal
-from typing import Callable, TypeVar
+from typing import Callable, Iterable, TypeVar
+from uuid import UUID
 
 from dateutil.relativedelta import relativedelta
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.cuota import Cuota
@@ -18,7 +20,8 @@ from app.models.saldo_arrastrado import (
     SaldoArrastradoTarjeta,
 )
 from app.models.tarjeta_credito import TarjetaCredito
-from app.models.transaccion import Transaccion
+from app.models.transaccion import EstadoVerificacionTransaccion, TipoTransaccion, Transaccion
+from app.models.usuario import Moneda
 from app.schemas.tarjeta_credito import (
     BloqueResumenMoneda,
     CuotaResumen,
@@ -180,6 +183,37 @@ def es_del_mismo_resumen(
     return _asignar_indice_resumen(fecha, lista_resumenes) == _asignar_indice_resumen(
         vencimiento, lista_resumenes
     )
+
+
+def pago_minimo_estimado(
+    cuotas: Iterable[tuple[Decimal, int, str | None, str | None]],
+    saldo_arrastrado: Decimal,
+    deuda_vencida: Decimal,
+    total_a_pagar: Decimal,
+) -> Decimal:
+    """
+    Calcula el pago mínimo estimado de una moneda en un resumen:
+    10% consumos de un pago y del saldo financiado, 60% cuotas del período,
+    y 100% de cargos, comisiones, intereses y deuda vencida impaga.
+    """
+    minimo = Decimal("0")
+    for monto, total_cuotas, descripcion, subcategoria_nombre in cuotas:
+        sub_nom = (subcategoria_nombre or "").lower()
+        desc_nom = (descripcion or "").lower()
+        es_cargo_interes = any(
+            k in sub_nom or k in desc_nom
+            for k in ["interes", "comision", "cargo", "impuesto"]
+        )
+        if es_cargo_interes:
+            minimo += monto
+        elif total_cuotas == 1:
+            minimo += monto * Decimal("0.10")
+        else:
+            minimo += monto * Decimal("0.60")
+    minimo += saldo_arrastrado * Decimal("0.10")
+    minimo += deuda_vencida
+    minimo = min(minimo, total_a_pagar)
+    return max(Decimal("0"), minimo).quantize(Decimal("0.01"))
 
 
 def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preloaded: list[Cuota] = None) -> ResumenTarjeta:
@@ -433,44 +467,29 @@ def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preload
     total_a_pagar_usd = total_actual_usd + total_deuda_vencida_usd + total_saldo_arrastrado_usd
     total_a_pagar_resumen_actual = total_a_pagar_ars if tarjeta_moneda_str == "ARS" else total_a_pagar_usd
 
-    # Fórmula estándar de pago mínimo estimado (Tarea 4.1):
-    # 10% consumos de un pago y del saldo financiado, 60% cuotas que vencen en el período,
-    # y 100% de cargos, comisiones, intereses y deuda vencida impaga.
-    minimo_ars = Decimal("0")
-    for c in cuotas_actual:
-        if c.moneda == "ARS" and not c.pagada:
-            sub_nom = (c.subcategoria_nombre or "").lower()
-            desc_nom = (c.descripcion or "").lower()
-            es_cargo_interes = any(k in sub_nom or k in desc_nom for k in ["interes", "comision", "cargo", "impuesto"])
-            if es_cargo_interes:
-                minimo_ars += c.monto
-            elif c.total_cuotas == 1:
-                minimo_ars += c.monto * Decimal("0.10")
-            else:
-                minimo_ars += c.monto * Decimal("0.60")
-    minimo_ars += total_saldo_arrastrado_ars * Decimal("0.10")
-    minimo_ars += total_deuda_vencida_ars
-    minimo_ars = min(minimo_ars, total_a_pagar_ars)
-    minimo_ars = max(Decimal("0"), minimo_ars).quantize(Decimal("0.01"))
+    # Fórmula estándar de pago mínimo estimado (Tarea 4.1)
+    minimo_ars = pago_minimo_estimado(
+        (
+            (c.monto, c.total_cuotas, c.descripcion, c.subcategoria_nombre)
+            for c in cuotas_actual
+            if c.moneda == "ARS" and not c.pagada
+        ),
+        total_saldo_arrastrado_ars,
+        total_deuda_vencida_ars,
+        total_a_pagar_ars,
+    )
+    minimo_usd = pago_minimo_estimado(
+        (
+            (c.monto, c.total_cuotas, c.descripcion, c.subcategoria_nombre)
+            for c in cuotas_actual
+            if c.moneda == "USD" and not c.pagada
+        ),
+        total_saldo_arrastrado_usd,
+        total_deuda_vencida_usd,
+        total_a_pagar_usd,
+    )
 
-    minimo_usd = Decimal("0")
-    for c in cuotas_actual:
-        if c.moneda == "USD" and not c.pagada:
-            sub_nom = (c.subcategoria_nombre or "").lower()
-            desc_nom = (c.descripcion or "").lower()
-            es_cargo_interes = any(k in sub_nom or k in desc_nom for k in ["interes", "comision", "cargo", "impuesto"])
-            if es_cargo_interes:
-                minimo_usd += c.monto
-            elif c.total_cuotas == 1:
-                minimo_usd += c.monto * Decimal("0.10")
-            else:
-                minimo_usd += c.monto * Decimal("0.60")
-    minimo_usd += total_saldo_arrastrado_usd * Decimal("0.10")
-    minimo_usd += total_deuda_vencida_usd
-    minimo_usd = min(minimo_usd, total_a_pagar_usd)
-    minimo_usd = max(Decimal("0"), minimo_usd).quantize(Decimal("0.01"))
-
-    pago_minimo_estimado = minimo_ars if tarjeta_moneda_str == "ARS" else minimo_usd
+    pago_minimo_tarjeta = minimo_ars if tarjeta_moneda_str == "ARS" else minimo_usd
 
     # Tarea 2.5: Cotización oficial y percepción para el total en dólares
     cot_oficial_val, _ = cotizacion_pesificacion(db, hoy, fecha_vencimiento_proximo)
@@ -523,7 +542,7 @@ def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preload
         saldo_arrastrado_impago=total_saldo_arrastrado,
         items_saldo_arrastrado=items_saldo,
         total_a_pagar_resumen_actual=total_a_pagar_resumen_actual,
-        pago_minimo_estimado=pago_minimo_estimado,
+        pago_minimo_estimado=pago_minimo_tarjeta,
         pago_minimo_es_estimado=True,
         pago_minimo_aclaracion="Monto de referencia orientativo. El valor definitivo lo establece la entidad bancaria en el resumen de cuenta.",
         total_actual_ars=total_actual_ars,
@@ -539,3 +558,39 @@ def calcular_resumen_actual(db: Session, tarjeta: TarjetaCredito, cuotas_preload
         resumenes_anteriores=resumenes_anteriores
     )
 
+
+def tiene_pago_confirmado_en_moneda(
+    db: Session,
+    tarjeta_id: UUID,
+    vencimiento: date,
+    moneda: Moneda,
+) -> bool:
+    """Indica si ese vencimiento y moneda ya tienen un pago confirmado."""
+    return (
+        db.query(Transaccion.id)
+        .filter(
+            Transaccion.tarjeta_id == tarjeta_id,
+            Transaccion.pago_resumen_vencimiento == vencimiento,
+            Transaccion.tipo == TipoTransaccion.EGRESO,
+            or_(
+                Transaccion.estado_verificacion == EstadoVerificacionTransaccion.CONFIRMADA,
+                Transaccion.estado_verificacion.is_(None),
+            ),
+            or_(
+                Transaccion.moneda_original == moneda,
+                and_(
+                    Transaccion.moneda_original.is_(None),
+                    Transaccion.moneda == moneda,
+                ),
+            ),
+        )
+        .first()
+        is not None
+    )
+
+
+def tiene_impuesto_aparte(db: Session, pago_id: UUID) -> bool:
+    """Pago viejo de dólares con pesos que guardó el impuesto en su propio renglón."""
+    return (
+        db.query(Transaccion.id).filter(Transaccion.pago_origen_id == pago_id).first() is not None
+    )

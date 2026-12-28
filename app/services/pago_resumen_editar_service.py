@@ -27,6 +27,7 @@ from app.models.transaccion import (
 from app.models.usuario import Moneda
 from app.schemas.transaccion import PagoResumenRead, TransaccionUpdate
 from app.services import fecha_pago_tarjeta_service, pago_resumen_service, transaccion_service
+from app.services.pesificacion_service import TIPO_INFORMADO
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.utils.formato import formatear_monto
 
@@ -365,7 +366,7 @@ def aplicar_edicion_moneda_original(
             extra = repartir_monto(db, pago, dolares_viejos, cambio_moneda=False)
             if extra > Decimal("0"):
                 raise _error_supera_deuda(dolares_nuevos, extra, moneda_deuda)
-        elif cambio_fecha:
+        else:
             cambiar_fecha_pago(db, pago)
 
         for vinc in edicion.percepciones:
@@ -388,13 +389,17 @@ def aplicar_edicion_moneda_original(
             if viejo_txt in pago.descripcion:
                 nuevo_txt = f"({formatear_monto(dolares_nuevos, moneda_deuda)})"
                 pago.descripcion = pago.descripcion.replace(viejo_txt, nuevo_txt)
-    elif cambio_fecha:
+    elif cambio_fecha and not cambio_pesos:
         cambiar_fecha_pago(db, pago)
 
     if (cambio_pesos or cambio_dolares) and pago.monto_original:
         pago.cotizacion_aplicada = (
             Decimal(pago.monto) / Decimal(pago.monto_original)
         ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+    if cambio_pesos:
+        pago.tipo_dolar_usado = TIPO_INFORMADO
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, {pago.id})
 
 
 def ajustar_diferencia(

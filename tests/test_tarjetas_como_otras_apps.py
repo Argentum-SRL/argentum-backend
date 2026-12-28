@@ -323,7 +323,7 @@ def test_deuda_en_dolares_pagada_en_pesos(db, e, monkeypatch, real, pesos, debe)
         db, v.uid, v.tarjeta.id, fecha_pago=venc, fecha_resumen=venc, billetera_id=cuenta.id, moneda=Moneda.USD,
         pesificar=True, cotizacion_personalizada=D(1000), monto_pesos_personalizado=D(60000), monto_percepcion_personalizado=D(18000))
     (sobra,) = ver(v, mala)
-    assert (sobra.moneda, sobra.monto_total, sobra.monto_necesario, sobra.en_pesos) == (Moneda.USD, 60, 40, 60000)
+    assert (sobra.moneda, sobra.monto_total, sobra.monto_necesario, sobra.en_pesos) == (Moneda.USD, 60, 40, 78000)
     borrar(v, mala, (pago, real))
     db.expire_all()
     assert (antes - D(cuenta.saldo_actual), v.deuda()) == (pesos, debe)
@@ -418,7 +418,7 @@ def test_rutas_tarjeta_archivada(db, e, monkeypatch, cliente):  # noqa: F811
     v.comprar(OCTUBRE, "60000", cuotas=3)
     v.pagar(OCTUBRE)
     ruta = f"/tarjetas/{v.tarjeta.id}/deuda-pendiente"
-    assert cliente.get(ruta).json() == {"ars": 40000, "usd": 0}
+    assert cliente.get(ruta).json() == {"ars": 40000, "usd": 0, "suscripciones": []}
     tarjeta_service.archivar_tarjeta(db, v.uid, v.tarjeta.id)
     lista = f"/tarjetas/billetera/{v.tarjeta.billetera_id}"
 

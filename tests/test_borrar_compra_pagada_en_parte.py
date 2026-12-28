@@ -188,7 +188,7 @@ def test_dolares_pagados_en_pesos(db: Session):
     borrar_compra(caso, segunda)
     assert caso.deuda(USD) == D("50")
     db.refresh(pago)
-    assert (D(pago.monto), D(pago.monto_original)) == (D("75000"), D("50"))
+    assert (D(pago.monto), D(pago.monto_original)) == (D("97500"), D("50"))  # 1.500 más el 30%
     assert plata(caso) == antes
 
 

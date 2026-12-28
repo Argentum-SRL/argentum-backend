@@ -3,6 +3,7 @@ Editar un pago del resumen en dólares hecho con pesos.
 
 Regla: la deuda en dólares se mueve lo mismo que los dólares del pago; los pesos son lo que salió de la cuenta.
 La web manda los dólares en monto_original y los pesos en monto.
+Son pagos viejos, con la percepción en su propio movimiento: los nuevos están en test_dolares_pagados_con_pesos.
 """
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera
 from app.models.transaccion import Transaccion
-from app.services import dolar_service, pago_resumen_editar_service
+from app.schemas.transaccion import TransaccionCreate
+from app.services import dolar_service, pago_resumen_editar_service, transaccion_service
 from tests.test_pago_resumen_adelantado import db_fixture, setup_sqlite_compat
 from tests.test_pago_resumen_editar import COMO, editar, salio
 from tests.test_pagos_parciales_resumen import ARS, USD, Caso, _hoy_fijo
@@ -30,7 +32,14 @@ def armar(db: Session, dolares="40"):
     """Deuda de US$ 100 y un pago en pesos, a 1.000 pesos por dólar, con la percepción aparte."""
     caso = Caso(db)
     caso.compra(0, "100", USD)
-    return caso, caso.pagar(0, dolares, USD, pesificar=True, cotizacion_personalizada=D("1000"))
+    pago = caso.pagar(0, dolares, USD, pesificar=True, total_pesos=D(dolares) * 1000)
+    transaccion_service.crear_transaccion(db, caso.u.id, TransaccionCreate(
+        tipo=pago.tipo, monto=D(dolares) * 300, moneda=ARS, fecha=pago.fecha, descripcion="Percepción compras exterior",
+        categoria_id=pago.categoria_id, subcategoria_id=pago.subcategoria_id, metodo_pago=pago.metodo_pago,
+        billetera_id=pago.billetera_id, tarjeta_id=pago.tarjeta_id, pago_origen_id=pago.id))
+    pago.tipo_dolar_usado = "oficial"
+    db.commit()
+    return caso, pago
 
 
 def percepcion(caso: Caso, pago):

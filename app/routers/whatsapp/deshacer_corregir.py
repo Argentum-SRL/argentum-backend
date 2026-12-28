@@ -71,11 +71,9 @@ from app.services.definiciones_service import (
     es_espejo,
     naturaleza,
 )
+from app.services.compra_pagada_service import borrar_compra
 from app.services.evento_service import emitir_evento_actualizacion
-from app.services.transaccion_service import (
-    actualizar_transaccion,
-    eliminar_transaccion,
-)
+from app.services.transaccion_service import actualizar_transaccion
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto
@@ -219,9 +217,13 @@ def _confirmar_propuesta_deshacer(
             sust_l = "ingreso" if cant_eliminados == 1 else "ingresos"
         else:
             sust_l = "movimientos"
+        tx_ids_lote = [t.id for t in txs]
+        primer_tx = txs[0]
         try:
-            for t in txs:
-                eliminar_transaccion(db, usuario.id, t.id, commit=False)
+            quedo_de_mas = False
+            for t_id in tx_ids_lote:
+                if borrar_compra(db, usuario.id, t_id):
+                    quedo_de_mas = True
             conv_undo.accion_ejecutada = f"deshecho:lote:{','.join(str(x) for x in lote_uuids)}"
             emitir_evento_actualizacion(db, usuario.id, "transacciones")
             emitir_evento_actualizacion(db, usuario.id, "billeteras")
@@ -230,7 +232,10 @@ def _confirmar_propuesta_deshacer(
             db.rollback()
             logger.error(f"Error al borrar lote de transacciones: {e}")
             return None, "Hubo un problema y no borré nada. Probá de nuevo en un rato.", False
-        return txs[0], f"Listo, borré los {cant_eliminados} {sust_l}.", False
+        msg_lote = f"Listo, borré los {cant_eliminados} {sust_l}."
+        if quedo_de_mas:
+            msg_lote += "\nQuedó de más en el pago del resumen: corregilo en miargentum.com"
+        return primer_tx, msg_lote, False
 
     tr_ids = entidades.get("transferencia_ids")
     if tr_ids:
@@ -370,7 +375,7 @@ def _confirmar_propuesta_deshacer(
                 return None, "Hubo un problema y no borré nada. Probá de nuevo en un rato.", False
 
     try:
-        eliminar_transaccion(db, usuario.id, tx.id, commit=False)
+        quedo_de_mas = borrar_compra(db, usuario.id, tx_id)
         conv_undo.accion_ejecutada = f"deshecho:{tx_id}"
         emitir_evento_actualizacion(db, usuario.id, "transacciones")
         emitir_evento_actualizacion(db, usuario.id, "billeteras")
@@ -380,7 +385,10 @@ def _confirmar_propuesta_deshacer(
         logger.error(f"Error al borrar transacción {tx_id}: {e}")
         return None, "Hubo un problema y no borré nada. Probá de nuevo en un rato.", False
 
-    return tx, "Listo, lo borré.", False
+    msg_borrado = "Listo, lo borré."
+    if quedo_de_mas:
+        msg_borrado += "\nQuedó de más en el pago del resumen: corregilo en miargentum.com"
+    return tx, msg_borrado, False
 
 
 def _confirmar_propuesta_corregir(

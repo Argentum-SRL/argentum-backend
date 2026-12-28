@@ -321,6 +321,11 @@ def _job_vencimientos_tarjetas():
             )
             return
         lock_adquirido = True
+        try:
+            from app.services.debito_automatico_service import procesar_debitos_automaticos
+            procesar_debitos_automaticos(db)
+        except Exception:
+            logger.exception("Error al procesar débitos automáticos de tarjetas")
         procesar_vencimientos_tarjetas(db)
         try:
             from app.services.reintegro_service import notificar_reintegros_pendientes

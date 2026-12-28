@@ -1,11 +1,12 @@
 import logging
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 from calendar import monthrange
 from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
-from sqlalchemy import extract
+from sqlalchemy import and_, extract, or_
 from sqlalchemy.orm import Session, joinedload
 
 logger = logging.getLogger(__name__)
@@ -15,7 +16,11 @@ from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
 from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
 from app.models.billetera import Billetera
-from app.models.transaccion import Transaccion
+from app.models.transaccion import (
+    EstadoVerificacionTransaccion,
+    TipoTransaccion,
+    Transaccion,
+)
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.cuota import Cuota
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, EstadoSaldoArrastrado
@@ -203,13 +208,55 @@ def obtener_resumen_impago(db: Session, tarjeta: TarjetaCredito) -> dict | None:
     }
 
 
+def _paga_dolares_con_por_tarjeta(
+    db: Session,
+    tarjeta_ids: list[UUID],
+) -> dict[UUID, Literal["pesos", "dolares"] | None]:
+    """Con qué se pagó la última vez la parte en dólares de cada tarjeta ('pesos', 'dolares' o None)."""
+    if not tarjeta_ids:
+        return {}
+    filas = (
+        db.query(
+            Transaccion.tarjeta_id,
+            Transaccion.moneda_original,
+        )
+        .filter(
+            Transaccion.tarjeta_id.in_(tarjeta_ids),
+            Transaccion.pago_resumen_vencimiento.is_not(None),
+            Transaccion.tipo == TipoTransaccion.EGRESO,
+            or_(
+                Transaccion.estado_verificacion == EstadoVerificacionTransaccion.CONFIRMADA,
+                Transaccion.estado_verificacion.is_(None),
+            ),
+            or_(
+                Transaccion.moneda_original == Moneda.USD,
+                and_(
+                    Transaccion.moneda_original.is_(None),
+                    Transaccion.moneda == Moneda.USD,
+                ),
+            ),
+        )
+        .order_by(Transaccion.fecha.desc(), Transaccion.fecha_creacion.desc())
+        .all()
+    )
+    resultado: dict[UUID, Literal["pesos", "dolares"] | None] = {
+        tid: None for tid in tarjeta_ids
+    }
+    for tid, mon_orig in filas:
+        if tid in resultado and resultado[tid] is None:
+            resultado[tid] = "pesos" if mon_orig == Moneda.USD else "dolares"
+    return resultado
+
+
 def obtener_tarjetas(db: Session, usuario_id: UUID) -> list[TarjetaCredito]:
     tarjetas = db.query(TarjetaCredito).filter(
         TarjetaCredito.usuario_id == usuario_id,
         TarjetaCredito.estado == EstadoTarjeta.ACTIVA
     ).all()
+    modos_usd = _paga_dolares_con_por_tarjeta(db, [t.id for t in tarjetas])
     for t in tarjetas:
         t.resumen_impago = obtener_resumen_impago(db, t)
+        t.paga_dolares_con = modos_usd.get(t.id)
     return tarjetas
 
 
@@ -231,8 +278,10 @@ def obtener_tarjetas_por_billetera(
     ).all()
     if con_deuda:
         tarjetas.sort(key=lambda t: t.estado == EstadoTarjeta.ARCHIVADA)
+    modos_usd = _paga_dolares_con_por_tarjeta(db, [t.id for t in tarjetas])
     for t in tarjetas:
         t.resumen_impago = obtener_resumen_impago(db, t)
+        t.paga_dolares_con = modos_usd.get(t.id)
     return tarjetas
 
 
@@ -243,6 +292,7 @@ def obtener_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID) -> TarjetaC
     ).first()
     if t:
         t.resumen_impago = obtener_resumen_impago(db, t)
+        t.paga_dolares_con = _paga_dolares_con_por_tarjeta(db, [t.id]).get(t.id)
     return t
 
 
@@ -355,6 +405,11 @@ def actualizar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID, data: Ta
                 detail="No podés cambiar la moneda de una tarjeta que ya tiene transacciones registradas."
             )
 
+    from app.services import debito_automatico_service
+
+    if any(k in update_data for k in debito_automatico_service.CAMPOS_DEBITO_AUTOMATICO):
+        debito_automatico_service.validar_y_preparar(db, tarjeta, update_data)
+
     fechas_cambiaron = False
     regla_dict = None
 
@@ -400,8 +455,14 @@ def actualizar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID, data: Ta
             tarjeta.dia_vencimiento = regla_dict["dia_vencimiento"]
 
         for key, value in update_data.items():
-            if key not in ("proximo_cierre", "proximo_vencimiento", "ultimo_cierre"):
-                setattr(tarjeta, key, value)
+            if key in ("proximo_cierre", "proximo_vencimiento", "ultimo_cierre"):
+                continue
+            if (
+                key in ("debito_automatico", "debito_automatico_monto", "debito_automatico_dolares")
+                and value is None
+            ):
+                continue
+            setattr(tarjeta, key, value)
 
         if fechas_cambiaron:
             # Decisión 2A: el banco cambió las fechas para siempre, así que se

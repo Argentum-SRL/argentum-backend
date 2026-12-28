@@ -35,6 +35,8 @@ class MovimientoItem(BaseModel):
     reintegro: Optional[ReintegroRead] = None
     titulo: str = ""
     iconos: List[str] = Field(default_factory=list)
+    # Compra en dólares con tarjeta pagada con pesos: los dólares que costó
+    monto_dolares: Optional[DecimalJSON] = None
     # Compra con tarjeta en un pago: día en que va a contar (solo mientras no cuenta) y día de la compra
     cuenta_el: Optional[date] = None
     fecha_compra: Optional[date] = None

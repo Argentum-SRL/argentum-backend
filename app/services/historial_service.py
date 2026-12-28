@@ -39,6 +39,7 @@ from app.models.transaccion import (
     Transaccion,
 )
 from app.models.transferencia_interna import TransferenciaInterna
+from app.models.usuario import Moneda
 from app.schemas.movimiento import (
     MovimientoItem,
     MovimientosResponse,
@@ -64,6 +65,7 @@ from app.services.definiciones_service import (
     naturaleza,
     visible_en_historial,
 )
+from app.services.pesificacion_service import TIPO_ESTIMADO
 from app.services.saldo_billetera_service import (
     fecha_punto_partida,
     movimiento_anterior_al_saldo,
@@ -73,6 +75,7 @@ from app.services.transaccion_service import (
     precargar_espejos_reintegro,
 )
 from app.utils.fecha import hoy_argentina
+from app.utils.formato import formatear_monto
 
 # Constantes de etiquetas para movimientos no transaccionales
 ETIQUETA_TRANSFERENCIA = ("Transferencia", "nada", "Entre tus cuentas: no es gasto ni ingreso")
@@ -161,14 +164,25 @@ def listar_movimientos(
         if p.grupo_cuotas_id is not None
     }
 
-    # Mapeo de número de cuota y cantidad total
+    # Mapeo de número de cuota, cantidad total y cuotas en dólares con tarjeta
     cuotas_info_rows = db.execute(
-        select(Cuota.transaccion_id, Cuota.numero_cuota, GrupoCuotas.cantidad_cuotas)
+        select(
+            Cuota.transaccion_id,
+            Cuota.numero_cuota,
+            GrupoCuotas.cantidad_cuotas,
+            GrupoCuotas.moneda,
+            GrupoCuotas.tarjeta_id,
+        )
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
         .where(GrupoCuotas.usuario_id == usuario_id)
     ).all()
     cuotas_info_map: Dict[UUID, tuple[int, int]] = {
         r[0]: (r[1], r[2]) for r in cuotas_info_rows
+    }
+    cuotas_grupo_usd_tarjeta: set[UUID] = {
+        r[0]
+        for r in cuotas_info_rows
+        if r[4] is not None and r[3] == Moneda.USD
     }
 
     # Mapeo de metas para nombres de metas
@@ -365,6 +379,21 @@ def listar_movimientos(
                 if etiqueta != "Por confirmar":
                     aclaracion = f"Cuenta el {tx.fecha.day}/{tx.fecha:%m}"
 
+        monto_dolares = None
+        if (
+            naturaleza(tx) is Naturaleza.CUOTA_HIJA
+            and tx.id in cuotas_grupo_usd_tarjeta
+            and tx.moneda == Moneda.ARS
+            and tx.moneda_original == Moneda.USD
+            and tx.monto_original is not None
+        ):
+            monto_dolares = abs(Decimal(str(tx.monto_original)))
+            usd_fmt = formatear_monto(monto_dolares, Moneda.USD)
+            nota_pesos = f"{usd_fmt} pagados con pesos"
+            if tx.tipo_dolar_usado == TIPO_ESTIMADO:
+                nota_pesos += " (estimado)"
+            aclaracion = f"{aclaracion} · {nota_pesos}" if aclaracion else nota_pesos
+
         # Descripción y cuota texto
         cuota_texto = None
         descripcion = tx.descripcion or "Transacción"
@@ -428,6 +457,7 @@ def listar_movimientos(
             "id": f"transaccion:{tx.id}",
             "clase": "transaccion",
             "fecha": fecha_mov,
+            "monto_dolares": monto_dolares,
             "cuenta_el": cuenta_el,
             "fecha_compra": fecha_compra,
             "fecha_creacion": tx.fecha_creacion,
@@ -976,6 +1006,7 @@ def listar_movimientos(
             moneda_destino=m_item["moneda_destino"],
             transaccion=tx_read,
             reintegro=m_item.get("reintegro"),
+            monto_dolares=m_item.get("monto_dolares"),
             cuenta_el=m_item.get("cuenta_el"),
             fecha_compra=m_item.get("fecha_compra"),
             titulo=m_item.get("titulo", m_item["descripcion"]),

@@ -106,6 +106,13 @@ N20 Recordatorio de una deuda o un cobro (CUOTA_VENCE, 7.1 T5; los días antes q
   Lo que una persona quedó en devolverte: {nombre} quedó en devolverte {cuándo}: {monto}.
   A la otra persona nunca se le escribe.
 
+N21 Débito automático de la tarjeta (CUOTA_VENCE, 28/12/2026; el día del vencimiento, si la persona lo prendió; deep_link a la billetera de la tarjeta; {monto} en la moneda en que salió la plata; con dos cuentas, "{cuenta} y {cuenta}"):
+  Se anotó el pago de tu {tarjeta}: {monto}.
+  Salió de {cuenta}. Si no fue así, borralo.
+  Pago mínimo: Se anotó el pago mínimo de tu {tarjeta}: {monto} (estimado).
+  Dólares pagados con pesos: Se anotó el pago de tu {tarjeta}: {monto} (estimado).
+  En los dos estimados, segundo renglón: Salió de {cuenta}. Si te cobraron otro monto, corregilo.
+
 Los datos de las plantillas de Meta (datos_template) no cambian: las plantillas viven en Meta.
 
 
@@ -116,7 +123,7 @@ E. CARTELITOS
 3. Cartelito de un aviso que llega: muestra solo el título (primer renglón) del aviso.
 4. Cartelito con botón (action): el botón dice la acción con una palabra ("Deshacer").
 5. Errores del servidor (backend): todo texto que el servidor manda como error a la web cumple estas reglas: el detail de HTTPException, el message de un error con el formato del proyecto ({"error": {"message": ...}}), los mensajes de los manejadores de errores de app/main.py, las constantes que se usan como detail y los mensajes de las excepciones que un router devuelve con str(e). Los textos de cada error están en TABLA_ERRORES_SERVIDOR.txt del backend.
-6. Compra con tarjeta en un pago, en la lista de Transacciones y en Inicio (src/utils/cuentaTarjeta.ts): "Cuenta el {d/mm}" mientras no suma y "Compra del {d/mm}" cuando ya cuenta. Es una etiqueta corta al lado de la categoría: sin punto final.
+6. Compra con tarjeta en un pago, en la lista de Transacciones y en Inicio (src/utils/cuentaTarjeta.ts): "Cuenta el {d/mm}" mientras no suma y "Compra del {d/mm}" cuando ya cuenta. Es una etiqueta corta al lado de la categoría: sin punto final. Si se compró en dólares y se pagó con pesos, el monto va en pesos y la etiqueta suma los dólares: "Compra del {d/mm} · {dólares}", o solo los dólares en una cuota. En el detalle de la compra: "Pagado con pesos: {pesos}", con "(estimado)" si no se cargó cuánto salió.
 
 
 F. CÓMO SE GUARDA Y SE MUESTRA UN AVISO

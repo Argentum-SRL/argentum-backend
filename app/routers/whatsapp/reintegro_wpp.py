@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.core.jerga import sufijo_multiplicador_rx
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
-from app.models.transaccion import Transaccion
+from app.models.transaccion import MetodoPago, Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.core.reglas_texto_wpp import ejemplo_wpp, fecha_corta_wpp
 from app.routers.whatsapp.parsers import _parsear_monto_argentino
@@ -315,10 +315,30 @@ def registrar_reintegro_wpp(
     nombre = nombre_compra(compra)
     monto_fmt = formatear_monto(monto_final, Moneda.ARS, con_decimales=False)
     ex_b = ejemplo_wpp("borrá eso")
-    texto = (
-        f"Listo, anoté el reintegro de {monto_fmt} de {nombre}{f_str}.\n"
-        f"Si no era esa compra, decime {ex_b}."
-    )
+    destino: str | None = None
+    billetera_destino = None
+    if compra.metodo_pago == MetodoPago.CREDITO and compra.tarjeta_id is not None:
+        dest_rec, cuenta_rec = reintegro_service.destino_recordado(
+            db, usuario.id, compra.tarjeta_id
+        )
+        if (
+            dest_rec == "cuenta"
+            and cuenta_rec is not None
+            and cuenta_rec.moneda == compra.moneda
+        ):
+            destino = "cuenta"
+            billetera_destino = cuenta_rec
+        else:
+            destino = "resumen"
+
+    if billetera_destino is not None:
+        cuenta_txt = billetera_destino.nombre_visible
+        primera_linea = (
+            f"Listo, anoté el reintegro de {monto_fmt} de {nombre}{f_str} en {cuenta_txt}."
+        )
+    else:
+        primera_linea = f"Listo, anoté el reintegro de {monto_fmt} de {nombre}{f_str}."
+    texto = f"{primera_linea}\nSi no era esa compra, decime {ex_b}."
 
     try:
         reintegro_service.registrar_o_actualizar_reintegro(
@@ -329,6 +349,8 @@ def registrar_reintegro_wpp(
             recibido=True,
             fecha_recibido=hoy_argentina(),
             commit=False,
+            destino=destino,
+            billetera_id=billetera_destino.id if billetera_destino is not None else None,
         )
         nueva_conv = ConversacionWpp(
             usuario_id=usuario.id,

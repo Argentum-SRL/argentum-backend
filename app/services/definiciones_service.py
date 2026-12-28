@@ -159,6 +159,11 @@ def es_espejo(tx: Any) -> bool:
     return hasattr(tx, "reintegro_de_id") and tx.reintegro_de_id is not None
 
 
+def compra_del_espejo(tx: Any) -> Optional[UUID]:
+    """Compra a la que pertenece un reintegro o devolución; None si no es un espejo."""
+    return tx.reintegro_de_id if es_espejo(tx) else None
+
+
 def es_devolucion_parte(tx: Any) -> bool:
     """Indica si una fila es espejo de devolución parcial ('parte')."""
     return es_espejo(tx) and hasattr(tx, "tipo_espejo") and tx.tipo_espejo == "parte"
