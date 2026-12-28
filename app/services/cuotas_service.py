@@ -774,6 +774,19 @@ def igualar_compra_y_cuotas(
     db.flush()
 
 
+def _cambiar_presupuesto(db: Session, compra: Transaccion, data: GrupoCuotasUpdate) -> None:
+    """El presupuesto elegido para la compra, con las mismas reglas que al editar el movimiento."""
+    from app.services.transaccion_service import _validar_y_normalizar_presupuesto
+
+    compra.presupuesto_id, compra.excluir_presupuestos = _validar_y_normalizar_presupuesto(
+        db, compra.usuario_id, compra.tipo, data.presupuesto_id, data.excluir_presupuestos
+    )
+    for espejo in espejos_que_siguen(db, compra):
+        espejo.presupuesto_id = compra.presupuesto_id
+        espejo.excluir_presupuestos = compra.excluir_presupuestos
+    igualar_compra_y_cuotas(db, compra, {"presupuesto_id"})
+
+
 def actualizar_grupo(
     db: Session,
     grupo: GrupoCuotas,
@@ -953,6 +966,9 @@ def actualizar_grupo(
             if (grupo.cantidad_cuotas == 1 or not c.pagada) and c.transaccion:
                 c.transaccion.categoria_id = data.categoria_id
                 c.transaccion.subcategoria_id = data.subcategoria_id
+
+    if grupo.transaccion_padre and {"presupuesto_id", "excluir_presupuestos"} & data.model_fields_set:
+        _cambiar_presupuesto(db, grupo.transaccion_padre, data)
 
     if "precio_contado" in data.model_fields_set:
         grupo.precio_contado = data.precio_contado

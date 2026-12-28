@@ -156,6 +156,8 @@ def mapear_grupo_resumen(
         "estado": grupo.estado.value if hasattr(grupo.estado, "value") else str(grupo.estado),
         "categoria_id": categoria_id,
         "subcategoria_id": subcategoria_id,
+        "presupuesto_id": grupo.transaccion_padre.presupuesto_id if grupo.transaccion_padre else None,
+        "excluir_presupuestos": bool(grupo.transaccion_padre and grupo.transaccion_padre.excluir_presupuestos),
         "suscripcion_id": suscripcion_id,
         "reintegro": grupo.transaccion_padre.reintegro if grupo.transaccion_padre else None,
         "precio_contado": grupo.precio_contado,

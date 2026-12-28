@@ -10,12 +10,14 @@ from decimal import Decimal as D
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import EstadoVerificacionTransaccion, MetodoPago, TipoTransaccion, Transaccion
 from app.models.usuario import Moneda
+from app.routers.grupos_cuotas import mapear_grupo_resumen
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
 from app.schemas.transaccion import InfoCuotas, TransaccionCreate
 from app.services import cuotas_service, que_es_plata_service, reintegro_service, transaccion_service
@@ -67,7 +69,9 @@ def test_prepagar_con_una_paga(db, e, dos, monkeypatch):
 
 # --- Cambiar categoría o presupuesto con una cuota paga -----------------------------------------------------
 def _cambiar(db, e, compra, viaje, que):
-    if que == "presupuesto":
+    if que == "presupuesto desde cuotas":
+        cuotas_service.actualizar_grupo(db, _grupo(db, compra), GrupoCuotasUpdate(presupuesto_id=viaje.id))
+    elif que == "presupuesto":
         editar(db, e, compra, presupuesto_id=viaje.id, excluir_presupuestos=False)
     elif que == "categoria":
         editar(db, e, compra, categoria_id=e["salud"].id, subcategoria_id=None)
@@ -82,14 +86,14 @@ def salud_o_viaje(db, e, dos):
     return super_, viaje, crear(db, e, "Salud", [e["salud"]])
 
 
-QUE = ["presupuesto", "categoria", "categoria desde cuotas"]
+QUE = ["presupuesto", "presupuesto desde cuotas", "categoria", "categoria desde cuotas"]
 
 
 @pytest.mark.parametrize("que", QUE)
 def test_lo_que_ya_se_pago_queda_junto(db, e, salud_o_viaje, monkeypatch, que):
     """30.000 en 3 con 5.000 de reintegro y una paga: Súper sigue en 5.000 y el nuevo arranca en la próxima."""
     super_, viaje, salud = salud_o_viaje
-    nuevo = viaje if que == "presupuesto" else salud
+    nuevo = viaje if que.startswith("presupuesto") else salud
     compra = comprar(db, e, COMPRA, "30000", cuotas=3)
     _reintegrar(db, e, compra)
     fijar_hoy(monkeypatch, VENCE)
@@ -104,7 +108,7 @@ def test_lo_que_ya_se_pago_queda_junto(db, e, salud_o_viaje, monkeypatch, que):
 @pytest.mark.parametrize("que", QUE)
 def test_el_reintegro_que_falta_descontar_va_con_las_que_faltan(db, e, salud_o_viaje, monkeypatch, que):
     super_, viaje, salud = salud_o_viaje
-    nuevo = viaje if que == "presupuesto" else salud
+    nuevo = viaje if que.startswith("presupuesto") else salud
     compra = comprar(db, e, COMPRA, "30000", cuotas=3)
     fijar_hoy(monkeypatch, VENCE)
     pagar(db, e, VENCE)
@@ -132,7 +136,7 @@ def test_la_parte_que_ya_devolvio_otro(db, e, salud_o_viaje, monkeypatch, que):
     antes = usado(db, super_, VENCE)
     _cambiar(db, e, compra, viaje, que)
     assert usado(db, super_, VENCE) == antes == D(2000)
-    assert usado(db, viaje if que == "presupuesto" else salud, VENCE) == 0
+    assert usado(db, viaje if que.startswith("presupuesto") else salud, VENCE) == 0
 
 
 @pytest.mark.parametrize("que", QUE)
@@ -143,6 +147,43 @@ def test_en_un_pago_va_todo_junto_aunque_este_paga(db, e, salud_o_viaje, monkeyp
     fijar_hoy(monkeypatch, VENCE)
     pagar(db, e, VENCE)
     _cambiar(db, e, compra, viaje, que)
-    assert (usado(db, super_, VENCE), usado(db, viaje if que == "presupuesto" else salud, VENCE)) == (0, D(25000))
+    assert (usado(db, super_, VENCE), usado(db, viaje if que.startswith("presupuesto") else salud, VENCE)) == (0, D(25000))
     ligados = db.execute(select(Transaccion).where(Transaccion.reintegro_de_id == compra.id)).scalars().all()
     assert {(t.categoria_id, t.presupuesto_id) for t in ligados} == {(compra.categoria_id, compra.presupuesto_id)}
+
+
+# --- El presupuesto desde el detalle de la compra (web) --------------------------------------------------
+@pytest.mark.parametrize("cuotas", [1, 3])
+def test_el_presupuesto_se_cambia_desde_el_detalle(db, e, dos, monkeypatch, cuotas):
+    super_, viaje = dos
+    compra = comprar(db, e, COMPRA, "30000", cuotas=cuotas)
+    grupo, cuota = _grupo(db, compra), D(30000) / cuotas
+
+    def cambiar(**datos):
+        cuotas_service.actualizar_grupo(db, grupo, GrupoCuotasUpdate(**datos))
+        ve = mapear_grupo_resumen(db, grupo)
+        return ve["presupuesto_id"], ve["excluir_presupuestos"], usado(db, super_, VENCE), usado(db, viaje, VENCE)
+
+    fijar_hoy(monkeypatch, VENCE)
+    assert cambiar(descripcion="Hotel") == (None, False, cuota, 0)
+    assert cambiar(presupuesto_id=viaje.id, excluir_presupuestos=False) == (viaje.id, False, 0, cuota)
+    assert cambiar(descripcion="Hotel 2") == (viaje.id, False, 0, cuota)  # sin mandarlo no cambia
+    assert cambiar(presupuesto_id=None, excluir_presupuestos=True) == (None, True, 0, 0)
+    assert cambiar(presupuesto_id=None, excluir_presupuestos=False) == (None, False, cuota, 0)
+
+
+def test_junto_con_la_fecha_el_monto_y_la_categoria(db, e, dos, monkeypatch):
+    super_, viaje = dos
+    compra = comprar(db, e, COMPRA, "30000", cuotas=3)
+    cuotas_service.actualizar_grupo(db, _grupo(db, compra), GrupoCuotasUpdate(
+        presupuesto_id=viaje.id, fecha_referencia=date(2026, 11, 12), monto_total_nuevo=D("60000"),
+        categoria_id=e["salud"].id))
+    fijar_hoy(monkeypatch, VENCE)
+    assert (usado(db, super_, VENCE), usado(db, viaje, VENCE)) == (0, D(20000))
+
+
+def test_un_presupuesto_ajeno_no_se_puede(db, e, dos):
+    compra = comprar(db, e, COMPRA, "30000")
+    with pytest.raises(HTTPException) as error:
+        cuotas_service.actualizar_grupo(db, _grupo(db, compra), GrupoCuotasUpdate(presupuesto_id=uuid4()))
+    assert (error.value.status_code, error.value.detail) == (404, "No se encontró ese presupuesto.")
