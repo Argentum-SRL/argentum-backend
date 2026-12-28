@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session
@@ -20,9 +21,11 @@ from app.schemas.tarjeta_credito import (
     FechasResumenBody,
     DeudaPendienteTarjeta,
     UltimoReintegroTarjeta,
+    VencidoSinPagarRead,
 )
 from app.services import (
     calendario_tarjeta_service,
+    debito_automatico_service,
     pago_resumen_service,
     reintegro_service,
     resumen_tarjeta_service,
@@ -148,6 +151,31 @@ def obtener_ultimo_reintegro(
         raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
     destino, cuenta = reintegro_service.destino_recordado(db, current_user.id, tarjeta_id)
     return UltimoReintegroTarjeta(destino=destino, billetera_id=cuenta.id if cuenta else None)
+
+
+@router.get("/{tarjeta_id}/vencidos-sin-pagar", response_model=list[VencidoSinPagarRead])
+def obtener_vencidos_sin_pagar(
+    tarjeta_id: UUID,
+    dolares: Literal["pesos", "dolares", "no"] = Query(default="pesos"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve los resúmenes ya vencidos sin pagar de la tarjeta."""
+    tarjeta = db.query(tarjeta_service.TarjetaCredito).filter(
+        tarjeta_service.TarjetaCredito.id == tarjeta_id,
+        tarjeta_service.TarjetaCredito.usuario_id == current_user.id,
+    ).first()
+    if not tarjeta:
+        raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
+    vencidos = debito_automatico_service.vencidos_para_preguntar(db, tarjeta, dolares)
+    return [
+        VencidoSinPagarRead(
+            vencimiento=v.vencimiento,
+            moneda=v.moneda,
+            monto=v.monto,
+        )
+        for v in vencidos
+    ]
 
 
 @router.get("/{tarjeta_id}/resumen", response_model=ResumenTarjeta)

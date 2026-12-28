@@ -37,6 +37,17 @@ OPCIONES = ("me_pagaron", "parte_de_gasto", "paso_por_mi_cuenta")
 TEXTO_PLATA_DE_DEUDA = "Esta plata es de una deuda. Se cambia desde Deudas."
 
 
+def _monto_espejo_en_moneda_compra(compra: Transaccion, espejo: Transaccion) -> Decimal:
+    """Devuelve el monto del espejo expresado en la moneda de la compra."""
+    if espejo.moneda != compra.moneda:
+        return (
+            Decimal(str(compra.reintegro_esperado))
+            if compra.reintegro_esperado is not None
+            else Decimal("0")
+        )
+    return abs(Decimal(str(espejo.monto)))
+
+
 def gastos_para_vincular(
     db: Session,
     usuario_id: UUID,
@@ -112,7 +123,7 @@ def gastos_para_vincular(
         if c.espejos_reintegro:
             for esp in c.espejos_reintegro:
                 if not getattr(esp, "es_cuota_hija", False):
-                    suma_espejos += abs(Decimal(str(esp.monto)))
+                    suma_espejos += _monto_espejo_en_moneda_compra(c, esp)
         disponible = c.monto - suma_espejos
         if disponible >= monto:
             resultado.append({
@@ -302,7 +313,7 @@ def responder(
         if gasto.espejos_reintegro:
             for esp in gasto.espejos_reintegro:
                 if not getattr(esp, "es_cuota_hija", False) and esp.id != tx.id:
-                    suma_espejos += abs(Decimal(str(esp.monto)))
+                    suma_espejos += _monto_espejo_en_moneda_compra(gasto, esp)
         disponible_gasto = gasto.monto - suma_espejos
 
         monto_este = abs(Decimal(str(tx.monto)))

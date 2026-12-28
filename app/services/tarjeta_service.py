@@ -388,6 +388,7 @@ def actualizar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID, data: Ta
         raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
     
     update_data = data.model_dump(exclude_unset=True)
+    debito_vencidos = update_data.pop("debito_automatico_vencidos", None)
 
     if "moneda" in update_data and update_data["moneda"] is not None and update_data["moneda"] != tarjeta.moneda:
         if tarjeta.billetera and update_data["moneda"] != tarjeta.billetera.moneda:
@@ -407,8 +408,11 @@ def actualizar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID, data: Ta
 
     from app.services import debito_automatico_service
 
+    debe_anotar_vencidos = False
     if any(k in update_data for k in debito_automatico_service.CAMPOS_DEBITO_AUTOMATICO):
-        debito_automatico_service.validar_y_preparar(db, tarjeta, update_data)
+        debe_anotar_vencidos = debito_automatico_service.validar_y_preparar(
+            db, tarjeta, update_data
+        )
 
     fechas_cambiaron = False
     regla_dict = None
@@ -523,6 +527,10 @@ def actualizar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID, data: Ta
                     grupos_recalcular=grupos_recalcular,
                 )
             )
+
+        if debe_anotar_vencidos and debito_vencidos == "cobrados":
+            db.flush()
+            debito_automatico_service.anotar_vencidos(db, tarjeta)
 
         db.commit()
     except Exception:

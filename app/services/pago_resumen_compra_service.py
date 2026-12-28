@@ -14,7 +14,11 @@ from app.models.cuota import Cuota
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta
 from app.models.transaccion import Transaccion
-from app.services import pago_resumen_editar_service, pago_resumen_service
+from app.services import (
+    deuda_apartada_service,
+    pago_resumen_editar_service,
+    pago_resumen_service,
+)
 from app.utils.cuotas import monto_efectivo_cuota
 
 
@@ -24,7 +28,7 @@ class _PagosSueltos:
 
     tarjeta_id: UUID
     pagos: list[Transaccion]
-    devoluciones_a_favor: set[UUID]
+    sin_tocar: set[UUID]
 
 
 def _cuotas_pagadas_en_resumen(db: Session, compra: Transaccion) -> list[Cuota]:
@@ -88,10 +92,12 @@ def soltar_pagos_de_compra(db: Session, compra: Transaccion) -> list[_PagosSuelt
     sueltos: list[_PagosSueltos] = []
     for tarjeta_id, propios in por_tarjeta.items():
         a_favor = pago_resumen_service.devoluciones_a_favor(db, tarjeta_id)
+        apartada = deuda_apartada_service.deuda_apartada(db, tarjeta_id)
         primero, *resto = propios
         otros = pago_resumen_service.deshacer_pago_resumen(db, primero, tambien={p.id for p in resto})
         pago_resumen_service._reabrir_cuotas(db, {primero.id})
-        sueltos.append(_PagosSueltos(tarjeta_id, [primero, *otros], a_favor))
+        sin_tocar = a_favor | deuda_apartada_service.sigue_apartada(db, apartada)
+        sueltos.append(_PagosSueltos(tarjeta_id, [primero, *otros], sin_tocar))
     if sueltos:
         db.flush()
     return sueltos
@@ -102,7 +108,7 @@ def reaplicar_pagos_sueltos(db: Session, sueltos: list[_PagosSueltos]) -> None:
     for suelto in sueltos:
         db.flush()
         sobra = pago_resumen_service.reaplicar_pagos(
-            db, suelto.pagos, suelto.tarjeta_id, sin_tocar=suelto.devoluciones_a_favor
+            db, suelto.pagos, suelto.tarjeta_id, sin_tocar=suelto.sin_tocar
         )
         if sobra > Decimal("0"):
             _hacer_lugar(db, suelto)
@@ -130,5 +136,5 @@ def _hacer_lugar(db: Session, suelto: _PagosSueltos) -> None:
     pago_resumen_service._reabrir_cuotas(db, {primero.id})
     db.flush()
     pago_resumen_service.reaplicar_pagos(
-        db, [primero, *otros], suelto.tarjeta_id, sin_tocar=suelto.devoluciones_a_favor
+        db, [primero, *otros], suelto.tarjeta_id, sin_tocar=suelto.sin_tocar
     )

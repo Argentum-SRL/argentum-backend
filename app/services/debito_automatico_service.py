@@ -19,7 +19,11 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.notificacion import NivelNotificacion, TipoNotificacion
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.usuario import Moneda
-from app.services import calendario_tarjeta_service, pago_resumen_service
+from app.services import (
+    calendario_tarjeta_service,
+    deuda_apartada_service,
+    pago_resumen_service,
+)
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.notificacion_service import crear_notificacion
 from app.services.pesificacion_service import TIPO_ESTIMADO
@@ -71,10 +75,10 @@ def validar_y_preparar(
     db: Session,
     tarjeta: TarjetaCredito,
     cambios: dict,
-) -> None:
+) -> bool:
     """
-    Valida cómo quedaría el débito automático de la tarjeta y, si se prende,
-    inicializa debito_automatico_ultimo para no anotar resúmenes ya vencidos.
+    Valida cómo quedaría el débito automático de la tarjeta y prepara sus fechas.
+    Devuelve True si se está prendiendo o si dólares pasa de 'no' a otra opción estando prendido.
     """
     prendido_antes = bool(tarjeta.debito_automatico)
     prendido_despues = (
@@ -83,7 +87,17 @@ def validar_y_preparar(
         else prendido_antes
     )
     if not prendido_despues:
-        return
+        return False
+
+    db.refresh(tarjeta, with_for_update=True)
+    prendido_antes = bool(tarjeta.debito_automatico)
+    prendido_despues = (
+        bool(cambios["debito_automatico"])
+        if cambios.get("debito_automatico") is not None
+        else prendido_antes
+    )
+    if not prendido_despues:
+        return False
 
     billetera_ars_id = (
         cambios["debito_automatico_billetera_id"]
@@ -97,10 +111,11 @@ def validar_y_preparar(
             detail="Elegí de qué cuenta en pesos se paga la tarjeta.",
         )
 
+    dolares_antes = tarjeta.debito_automatico_dolares
     dolares_modo = (
         cambios["debito_automatico_dolares"]
         if cambios.get("debito_automatico_dolares") is not None
-        else tarjeta.debito_automatico_dolares
+        else dolares_antes
     )
     if dolares_modo == "dolares":
         billetera_usd_id = (
@@ -119,10 +134,20 @@ def validar_y_preparar(
                 detail="Elegí de qué cuenta en dólares se paga la tarjeta.",
             )
 
-    if not prendido_antes:
-        ayer = hoy_argentina() - timedelta(days=1)
+    hoy = hoy_argentina()
+    se_prende = not prendido_antes
+    prende_dolares = prendido_antes and dolares_antes == "no" and dolares_modo != "no"
+
+    if se_prende:
+        ayer = hoy - timedelta(days=1)
         ultimo = tarjeta.debito_automatico_ultimo
         tarjeta.debito_automatico_ultimo = max(ultimo, ayer) if ultimo is not None else ayer
+
+    if se_prende or prende_dolares:
+        tarjeta.debito_automatico_desde = hoy
+        return True
+
+    return False
 
 
 def _cuenta_para_pago(
@@ -220,8 +245,16 @@ def procesar_debitos_automaticos(db: Session, hoy: date | None = None) -> int:
                     if moneda == Moneda.USD and tarjeta.debito_automatico_dolares == "no":
                         continue
 
+                    if tarjeta.debito_automatico_desde is not None:
+                        apartados = deuda_apartada_service.vencidos_sin_pagar(
+                            db, tarjeta, moneda, tarjeta.debito_automatico_desde
+                        )
+                        sin_tocar = apartados.cuotas | set(apartados.saldos.keys())
+                    else:
+                        sin_tocar = set()
+
                     pendiente = pago_resumen_service._pendiente_hasta(
-                        db, tarjeta, moneda, venc
+                        db, tarjeta, moneda, venc, sin_tocar=sin_tocar
                     )
                     if pendiente.total <= Decimal("0"):
                         continue
@@ -256,6 +289,7 @@ def procesar_debitos_automaticos(db: Session, hoy: date | None = None) -> int:
                             moneda=moneda,
                             billetera_id=cuenta_id,
                             pesificar=es_pesificar,
+                            sin_tocar=sin_tocar,
                             commit=True,
                         )
                     except HTTPException as exc:
@@ -317,3 +351,60 @@ def procesar_debitos_automaticos(db: Session, hoy: date | None = None) -> int:
             logger.exception("Error inesperado en débito automático de tarjeta %s", tid)
 
     return pagos_anotados
+
+
+def vencidos_para_preguntar(
+    db: Session,
+    tarjeta: TarjetaCredito,
+    dolares: str,
+) -> list[deuda_apartada_service.VencidoSinPagar]:
+    """Resúmenes ya vencidos sin pagar que se muestran al prender el débito automático."""
+    hoy = hoy_argentina()
+    items = list(
+        deuda_apartada_service.vencidos_sin_pagar(db, tarjeta, Moneda.ARS, hoy).lista
+    )
+    if dolares != "no":
+        items.extend(
+            deuda_apartada_service.vencidos_sin_pagar(db, tarjeta, Moneda.USD, hoy).lista
+        )
+    items.sort(key=lambda v: (v.vencimiento, 0 if v.moneda == Moneda.ARS else 1))
+    return items
+
+
+def anotar_vencidos(db: Session, tarjeta: TarjetaCredito) -> int:
+    """Anota como pagados los resúmenes ya vencidos sin pagar. Nunca hace commit ni avisa."""
+    vencidos = vencidos_para_preguntar(db, tarjeta, tarjeta.debito_automatico_dolares)
+    anotados = 0
+    for item in vencidos:
+        cuenta = _cuenta_para_pago(db, tarjeta, item.moneda)
+        if cuenta is None:
+            es_usd_en_usd = (
+                item.moneda == Moneda.USD
+                and tarjeta.debito_automatico_dolares == "dolares"
+            )
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Elegí de qué cuenta en dólares se paga la tarjeta."
+                    if es_usd_en_usd
+                    else "Elegí de qué cuenta en pesos se paga la tarjeta."
+                ),
+            )
+        es_pesificar = (
+            item.moneda == Moneda.USD
+            and tarjeta.debito_automatico_dolares == "pesos"
+        )
+        pago_resumen_service.pagar_resumen_tarjeta(
+            db,
+            tarjeta.usuario_id,
+            tarjeta.id,
+            fecha_pago=item.vencimiento,
+            fecha_resumen=item.vencimiento,
+            monto=item.monto,
+            moneda=item.moneda,
+            billetera_id=cuenta.id,
+            pesificar=es_pesificar,
+            commit=False,
+        )
+        anotados += 1
+    return anotados

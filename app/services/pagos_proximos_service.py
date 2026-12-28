@@ -326,8 +326,12 @@ def listar_pagos_proximos(
         otra_sufijo = "-usd" if otra_moneda == "USD" else "-ars"
         otra_nombre_moneda = "(en dólares)" if otra_moneda == "USD" else "(en pesos)"
         percepcion_tarjeta = getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
-        max_pago = max_pago_por_tarjeta.get((tarjeta.id, tarjeta_moneda_val))
-        max_pago_otra = max_pago_por_tarjeta.get((tarjeta.id, otra_moneda))
+        if tarjeta.debito_automatico_desde is not None:
+            max_pago = None
+            max_pago_otra = None
+        else:
+            max_pago = max_pago_por_tarjeta.get((tarjeta.id, tarjeta_moneda_val))
+            max_pago_otra = max_pago_por_tarjeta.get((tarjeta.id, otra_moneda))
 
         # Caso 2c: El resumen vence dentro del ciclo actual
         if d_venc <= fecha_fin_ciclo:

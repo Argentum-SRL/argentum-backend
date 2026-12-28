@@ -998,6 +998,9 @@ def eliminar_transaccion(
                             logger.critical(f"Error crítico de inconsistencia de moneda al eliminar cuota hija {tx_hija.id}: {e}")
             
             # 3. Romper dependencias circulares antes de borrar
+            pagos_reintegro: set[UUID] = set()
+            if transaccion.reintegro_de_id is not None:
+                pagos_reintegro = {c.transaccion_pago_id for c in cuotas if c.pagada and c.transaccion_pago_id}
             id_hijas = [c.transaccion_id for c in cuotas]
             id_padre = grupo.transaccion_padre_id
             
@@ -1029,6 +1032,9 @@ def eliminar_transaccion(
                 db.execute(delete(Transaccion).where(Transaccion.id.in_(id_hijas)))
             db.execute(delete(Transaccion).where(Transaccion.id == id_padre))
             pago_resumen_compra_service.reaplicar_pagos_sueltos(db, pagos_sueltos)
+            if pagos_reintegro:
+                from app.services import fecha_pago_tarjeta_service
+                fecha_pago_tarjeta_service.fechar_lo_pagado(db, pagos_reintegro)
 
             if commit:
                 db.commit()
@@ -1081,7 +1087,7 @@ def eliminar_transaccion(
                 raise
 
     # Reversión de pago de resumen de tarjeta (Etapa 3A y 3B):
-    from app.services import fecha_pago_tarjeta_service, pago_resumen_service
+    from app.services import deuda_apartada_service, fecha_pago_tarjeta_service, pago_resumen_service
     es_pago_resumen = transaccion.pago_resumen_vencimiento is not None
     tarjeta_id_pago = pago_resumen_service.tarjeta_del_pago(db, transaccion) if es_pago_resumen else None
     sin_tocar = (
@@ -1089,10 +1095,13 @@ def eliminar_transaccion(
         if es_pago_resumen
         else None
     )
+    apartada = deuda_apartada_service.deuda_apartada(db, tarjeta_id_pago) if es_pago_resumen else None
     pagos_a_reaplicar = pago_resumen_service.deshacer_pago_resumen(db, transaccion)
 
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
     pago_resumen_service._reabrir_cuotas(db, {transaccion.id})
+    if apartada is not None:
+        sin_tocar = (sin_tocar or set()) | deuda_apartada_service.sigue_apartada(db, apartada)
 
     # Si se elimina un pago de resumen, las compras que lo recordaban por su reintegro lo olvidan
     if es_pago_resumen:

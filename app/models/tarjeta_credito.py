@@ -122,6 +122,7 @@ class TarjetaCredito(Base):
         nullable=True,
     )
     debito_automatico_ultimo: Mapped[date | None] = mapped_column(Date, nullable=True)
+    debito_automatico_desde: Mapped[date | None] = mapped_column(Date, nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )

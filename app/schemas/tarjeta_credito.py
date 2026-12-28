@@ -53,6 +53,7 @@ class TarjetaCreditoUpdate(BaseModel):
     debito_automatico_billetera_id: UUID | None = None
     debito_automatico_dolares: Literal["pesos", "dolares", "no"] | None = None
     debito_automatico_billetera_usd_id: UUID | None = None
+    debito_automatico_vencidos: Literal["cobrados", "pendientes"] | None = None
 
     @field_validator("nombre")
     @classmethod
@@ -313,3 +314,9 @@ class DeudaPendienteTarjeta(BaseModel):
 class UltimoReintegroTarjeta(BaseModel):
     destino: Literal["resumen", "cuenta"]
     billetera_id: UUID | None = None
+
+
+class VencidoSinPagarRead(BaseModel):
+    vencimiento: date
+    moneda: Moneda
+    monto: DecimalJSON

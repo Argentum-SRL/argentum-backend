@@ -50,15 +50,18 @@ class ReintegroRead(BaseModel):
     fecha_recibido: date | None = None
     destino: Literal["resumen", "cuenta"] | None = None
     billetera_id: UUID | None = None
+    moneda: Moneda | None = None
+    monto_pesos: DecimalJSON | None = None
 
 
 class ReintegroPayload(BaseModel):
-    monto: DecimalJSON
+    monto: DecimalJSON | None = None  # no hace falta si volvió en pesos (monto_pesos)
     recibido: bool
     fecha_recibido: date | None = None
     resumen: Literal["pagado", "siguiente"] | None = None
     destino: Literal["resumen", "cuenta"] | None = None
     billetera_id: UUID | None = None
+    monto_pesos: DecimalJSON | None = None
 
 
 class ReintegroResumenRead(BaseModel):

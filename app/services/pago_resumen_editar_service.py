@@ -26,7 +26,12 @@ from app.models.transaccion import (
 )
 from app.models.usuario import Moneda
 from app.schemas.transaccion import PagoResumenRead, TransaccionUpdate
-from app.services import fecha_pago_tarjeta_service, pago_resumen_service, transaccion_service
+from app.services import (
+    deuda_apartada_service,
+    fecha_pago_tarjeta_service,
+    pago_resumen_service,
+    transaccion_service,
+)
 from app.services.pesificacion_service import TIPO_INFORMADO
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.utils.formato import formatear_monto
@@ -113,6 +118,34 @@ def _a_favor(db: Session, pago: Transaccion, tarjeta_id: UUID | None) -> Decimal
     return max(Decimal("0"), -_pendiente_del_pago(db, pago, tarjeta_id))
 
 
+def _sin_tocar_al_editar(
+    db: Session,
+    pago: Transaccion,
+    tarjeta_id: UUID | None,
+    devoluciones: set[UUID],
+    apartada: deuda_apartada_service.Vencidos,
+) -> set[UUID]:
+    """Suma lo que sigue apartado salvo que el pago editado alcance para cubrir toda la deuda."""
+    sigue = deuda_apartada_service.sigue_apartada(db, apartada)
+    if not sigue or tarjeta_id is None or pago.pago_resumen_vencimiento is None:
+        return devoluciones | sigue
+    tarjeta = db.get(TarjetaCredito, tarjeta_id)
+    if tarjeta is None:
+        return devoluciones | sigue
+    if pago.moneda_original is not None:
+        moneda = pago.moneda_original
+        monto_pago = Decimal(str(pago.monto_original)) if pago.monto_original is not None else Decimal("0")
+    else:
+        moneda = pago.moneda
+        monto_pago = Decimal(str(pago.monto)) if pago.monto is not None else Decimal("0")
+    total_todo = pago_resumen_service._pendiente_hasta(
+        db, tarjeta, moneda, pago.pago_resumen_vencimiento, sin_tocar=devoluciones
+    ).total
+    if monto_pago >= total_todo:
+        return devoluciones
+    return devoluciones | sigue
+
+
 def _medir_de_mas(
     db: Session,
     pago: Transaccion,
@@ -126,10 +159,12 @@ def _medir_de_mas(
     Con siempre=True los rehace aunque no sobre, para comparar dos montos con la misma medida.
     """
     tarjeta_id = pago_resumen_service.tarjeta_del_pago(db, pago)
-    sin_tocar = pago_resumen_service.devoluciones_a_favor(db, tarjeta_id)
+    devoluciones = pago_resumen_service.devoluciones_a_favor(db, tarjeta_id)
+    apartada = deuda_apartada_service.deuda_apartada(db, tarjeta_id)
     otros = pago_resumen_service.deshacer_pago_resumen(db, pago)
     pago_resumen_service._reabrir_cuotas(db, {pago.id})
     db.flush()
+    sin_tocar = _sin_tocar_al_editar(db, pago, tarjeta_id, devoluciones, apartada)
     solo = sobra = pago_resumen_service.reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
     if not buscar_lugar:
         return solo, sobra
@@ -142,6 +177,7 @@ def _medir_de_mas(
             otros = pago_resumen_service.deshacer_pago_resumen(db, pago, tambien=tambien)
             pago_resumen_service._reabrir_cuotas(db, {pago.id})
             db.flush()
+            sin_tocar = _sin_tocar_al_editar(db, pago, tarjeta_id, devoluciones, apartada)
             sobra = pago_resumen_service.reaplicar_pagos(db, [pago, *otros], tarjeta_id, sin_tocar=sin_tocar)
     return solo, sobra + _a_favor(db, pago, tarjeta_id)
 

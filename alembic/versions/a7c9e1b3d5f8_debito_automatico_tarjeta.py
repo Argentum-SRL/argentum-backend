@@ -5,18 +5,19 @@ Qué hace:
   false), debito_automatico_monto (texto de hasta 10 caracteres, NOT NULL, por defecto 'total'),
   debito_automatico_billetera_id (UUID, FK a billeteras.id con ondelete SET NULL, nullable),
   debito_automatico_dolares (texto de hasta 10 caracteres, NOT NULL, por defecto 'pesos'),
-  debito_automatico_billetera_usd_id (UUID, FK a billeteras.id con ondelete SET NULL, nullable)
-  y debito_automatico_ultimo (Date, nullable).
+  debito_automatico_billetera_usd_id (UUID, FK a billeteras.id con ondelete SET NULL, nullable),
+  debito_automatico_ultimo (Date, nullable) y debito_automatico_desde (Date, nullable). Son siete
+  columnas.
 - Agrega los CHECK ck_tarjetas_credito_debito_automatico_monto ('total' o 'minimo') y
   ck_tarjetas_credito_debito_automatico_dolares ('pesos', 'dolares' o 'no').
 
 Invariante de datos:
 - No modifica ningún saldo, ninguna transacción ni ninguna columna existente. Todas las
   tarjetas existentes quedan con débito automático apagado (false), monto 'total', dólares
-  'pesos' y las cuentas y fecha en NULL.
+  'pesos' y las cuentas y fechas en NULL.
 
 Cómo se vuelve atrás:
-- Ejecutar `alembic downgrade f4a6c8e0b2d7`: quita los dos CHECK, las dos FKs y las seis
+- Ejecutar `alembic downgrade f4a6c8e0b2d7`: quita los dos CHECK, las dos FKs y las siete
   columnas de tarjetas_credito.
 
 Revision ID: a7c9e1b3d5f8
@@ -75,6 +76,9 @@ def upgrade() -> None:
         batch.add_column(
             sa.Column("debito_automatico_ultimo", sa.Date(), nullable=True)
         )
+        batch.add_column(
+            sa.Column("debito_automatico_desde", sa.Date(), nullable=True)
+        )
         batch.create_foreign_key(
             "fk_tarjetas_credito_debito_automatico_billetera_id",
             "billeteras",
@@ -100,7 +104,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Quita los CHECKs, las FKs y las seis columnas de débito automático."""
+    """Quita los CHECKs, las FKs y las siete columnas de débito automático."""
     with op.batch_alter_table("tarjetas_credito") as batch:
         batch.drop_constraint(
             "ck_tarjetas_credito_debito_automatico_dolares", type_="check"
@@ -116,6 +120,7 @@ def downgrade() -> None:
             "fk_tarjetas_credito_debito_automatico_billetera_id",
             type_="foreignkey",
         )
+        batch.drop_column("debito_automatico_desde")
         batch.drop_column("debito_automatico_ultimo")
         batch.drop_column("debito_automatico_billetera_usd_id")
         batch.drop_column("debito_automatico_dolares")

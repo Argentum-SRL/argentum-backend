@@ -355,6 +355,8 @@ def _sin_agregados_de_tarjeta(url, filas):
             if dueno.get("reintegro"):
                 assert dueno["reintegro"].pop("destino") == "cuenta"
                 assert dueno["reintegro"].pop("billetera_id")
+                assert dueno["reintegro"].pop("moneda") == dueno["moneda"]
+                assert dueno["reintegro"].pop("monto_pesos") is None
     return filas
 
 
