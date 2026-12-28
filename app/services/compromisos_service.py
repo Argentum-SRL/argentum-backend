@@ -171,11 +171,13 @@ def obtener_precio_vigente_memoria(
     fecha_referencia: date,
     moneda_str: str,
 ) -> Optional[Any]:
-    """Obtiene el último precio vigente (vigente_desde <= fecha_referencia) para una suscripción y moneda."""
+    """
+    El último precio vigente (vigente_desde <= fecha_referencia) de una suscripción, si es en esa moneda.
+    Vale un solo precio: la que pasó de dólares a pesos ya no cuenta en dólares, y al revés.
+    """
     precios = [
         h for h in historial_subs
         if getattr(h, "suscripcion_id", None) == suscripcion_id
-        and normalizar_moneda(getattr(h, "moneda", "")) == moneda_str
         and getattr(h, "vigente_desde", date.max) <= fecha_referencia
     ]
     if not precios:
@@ -187,7 +189,8 @@ def obtener_precio_vigente_memoria(
         ),
         reverse=True,
     )
-    return precios[0]
+    vigente = precios[0]
+    return vigente if normalizar_moneda(getattr(vigente, "moneda", "")) == moneda_str else None
 
 
 def calcular_compromisos_memoria(

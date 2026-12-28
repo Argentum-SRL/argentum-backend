@@ -62,9 +62,7 @@ def suscripciones_en_dolares(
         ).scalars()
     }
     historial = db.execute(
-        select(HistorialSuscripcion).where(
-            HistorialSuscripcion.suscripcion_id.in_(activas), HistorialSuscripcion.moneda == Moneda.USD
-        )
+        select(HistorialSuscripcion).where(HistorialSuscripcion.suscripcion_id.in_(activas))
     ).scalars().all() if activas else []
     total = Decimal("0.00")
     for sid, suscripcion in activas.items():

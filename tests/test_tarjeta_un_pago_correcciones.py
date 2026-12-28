@@ -156,6 +156,28 @@ def test_permitirse_suscripciones_en_dolares_segun_frecuencia_y_estado(db, e):
     assert _margenes(db, e) == [D("684000.00")] * 3
 
 
+@pytest.mark.parametrize(
+    "antes,ahora,margen",
+    [
+        ((10, Moneda.USD), (15000, Moneda.ARS), "685000.00"),
+        ((12000, Moneda.ARS), (10, Moneda.USD), "689500.00"),
+        ((10, Moneda.USD), (20, Moneda.USD), "679000.00"),
+        ((12000, Moneda.ARS), (15000, Moneda.ARS), "685000.00"),
+    ],
+)
+@pytest.mark.parametrize("tarjeta", [False, True])
+def test_permitirse_suscripcion_que_cambio_de_precio_o_de_moneda(db, e, antes, ahora, margen, tarjeta):
+    """Vale un solo precio, el vigente, en su moneda: nunca se suman el de antes y el de ahora."""
+    sueldo(db, e)
+    _dolar_a_mil(db)
+    for mes in range(5, 13):
+        _debito(db, e, date(2026, mes, 10), "300000", "Coto")
+    s = _suscripcion(db, e, antes[0], tarjeta, date(2027, 6, 10), moneda=antes[1], en_pesos=True)
+    db.add(HistorialSuscripcion(id=uuid4(), suscripcion_id=s.id, monto=D(ahora[0]), moneda=ahora[1],
+                                vigente_desde=date(2026, 12, 1)))
+    assert _margenes(db, e) == [D(margen)] * 3
+
+
 def test_permitirse_suscripcion_en_dolares_sin_cotizacion_lo_dice(db, e):
     """Sin el valor del dólar no se inventa ni se deja afuera."""
     from app.services.cotizacion_reciente import CotizacionNoDisponibleError
