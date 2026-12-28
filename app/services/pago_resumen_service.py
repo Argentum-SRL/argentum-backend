@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import or_
-from sqlalchemy.orm import Session, joinedload, object_session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.reglas_texto_web import fecha_dm
 
@@ -44,7 +44,7 @@ from app.services.tarjeta_service import (
     get_info_transaccion,
     mensaje_resumen_impago,
 )
-from app.services import calendario_tarjeta_service
+from app.services import calendario_tarjeta_service, fecha_pago_tarjeta_service
 from app.services.definiciones_service import (
     cond_cuenta_automatica,
     es_billetera_de_inversion,
@@ -248,52 +248,6 @@ def _tarjeta_en_descripcion(tarjeta: TarjetaCredito) -> str:
     return nombre[-4:] if re.search(r"(?<!\d)\d{4}$", nombre) else nombre
 
 
-def _fechar_cuota_pagada(cuota: Cuota, fecha_pago: date | None) -> bool:
-    """
-    Si el pago es anterior al vencimiento, adelanta la fecha contable de la hija; nunca a antes de la
-    compra (el pago pudo cargarse con una fecha anterior). True si la adelantó. No avisa nada.
-    """
-    tx_hija = getattr(cuota, "transaccion", None)
-    fecha_hija = getattr(tx_hija, "fecha", None)
-    if not isinstance(fecha_hija, date) or not isinstance(fecha_pago, date):
-        return False
-    compra = getattr(getattr(cuota, "grupo", None), "transaccion_padre", None)
-    if isinstance(compra, Transaccion) and compra.reintegro_de_id is not None:
-        # Un reintegro cuenta con su compra, no con el día que llegó
-        compra = object_session(compra).get(Transaccion, compra.reintegro_de_id)
-    fecha_compra = getattr(compra, "fecha", None)
-    if isinstance(fecha_compra, date):
-        fecha_pago = max(fecha_pago, fecha_compra)
-    if fecha_hija <= fecha_pago:
-        return False
-    tx_hija.fecha = fecha_pago
-    return True
-
-
-def avisar_compras_adelantadas(db: Session, pagos_ids: set[UUID]) -> None:
-    """
-    Avisa del presupuesto por las compras (en un pago o en cuotas) que esos pagos hicieron contar antes de vencer.
-    Va aparte de aplicar el pago porque el aviso puede salir por WhatsApp: se llama una sola vez, con los
-    pagos ya como quedan, y nunca al calcular cómo quedarían.
-    """
-    if not pagos_ids:
-        return
-    from app.services import presupuesto_service
-
-    db.flush()
-    hijas = (
-        db.query(Transaccion)
-        .join(Cuota, Cuota.transaccion_id == Transaccion.id)
-        .filter(
-            Cuota.transaccion_pago_id.in_(pagos_ids),
-            Transaccion.fecha < Cuota.fecha_vencimiento,
-        )
-        .all()
-    )
-    for hija in hijas:
-        presupuesto_service.registrar_impacto_presupuesto(db, hija, revertir=False, commit=False)
-
-
 def _aplicar_pago(
     db: Session,
     tarjeta: TarjetaCredito,
@@ -343,16 +297,13 @@ def _aplicar_pago(
 
     # Si hay saldo del resumen, las cuotas suman más de cero y no quedó disponible, no se tocan
     if saldo_actual is not None and monto_cuotas > Decimal("0") and monto_disponible <= Decimal("0"):
+        db.flush()
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, {tx.id})
         return 0, None
 
-    fecha_pago = tx.fecha
     for cuota in pendiente.cuotas:
         cuota.pagada = True
         cuota.transaccion_pago_id = tx.id
-        # Si se paga el resumen antes del vencimiento, adelantamos la fecha contable
-        # de la cuota hija a la fecha del pago manteniendo Cuota.fecha_vencimiento intacto
-        # para el historial del resumen y una reversión exacta si se elimina el pago.
-        _fechar_cuota_pagada(cuota, fecha_pago)
 
     saldo_generado = None
     impago_resumen = max(monto_cuotas, Decimal("0")) - monto_disponible
@@ -371,6 +322,8 @@ def _aplicar_pago(
             transaccion_origen_id=tx.id,
         ))
 
+    db.flush()
+    fecha_pago_tarjeta_service.fechar_lo_pagado(db, {tx.id})
     return len(pendiente.cuotas), saldo_generado
 
 
@@ -741,7 +694,7 @@ def pagar_resumen_tarjeta(
         cuotas_cerradas, saldo_generado = _aplicar_pago(
             db, tarjeta, tx, moneda_a_pagar, limite_vencimiento, monto_pago, pendiente
         )
-        avisar_compras_adelantadas(db, {tx.id})
+        fecha_pago_tarjeta_service.avisar_compras_adelantadas(db, {tx.id})
         if monto_pago < total_a_pagar:
             saldo_restante_final = total_a_pagar - monto_pago
         elif pendiente.saldo_actual is not None:
@@ -832,7 +785,7 @@ def _reabrir_cuotas(db: Session, pagos_ids: set[UUID] | list[UUID]) -> None:
         return
     cuotas = (
         db.query(Cuota)
-        .options(joinedload(Cuota.transaccion))
+        .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
         .filter(Cuota.transaccion_pago_id.in_(pagos_ids))
         .all()
     )
@@ -846,6 +799,12 @@ def _reabrir_cuotas(db: Session, pagos_ids: set[UUID] | list[UUID]) -> None:
             and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento
         ):
             tx_hija.fecha = c.fecha_vencimiento
+    db.flush()
+    relacionados = (
+        fecha_pago_tarjeta_service.pagos_en_parte_de_resumenes(db, cuotas) - set(pagos_ids)
+    )
+    if relacionados:
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, relacionados)
 
 
 def tarjeta_del_pago(db: Session, pago: Transaccion) -> UUID | None:
@@ -1040,6 +999,7 @@ def deshacer_pago_resumen(
 
     db.flush()
 
+    origenes_devueltos: set[UUID] = set()
     for saldo_id, monto_devolver in devolver.items():
         if saldo_id in saldos_borrados_ids:
             continue
@@ -1048,8 +1008,12 @@ def deshacer_pago_resumen(
             saldo.monto_restante += monto_devolver
             if saldo.monto_restante > Decimal("0"):
                 saldo.estado = EstadoSaldoArrastrado.ACTIVO
+            if saldo.transaccion_origen_id not in conjunto:
+                origenes_devueltos.add(saldo.transaccion_origen_id)
 
     db.flush()
+    if origenes_devueltos:
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, origenes_devueltos)
 
     # Reabrir cuotas de los otros pagos del conjunto (las del pago borrado las reabre eliminar_transaccion)
     otros_ids = conjunto - {pago.id}

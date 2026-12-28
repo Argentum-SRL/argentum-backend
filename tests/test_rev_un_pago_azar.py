@@ -10,6 +10,7 @@ from sqlalchemy import select
 from tests.test_tarjeta_un_pago_modulos import *  # noqa: F401,F403
 from tests.test_tarjeta_un_pago_modulos import _sqlite_compat, db, e, entorno, comprar, hijas, CONFIRMADA, PENDIENTE  # noqa
 from tests.reloj import fijar_hoy
+from app.models.saldo_arrastrado import PagoSaldoArrastrado, SaldoArrastradoTarjeta
 from app.services import analisis_excel_movimientos, analisis_comparativa_service, presupuestos_excel_datos
 from app.services.exportacion_datos_service import exportar_zip
 from fastapi import HTTPException
@@ -27,10 +28,45 @@ class Libro:
         self.compras, self.directos, self.reint, self.pagos = {}, {}, {}, []
 
 
+def dia_en_que_cuenta(db, q):
+    """
+    Cuenta al vencer, o el día que su resumen terminó de pagarse entero si es antes, nunca antes de comprarla.
+    Cada pago cubre primero lo más viejo de lo que tomó; lo que le faltó lo cubren los pagos siguientes, en orden.
+    """
+    if q.transaccion_pago_id is None:
+        return q.fecha_vencimiento
+    todas = db.execute(select(Cuota).join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id).where(
+        GrupoCuotas.tarjeta_id == q.grupo.tarjeta_id, GrupoCuotas.moneda == q.grupo.moneda)).scalars().all()
+    del_resumen = [c for c in todas if c.fecha_vencimiento == q.fecha_vencimiento]
+    dias = [db.get(Transaccion, q.transaccion_pago_id).fecha]
+    if db.execute(select(SaldoArrastradoTarjeta).where(SaldoArrastradoTarjeta.transaccion_origen_id == q.transaccion_pago_id)).first():
+        if any(c.transaccion_pago_id is None and c.monto_proyectado > 0 for c in del_resumen):
+            return q.fecha_vencimiento
+        for pid in {c.transaccion_pago_id for c in del_resumen} - {None}:
+            dias.append(db.get(Transaccion, pid).fecha)
+            saldo = db.execute(select(SaldoArrastradoTarjeta).where(SaldoArrastradoTarjeta.transaccion_origen_id == pid)).scalar_one_or_none()
+            if saldo is None:
+                continue
+            suyas = [c for c in todas if c.transaccion_pago_id == pid]
+            cubierto = sum(c.monto_proyectado for c in suyas) - saldo.monto_inicial
+            hasta_aca = sum(c.monto_proyectado for c in suyas if c.fecha_vencimiento <= q.fecha_vencimiento)
+            for baja, otro in sorted(((b, db.get(Transaccion, b.transaccion_pago_id)) for b in db.execute(select(PagoSaldoArrastrado).where(
+                    PagoSaldoArrastrado.saldo_arrastrado_id == saldo.id)).scalars()), key=lambda x: (x[1].fecha, x[1].fecha_creacion)):
+                if cubierto >= hasta_aca:
+                    break
+                cubierto += baja.monto_aplicado
+                dias.append(otro.fecha)
+            if cubierto < hasta_aca:
+                return q.fecha_vencimiento
+    compra = q.grupo.transaccion_padre
+    if compra.reintegro_de_id is not None:
+        compra = db.get(Transaccion, compra.reintegro_de_id)
+    return min(q.fecha_vencimiento, max(*dias, compra.fecha))
+
+
 def esperado(db, libro):
     """(fecha, moneda, monto) de todo lo que tiene que contar alguna vez."""
     filas = []
-    pagos = {p.id: p.fecha for p in db.execute(select(Transaccion).where(Transaccion.pago_resumen_vencimiento.is_not(None))).scalars()}
     for cid, c in libro.compras.items():
         cuotas = db.execute(select(Cuota).join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id).where(GrupoCuotas.transaccion_padre_id == cid)).scalars().all()
         assert len(cuotas) == c["n"], "falta o sobra una cuota"
@@ -38,7 +74,7 @@ def esperado(db, libro):
         if not c["ok"]:
             continue
         for q in cuotas:
-            f = min(q.fecha_vencimiento, pagos[q.transaccion_pago_id]) if q.transaccion_pago_id else q.fecha_vencimiento
+            f = dia_en_que_cuenta(db, q)
             filas.append((f, c["mon"], q.monto_proyectado, cid))
     for d in libro.directos.values():
         filas.append((d["f"], d["mon"], d["monto"], None))
@@ -46,7 +82,7 @@ def esperado(db, libro):
         esp = db.execute(select(Transaccion).where(Transaccion.reintegro_de_id == cid, Transaccion.es_cuota_hija.is_(True))).scalars().all()
         if esp:
             q = db.execute(select(Cuota).where(Cuota.transaccion_id == esp[0].id)).scalar_one()
-            f = min(q.fecha_vencimiento, pagos[q.transaccion_pago_id]) if q.transaccion_pago_id else q.fecha_vencimiento
+            f = dia_en_que_cuenta(db, q)
         else:
             f = r["f"]
         filas.append((f, r["mon"], -r["monto"], cid))

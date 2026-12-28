@@ -1081,7 +1081,7 @@ def eliminar_transaccion(
                 raise
 
     # Reversión de pago de resumen de tarjeta (Etapa 3A y 3B):
-    from app.services import pago_resumen_service
+    from app.services import fecha_pago_tarjeta_service, pago_resumen_service
     es_pago_resumen = transaccion.pago_resumen_vencimiento is not None
     tarjeta_id_pago = pago_resumen_service.tarjeta_del_pago(db, transaccion) if es_pago_resumen else None
     sin_tocar = (
@@ -1119,7 +1119,7 @@ def eliminar_transaccion(
         pago_resumen_service.reaplicar_pagos(
             db, pagos_a_reaplicar, tarjeta_id_pago, sin_tocar=sin_tocar
         )
-        pago_resumen_service.avisar_compras_adelantadas(db, {p.id for p in pagos_a_reaplicar})
+        fecha_pago_tarjeta_service.avisar_compras_adelantadas(db, {p.id for p in pagos_a_reaplicar})
 
     # Transaccion normal
     if _afecta_saldo(transaccion) and transaccion.saldo_aplicado:
@@ -1226,14 +1226,9 @@ def confirmar_transaccion_ia(
             if tarjeta_pago is not None
             else [c for c in cuotas_candidatas if c.fecha_vencimiento <= transaccion.pago_resumen_vencimiento]
         )
-        from app.services import pago_resumen_service
         for c in cuotas_a_pagar:
             c.pagada = True
             c.transaccion_pago_id = transaccion.id
-            if pago_resumen_service._fechar_cuota_pagada(c, transaccion.fecha):
-                presupuesto_service.registrar_impacto_presupuesto(
-                    db, c.transaccion, revertir=False, commit=False
-                )
 
         # 2. Cancelar cualquier saldo arrastrado activo para esta tarjeta hasta este vencimiento (Tarea 6.2)
         if _tabla_saldo_arrastrado_existe(db):
@@ -1256,6 +1251,9 @@ def confirmar_transaccion_ia(
                         transaccion_pago_id=transaccion.id,
                         monto_aplicado=monto_ap
                     ))
+        from app.services import fecha_pago_tarjeta_service
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, {transaccion.id})
+        fecha_pago_tarjeta_service.avisar_compras_adelantadas(db, {transaccion.id})
             
     # Impacto en presupuestos
     _avisar_presupuesto(db, transaccion)

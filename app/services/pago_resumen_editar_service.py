@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_
-from sqlalchemy.orm import Session, SessionTransaction, joinedload
+from sqlalchemy.orm import Session, SessionTransaction
 
 from app.models.billetera import Billetera
 from app.models.categoria import Categoria
@@ -26,7 +26,7 @@ from app.models.transaccion import (
 )
 from app.models.usuario import Moneda
 from app.schemas.transaccion import PagoResumenRead, TransaccionUpdate
-from app.services import pago_resumen_service, transaccion_service
+from app.services import fecha_pago_tarjeta_service, pago_resumen_service, transaccion_service
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.utils.formato import formatear_monto
 
@@ -147,21 +147,7 @@ def _medir_de_mas(
 
 def cambiar_fecha_pago(db: Session, pago: Transaccion) -> None:
     """Actualiza la fecha contable de las cuotas pagadas cuando cambia la fecha del pago."""
-    cuotas = (
-        db.query(Cuota)
-        .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
-        .filter(Cuota.transaccion_pago_id == pago.id)
-        .all()
-    )
-    for cuota in cuotas:
-        tx_hija = getattr(cuota, "transaccion", None)
-        if (
-            tx_hija is not None
-            and isinstance(cuota.fecha_vencimiento, date)
-            and getattr(tx_hija, "fecha", None) != cuota.fecha_vencimiento
-        ):
-            tx_hija.fecha = cuota.fecha_vencimiento
-        pago_resumen_service._fechar_cuota_pagada(cuota, pago.fecha)
+    fecha_pago_tarjeta_service.fechar_lo_pagado(db, {pago.id})
 
 
 def diferencias_del_pago(db: Session, pago: Transaccion) -> list[Transaccion]:
@@ -549,7 +535,7 @@ def alinear_pago_editado(
 def _avisar_lo_adelantado(db: Session, pago: Transaccion) -> None:
     """Avisa del presupuesto con la edición terminada: por este pago y los posteriores que pudo mover."""
     tarjeta_id = pago_resumen_service.tarjeta_del_pago(db, pago)
-    pago_resumen_service.avisar_compras_adelantadas(
+    fecha_pago_tarjeta_service.avisar_compras_adelantadas(
         db, {pago.id} | _pagos_posteriores(db, pago, tarjeta_id)
     )
 

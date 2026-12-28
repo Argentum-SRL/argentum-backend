@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.politica_notificaciones import aviso_activo
 from app.models.billetera import Billetera
 from app.models.cuota import Cuota
-from app.models.grupo_cuotas import GrupoCuotas
+from app.models.grupo_cuotas import EstadoGrupoCuotas, GrupoCuotas
 from app.models.notificacion import NivelNotificacion, Notificacion, TipoNotificacion
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import (
@@ -46,7 +46,9 @@ from app.services.transaccion_service import (
     eliminar_transaccion,
     obtener_transaccion,
 )
+from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
+from app.utils.formato import formatear_monto
 
 
 def tiene_pago_resumen_confirmado(db: Session, tarjeta_id: UUID, vencimiento: date) -> bool:
@@ -253,6 +255,78 @@ def opciones_resumen_reintegro(
     }
 
 
+def _grupo_de_compra(db: Session, compra: Transaccion) -> GrupoCuotas | None:
+    """Devuelve el grupo de cuotas de una compra, si corresponde."""
+    if compra.grupo_cuotas_id is not None:
+        return db.get(GrupoCuotas, compra.grupo_cuotas_id)
+    if compra.es_padre_cuotas:
+        return db.execute(
+            select(GrupoCuotas).where(GrupoCuotas.transaccion_padre_id == compra.id)
+        ).scalar_one_or_none()
+    return None
+
+
+def _monto_pagado_grupo(db: Session, grupo: GrupoCuotas) -> Decimal:
+    """Suma el monto efectivo de las cuotas ya pagadas de un grupo."""
+    cuotas = db.execute(
+        select(Cuota).where(Cuota.grupo_id == grupo.id, Cuota.pagada == True)
+    ).scalars().all()
+    return sum((monto_efectivo_cuota(c) for c in cuotas), Decimal("0"))
+
+
+def limitar_reintegro_a_lo_pagado(
+    db: Session,
+    compra: Transaccion,
+    pagado: Decimal,
+) -> None:
+    """
+    Al cancelar una compra en cuotas con alguna pagada, recorta el reintegro pendiente o con
+    tarjeta sin pagar para que no supere lo pagado. Nunca hace commit.
+    """
+    espejos = db.execute(
+        select(Transaccion).where(
+            Transaccion.reintegro_de_id == compra.id,
+            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+            Transaccion.es_cuota_hija.is_(False),
+        )
+    ).scalars().all()
+
+    if not espejos:
+        if compra.reintegro_esperado is not None and compra.reintegro_esperado > pagado:
+            compra.reintegro_esperado = pagado
+            db.flush()
+        return
+
+    modificado = False
+    for espejo in espejos:
+        if not espejo.es_padre_cuotas:
+            continue
+        grupo = _grupo_de_compra(db, espejo)
+        if grupo is None:
+            continue
+        cuota = db.execute(
+            select(Cuota).where(Cuota.grupo_id == grupo.id)
+        ).scalars().first()
+        if cuota is None or cuota.pagada:
+            continue
+        if abs(Decimal(str(espejo.monto))) <= pagado:
+            continue
+        neg = -pagado
+        espejo.monto = neg
+        grupo.monto_total = neg
+        grupo.total_financiado = neg
+        cuota.monto_proyectado = neg
+        cuota.monto_real = None  # sin pagar: vale el proyectado
+        hija = db.get(Transaccion, cuota.transaccion_id) if cuota.transaccion_id else None
+        if hija is not None:
+            hija.monto = neg
+        compra.reintegro_esperado = pagado
+        modificado = True
+
+    if modificado:
+        db.flush()
+
+
 def registrar_o_actualizar_reintegro(
     db: Session,
     usuario_id: UUID,
@@ -269,6 +343,32 @@ def registrar_o_actualizar_reintegro(
     """
     compra = obtener_transaccion(db, usuario_id, transaccion_id)
     _validar_compra_para_reintegro(compra, monto)
+
+    grupo_compra = _grupo_de_compra(db, compra)
+    if grupo_compra is not None and grupo_compra.estado == EstadoGrupoCuotas.CANCELADO:
+        pagado = _monto_pagado_grupo(db, grupo_compra)
+        if monto > pagado:
+            pago_previo = _situacion_reintegro(db, compra)[0]
+            espejo_previo = db.execute(
+                select(Transaccion).where(
+                    Transaccion.reintegro_de_id == compra.id,
+                    or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+                    Transaccion.es_cuota_hija.is_(False),
+                )
+            ).scalars().first()
+            monto_previo = (
+                abs(Decimal(str(espejo_previo.monto)))
+                if espejo_previo is not None
+                else compra.reintegro_esperado
+            )
+            if pago_previo is None or monto_previo is None or monto > monto_previo:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "El reintegro no puede ser mayor que lo que pagaste de esta compra "
+                        f"({formatear_monto(pagado, compra.moneda)})."
+                    ),
+                )
 
     es_credito = compra.metodo_pago == MetodoPago.CREDITO and compra.tarjeta_id is not None
     pago_situacion: Transaccion | None = None
@@ -309,7 +409,7 @@ def registrar_o_actualizar_reintegro(
             )
             if va_al_pagado:
                 vencimiento = venc_pagado
-                fecha_hija = max(min(vencimiento, pago_situacion.fecha), min(vencimiento, compra.fecha))
+                fecha_hija = vencimiento
                 cuota_pagada = True
                 pago_cuota_id = pago_situacion.id
             else:
@@ -403,6 +503,10 @@ def registrar_o_actualizar_reintegro(
             )
             db.add(cuota_reg)
             db.flush()
+
+            if va_al_pagado and pago_cuota_id is not None:
+                from app.services import fecha_pago_tarjeta_service
+                fecha_pago_tarjeta_service.fechar_lo_pagado(db, {pago_cuota_id})
 
             from app.services import presupuesto_service
             presupuesto_service.registrar_impacto_presupuesto(

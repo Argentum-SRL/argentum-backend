@@ -269,19 +269,20 @@ def test_cambiar_solo_la_descripcion_no_mueve_nada(db: Session, web):
 
 
 @COMO
-def test_cambiar_la_fecha(db: Session, web):
-    """Las compras pagadas antes de vencer figuran el día del pago; si no, el día que vencen."""
+@pytest.mark.parametrize("monto", ["100000", "40000"], ids=["pago_entero", "pago_en_parte"])
+def test_cambiar_la_fecha(db: Session, web, monto):
+    """Las compras de un resumen pagado entero antes de vencer figuran el día del pago; si no, el día que vencen."""
     caso = Caso(db)
     caso.compra(0, "100000", fecha=caso.vencs[0] - timedelta(days=30))
     caso.compra(1, "100000")
     venc = caso.vencs[0]
-    pago = caso.pagar(0, "40000")
+    pago = caso.pagar(0, monto)
     antes = caso.saldos(), caso.deuda(), salio(caso)
     for fecha, compra in ((venc - timedelta(days=5), venc - timedelta(days=5)), (venc + timedelta(days=3), venc),
                           (venc - timedelta(days=2), venc - timedelta(days=2)), (venc, venc)):
         editar(caso, pago, web, fecha=fecha)
         assert (caso.saldos(), caso.deuda(), salio(caso)) == antes
-        assert fechas_compras(caso) == [compra, caso.vencs[1]]
+        assert fechas_compras(caso) == [compra if monto == "100000" else venc, caso.vencs[1]]
         assert pago.tarjeta_id == caso.t.id
     caso.borrar(pago)
     assert (caso.deuda(), fechas_compras(caso)) == (D("200000"), caso.vencs[:2])
@@ -294,7 +295,10 @@ def test_cambiar_fecha_y_monto_juntos(db: Session, web):
     pago = caso.pagar(0, "40000")
     editar(caso, pago, web, monto="50000", fecha=caso.vencs[0] - timedelta(days=4))
     assert (caso.deuda(), salio(caso)) == (D("50000"), D("50000"))
-    assert fechas_compras(caso) == [caso.vencs[0] - timedelta(days=4)]
+    assert fechas_compras(caso) == [caso.vencs[0]]
+    editar(caso, pago, web, monto="100000", fecha=caso.vencs[0] - timedelta(days=3))
+    assert (caso.deuda(), salio(caso)) == (0, D("100000"))
+    assert fechas_compras(caso) == [caso.vencs[0] - timedelta(days=3)]
 
 
 @COMO

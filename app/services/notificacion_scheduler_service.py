@@ -70,8 +70,9 @@ def _job_notificaciones_cuotas(db_session_factory):
         lock_adquirido = True
         from app.models.cuota import Cuota
         from app.models.grupo_cuotas import GrupoCuotas
-        from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
+        from app.models.tarjeta_credito import TarjetaCredito
         from app.services.resumen_tarjeta_service import calcular_resumen_actual
+        from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 
         configs = db.query(
             ConfiguracionNotificacion.usuario_id,
@@ -94,7 +95,7 @@ def _job_notificaciones_cuotas(db_session_factory):
             # ─────────────────────────────────────────────────────────────────
             tarjetas = db.query(TarjetaCredito).filter(
                 TarjetaCredito.usuario_id == usuario_id,
-                TarjetaCredito.estado == EstadoTarjeta.ACTIVA
+                cond_tarjeta_que_cuenta(),
             ).all()
 
             for tarjeta in tarjetas:

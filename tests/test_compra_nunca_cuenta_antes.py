@@ -74,10 +74,14 @@ def test_cambiar_la_fecha_del_pago(db, e, nueva, esperado):
 
 
 def test_cambiar_el_monto_y_borrar_el_pago(db, e):
+    """Pagado en parte cuentan al vencer; al completarlo, el día del pago pero nunca antes de la compra."""
     compras = comprar(db, e, PRIMERA, "30000"), comprar(db, e, TARDIA, "60000")
     _pagar(db, e, PAGO_ATRASADO, "80000")
     transaccion_service.actualizar_transaccion(
         db, e["usuario"].id, _pago(db).id, TransaccionUpdate(monto_total_pago=D("85000")))
+    assert _cuando(db, *compras) == [VENCE, VENCE]
+    transaccion_service.actualizar_transaccion(
+        db, e["usuario"].id, _pago(db).id, TransaccionUpdate(monto_total_pago=D("90000")))
     assert _cuando(db, *compras) == [PAGO_ATRASADO, TARDIA]
     transaccion_service.eliminar_transaccion(db, e["usuario"].id, _pago(db).id)
     assert _cuando(db, *compras) == [VENCE, VENCE]

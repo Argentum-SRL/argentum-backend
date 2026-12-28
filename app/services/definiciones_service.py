@@ -9,8 +9,8 @@ Presupuestos, Análisis Financiero, Notificaciones, Transacciones) y en WhatsApp
 
 RESPALDO METODOLÓGICO (cuándo sale la plata; regla del 23/12/2026):
 1. Lo comprado con tarjeta de crédito, en uno o en varios pagos, cuenta como gasto cuando
-   vence su resumen, o el día que se paga si es antes. Hasta ese día la compra en un pago se
-   ve en Transacciones el día que se hizo, sin sumar.
+   vence su resumen, o el día que ese resumen termina de pagarse entero si es antes. Hasta ese
+   día la compra en un pago se ve en Transacciones el día que se hizo, sin sumar.
 2. El pago posterior del resumen de tarjeta de crédito es una transferencia patrimonial
    o movimiento entre cuentas (cancelación de pasivo financiero mediante activos líquidos
    a la vista), por lo que NO constituye un nuevo gasto de consumo (evitando doble cómputo).

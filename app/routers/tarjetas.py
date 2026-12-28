@@ -18,8 +18,16 @@ from app.schemas.tarjeta_credito import (
     SimularPesificacionResponse,
     ResumenDeCompraResponse,
     FechasResumenBody,
+    DeudaPendienteTarjeta,
 )
-from app.services import calendario_tarjeta_service, pago_resumen_service, resumen_tarjeta_service, tarjeta_service, idempotencia_service
+from app.services import (
+    calendario_tarjeta_service,
+    pago_resumen_service,
+    resumen_tarjeta_service,
+    tarjeta_archivada_service,
+    tarjeta_service,
+    idempotencia_service,
+)
 
 router = APIRouter()
 
@@ -33,10 +41,13 @@ def listar_tarjetas(
 @router.get("/billetera/{billetera_id}", response_model=list[TarjetaCreditoResponse])
 def listar_tarjetas_por_billetera(
     billetera_id: UUID,
+    con_deuda: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
-    return tarjeta_service.obtener_tarjetas_por_billetera(db, current_user.id, billetera_id)
+    return tarjeta_service.obtener_tarjetas_por_billetera(
+        db, current_user.id, billetera_id, con_deuda=con_deuda
+    )
 
 @router.post("", response_model=TarjetaCreditoResponse, status_code=status.HTTP_201_CREATED)
 def crear_tarjeta(
@@ -96,6 +107,22 @@ def get_presion_futura(
         db, current_user, meses, tarjeta_id=tarjeta_id
     )
     return {"success": True, "data": resultado}
+
+
+@router.get("/{tarjeta_id}/deuda-pendiente", response_model=DeudaPendienteTarjeta)
+def obtener_deuda_pendiente(
+    tarjeta_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    tarjeta = db.query(tarjeta_service.TarjetaCredito).filter(
+        tarjeta_service.TarjetaCredito.id == tarjeta_id,
+        tarjeta_service.TarjetaCredito.usuario_id == current_user.id,
+    ).first()
+    if not tarjeta:
+        raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
+    deuda = tarjeta_archivada_service.deuda_pendiente(db, tarjeta)
+    return DeudaPendienteTarjeta(ars=deuda["ARS"], usd=deuda["USD"])
 
 
 @router.get("/{tarjeta_id}/resumen", response_model=ResumenTarjeta)
