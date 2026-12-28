@@ -291,3 +291,8 @@ class ResumenDeCompraResponse(BaseModel):
     fecha_cierre: date
     fecha_vencimiento: date
 
+
+class DeudaPendienteTarjeta(BaseModel):
+    ars: DecimalJSON
+    usd: DecimalJSON
+

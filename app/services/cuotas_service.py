@@ -287,6 +287,10 @@ def cancelar_grupo(
         )
 
     # 3. Obtener todas las cuotas del grupo con pagada == False (cuotas pendientes)
+    pagado = sum(
+        (monto_efectivo_cuota(c) for c in grupo.cuotas if c.pagada),
+        Decimal("0"),
+    )
     cuotas_pendientes = db.execute(
         select(Cuota).where(Cuota.grupo_id == grupo.id, Cuota.pagada == False)
     ).scalars().all()
@@ -307,16 +311,20 @@ def cancelar_grupo(
 
     # Si no se pagó ninguna, la compra no existió: se van sus reintegros. Cancelar no mueve plata:
     # el reintegro que ya entró a una cuenta y lo que otro pagó como su parte quedan como ingreso.
-    if len(cuotas_pendientes) == len(grupo.cuotas) and grupo.transaccion_padre is not None:
-        from app.services.transaccion_service import quitar_espejos_de_compra
-        from app.services.reintegro_service import _archivar_notificacion_reintegro
-        from app.services import pago_resumen_compra_service
-        # Un reintegro pudo entrar en un resumen pagado antes que la primera cuota
-        pagos_sueltos = pago_resumen_compra_service.soltar_pagos_de_compra(db, grupo.transaccion_padre)
-        quitar_espejos_de_compra(db, usuario_id, grupo.transaccion_padre, sin_mover_plata=True)
-        pago_resumen_compra_service.reaplicar_pagos_sueltos(db, pagos_sueltos)
-        grupo.transaccion_padre.reintegro_esperado = None
-        _archivar_notificacion_reintegro(db, usuario_id, grupo.transaccion_padre.id)
+    if grupo.transaccion_padre is not None:
+        if len(cuotas_pendientes) == len(grupo.cuotas):
+            from app.services.transaccion_service import quitar_espejos_de_compra
+            from app.services.reintegro_service import _archivar_notificacion_reintegro
+            from app.services import pago_resumen_compra_service
+            # Un reintegro pudo entrar en un resumen pagado antes que la primera cuota
+            pagos_sueltos = pago_resumen_compra_service.soltar_pagos_de_compra(db, grupo.transaccion_padre)
+            quitar_espejos_de_compra(db, usuario_id, grupo.transaccion_padre, sin_mover_plata=True)
+            pago_resumen_compra_service.reaplicar_pagos_sueltos(db, pagos_sueltos)
+            grupo.transaccion_padre.reintegro_esperado = None
+            _archivar_notificacion_reintegro(db, usuario_id, grupo.transaccion_padre.id)
+        else:
+            from app.services.reintegro_service import limitar_reintegro_a_lo_pagado
+            limitar_reintegro_a_lo_pagado(db, grupo.transaccion_padre, pagado)
 
     # 5. Marcar grupo.estado = EstadoGrupoCuotas.CANCELADO
     grupo.estado = EstadoGrupoCuotas.CANCELADO

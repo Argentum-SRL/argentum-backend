@@ -11,8 +11,26 @@ from app.core.database import get_db
 from app.models.usuario import Usuario, Moneda
 from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.models.transaccion import TipoTransaccion
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, ReintegroResumenRead, GastoParaVincular, QueEsEstaPlataPayload, PagoResumenRead
-from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service, pago_resumen_editar_service
+from app.schemas.transaccion import (
+    EliminarCompraPayload,
+    GastoParaVincular,
+    PagoResumenRead,
+    PagosQueSobran,
+    QueEsEstaPlataPayload,
+    ReintegroPayload,
+    ReintegroResumenRead,
+    TransaccionCreate,
+    TransaccionRead,
+    TransaccionUpdate,
+)
+from app.services import (
+    compra_pagada_service,
+    dolar_service,
+    idempotencia_service,
+    pago_resumen_editar_service,
+    que_es_plata_service,
+    transaccion_service,
+)
 
 router = APIRouter(prefix="/transacciones", tags=["transacciones"])
 
@@ -219,6 +237,39 @@ def update_transaccion(
     Actualiza una transacción existente.
     """
     return transaccion_service.actualizar_transaccion(db, current_user.id, transaccion_id, data)
+
+
+@router.get("/{transaccion_id}/pagos-que-sobran", response_model=PagosQueSobran)
+def get_pagos_que_sobran(
+    transaccion_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve los pagos del resumen que quedarían de más al borrar una compra."""
+    return compra_pagada_service.pagos_que_sobran(db, current_user.id, transaccion_id)
+
+
+@router.post("/{transaccion_id}/eliminar-compra", status_code=status.HTTP_200_OK)
+def eliminar_compra_con_pagos(
+    transaccion_id: UUID,
+    request: Request,
+    data: EliminarCompraPayload,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Borra una compra y ajusta los pagos del resumen que quedaron de más."""
+    cuerpo = data.model_dump(mode="json")
+    return idempotencia_service.ejecutar(
+        db=db,
+        request=request,
+        usuario_id=current_user.id,
+        cuerpo=cuerpo,
+        operar=lambda: compra_pagada_service.eliminar_compra(
+            db, current_user.id, transaccion_id, data, commit=False
+        ),
+        serializar=lambda n: {"pagos_corregidos": n},
+        codigo=status.HTTP_200_OK,
+    )
 
 
 @router.delete("/{transaccion_id}", status_code=status.HTTP_204_NO_CONTENT)

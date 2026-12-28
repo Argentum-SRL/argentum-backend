@@ -206,3 +206,33 @@ class PagoResumenRead(BaseModel):
 class QueEsEstaPlataPayload(BaseModel):
     opcion: Literal["me_pagaron", "parte_de_gasto", "paso_por_mi_cuenta"]
     gasto_id: UUID | None = None
+
+
+class PagoQueSobra(BaseModel):
+    pago_id: UUID
+    fecha: date
+    vencimiento: date
+    tarjeta_nombre: str
+    moneda: Moneda
+    monto_total: DecimalJSON
+    monto_necesario: DecimalJSON
+    en_pesos: DecimalJSON | None = None
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None
+
+
+class PagosQueSobran(BaseModel):
+    pagos: list[PagoQueSobra]
+
+
+class PagoReal(BaseModel):
+    pago_id: UUID
+    monto_total: DecimalJSON = Field(ge=0, max_digits=15, decimal_places=2)
+
+
+class EliminarCompraPayload(BaseModel):
+    pagos: list[PagoReal] = Field(default_factory=list)
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None

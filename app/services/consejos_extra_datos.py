@@ -18,7 +18,7 @@ from app.models.meta import Meta, EstadoMeta
 from app.models.movimiento_meta import MovimientoMeta, TipoMovimientoMeta
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, EstadoSaldoArrastrado
 from app.models.subcategoria import Subcategoria
-from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.tasa_entidad import TasaEntidad
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
@@ -41,6 +41,7 @@ from app.services.deudas import resumen_deudas
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
+from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 from app.services.tasas_service import DIAS_VIGENCIA_PF, FUENTE_PF_ARGENTINADATOS, FUENTE_PF_BCRA
 from app.utils.fecha import TZ_ARGENTINA
 
@@ -78,12 +79,12 @@ def recolectar_extra(
         for s, tarjeta_nom in saldos_db
     )
 
-    # 2. Resúmenes USD de tarjetas de crédito activas
+    # 2. Resúmenes USD de tarjetas de crédito activas o archivadas con deuda
     tarjetas_activas = (
         db.query(TarjetaCredito)
         .filter(
             TarjetaCredito.usuario_id == usuario.id,
-            TarjetaCredito.estado == EstadoTarjeta.ACTIVA,
+            cond_tarjeta_que_cuenta(),
         )
         .all()
     )

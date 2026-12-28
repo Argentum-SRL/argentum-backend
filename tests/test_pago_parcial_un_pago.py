@@ -3,7 +3,8 @@
 Pagos del resumen (en parte, editados y borrados) con compras con tarjeta en un pago.
 
 Reglas que se cruzan acá:
-- La compra en un pago cuenta al vencer el resumen, o el día que se paga si es antes. Siempre una sola vez y entera.
+- La compra en un pago cuenta al vencer el resumen, o el día que el resumen termina de pagarse entero si es antes
+  (un pago en parte no adelanta nada). Siempre una sola vez y entera.
 - La deuda es lo comprado menos lo pagado: editar o borrar un pago la mueve lo mismo que la cuenta.
 - El aviso de presupuesto sale una sola vez, con el pago ya guardado; mirar cómo quedaría no avisa.
 """
@@ -141,23 +142,27 @@ MOMENTOS = pytest.mark.parametrize("antes", [7, 0], ids=["pago_antes_de_vencer",
     ("33333.33", "66666.67"),
 ])
 def test_pago_en_parte_editado_y_borrado(db, e, monkeypatch, usd, antes, parte, nuevo):  # noqa: F811
-    """La compra cuenta una sola vez, entera, y vuelve a su vencimiento al borrar el pago."""
+    """La compra cuenta una sola vez, entera: el día del pago solo si la cubre toda; si no, cuando vence."""
     fijar_hoy(monkeypatch, LEJOS)
     v = Vida(db, e, usd)
     compra = v.comprar(OCTUBRE, "100000")
     venc = v.vencs[OCTUBRE]
     dia_pago = venc - timedelta(days=antes)
+
+    def cuenta(monto):
+        return dia_pago if D(monto) == 100000 else venc
+
     inicio = v.foto()
     assert v.cuenta_el(compra) == venc
     assert v.gasto(*ANIO, hoy=venc - timedelta(days=1)) == 0
 
     pago = v.pagar(OCTUBRE, parte, antes=antes)
-    assert (v.deuda(), v.salio(), v.cuenta_el(compra)) == (D(100000) - D(parte), D(parte), dia_pago)
+    assert (v.deuda(), v.salio(), v.cuenta_el(compra)) == (D(100000) - D(parte), D(parte), cuenta(parte))
     con_pago = v.foto()
 
     v.editar(pago, nuevo)
-    assert (v.deuda(), v.salio(), v.cuenta_el(compra)) == (D(100000) - D(nuevo), D(nuevo), dia_pago)
-    assert v.gasto(dia_pago, dia_pago) == v.gasto(*ANIO) == 100000
+    assert (v.deuda(), v.salio(), v.cuenta_el(compra)) == (D(100000) - D(nuevo), D(nuevo), cuenta(nuevo))
+    assert v.gasto(cuenta(nuevo), cuenta(nuevo)) == v.gasto(*ANIO) == 100000
 
     v.editar(pago, parte)
     assert v.foto() == con_pago
@@ -171,13 +176,23 @@ def test_cambiar_la_fecha_del_pago_lleva_la_compra(db, e, monkeypatch, usd):  # 
     fijar_hoy(monkeypatch, LEJOS)
     v = Vida(db, e, usd)
     compra, venc = v.comprar(OCTUBRE, "100000"), v.vencs[OCTUBRE]
-    pago = v.pagar(OCTUBRE, "30000")
+    pago = v.pagar(OCTUBRE, "100000")
     for dias, cuenta in ((-9, -9), (-2, -2), (0, 0), (15, 0), (-1, -1)):
         v.editar(pago, fecha=venc + timedelta(days=dias))
         assert v.cuenta_el(compra) == venc + timedelta(days=cuenta)
-        assert (v.deuda(), v.gasto(*ANIO)) == (D(70000), D(100000))
-    v.editar(pago, "50000", fecha=venc - timedelta(days=4))  # las dos cosas juntas
-    assert (v.cuenta_el(compra), v.deuda()) == (venc - timedelta(days=4), D(50000))
+        assert (v.deuda(), v.gasto(*ANIO)) == (0, D(100000))
+    v.editar(pago, "50000", fecha=venc - timedelta(days=4))  # las dos cosas juntas: ya no la cubre
+    assert (v.cuenta_el(compra), v.deuda()) == (venc, D(50000))
+    v.editar(pago, fecha=venc - timedelta(days=8))  # un pago en parte se mueve y la compra no
+    assert (v.cuenta_el(compra), v.gasto(*ANIO)) == (venc, D(100000))
+    resto = v.pagar(OCTUBRE, "50000", antes=3)
+    assert v.cuenta_el(compra) == venc - timedelta(days=3)
+    v.editar(resto, fecha=venc - timedelta(days=1))  # manda el que la terminó de pagar
+    assert v.cuenta_el(compra) == venc - timedelta(days=1)
+    v.editar(resto, fecha=venc - timedelta(days=9))  # quedó antes que el primero: cuenta el último de los dos
+    assert v.cuenta_el(compra) == venc - timedelta(days=8)
+    v.editar(resto, fecha=venc + timedelta(days=5))
+    assert v.cuenta_el(compra) == venc
 
 
 @MONEDAS
@@ -186,10 +201,11 @@ def test_varios_pagos_del_mismo_resumen_antes_de_vencer(db, e, monkeypatch, usd)
     v = Vida(db, e, usd)
     compras = [v.comprar(OCTUBRE, m, dias=n) for n, m in enumerate(("60000", "40000"))]
     pagos = [v.pagar(OCTUBRE, m, antes=a) for m, a in (("10000", 9), ("20000", 5), ("70000", 1))]
-    primero = v.vencs[OCTUBRE] - timedelta(days=9)
+    venc = v.vencs[OCTUBRE]
     assert (v.deuda(), v.salio()) == (0, D(100000))
-    assert [v.cuenta_el(c) for c in compras] == [primero, primero]
+    assert [v.cuenta_el(c) for c in compras] == [venc - timedelta(days=1)] * 2  # el día que se terminó de pagar
     v.editar(pagos[1], "5000")
+    assert [v.cuenta_el(c) for c in compras] == [venc] * 2
     assert (v.deuda(), v.salio(), v.gasto(*ANIO)) == (D(15000), D(85000), D(100000))
     v.borrar(pagos[0])
     assert (v.deuda(), v.salio(), v.gasto(*ANIO)) == (D(25000), D(75000), D(100000))
@@ -217,14 +233,64 @@ def test_pago_de_mas_la_diferencia_es_otro_gasto(db, e, monkeypatch, usd):  # no
 
 @MONEDAS
 def test_borrar_la_compra_de_un_resumen_pagado_en_parte(db, e, monkeypatch, usd):  # noqa: F811
-    """Dos compras y un pago en parte antes de vencer: al borrar una, la otra sigue contando igual."""
+    """Dos compras y un pago en parte antes de vencer: al borrar una, la otra sigue contando al vencer."""
     fijar_hoy(monkeypatch, LEJOS)
     v = Vida(db, e, usd)
     una, otra = v.comprar(OCTUBRE, "60000"), v.comprar(OCTUBRE, "40000", dias=1)
     v.pagar(OCTUBRE, "30000", antes=5)
-    dia = v.cuenta_el(una)
+    venc = v.vencs[OCTUBRE]
+    assert v.cuenta_el(una) == venc
     v.borrar(otra)
-    assert (v.cuenta_el(una), v.gasto(*ANIO), v.salio()) == (dia, D(60000), D(30000))
+    assert (v.cuenta_el(una), v.gasto(*ANIO), v.salio()) == (venc, D(60000), D(30000))
+    v.pagar(OCTUBRE, "30000", antes=2)
+    assert (v.cuenta_el(una), v.deuda()) == (venc - timedelta(days=2), 0)
+
+
+@MONEDAS
+def test_borrar_una_compra_deja_el_resumen_pagado_entero(db, e, monkeypatch, usd):  # noqa: F811
+    """Pagó 60.000 de 100.000 y borra la de 40.000: lo que queda estaba pagado entero desde ese día."""
+    fijar_hoy(monkeypatch, LEJOS)
+    v = Vida(db, e, usd)
+    una, otra = v.comprar(OCTUBRE, "60000"), v.comprar(OCTUBRE, "40000", dias=1)
+    v.pagar(OCTUBRE, "60000", antes=5)
+    assert v.cuenta_el(una) == v.vencs[OCTUBRE]
+    v.borrar(otra)
+    assert (v.cuenta_el(una), v.deuda()) == (v.vencs[OCTUBRE] - timedelta(days=5), 0)
+
+
+@MONEDAS
+def test_compra_cargada_tarde_en_un_resumen_pagado_en_parte(db, e, monkeypatch, usd):  # noqa: F811
+    """Pagó 50.000 de 100.000 y después aparece otra de 30.000: cuentan todas el día que no se debe nada."""
+    fijar_hoy(monkeypatch, LEJOS)
+    v = Vida(db, e, usd)
+    venc = v.vencs[OCTUBRE]
+    una = v.comprar(OCTUBRE, "100000")
+    v.pagar(OCTUBRE, "50000", antes=9)
+    tarde = v.comprar(OCTUBRE, "30000", dias=1)
+    v.pagar(OCTUBRE, "50000", antes=6)  # cubre lo que faltaba de la primera, no la nueva
+    assert (v.cuenta_el(una), v.cuenta_el(tarde), v.deuda()) == (venc, venc, D(30000))
+    ultimo = v.pagar(OCTUBRE, "30000", antes=2)
+    dia = venc - timedelta(days=2)
+    assert (v.cuenta_el(una), v.cuenta_el(tarde), v.deuda()) == (dia, dia, 0)
+    v.borrar(ultimo)
+    assert (v.cuenta_el(una), v.cuenta_el(tarde), v.deuda()) == (venc, venc, D(30000))
+
+
+@MONEDAS
+def test_un_resumen_viejo_pagado_en_parte_no_cambia_de_mes(db, e, monkeypatch, usd):  # noqa: F811
+    """8.22 c: editar, mover o borrar un pago en parte de un resumen viejo no cambia el mes en que cuenta."""
+    fijar_hoy(monkeypatch, LEJOS)
+    v = Vida(db, e, usd)
+    compra, venc = v.comprar(OCTUBRE, "100000"), v.vencs[OCTUBRE]
+    pago = v.pagar(OCTUBRE, "40000", antes=12)
+    for cambio in ({"monto": "60000"}, {"fecha": venc - timedelta(days=15)}, {"monto": "20000"},
+                   {"fecha": venc + timedelta(days=40)}, {"monto": "99999.99"}):
+        v.editar(pago, **cambio)
+        assert (v.cuenta_el(compra), v.gasto(*ANIO)) == (venc, D(100000))
+    # Lo que falta se paga con el resumen que sigue, después de vencer
+    v.comprar(NOVIEMBRE, "10000")
+    v.pagar(NOVIEMBRE, antes=5)
+    assert (v.cuenta_el(compra), v.deuda()) == (venc, 0)
 
 
 # ---------------------------------------------------------------- 2. Devolución y el mes siguiente pagado en parte
@@ -281,13 +347,13 @@ def test_octubre_con_devolucion_y_noviembre(db, e, monkeypatch, usd, antes, como
 
 
 def test_reintegro_en_resumen_pagado_en_parte_se_puede_pasar(db, e, monkeypatch):  # noqa: F811
-    """Queda en el resumen pagado, se pasa al siguiente y vuelve; la compra sigue contando el día del pago."""
+    """Queda en el resumen pagado en parte, se pasa al siguiente y vuelve; cuentan los dos cuando vence."""
     fijar_hoy(monkeypatch, LEJOS)
     v = Vida(db, e)
     compra = v.comprar(OCTUBRE, "100000")
     v.reintegro(compra, "25000")
     v.pagar(OCTUBRE, "50000", antes=4)
-    dia = v.vencs[OCTUBRE] - timedelta(days=4)
+    dia = v.vencs[OCTUBRE]
     foto = v.foto()[:3]
     assert v.gasto(dia, dia) == 75000
     v.reintegro(compra, "25000", resumen="siguiente")
@@ -433,7 +499,7 @@ def avisos(db):  # noqa: F811
     return len(db.scalars(select(Notificacion).where(Notificacion.entidad_tipo == "presupuesto")).all())
 
 
-def test_pagar_en_parte_antes_de_vencer_avisa_una_vez(db, e, monkeypatch, mandados):  # noqa: F811
+def test_pagar_en_parte_no_avisa_y_terminar_de_pagar_avisa_una_vez(db, e, monkeypatch, mandados):  # noqa: F811
     v = Vida(db, e)
     hoy = v.vencs[OCTUBRE] - timedelta(days=3)
     fijar_hoy(monkeypatch, hoy)
@@ -442,11 +508,15 @@ def test_pagar_en_parte_antes_de_vencer_avisa_una_vez(db, e, monkeypatch, mandad
     v.comprar(OCTUBRE, "60000")
     assert (avisos(db), usado(db, presu, hoy)) == (0, 0)
     pago = v.pagar(OCTUBRE, "10000", antes=3)
-    assert (avisos(db), len(mandados), usado(db, presu, hoy)) == (1, 1, D(60000))
     v.editar(pago, "30000")
-    v.editar(pago, "5000")
+    assert (avisos(db), len(mandados), usado(db, presu, hoy)) == (0, 0, 0)
+    resto = v.pagar(OCTUBRE, "30000", antes=3)
     assert (avisos(db), len(mandados), usado(db, presu, hoy)) == (1, 1, D(60000))
-    v.borrar(pago)
+    v.editar(pago, "5000")
+    assert (len(mandados), usado(db, presu, hoy)) == (1, 0)
+    v.editar(pago, "30000")
+    assert (avisos(db), len(mandados), usado(db, presu, hoy)) == (1, 1, D(60000))
+    v.borrar(resto)
     assert (len(mandados), usado(db, presu, hoy)) == (1, 0)
 
 
@@ -472,16 +542,19 @@ def test_mirar_como_quedaria_no_avisa_y_guardar_avisa_una_vez(db, e, monkeypatch
 
 
 def test_borrar_un_pago_y_rehacer_los_otros_avisa_como_queda(db, e, monkeypatch, mandados):  # noqa: F811
-    """El segundo pago no deja de contar la compra: al borrar el primero cuenta el día del segundo."""
+    """El segundo pago sobraba: al borrar el primero la cubre entero, cuenta ese día y avisa una vez."""
     v = Vida(db, e)
     hoy = v.vencs[OCTUBRE] - timedelta(days=1)
     fijar_hoy(monkeypatch, hoy)
     con_whatsapp(db, e)
     presu = crear(db, e, "Súper", [e["cat_alim"]], monto="50000")
     compra = v.comprar(OCTUBRE, "60000")
-    primero, _segundo = v.pagar(OCTUBRE, "10000", antes=6), v.pagar(OCTUBRE, "20000", antes=2)
+    primero = v.pagar(OCTUBRE, "10000", antes=6)
+    v.pagar(OCTUBRE, "50000", antes=2)
+    assert (v.cuenta_el(compra), avisos(db)) == (v.vencs[OCTUBRE] - timedelta(days=2), 1)
     v.borrar(primero)
-    assert (v.cuenta_el(compra), v.deuda()) == (v.vencs[OCTUBRE] - timedelta(days=2), D(40000))
+    assert (v.cuenta_el(compra), v.deuda(), usado(db, presu, hoy)) == (v.vencs[OCTUBRE], D(10000), 0)
+    v.pagar(OCTUBRE, "10000", antes=1)
     assert (avisos(db), len(mandados), usado(db, presu, hoy)) == (1, 1, D(60000))
 
 
@@ -502,10 +575,26 @@ def test_vidas_al_azar(db, e, monkeypatch, semilla):  # noqa: F811
         assert v.salio() == pagado + de_mas
         assert v.deuda() == comprado - pagado
         assert v.gasto(*ANIO) == comprado + de_mas
-        for c in v.cuotas():
+        cuotas = v.cuotas()
+        saldos = db.scalars(select(SaldoArrastradoTarjeta).where(
+            SaldoArrastradoTarjeta.tarjeta_id == v.tarjeta.id)).all()
+        for c in cuotas:
             pago = db.get(Transaccion, c.transaccion_pago_id) if c.transaccion_pago_id else None
             assert c.pagada == (pago is not None)
-            assert c.transaccion.fecha == (min(c.fecha_vencimiento, pago.fecha) if pago else c.fecha_vencimiento)
+            fecha, venc = c.transaccion.fecha, c.fecha_vencimiento
+            del_resumen = [o for o in cuotas if o.fecha_vencimiento == venc]
+            suyos = [s for s in saldos if s.transaccion_origen_id == c.transaccion_pago_id
+                     and s.fecha_vencimiento_resumen >= venc]
+            if pago is None:
+                assert fecha == venc
+            elif not suyos:  # ese pago lo cubrió entero
+                assert fecha == min(venc, pago.fecha)
+            elif any(s.fecha_vencimiento_resumen == venc and s.monto_restante > 0 for s in suyos):
+                assert fecha == venc  # todavía se debe
+            elif all(o.pagada for o in del_resumen) and not any(
+                s.monto_restante > 0 for s in saldos if s.fecha_vencimiento_resumen == venc
+            ):
+                assert min(venc, pago.fecha) <= fecha <= venc  # el día que se terminó de pagar
 
     for _paso in range(16):
         accion, resumen = azar.choice("CCCRPPPEEEFB"), azar.randrange(4)

@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 from sqlalchemy.orm import Session
-from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.notificacion import (
     TipoNotificacion,
     NivelNotificacion,
@@ -9,6 +9,7 @@ from app.core.politica_notificaciones import aviso_activo
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
 from app.services import calendario_tarjeta_service, tarjeta_service
 from app.services.notificacion_service import crear_notificacion
+from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 from app.services.textos_avisos_web import texto_resumen_impago
 from app.utils.fecha import hoy_argentina
 
@@ -26,7 +27,7 @@ def procesar_vencimientos_tarjetas(db: Session, hoy: date | None = None) -> None
         hoy = hoy_argentina()
 
     tarjetas_activas = db.query(TarjetaCredito).filter(
-        TarjetaCredito.estado == EstadoTarjeta.ACTIVA
+        cond_tarjeta_que_cuenta()
     ).all()
 
     if not tarjetas_activas:

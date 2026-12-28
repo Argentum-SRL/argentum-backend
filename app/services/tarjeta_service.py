@@ -22,6 +22,7 @@ from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, EstadoSaldoArras
 from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 from app.models.usuario import Moneda
 from app.services import calendario_tarjeta_service, fechas_resumen_service
+from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 from app.services.textos_avisos_web import texto_resumen_impago
 from app.schemas.tarjeta_credito import (
     TarjetaCreditoCreate,
@@ -212,12 +213,24 @@ def obtener_tarjetas(db: Session, usuario_id: UUID) -> list[TarjetaCredito]:
     return tarjetas
 
 
-def obtener_tarjetas_por_billetera(db: Session, usuario_id: UUID, billetera_id: UUID) -> list[TarjetaCredito]:
+def obtener_tarjetas_por_billetera(
+    db: Session,
+    usuario_id: UUID,
+    billetera_id: UUID,
+    con_deuda: bool = False,
+) -> list[TarjetaCredito]:
+    cond = (
+        cond_tarjeta_que_cuenta()
+        if con_deuda
+        else TarjetaCredito.estado == EstadoTarjeta.ACTIVA
+    )
     tarjetas = db.query(TarjetaCredito).filter(
         TarjetaCredito.usuario_id == usuario_id,
         TarjetaCredito.billetera_id == billetera_id,
-        TarjetaCredito.estado == EstadoTarjeta.ACTIVA
+        cond,
     ).all()
+    if con_deuda:
+        tarjetas.sort(key=lambda t: t.estado == EstadoTarjeta.ARCHIVADA)
     for t in tarjetas:
         t.resumen_impago = obtener_resumen_impago(db, t)
     return tarjetas
@@ -719,10 +732,10 @@ def calcular_presion_futura(
     hoy = hoy_argentina()
     fecha_limite = hoy + relativedelta(months=meses)
 
-    # Obtener tarjetas activas del usuario (o una sola si viene tarjeta_id)
+    # Obtener tarjetas activas o archivadas con deuda del usuario (o una sola si viene tarjeta_id)
     query_tarjetas = db.query(TarjetaCredito).filter(
         TarjetaCredito.usuario_id == usuario.id,
-        TarjetaCredito.estado == EstadoTarjeta.ACTIVA,
+        cond_tarjeta_que_cuenta(),
     )
     if tarjeta_id is not None:
         query_tarjetas = query_tarjetas.filter(TarjetaCredito.id == tarjeta_id)

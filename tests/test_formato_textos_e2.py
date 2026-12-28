@@ -151,7 +151,10 @@ def test_pago_resumen_descripcion_pesificacion_formato():
         venta=Decimal("1420.00"),
     )
 
+    # La base es de mentira: el día en que cuentan las compras se prueba en test_pago_parcial_un_pago.py
     with patch("app.services.dolar_service.obtener_cotizacion_por_fecha", return_value=cot_oficial), \
+         patch("app.services.fecha_pago_tarjeta_service.fechar_lo_pagado"), \
+         patch("app.services.fecha_pago_tarjeta_service.avisar_compras_adelantadas"), \
          patch("app.services.transaccion_service.crear_transaccion") as mock_crear_tx:
 
         tx_creada = Transaccion(

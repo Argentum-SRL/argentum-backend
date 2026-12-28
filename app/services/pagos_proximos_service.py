@@ -29,7 +29,7 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.historial_suscripcion import HistorialSuscripcion
 from app.models.subcategoria import Subcategoria
 from app.models.suscripcion import EstadoSuscripcion, Suscripcion
-from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion, Transaccion, EstadoVerificacionTransaccion
 from app.models.usuario import Usuario
 from app.services import calendario_tarjeta_service, factura_service
@@ -37,6 +37,7 @@ from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.deudas import PagoPendiente, resumen_deudas
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
+from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 from app.utils.cuotas import monto_efectivo_cuota_sql
 from app.utils.fecha import hoy_argentina
 
@@ -217,13 +218,13 @@ def listar_pagos_proximos(
             "estado_factura": None,
         })
 
-    # 4. Tarjetas de crédito activas
+    # 4. Tarjetas de crédito activas o archivadas con deuda pendiente
     tarjetas_query = (
         db.query(TarjetaCredito)
         .options(joinedload(TarjetaCredito.billetera))
         .filter(
             TarjetaCredito.usuario_id == usuario.id,
-            TarjetaCredito.estado == EstadoTarjeta.ACTIVA,
+            cond_tarjeta_que_cuenta(),
         )
     )
     if billetera_ids:
