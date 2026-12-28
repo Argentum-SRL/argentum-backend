@@ -234,7 +234,7 @@ def test_gasta_lo_mismo_con_cualquier_inflacion(db, suba):  # noqa: F811
     p = _gasta_lo_mismo(db, suba)
     r = p.fin_de_mes(HOY)
     assert r.ciclos == 12
-    for gasto, _ in gasto_cotidiano(db, p.u, r.inicio_ciclo, HOY).ciclos:
+    for gasto, _ in gasto_cotidiano(db, p.u, r.inicio_ciclo, r.fin_ciclo, HOY).ciclos:
         assert abs(gasto - D("600000")) < 1
     # Faltan 17 días a unos $20.000 por día (los meses tienen de 28 a 31 días)
     assert r.rango.gasto_restante_bajo == D("329000")
@@ -261,7 +261,7 @@ def test_falta_la_inflacion_del_ultimo_mes(db):  # noqa: F811
     p = _gasta_lo_mismo(db, "0.04")
     db.query(IPCCache).filter(IPCCache.fecha_dato == "2026-11").delete()
     db.commit()
-    ciclos = [g for g, _ in gasto_cotidiano(db, p.u, date(2026, 12, 1), HOY).ciclos]
+    ciclos = [g for g, _ in gasto_cotidiano(db, p.u, date(2026, 12, 1), date(2026, 12, 31), HOY).ciclos]
     assert abs(ciclos[0] - D("600000")) < 1
     assert all(abs(g - D("576923")) < 1 for g in ciclos[1:])  # 600.000 a precios de octubre
 

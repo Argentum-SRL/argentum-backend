@@ -232,7 +232,7 @@ def finales_de_quien_cobra_en_dolares(
     en pesos; acá se arman con la misma cuenta (rango_fin_de_mes) y el mismo gasto por ciclo
     (gasto_cotidiano_service, a precios de hoy). Quien llama les suma los dólares.
     """
-    ciclos = list(gasto_cotidiano(db, usuario, fdm.inicio_ciclo, hoy).ciclos)
+    ciclos = list(gasto_cotidiano(db, usuario, fdm.inicio_ciclo, fdm.fin_ciclo, hoy).sin_facturas)
     if not ciclos:
         return ()
 

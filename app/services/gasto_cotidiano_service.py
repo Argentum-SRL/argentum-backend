@@ -10,6 +10,9 @@ sin deudas, que ya están en lo que vence.
 Los ciclos cerrados se pasan a precios de hoy con el IPC (utils/finanzas.deflactar_monto): lo que se
 gastó hace diez meses no dice cuánto se va a gastar en los días que faltan si los precios subieron.
 Sin índice de ese mes, el monto queda como está.
+
+La factura de este ciclo ya se descuenta aparte (o ya se pagó): para estimar lo que falta gastar, lo
+que se pagó de esa misma factura en cada ciclo anterior no cuenta, hasta el monto de la de ahora.
 Solo lectura: sin commit, sin flush y sin llamadas de red.
 """
 from __future__ import annotations
@@ -17,13 +20,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
+from uuid import UUID
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.models.factura import Factura
 from app.models.transaccion import MetodoPago, Transaccion
 from app.models.usuario import Moneda, Usuario
 from app.services.definiciones_service import condicion_gasto
+from app.services.factura_service import es_el_mismo_gasto, facturas_del_ciclo
 from app.services.gasto_filas import ciclos_cerrados, indices_ipc
 from app.utils.finanzas import deflactar_monto
 
@@ -34,16 +41,67 @@ CICLOS_MAXIMOS = 12
 class GastoCotidiano:
     """
     `ciclos`: (gasto a precios de hoy, días) de cada ciclo cerrado, del más nuevo al más viejo.
+    `sin_facturas`: lo mismo sin lo que se pagó de las facturas que vencen en este ciclo.
     `actual`: lo gastado en el ciclo en curso, tal como se cargó.
     `a_precios_de_hoy`: True si la inflación cambió algún monto.
     """
     ciclos: tuple[tuple[Decimal, int], ...] = ()
+    sin_facturas: tuple[tuple[Decimal, int], ...] = ()
     actual: Decimal = Decimal("0")
     a_precios_de_hoy: bool = False
 
 
+def _condiciones(usuario: Usuario, desde: date, hasta: date, hoy: date) -> tuple[Any, ...]:
+    """Qué es gasto del día a día en pesos."""
+    return (
+        condicion_gasto(usuario.id, desde, hasta, moneda="ARS", hoy=hoy),
+        or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
+        Transaccion.suscripcion_id.is_(None),
+        Transaccion.es_cuota_hija.is_(False),
+        # 7.1 T4: el costo de una cuota ya está en lo que vence (pagos de deudas) y el
+        # perdón no mueve plata: ninguno es gasto del día a día.
+        Transaccion.rol_deuda.is_(None),
+    )
+
+
+def _pagado_de_estas_facturas(
+    db: Session,
+    usuario: Usuario,
+    facturas: list[Factura],
+    cerrados: list[tuple[date, date]],
+    hoy: date,
+    ipc: dict[str, Decimal],
+) -> list[Decimal]:
+    """Por ciclo cerrado, lo que se pagó a precios de hoy de cada factura, hasta su monto de ahora."""
+    if not facturas:
+        return [Decimal("0")] * len(cerrados)
+    filas = (
+        db.query(
+            Transaccion.fecha, Transaccion.monto, Transaccion.categoria_id,
+            Transaccion.subcategoria_id, Transaccion.descripcion,
+        )
+        .filter(*_condiciones(usuario, cerrados[-1][0], cerrados[0][1], hoy))
+        .all()
+    )
+    pagado: list[dict[UUID, Decimal]] = [{} for _ in cerrados]
+    for fecha, monto, cat_id, subcat_id, descripcion in filas:
+        factura = next(
+            (f for f in facturas if es_el_mismo_gasto(f, cat_id, subcat_id, descripcion)), None
+        )
+        ciclo = next((i for i, (ini, fin) in enumerate(cerrados) if ini <= fecha <= fin), None)
+        if factura is None or ciclo is None:
+            continue
+        de_hoy = deflactar_monto(Decimal(str(monto)), fecha, hoy, ipc, Moneda.ARS).monto
+        pagado[ciclo][factura.id] = pagado[ciclo].get(factura.id, Decimal("0")) + de_hoy
+    monto_por_id = {f.id: Decimal(str(f.monto)) for f in facturas}
+    return [
+        sum((max(Decimal("0"), min(m, monto_por_id[i])) for i, m in p.items()), Decimal("0"))
+        for p in pagado
+    ]
+
+
 def gasto_cotidiano(
-    db: Session, usuario: Usuario, inicio_ciclo: date, hoy: date
+    db: Session, usuario: Usuario, inicio_ciclo: date, fin_ciclo: date, hoy: date
 ) -> GastoCotidiano:
     """Gasto del día a día de los ciclos cerrados (hasta 12) y del ciclo en curso."""
     primera = (
@@ -57,15 +115,7 @@ def gasto_cotidiano(
 
     filas = (
         db.query(Transaccion.fecha, func.sum(Transaccion.monto))
-        .filter(
-            condicion_gasto(usuario.id, cerrados[-1][0], hoy, moneda="ARS", hoy=hoy),
-            or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
-            Transaccion.suscripcion_id.is_(None),
-            Transaccion.es_cuota_hija.is_(False),
-            # 7.1 T4: el costo de una cuota ya está en lo que vence (pagos de deudas) y el
-            # perdón no mueve plata: ninguno es gasto del día a día.
-            Transaccion.rol_deuda.is_(None),
-        )
+        .filter(*_condiciones(usuario, cerrados[-1][0], hoy, hoy))
         .group_by(Transaccion.fecha)
         .all()
     )
@@ -77,13 +127,21 @@ def gasto_cotidiano(
         if fecha < inicio_ciclo
     }
 
+    ciclos = tuple(
+        (
+            sum((m for f, m in de_hoy.items() if inicio <= f <= fin), Decimal("0")),
+            (fin - inicio).days + 1,
+        )
+        for inicio, fin in cerrados
+    )
+    facturas = facturas_del_ciclo(db, usuario.id, Moneda.ARS, inicio_ciclo, fin_ciclo)
+    de_facturas = _pagado_de_estas_facturas(db, usuario, facturas, cerrados, hoy, ipc)
+
     return GastoCotidiano(
-        ciclos=tuple(
-            (
-                sum((m for f, m in de_hoy.items() if inicio <= f <= fin), Decimal("0")),
-                (fin - inicio).days + 1,
-            )
-            for inicio, fin in cerrados
+        ciclos=ciclos,
+        sin_facturas=tuple(
+            (max(Decimal("0"), gasto - pagado), dias)
+            for (gasto, dias), pagado in zip(ciclos, de_facturas)
         ),
         actual=sum((m for f, m in por_dia.items() if inicio_ciclo <= f <= hoy), Decimal("0")),
         a_precios_de_hoy=any(m != por_dia[f] for f, m in de_hoy.items()),

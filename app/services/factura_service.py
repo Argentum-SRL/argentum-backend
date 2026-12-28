@@ -125,6 +125,47 @@ def marcar_pagada(
     return factura
 
 
+def es_el_mismo_gasto(
+    factura: Factura,
+    categoria_id: UUID | None,
+    subcategoria_id: UUID | None,
+    descripcion: str | None,
+) -> bool:
+    """
+    Dice si un gasto es de lo mismo que la factura. Alcanza con una de estas tres:
+    a. misma subcategoría, si la factura tiene subcategoría;
+    b. misma categoría, si la factura no tiene subcategoría y su categoría no es "Otros";
+    c. clave_comercio de las dos descripciones no nula e igual.
+    """
+    if factura.subcategoria_id is not None and factura.subcategoria_id == subcategoria_id:
+        return True
+    if factura.subcategoria_id is None and factura.categoria_id is not None:
+        nombre = factura.categoria.nombre if factura.categoria else ""
+        if factura.categoria_id == categoria_id and nombre.strip().lower() != "otros":
+            return True
+    clave = clave_comercio(factura.descripcion)
+    return clave is not None and clave == clave_comercio(descripcion)
+
+
+def facturas_del_ciclo(
+    db: Session, usuario_id: UUID, moneda: Moneda, inicio: date, fin: date
+) -> list[Factura]:
+    """Las que vencen en el ciclo, pendientes o ya pagadas (las descartadas no)."""
+    stmt = (
+        select(Factura)
+        .options(joinedload(Factura.categoria))
+        .where(
+            Factura.usuario_id == usuario_id,
+            Factura.moneda == moneda,
+            Factura.estado.in_(("pendiente", "pagada")),
+            Factura.fecha_vencimiento >= inicio,
+            Factura.fecha_vencimiento <= fin,
+        )
+        .order_by(Factura.fecha_vencimiento, Factura.id)
+    )
+    return list(db.execute(stmt).scalars().all())
+
+
 def marcar_pagada_por_coincidencia(
     db: Session,
     transaccion: Transaccion,
@@ -136,10 +177,7 @@ def marcar_pagada_por_coincidencia(
     - del mismo usuario, pendiente, misma moneda y monto exactamente igual (Decimal);
     - fecha de la transacción entre el día de llegada de la factura (created_at en hora de Argentina)
       y fecha_vencimiento + 10 días, ambos inclusive;
-    - y además, al menos una de estas tres:
-      a. misma subcategoría, si la factura tiene subcategoría;
-      b. misma categoría, si la factura no tiene subcategoría y su categoría no es "Otros";
-      c. clave_comercio de las dos descripciones no nula e igual.
+    - y además es el mismo gasto (es_el_mismo_gasto).
     Si hay exactamente una candidata, queda pagada, con pagada_automaticamente = true y transaccion_id.
     Con 0 o 2 o más, no se marca nada.
     """
@@ -161,8 +199,6 @@ def marcar_pagada_por_coincidencia(
     facturas_pendientes = db.execute(stmt).scalars().all()
 
     candidatas: list[Factura] = []
-    clave_tx = clave_comercio(transaccion.descripcion)
-
     for f in facturas_pendientes:
         # 1. Ventana de fechas: entre día de llegada (created_at en hora Argentina) y vencimiento + 10 días
         if f.created_at.tzinfo is None:
@@ -175,27 +211,10 @@ def marcar_pagada_por_coincidencia(
         if not (dia_llegada <= transaccion.fecha <= dia_max):
             continue
 
-        # 2. Criterios a, b, c
-        # a. misma subcategoría, si la factura tiene subcategoría
-        match_a = False
-        if f.subcategoria_id is not None and transaccion.subcategoria_id is not None:
-            if f.subcategoria_id == transaccion.subcategoria_id:
-                match_a = True
-
-        # b. misma categoría, si la factura no tiene subcategoría y su categoría no es "Otros"
-        match_b = False
-        if f.subcategoria_id is None and f.categoria_id is not None and transaccion.categoria_id is not None:
-            cat_nombre = f.categoria.nombre if f.categoria else ""
-            if f.categoria_id == transaccion.categoria_id and cat_nombre.strip().lower() != "otros":
-                match_b = True
-
-        # c. clave_comercio de las dos descripciones no nula e igual
-        match_c = False
-        clave_fac = clave_comercio(f.descripcion)
-        if clave_tx is not None and clave_fac is not None and clave_tx == clave_fac:
-            match_c = True
-
-        if match_a or match_b or match_c:
+        # 2. Es el mismo gasto
+        if es_el_mismo_gasto(
+            f, transaccion.categoria_id, transaccion.subcategoria_id, transaccion.descripcion
+        ):
             candidatas.append(f)
 
     if len(candidatas) == 1:

@@ -371,7 +371,7 @@ def calcular_fin_de_mes(
     )
 
     # 5. Gasto del día a día de los ciclos anteriores (a precios de hoy) y del actual
-    cotidiano = gasto_cotidiano(db, usuario, inicio_ciclo, fecha_ref)
+    cotidiano = gasto_cotidiano(db, usuario, inicio_ciclo, fin_ciclo, fecha_ref)
     ciclos = list(cotidiano.ciclos)
     gasto_cotidiano_actual = cotidiano.actual
 
@@ -384,7 +384,7 @@ def calcular_fin_de_mes(
     rango = rango_fin_de_mes(
         libre=libre_ars + ingreso_esperado,
         dias_restantes=dias_restantes,
-        ciclos=ciclos,
+        ciclos=list(cotidiano.sin_facturas),
         cobertura=cobertura,
         ingreso_deducible=ingreso_deducible,
         datos_viejos=frescura.datos_viejos,
