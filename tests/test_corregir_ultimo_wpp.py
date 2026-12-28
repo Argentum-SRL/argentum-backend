@@ -72,6 +72,22 @@ def decir_fixture(db, monkeypatch):
         ("no eran 5000, eran 4000 y fue el 26/12", "¿Lo dejo en $4.000 en Kiosco desde Galicia (26/12)?"),
         ("no, fue con santander el 26/12", "¿Lo dejo en $5.000 en Kiosco desde Santander (26/12)?"),
         ("era supermercado y fue el 26/12", "¿Lo dejo en $5.000 en Supermercado desde Galicia (26/12)?"),
+        # Con palabras de más alrededor de la fecha
+        ("no, el alfajor fue el 26/12", SABADO),
+        ("no boludo, fue el 26/12", SABADO),
+        ("no amigo, fue el 26/12", SABADO),
+        ("perdón era el 26/12 eh", SABADO),
+        ("perdoná, fue el 26/12", SABADO),
+        ("perdón, me confundí, fue el 26/12", SABADO),
+        ("uy no, fue el 26/12", SABADO),
+        ("fue el 26/12 antes de navidad", SABADO),
+        ("fue el 26/12 a la salida del laburo", SABADO),
+        ("fue el 26/12 pero me olvidé de anotarlo", SABADO),
+        ("no, el del chino fue el 26/12", SABADO),
+        ("en realidad fue el 26/12 a la salida", SABADO),
+        ("no, fue ayer a la noche en lo de juan", AYER),
+        ("fue ayer con los pibes", AYER),
+        ("era de ayer, me colgué", AYER),
         # Los montos de siempre
         ("era 3000", "¿Lo cambio de $5.000 a $3.000?"),
         ("no, eran 28000", "¿Lo cambio de $5.000 a $28.000?"),
@@ -97,6 +113,13 @@ def test_que_se_corrige(db, decir, frase, propuesta):
         "no, la primera cuota es el 26/12",
         "no, el vencimiento era el 26/12",
         "la factura de gas era de 18000, vencía el 20/12",
+        "no, la luz vence el 26/12",
+        "la luz es el 26/12",
+        "netflix es el 26/12",
+        "no, el alquiler era el 26/12",
+        "no, el cumple de juan era el 26/12",
+        "el turno era el 26/12",
+        "no, internet era el 26/12",
     ],
 )
 def test_lo_que_habla_de_otra_cosa_no_cambia_lo_anterior(db, decir, frase):
@@ -221,3 +244,28 @@ def test_por_la_ia_tambien_se_avisa_antes(db, decir):
     assert _foto(db)[0][1] == date(2026, 12, 20)
     ia["entidades"] = {"billetera": "santander"}
     assert decir("ponela en la otra cuenta", ia) == ccw.AVISO_CUENTA
+
+
+@pytest.mark.parametrize("cuotas", [1, 3])
+@pytest.mark.parametrize("frase", ["no, eran 6 cuotas", "eran 6 cuotas", "no, en 6 cuotas", "eran 6 pagos",
+                                   "eran seis cuotas", "perdón, eran 6 cuotas", "eran 6 cuotas de 15000",
+                                   "no, 80000 en 6 cuotas"])
+def test_las_cuotas_de_una_compra_anotada_no_son_el_monto(db, decir, frase, cuotas):
+    decir(f"gasté 90000{' en 3 cuotas' if cuotas == 3 else ''} con la amex", _ia(90000, tarjeta="amex"))
+    decir("sí")
+    antes = _foto(db)
+    assert decir(frase) == ccw.AVISO_CUOTAS
+    assert _foto(db) == antes
+
+
+@pytest.mark.parametrize("frase", ["no, eran 6 cuotas", "eran 6 cuotas"])
+def test_las_cuotas_de_un_gasto_comun_no_son_el_monto(db, decir, frase):
+    decir("gasté 5000 en el kiosco", _ia())
+    assert decir(frase) == ccw.AVISO_CUOTAS
+    assert [int(t.monto) for t in db.execute(select(Transaccion)).scalars()] == [5000]
+
+
+def test_si_ya_estaba_en_esas_cuotas_corrige_lo_demas(db, decir):
+    decir("gasté 90000 en 3 cuotas con la amex", _ia(90000, tarjeta="amex"))
+    decir("sí")
+    assert decir("eran 80000 en 3 cuotas") == "¿Lo cambio de $90.000 a $80.000?"

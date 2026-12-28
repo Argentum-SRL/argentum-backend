@@ -47,6 +47,7 @@ from app.routers.whatsapp.detectors import _debe_bloquear_mezcla_lote
 from app.routers.whatsapp.lote_tarjeta_wpp import (
     preguntar_tarjeta,
     tarjetas_por_movimiento,
+    usar_cuenta_elegida,
     usar_tarjeta,
 )
 from app.routers.whatsapp.precio_contado_lote import (
@@ -215,6 +216,8 @@ def _resolver_lote_movimientos(
 
         mon_op = Moneda.USD if op.get("moneda") == "USD" else Moneda.ARS
         bills_mon = [b for b in billeteras_todas if b.moneda == mon_op]
+        if usar_cuenta_elegida(op, entidades_actuales.get("tarjetas_lote"), bills_mon):
+            continue
 
         if op.get("billetera") and not _billetera_ia_permitida(
             op["billetera"], ctx, billeteras_todas, bills_mon, op_id=op.get("id")

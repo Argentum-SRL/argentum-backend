@@ -9,29 +9,36 @@ nombrar, cuentas por crear, repetidos) sigue el camino de siempre.
 from __future__ import annotations
 
 from decimal import Decimal
-import re
 
 from sqlalchemy.orm import Session
 
 from app.core.reglas_texto_wpp import nombre_tarjeta_wpp
+from app.models.billetera import Billetera
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.usuario import Moneda, Usuario
 from app.routers.whatsapp.contexto import ContextoMensaje
+from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.parsers import _nombre_corto_categoria
 from app.routers.whatsapp.propuestas import _resolver_mencion_tarjeta_en_texto
 from app.routers.whatsapp.resolvers_cascada import (
-    FORMAS_GENERICAS_TARJETA,
     _generar_menu_tarjetas,
     ids_opciones_menu,
     resolver_tarjeta_cascada,
+)
+from app.routers.whatsapp.tarjetas_texto_wpp import (
+    RX_DEBITO,
+    dice_con_tarjeta,
+    limpio,
+    separar_negadas,
+    sin_lo_que_no_es_tarjeta,
 )
 from app.services import whatsapp_service
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto
 
 TIPO_FLUJO = "lote_tarjeta"
-_RX_DEBITO = re.compile(r"\b(?:(?:visa|mastercard|master|cabal|tarjeta)\s+)*(?:de\s+)?debito\b")
+SIN_TARJETA = "cuenta:"  # lo que se guarda si contestó que no fue con tarjeta, más el id de la cuenta
 
 
 def tarjetas_por_movimiento(
@@ -52,11 +59,14 @@ def tarjetas_por_movimiento(
     sin_separar = not any(op.get("tarjeta") for op in operaciones)
     hay_debito = "debito" in normalizar_texto(mensaje)
     for op in operaciones:
-        ya = por_id.get(str((elegidas or {}).get(str(op["id"]))))
+        eleccion = str((elegidas or {}).get(str(op["id"])) or "")
+        ya = por_id.get(eleccion)
         dicha = str(op.get("tarjeta") or "")
         una, varias = resolver_tarjeta_cascada(dicha, tarjetas)
         if ya:
             posibles[op["id"]] = [ya]
+        elif eleccion.startswith(SIN_TARJETA):
+            posibles[op["id"]] = []
         elif es_foto:
             posibles[op["id"]] = [una] if una else []
         elif (op.get("tipo") or "egreso") != "egreso":
@@ -73,14 +83,41 @@ def tarjetas_por_movimiento(
 
 def tarjetas_nombradas(mensaje: str, tarjetas: list[TarjetaCredito]) -> list[TarjetaCredito]:
     """Las tarjetas de crédito que pueden ser las del mensaje; todas si solo dice "con tarjeta"."""
-    m_norm = normalizar_texto(mensaje)
-    if not tarjetas or "debito automatico" in m_norm:
+    norm = limpio(mensaje)
+    if not tarjetas or "debito automatico" in norm:
         return []
-    m_norm = _RX_DEBITO.sub(" ", m_norm)
-    _, nombradas = _resolver_mencion_tarjeta_en_texto(m_norm, tarjetas)
+    norm = sin_lo_que_no_es_tarjeta(RX_DEBITO.sub(" ", norm), tarjetas)
+    norm, _ = separar_negadas(norm, tarjetas)
+    _, nombradas = _resolver_mencion_tarjeta_en_texto(norm, tarjetas)
     if nombradas:
         return nombradas
-    return tarjetas if any(normalizar_texto(g) in m_norm for g in FORMAS_GENERICAS_TARJETA) else []
+    return tarjetas if dice_con_tarjeta(norm) else []
+
+
+def usar_cuenta_elegida(op: dict, elegidas: dict | None, cuentas: list[Billetera]) -> bool:
+    """
+    Si contestó "no, fue con efectivo" a la pregunta de la tarjeta, usa esa cuenta. Con "?" la
+    cuenta puede ser más de una y se pregunta. False si no contestó una cuenta.
+    """
+    eleccion = str((elegidas or {}).get(str(op["id"])) or "")
+    if not eleccion.startswith(SIN_TARJETA) or eleccion == SIN_TARJETA:
+        return False
+    if len(cuentas) == 1:
+        elegida = cuentas[0]
+    else:
+        elegida = next((c for c in cuentas if f"{SIN_TARJETA}{c.id}" == eleccion), None)
+    if elegida:
+        op["billetera_id"] = str(elegida.id)
+        op["billetera"] = nombre_wpp(elegida)
+    op["resuelta"] = bool(elegida)
+    return bool(cuentas)
+
+
+def eleccion_de_cuenta(cuentas: list[Billetera] | None) -> str:
+    """Cómo se guarda la cuenta que contestó: sin nombrarla vale la de siempre."""
+    if cuentas is None:
+        return SIN_TARJETA
+    return f"{SIN_TARJETA}{cuentas[0].id if len(cuentas) == 1 else '?'}"
 
 
 def usar_tarjeta(op: dict, tarjeta: TarjetaCredito) -> None:
@@ -130,7 +167,7 @@ def preguntar_tarjeta(
 
 
 def continuar(
-    tarjeta: TarjetaCredito,
+    eleccion: str,
     mensaje: str,
     usuario: Usuario,
     db: Session,
@@ -138,12 +175,12 @@ def continuar(
     wamid: str | None,
     conv_activa: ConversacionWpp,
 ) -> bool:
-    """Con la tarjeta elegida, vuelve a armar la lista y manda lo que sigue."""
+    """Con la tarjeta elegida (o la cuenta), vuelve a armar la lista y manda lo que sigue."""
     from app.routers.whatsapp.etapa_resolucion import procesar_resolucion_billetera_y_propuestas
 
     entidades = dict(conv_activa.slot_filling_estado or {})
     elegidas = dict(entidades.get("tarjetas_lote") or {})
-    elegidas.update({str(i): str(tarjeta.id) for i in entidades.pop("ops_tarjeta_ids", [])})
+    elegidas.update({str(i): eleccion for i in entidades.pop("ops_tarjeta_ids", [])})
     entidades["tarjetas_lote"] = elegidas
     for clave in ("tipo_flujo", "datos_faltantes", "opciones_menu_ids"):
         entidades.pop(clave, None)

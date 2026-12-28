@@ -116,6 +116,8 @@ D7 Preguntas de cuenta:
   + lista numerada sin renglón vacío: 1. Efectivo Pesos
   Número fuera de la lista: Ese número no está en la lista. Elegí del 1 al {n}.
   No encontrada: No encontré esa cuenta. Elegí una:  + la lista.  (tarjeta: No encontré esa tarjeta. Elegí una: + la lista.)
+  Si no fue con tarjeta ("fue con débito", "con efectivo", "con ninguna"): la propuesta de siempre desde esa cuenta, o ¿De qué cuenta salió?
+    Sin cuentas en esa moneda: No tenés cuentas en {pesos | dólares}. Creala en miargentum.com
   Otra moneda: {cuenta} es en {moneda de la cuenta} y el gasto es en {moneda del gasto}. Elegí otra:  + la lista.
   ¿Cuenta o tarjeta?: ¿Fue con la cuenta o con la tarjeta?  + "1. Cuenta {cuenta}" y "2. Tarjeta {tarjeta sin "la "}".
   Billetera sin esa moneda (5A, fase_vc4c): {billetera} no tiene cuenta en {pesos | dólares}.
@@ -156,6 +158,10 @@ D10 Corregir:
   Reintegro en el medio: Primero sacá el reintegro en miargentum.com y después cambiá la cuenta.
   Fecha que no se puede usar: Todavía no pasó esa fecha: queda como estaba.  /  Solo anoto hasta 60 días para atrás. Cambialo en miargentum.com
   Compra con tarjeta: igual, con "con {tarjeta}" en lugar de "desde {cuenta}": ¿Lo dejo en {monto} en {subcategoria} con {tarjeta}{fecha}?  /  Listo, quedó {monto} en {subcategoria} con {tarjeta}{fecha}.
+  Cuotas ("eran 6 cuotas"): sin confirmar, la propuesta de nuevo con esas cuotas.
+    Si no queda claro cuántas: ¿Cuántas cuotas fueron? Decime, por ejemplo: _eran 6 cuotas_.
+    Ya anotada: Las cuotas no se cambian por acá. Borrala con _borralo_ y mandamela de nuevo.
+    En una lista sin confirmar: Las cuotas no se cambian por acá. Mandame el gasto de nuevo, con las cuotas.
   Lo que no se puede cambiar en una compra con tarjeta o en cuotas se dice ANTES de preguntar:
     Pasarla a una cuenta: Esa compra es con tarjeta. Borrala con _borralo_ y mandamela de nuevo.
     Con cuotas pagas (monto, fecha o cuenta): Esa compra ya tiene cuotas pagas. Cambiala en miargentum.com

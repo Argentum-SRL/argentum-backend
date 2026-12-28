@@ -27,11 +27,15 @@ from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda, Usuario
 from app.routers.whatsapp.correccion_compra_wpp import (
+    AVISO_CUOTAS,
+    AVISO_CUOTAS_SIN_ANOTAR,
     aplicar_en_la_compra,
     aviso_no_se_puede,
     con_que_se_pago,
+    mismas_cuotas,
 )
 from app.routers.whatsapp.cuentas_wpp import nombre_busqueda, nombre_wpp
+from app.routers.whatsapp.cuotas_texto_wpp import cuotas_dichas
 from app.routers.whatsapp.constantes import PREFIJOS_CORRECCION, logger
 from app.routers.whatsapp.db_lookups import (
     PLAZO_DESHACER_CORREGIR_MINUTOS,
@@ -44,6 +48,7 @@ from app.routers.whatsapp.detectors import (
     _es_pedido_deshacer,
     _es_saludo,
 )
+from app.core.catalogo_suscripciones import identificar_servicio_en_texto
 from app.core.reglas_texto_wpp import fecha_corta_wpp, nombre_tarjeta_wpp
 from app.routers.whatsapp.parsers import (
     _parsear_fecha_texto,
@@ -508,6 +513,19 @@ _RX_RELLENO_FECHA = (
     r"ese|esa|este|esta|esto|gasto|ingreso|cobro|compra|pago|movimiento|dia|fecha|pesos|dolares|"
     r"manana|tarde|noche|pasado|pasada|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b"
 )
+# "No, el alfajor fue el 26/12", "perdón era el 26/12 eh": corrige aunque diga algo de más...
+_RX_EMPIEZA_CORRIGIENDO = (
+    r"^(?:(?:uy|uh|ah|che)\s*,?\s+)?(?:no|nop|nono|na|perdon|perdona|disculpa|fue|fueron|era|eran|eso|"
+    r"me\s+(?:equivoque|confundi)|en\s+realidad)\b"
+)
+_RX_NO_PUEDO = r"^no\s*,?\s+(?:falta|puedo|tengo|hay|voy|llego|quiero|me|se|anotaste|cobre)\b(?!.*\b(?:fue|era)\b)"
+# ... salvo que nombre otra cosa con fecha propia
+_RX_TIENE_SU_FECHA = (
+    r"\b(?:luz|gas|agua|internet|wifi|cable|telefono|alquiler|expensas?|facturas?|boletas?|resumen|cierre|tarjeta|"
+    r"visa|amex|master(?:card)?|cabal|cuotas?|prestamo|credito|seguro|suscripcion|abono|patente|impuestos?|"
+    r"monotributo|abl|arba|afip|arca|aysa|edenor|edesur|metrogas|colegio|matricula|prepaga|obra\s+social|"
+    r"aguinaldo|sueldo|cumple(?:anos)?|turno|cita|reunion|feriado|vto|vencimiento|plazo\s+fijo)\b"
+)
 _RX_FECHA_DICHA = rf"(?:{_RX_FECHA_ESCRITA}|\b(?:ayer|anteayer|hoy)\b)"
 _RX_PREGUNTA = r"^¿?\s*(?:cuant[oa]s?|cuando|cual(?:es)?)\b"
 
@@ -549,7 +567,9 @@ def _sin_fecha_negada(norm: str) -> str:
 def _habla_del_ultimo(norm: str, tx: Transaccion, nombres: list[str], db: Session) -> bool:
     """
     False si la fecha es de otra cosa ("el resumen era el 28/12", "netflix es el 15/12"): además
-    de la corrección, solo puede nombrar lo que ya se anotó o lo que se está cambiando.
+    de la corrección, solo puede nombrar lo que ya se anotó o lo que se está cambiando. Si empieza
+    corrigiendo ("no boludo, fue el 26/12") alcanza con que no nombre algo con su propia fecha:
+    siempre se pregunta antes de cambiar.
     """
     categoria = db.get(Categoria, tx.categoria_id) if getattr(tx, "categoria_id", None) else None
     subcategoria = db.get(Subcategoria, tx.subcategoria_id) if getattr(tx, "subcategoria_id", None) else None
@@ -561,7 +581,14 @@ def _habla_del_ultimo(norm: str, tx: Transaccion, nombres: list[str], db: Sessio
     resto = re.sub(_RX_FECHA_DICHA, " ", norm)
     resto = re.sub(rf"\$?\d[\d.,]*(?:\s*{sufijo_multiplicador_rx()}\b)?(?:\s*{monedas}\b)?", " ", resto)
     resto = re.sub(_RX_RELLENO_FECHA, " ", re.sub(_RX_PALABRAS_CORRECCION, " ", resto))
-    return set(re.findall(r"[a-z]+", resto)) <= set(re.findall(r"[a-z]+", normalizar_texto(propias)))
+    if set(re.findall(r"[a-z]+", resto)) <= set(re.findall(r"[a-z]+", normalizar_texto(propias))):
+        return True
+    return bool(
+        re.search(_RX_EMPIEZA_CORRIGIENDO, norm.strip())
+        and not re.search(_RX_NO_PUEDO, norm.strip())
+        and not re.search(_RX_TIENE_SU_FECHA, resto)
+        and not identificar_servicio_en_texto(resto)
+    )
 
 
 def _detectar_correccion_ultimo_movimiento(
@@ -612,6 +639,7 @@ def _detectar_correccion_ultimo_movimiento(
         )
         or re.search(r"^(?:es|era|fue)\s+(?:de|del|el)\s+", norm)
         or re.search(rf"^(?:(?:la\s+)?fecha\s+)?(?:era|fue|es)\s+{_RX_FECHA_DICHA}", norm)
+        or re.search(rf"{_RX_EMPIEZA_CORRIGIENDO}.*\b(?:era|fue)\s+{_RX_FECHA_DICHA}", norm)
     )
 
     es_senial_explicita = (
@@ -626,6 +654,15 @@ def _detectar_correccion_ultimo_movimiento(
     if not es_senial_explicita:
         # Una fecha sola o mensaje sin señal explícita nunca es corrección
         return False, {}, None
+
+    # "Eran 6 cuotas": las cuotas nunca son el monto. Se sigue solo si ya estaba en esas cuotas
+    cuotas = cuotas_dichas(norm)
+    if cuotas:
+        if not mismas_cuotas(db, tx_actual, cuotas.cantidad):
+            return True, {}, AVISO_CUOTAS if getattr(tx_actual, "id", None) else AVISO_CUOTAS_SIN_ANOTAR
+        mensaje = norm = cuotas.resto
+        if cuotas.monto_cuota:
+            mensaje = norm = f"eran {cuotas.monto_cuota * cuotas.cantidad} {norm}"
 
     # "Era 28/12" es una fecha: los números de las fechas nunca son el monto
     dice_fecha = _sin_fecha_negada(norm)

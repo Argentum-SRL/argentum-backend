@@ -243,7 +243,10 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         ctx.terminado = True
         return
 
-    if prop_para_editar and not conv_activa:
+    # "¿cuánto debo de la visa galicia?" no pasa la compra a la cuenta Galicia
+    if prop_para_editar and not conv_activa and not correccion_tarjeta_wpp.nombra_una_tarjeta(
+        mensaje_texto, usuario, db, prop_para_editar
+    ):
         es_corr, b_nueva, cands, err_moneda = _evaluar_correccion_billetera(
             mensaje_texto, usuario.id, prop_para_editar, db
         )

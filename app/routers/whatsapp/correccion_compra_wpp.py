@@ -25,6 +25,8 @@ from app.services import cuotas_service, cuotas_sin_tarjeta_service
 from app.services.definiciones_service import es_devolucion_parte, es_espejo
 from app.utils.fecha import hoy_argentina
 
+AVISO_CUOTAS = "Las cuotas no se cambian por acá. Borrala con _borralo_ y mandamela de nuevo."
+AVISO_CUOTAS_SIN_ANOTAR = "Las cuotas no se cambian por acá. Mandame el gasto de nuevo, con las cuotas."
 AVISO_CUENTA = "Esa compra es con tarjeta. Borrala con _borralo_ y mandamela de nuevo."
 AVISO_CUOTA_PASADA = "Con esa fecha ya salió una cuota. Borrala con _borralo_ y mandamela de nuevo."
 AVISO_PAGAS = "Esa compra ya tiene cuotas pagas. Cambiala en miargentum.com"
@@ -52,6 +54,12 @@ def aviso_no_se_puede(db: Session, tx: Transaccion, cambios: dict) -> str | None
     if not grupo.tarjeta_id and cambios.get("fecha") and _primera_cuota(cambios) < hoy_argentina():
         return AVISO_CUOTA_PASADA
     return None
+
+
+def mismas_cuotas(db: Session, tx: Transaccion, cantidad: int | None) -> bool:
+    """La compra ya está anotada en esa cantidad de cuotas (una compra común es en un pago)."""
+    grupo = _grupo_de(db, tx) if getattr(tx, "id", None) else None
+    return cantidad == (grupo.cantidad_cuotas if grupo else 1)
 
 
 def _primera_cuota(cambios: dict) -> date:
