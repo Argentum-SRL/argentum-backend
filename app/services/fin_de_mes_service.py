@@ -12,27 +12,22 @@ controles de saldo (diario de gastos del BLS).
 """
 from __future__ import annotations
 
-import calendar
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
-from uuid import UUID
 
-from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
-from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
 from app.models.usuario import Moneda, Usuario
+from app.services.cobros_esperados_service import cobros_pendientes
 from app.services.conciliacion_service import calcular_saldo_teorico
 from app.services.contrato_numero_service import ContratoNumero, cobertura_usuario
 from app.services.dashboard_service import get_ciclo_fechas
-from app.services.definiciones_service import (
-    cond_plata_para_gastar,
-    condicion_gasto,
-)
+from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.frescura_service import Frescura, calcular_frescura
+from app.services.gasto_cotidiano_service import gasto_cotidiano
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
 from app.services.pagos_proximos_service import calcular_disponible_libre
 from app.utils.fecha import hoy_argentina
@@ -115,6 +110,9 @@ class ResultadoFinDeMes:
     dias_transcurridos: int = 1
     dias_totales: int = 30
     dias_restantes: int = 0
+    cobros_en_ciclo: int = 1
+    cobro_atrasado: bool = False
+    a_precios_de_hoy: bool = False
 
     @property
     def mostrar_tarjeta(self) -> bool:
@@ -169,39 +167,6 @@ def cobra_en_ciclo(proximo_ingreso: date | None, fin_ciclo: date) -> bool:
 def ingresos_en_ciclo(cobros: list[tuple[date, Decimal]], hoy: date, fin_ciclo: date) -> Decimal:
     """Suma los montos de cobros regulares con hoy < fecha <= fin_ciclo."""
     return sum((monto for fecha, monto in cobros if hoy < fecha <= fin_ciclo), Decimal("0"))
-
-
-def dia_de_cobro(fechas: list[date]) -> int | None:
-    """
-    Deduce el día del mes habitual de cobro.
-    Con menos de 3 fechas devuelve None. Toma las 3 más recientes y devuelve
-    el día del medio tras ordenar esos 3 días.
-    """
-    if len(fechas) < 3:
-        return None
-    ultimas_3 = sorted(fechas)[-3:]
-    dias = sorted([f.day for f in ultimas_3])
-    return dias[1]
-
-
-def proxima_fecha_con_dia(hoy: date, dia: int) -> date:
-    """
-    Devuelve la primera fecha estrictamente posterior a hoy cuyo día es min(dia, último día de su mes).
-    """
-    ultimo_dia = calendar.monthrange(hoy.year, hoy.month)[1]
-    candidata = date(hoy.year, hoy.month, min(dia, ultimo_dia))
-    if candidata > hoy:
-        return candidata
-
-    # Avanzar al mes siguiente
-    if hoy.month == 12:
-        next_year = hoy.year + 1
-        next_month = 1
-    else:
-        next_year = hoy.year
-        next_month = hoy.month + 1
-    ultimo_dia_next = calendar.monthrange(next_year, next_month)[1]
-    return date(next_year, next_month, min(dia, ultimo_dia_next))
 
 
 def fecha_limite(hoy: date, fin_ciclo: date, proximo_ingreso: date | None) -> tuple[date, bool]:
@@ -365,121 +330,50 @@ def calcular_fin_de_mes(
 
     ingreso_deducible = res_ingreso.monto is not None
 
-    cobros: list[tuple[date, Decimal]] = []
-    if ingreso_deducible:
-        fuentes_por_par: dict[tuple[Any, Any], list[Any]] = {}
-        for f in res_ingreso.fuentes:
-            if f.tipo == "regular":
-                par = (f.categoria_id, f.subcategoria_id)
-                fuentes_por_par.setdefault(par, []).append(f)
+    hasta = max(fin_ciclo, fecha_ref + timedelta(days=62))
+    pendientes = (
+        cobros_pendientes(db, usuario, res_ingreso, fecha_ref, hasta)
+        if ingreso_deducible
+        else []
+    )
 
-        fuentes_regulares_elegidas = []
-        for par, lista in fuentes_por_par.items():
-            elegida = next((f for f in lista if getattr(f, "orden_desdoble", None) == 1), lista[0])
-            fuentes_regulares_elegidas.append(elegida)
-
-        for f in fuentes_regulares_elegidas:
-            cat_id_val = UUID(f.categoria_id) if isinstance(f.categoria_id, str) and f.categoria_id else f.categoria_id
-            subcat_id_val = UUID(f.subcategoria_id) if isinstance(f.subcategoria_id, str) and f.subcategoria_id else f.subcategoria_id
-            query_fechas = db.query(Transaccion.fecha).filter(
-                Transaccion.usuario_id == usuario.id,
-                Transaccion.tipo == TipoTransaccion.INGRESO,
-                or_(Transaccion.moneda == Moneda.ARS, Transaccion.moneda == "ARS"),
-                Transaccion.categoria_id == cat_id_val,
-                Transaccion.fecha >= fecha_ref - timedelta(days=120),
-                Transaccion.fecha <= fecha_ref,
-            )
-            if subcat_id_val is not None:
-                query_fechas = query_fechas.filter(Transaccion.subcategoria_id == subcat_id_val)
-            else:
-                query_fechas = query_fechas.filter(Transaccion.subcategoria_id.is_(None))
-
-            fechas_fuente = []
-            for t in query_fechas.all():
-                v = t[0] if hasattr(t, "__getitem__") else t
-                if isinstance(v, str):
-                    v = date.fromisoformat(v)
-                fechas_fuente.append(v)
-            dia_cobro = dia_de_cobro(fechas_fuente)
-            if dia_cobro is not None:
-                candidata = proxima_fecha_con_dia(fecha_ref, dia_cobro)
-                monto_cobro = Decimal(str(f.monto)) if f.monto is not None else Decimal("0")
-                cobros.append((candidata, monto_cobro))
-
-    proximo_ingreso = min(c[0] for c in cobros) if cobros else None
-    if not ingreso_deducible:
-        proximo_ingreso = None
+    proximo_ingreso = pendientes[0].fecha if pendientes else None
 
     # 3. Fecha límite y cobra en ciclo
     limite, hasta_ingreso = fecha_limite(fecha_ref, fin_ciclo, proximo_ingreso)
     en_ciclo = cobra_en_ciclo(proximo_ingreso, fin_ciclo)
+    atrasado = proximo_ingreso is not None and proximo_ingreso < fecha_ref
 
     # 4. Disponible libre
     disponible = calcular_disponible_libre(db, usuario, fecha_fin_ciclo=fin_ciclo, hoy=fecha_ref)
     libre_ars = Decimal(str(disponible["ars"]["saldo_disponible"]))
     libre_usd = Decimal(str(disponible["usd"]["saldo_disponible"]))
-    total_compromisos_ars = Decimal(str(disponible["ars"].get("total_compromisos", 0)))
+    # Lo que se descontó de la plata que hay (schemas/dashboard.SaldoDisponibleMoneda)
+    total_compromisos_ars = Decimal(str(disponible["ars"]["saldo_total"])) - libre_ars
 
-    if en_ciclo:
+    if en_ciclo and not atrasado:
         disp_cobro = calcular_disponible_libre(db, usuario, fecha_fin_ciclo=limite, hoy=fecha_ref)
         libre_hasta_cobro = Decimal(str(disp_cobro["ars"]["saldo_disponible"]))
     else:
         libre_hasta_cobro = None
 
-    ingreso_esperado = ingresos_en_ciclo(cobros, fecha_ref, fin_ciclo) if ingreso_deducible else Decimal("0")
+    pendientes_ciclo = [p for p in pendientes if p.fecha <= fin_ciclo]
+    cobros_en_ciclo = len(pendientes_ciclo)
+    pendientes_hoy_o_antes = sum(
+        (p.monto for p in pendientes_ciclo if p.fecha <= fecha_ref),
+        Decimal("0"),
+    )
+    ingreso_esperado = (
+        ingresos_en_ciclo([(p.fecha, p.monto) for p in pendientes_ciclo], fecha_ref, fin_ciclo)
+        + pendientes_hoy_o_antes
+        if ingreso_deducible
+        else Decimal("0")
+    )
 
-    # 5. Historia de ciclos anteriores (hasta 12 ciclos)
-    min_fecha = db.query(func.min(Transaccion.fecha)).filter(Transaccion.usuario_id == usuario.id).scalar()
-
-    ciclos_fechas: list[tuple[date, date]] = []
-    if min_fecha is not None:
-        fin_k = inicio_ciclo - timedelta(days=1)
-        for _ in range(12):
-            inicio_k, fin_k_calc = get_ciclo_fechas(usuario, fin_k)
-            if inicio_k < min_fecha:
-                break
-            ciclos_fechas.append((inicio_k, fin_k_calc))
-            fin_k = inicio_k - timedelta(days=1)
-
-    ciclos: list[tuple[Decimal, int]] = []
-    gasto_cotidiano_actual = Decimal("0")
-    if ciclos_fechas:
-        ventana_inicio = ciclos_fechas[-1][0]
-
-        cond_g = condicion_gasto(
-            usuario_id=usuario.id,
-            desde=ventana_inicio,
-            hasta=fecha_ref,
-            moneda="ARS",
-            hoy=fecha_ref,
-        )
-        filas = (
-            db.query(Transaccion.fecha, func.sum(Transaccion.monto))
-            .filter(
-                cond_g,
-                or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
-                Transaccion.suscripcion_id.is_(None),
-                Transaccion.es_cuota_hija.is_(False),
-                # 7.1 T4: el costo de una cuota ya está en lo que vence (pagos de deudas) y el
-                # perdón no mueve plata: ninguno es gasto del día a día.
-                Transaccion.rol_deuda.is_(None),
-            )
-            .group_by(Transaccion.fecha)
-            .all()
-        )
-
-        for inicio_k, fin_k in ciclos_fechas:
-            gasto_k = sum(
-                (Decimal(str(m)) for f, m in filas if inicio_k <= f <= fin_k and m is not None),
-                Decimal("0"),
-            )
-            dias_k = (fin_k - inicio_k).days + 1
-            ciclos.append((gasto_k, dias_k))
-
-        gasto_cotidiano_actual = sum(
-            (Decimal(str(m)) for f, m in filas if inicio_ciclo <= f <= fecha_ref and m is not None),
-            Decimal("0"),
-        )
+    # 5. Gasto del día a día de los ciclos anteriores (a precios de hoy) y del actual
+    cotidiano = gasto_cotidiano(db, usuario, inicio_ciclo, fecha_ref)
+    ciclos = list(cotidiano.ciclos)
+    gasto_cotidiano_actual = cotidiano.actual
 
     # 6. Cobertura, frescura y rango
     cobertura = cobertura_usuario(db, usuario.id, fecha_ref)
@@ -588,5 +482,8 @@ def calcular_fin_de_mes(
         dias_transcurridos=dias_transcurridos,
         dias_totales=dias_totales,
         dias_restantes=dias_restantes,
+        cobros_en_ciclo=cobros_en_ciclo,
+        cobro_atrasado=atrasado,
+        a_precios_de_hoy=cotidiano.a_precios_de_hoy,
     )
 
