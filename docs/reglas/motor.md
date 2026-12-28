@@ -36,6 +36,7 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
 ### Dashboard y Disponible libre (fase_dash_ciclo)
 - Las cards del dashboard web muestran lo que pasa en el ciclo actual del usuario (del inicio al fin del ciclo). "Disponible libre" resta exactamente los compromisos impagos de "Próximos pagos" sin recortar (app/services/pagos_proximos_service.py). El disponible es uno solo: pagos_proximos_service.calcular_disponible_libre. contexto_financiero_service._calcular_saldo_disponible_sync lo envuelve para WhatsApp, el contexto de la IA, tools y "¿Me lo puedo permitir?". dashboard_service.calcular_saldo_disponible_ciclo_actual no tiene llamadas (código muerto, se borra en el Bloque E).
 - El pago de un resumen cubre solo su moneda (si es un pago pesificado de dólares con pesos, cubre dólares y deja pendiente lo de pesos).
+- Lo que falta de un resumen pagado en parte sigue en próximos pagos y descontado del disponible libre después de vencer, igual que un resumen sin pagar, hasta que se paga o entra en el resumen siguiente.
 - Una suscripción con tarjeta cuenta en próximos pagos y en el disponible libre solo si el resumen en que cae su próximo cobro vence dentro del ciclo.
 
 ### Presupuestos y metas (fase_ea_presupuestos)

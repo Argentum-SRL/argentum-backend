@@ -65,7 +65,8 @@ def listar_pagos_proximos(
        descontando cuotas cubiertas por pagos de resumen registrados de su misma moneda
        (o moneda original si fue pesificado).
     d. Si el resumen de una tarjeta vence después del fin del ciclo pero quedan cuotas de resúmenes anteriores
-       vencidas y sin pagar (no cubiertas), incluye un ítem 'Resumen •••• XXXX' vencido.
+       vencidas y sin pagar (no cubiertas), o lo que falta de uno pagado en parte, incluye un ítem
+       'Resumen •••• XXXX' vencido.
     e. Facturas de items_proximos_pagos con límite = fecha_fin_ciclo.
     f. Lo que debés con fecha hasta fecha_fin_ciclo (incluye lo atrasado), tipo "deuda" (7.1 T4).
     """
@@ -388,9 +389,14 @@ def listar_pagos_proximos(
                             continue
                         cuotas_vencidas_impagas.append(c_ant)
 
-            if cuotas_vencidas_impagas:
-                monto_total_vencido = sum(Decimal(str(c.monto)) for c in cuotas_vencidas_impagas)
-                venc_mas_viejo = min(c.fecha_vencimiento for c in cuotas_vencidas_impagas)
+            saldos_en_parte = _saldos_de_resumenes_vencidos(resumen_t, tarjeta_moneda_val, fecha_fin_ciclo)
+            if cuotas_vencidas_impagas or saldos_en_parte:
+                monto_total_vencido = sum(
+                    (Decimal(str(c.monto)) for c in cuotas_vencidas_impagas), Decimal("0.00")
+                ) + sum((m for _, m in saldos_en_parte), Decimal("0.00"))
+                venc_mas_viejo = min(
+                    [c.fecha_vencimiento for c in cuotas_vencidas_impagas] + [f for f, _ in saldos_en_parte]
+                )
                 dias_rest = (venc_mas_viejo - hoy).days
 
                 proximos_pagos.append({
@@ -419,9 +425,15 @@ def listar_pagos_proximos(
                             continue
                         cuotas_vencidas_impagas_otra.append(c_ant)
 
-            if cuotas_vencidas_impagas_otra:
-                monto_total_vencido_otra = sum(Decimal(str(c.monto)) for c in cuotas_vencidas_impagas_otra)
-                venc_mas_viejo_otra = min(c.fecha_vencimiento for c in cuotas_vencidas_impagas_otra)
+            saldos_en_parte_otra = _saldos_de_resumenes_vencidos(resumen_t, otra_moneda, fecha_fin_ciclo)
+            if cuotas_vencidas_impagas_otra or saldos_en_parte_otra:
+                monto_total_vencido_otra = sum(
+                    (Decimal(str(c.monto)) for c in cuotas_vencidas_impagas_otra), Decimal("0.00")
+                ) + sum((m for _, m in saldos_en_parte_otra), Decimal("0.00"))
+                venc_mas_viejo_otra = min(
+                    [c.fecha_vencimiento for c in cuotas_vencidas_impagas_otra]
+                    + [f for f, _ in saldos_en_parte_otra]
+                )
                 dias_rest_otra = (venc_mas_viejo_otra - hoy).days
 
                 proximos_pagos.append({
@@ -457,6 +469,21 @@ def listar_pagos_proximos(
     )
 
     return proximos_pagos
+
+
+def _saldos_de_resumenes_vencidos(
+    resumen: Any, moneda: str, hasta: date
+) -> List[tuple[date, Decimal]]:
+    """
+    Lo que falta de los resúmenes pagados en parte que vencen hasta `hasta`, con su vencimiento.
+    Se debe igual que un resumen sin pagar: no vuelve a ser plata libre al pasar la fecha.
+    """
+    bloque = (getattr(resumen, "totales_por_moneda", None) or {}).get(moneda)
+    return [
+        (s.fecha_vencimiento_origen, Decimal(str(s.monto_restante)))
+        for s in getattr(bloque, "items_saldo_arrastrado", None) or []
+        if s.fecha_vencimiento_origen <= hasta and s.monto_restante > 0
+    ]
 
 
 def _nombre_pago_deuda(p: PagoPendiente) -> str:

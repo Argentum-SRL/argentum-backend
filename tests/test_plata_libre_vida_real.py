@@ -161,6 +161,78 @@ def test_resumen_de_una_sola_moneda_igual_que_antes(db):  # noqa: F811
 
 
 # ------------------------------------------------------------------------------
+# Resumen pagado en parte — lo que falta no vuelve a ser plata libre al vencer
+# ------------------------------------------------------------------------------
+
+VENCE = date(2026, 12, 20)
+
+
+def _dia_por_dia(db, u, monkeypatch, desde, hasta):  # noqa: F811
+    """Plata libre (pesos, dólares) de cada día, con el ciclo de cada mes."""
+    libres = {}
+    for hoy in dias(desde, hasta):
+        fijar_hoy(monkeypatch, hoy)
+        fin = date(2026, 12, 31) if hoy.month == 12 else date(2027, 1, 31)
+        libres[hoy] = _libre(db, u, hoy, fin)
+    return libres
+
+
+@pytest.mark.parametrize("pagado", ["0", "10000", "40000", "99999"])
+def test_pagado_en_parte_sigue_descontado_despues_de_vencer(db, monkeypatch, pagado):  # noqa: F811
+    """Debe $100.000: pague lo que pague, hasta que cierre el mes que viene le quedan $400.000 libres."""
+    u = _usuario(db, "PP")
+    g = _cuenta(db, u, "Galicia", Moneda.ARS, SALDO, es_principal=True)
+    db.commit()
+    t = _tarjeta(db, u, g)
+    _compra(db, u, t, "100000", Moneda.ARS, date(2026, 11, 20))
+    if D(pagado):
+        pagar_resumen_tarjeta(db, u.id, t.id, fecha_pago=HOY, fecha_resumen=VENCE, moneda=Moneda.ARS,
+                              monto=D(pagado))
+    libres = _dia_por_dia(db, u, monkeypatch, HOY, date(2027, 1, 19))
+    assert set(libres.values()) == {(D("400000"), D("0"))}, libres
+    fijar_hoy(monkeypatch, date(2026, 12, 22))
+    assert _proximos(db, u, date(2026, 12, 22)) == [("ARS", D("100000") - D(pagado))]
+
+
+def test_las_dos_monedas_pagadas_en_parte(db, con_resumen, monkeypatch):  # noqa: F811
+    """Debe $50.000 y US$100; pagó $20.000 y US$40."""
+    u, t, _, dolares = con_resumen
+    pagar_resumen_tarjeta(db, u.id, t.id, fecha_pago=HOY, fecha_resumen=VENCE, moneda=Moneda.ARS, monto=D("20000"))
+    pagar_resumen_tarjeta(db, u.id, t.id, fecha_pago=HOY, fecha_resumen=VENCE, moneda=Moneda.USD, monto=D("40"),
+                          billetera_id=dolares.id)
+    libres = _dia_por_dia(db, u, monkeypatch, HOY, date(2027, 1, 19))
+    assert set(libres.values()) == {(D("450000"), D("200"))}, libres
+
+
+def test_paga_lo_que_faltaba_despues_de_vencer(db, monkeypatch):  # noqa: F811
+    u = _usuario(db, "PD")
+    g = _cuenta(db, u, "Galicia", Moneda.ARS, SALDO, es_principal=True)
+    db.commit()
+    t = _tarjeta(db, u, g)
+    _compra(db, u, t, "100000", Moneda.ARS, date(2026, 11, 20))
+    pagar_resumen_tarjeta(db, u.id, t.id, fecha_pago=HOY, fecha_resumen=VENCE, moneda=Moneda.ARS, monto=D("40000"))
+    hoy = date(2026, 12, 23)
+    fijar_hoy(monkeypatch, hoy)
+    pagar_resumen_tarjeta(db, u.id, t.id, fecha_pago=hoy, fecha_resumen=VENCE, moneda=Moneda.ARS)
+    assert (_libre(db, u, hoy)[0], _proximos(db, u, hoy)) == (D("400000"), [])
+
+
+def test_adelanto_del_resumen_que_vence_en_enero_no_resta_en_diciembre(db, monkeypatch):  # noqa: F811
+    """Compró el 10/12 (vence el 20/1) y adelantó una parte el 22/12: lo que falta es de enero."""
+    u = _usuario(db, "AE")
+    g = _cuenta(db, u, "Galicia", Moneda.ARS, SALDO, es_principal=True)
+    db.commit()
+    t = _tarjeta(db, u, g)
+    _compra(db, u, t, "100000", Moneda.ARS, date(2026, 12, 10))
+    hoy = date(2026, 12, 22)
+    fijar_hoy(monkeypatch, hoy)
+    pagar_resumen_tarjeta(db, u.id, t.id, fecha_pago=hoy, fecha_resumen=date(2027, 1, 20), moneda=Moneda.ARS,
+                          monto=D("40000"))
+    assert (_libre(db, u, hoy)[0], _proximos(db, u, hoy)) == (D("460000"), [])
+    assert _libre(db, u, date(2027, 1, 1), date(2027, 1, 31))[0] == D("400000")
+
+
+# ------------------------------------------------------------------------------
 # T6 — La suscripción con tarjeta cuenta cuando se paga el resumen
 # ------------------------------------------------------------------------------
 
