@@ -60,8 +60,10 @@ def _pagos_a_rehacer(db: Session, cuotas: list[Cuota]) -> dict[UUID, Transaccion
         .all()
     }
     ids = {pago_id for pago_id, monto in monto_por_pago.items() if pago_id in en_parte or monto < Decimal("0")}
-    pagos = db.query(Transaccion).filter(Transaccion.id.in_(ids)).all() if ids else []
-    return {p.id: p for p in pagos if p.pago_resumen_vencimiento is not None}
+    pagos = db.query(Transaccion).filter(
+        Transaccion.id.in_(ids), Transaccion.pago_resumen_vencimiento.is_not(None)
+    ).all() if ids else []
+    return {p.id: p for p in pagos}
 
 
 def soltar_pagos_de_compra(db: Session, compra: Transaccion) -> list[_PagosSueltos]:
@@ -111,7 +113,12 @@ def _hacer_lugar(db: Session, suelto: _PagosSueltos) -> None:
     Si un pago de un resumen posterior se cargó antes, ya cubrió lo que este pagaba y este parece sobrar
     aunque todavía se deba algo: se rehacen todos, del resumen más viejo al más nuevo.
     """
-    primero = min(suelto.pagos, key=lambda p: p.pago_resumen_vencimiento)
+    primero = (
+        db.query(Transaccion)
+        .filter(Transaccion.id.in_([p.id for p in suelto.pagos]))
+        .order_by(Transaccion.pago_resumen_vencimiento)
+        .first()
+    )
     posteriores = pago_resumen_editar_service._pagos_posteriores(db, primero, suelto.tarjeta_id)
     if not posteriores - {p.id for p in suelto.pagos}:
         return

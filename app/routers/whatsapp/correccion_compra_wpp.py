@@ -32,8 +32,6 @@ AVISO_REINTEGRO = "Primero sacá el reintegro en miargentum.com y después cambi
 
 
 def _grupo_de(db: Session, tx: Transaccion) -> GrupoCuotas | None:
-    if not getattr(tx, "es_padre_cuotas", False):
-        return None
     return db.execute(
         select(GrupoCuotas).where(GrupoCuotas.transaccion_padre_id == tx.id)
     ).scalar_one_or_none()

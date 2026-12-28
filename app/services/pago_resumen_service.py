@@ -730,14 +730,16 @@ def pagar_resumen_tarjeta(
 
         # Archivar notificaciones RESUMEN_IMPAGO de este resumen, o dejar en ellas solo la otra moneda si falta pagarla
         from app.models.notificacion import Notificacion, TipoNotificacion
-        db.flush()
-        mensaje_otra_moneda = mensaje_resumen_impago(db, tarjeta, limite_vencimiento)
         notifs_impago = db.query(Notificacion).filter(
             Notificacion.usuario_id == usuario_id,
             Notificacion.entidad_id == tarjeta.id,
             Notificacion.tipo == TipoNotificacion.RESUMEN_IMPAGO,
         ).all()
         target_str = limite_vencimiento.strftime("%Y%m%d")
+        mensaje_otra_moneda = None
+        if notifs_impago:
+            db.flush()
+            mensaje_otra_moneda = mensaje_resumen_impago(db, tarjeta, limite_vencimiento)
         for n in notifs_impago:
             es_de_este_resumen = False
             if n.grupo_agrupacion and f"RESUMEN_IMPAGO_{tarjeta.id}_{target_str}" in n.grupo_agrupacion:

@@ -692,8 +692,8 @@ def _buscar_ultimo_movimiento_whatsapp(usuario_id: UUID, db: Session) -> tuple[T
         if not tx:
             return None, "SIN_MOVIMIENTOS"
         # Lo último que se anotó es la compra, no una de sus cuotas (se crean después)
-        if tx.es_cuota_hija and tx.grupo_cuotas_id:
-            grupo = db.get(GrupoCuotas, tx.grupo_cuotas_id)
+        if naturaleza(tx) is Naturaleza.CUOTA_HIJA:
+            grupo = db.get(GrupoCuotas, tx.grupo_cuotas_id) if tx.grupo_cuotas_id else None
             tx = (db.get(Transaccion, grupo.transaccion_padre_id) if grupo else None) or tx
 
     # Verificar plazo temporal
