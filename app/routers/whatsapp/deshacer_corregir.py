@@ -26,6 +26,11 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda, Usuario
+from app.routers.whatsapp.correccion_compra_wpp import (
+    aplicar_en_la_compra,
+    aviso_no_se_puede,
+    con_que_se_pago,
+)
 from app.routers.whatsapp.cuentas_wpp import nombre_busqueda, nombre_wpp
 from app.routers.whatsapp.constantes import PREFIJOS_CORRECCION, logger
 from app.routers.whatsapp.db_lookups import (
@@ -424,6 +429,20 @@ def _confirmar_propuesta_corregir(
         db.commit()
         return None, "No hay nada para cambiar.", False
 
+    aviso_compra = aviso_no_se_puede(db, tx, cambios)
+    if aviso_compra:
+        conv_corr.accion_ejecutada = "sin_efecto"
+        db.commit()
+        return None, aviso_compra, False
+
+    try:
+        cambios = aplicar_en_la_compra(db, tx, cambios)
+    except HTTPException as e:
+        db.rollback()
+        conv_corr.accion_ejecutada = "error"
+        db.commit()
+        return None, str(e.detail or "No pude cambiar eso."), False
+
     kwargs_update = {}
     if "monto" in cambios and cambios["monto"] is not None:
         kwargs_update["monto"] = Decimal(str(cambios["monto"]))
@@ -459,16 +478,13 @@ def _confirmar_propuesta_corregir(
     db.commit()
 
     db.refresh(tx)
-    b_res = db.get(Billetera, tx.billetera_id) if tx.billetera_id else None
-    b_nom = nombre_wpp(b_res) if b_res else "tu cuenta"
     c_res = db.get(Categoria, tx.categoria_id) if tx.categoria_id else None
     s_res = db.get(Subcategoria, tx.subcategoria_id) if tx.subcategoria_id else None
     cat_disp = s_res.nombre if s_res else (c_res.nombre if c_res else "Otros")
     m_fmt = formatear_monto(float(tx.monto), tx.moneda, con_decimales=False)
     f_corta = fecha_corta_wpp(tx.fecha, hoy_argentina())
     f_disp = f" ({f_corta})" if f_corta else ""
-    prep = "en" if tx.tipo == TipoTransaccion.INGRESO else "desde"
-    return tx, f"Listo, quedó {m_fmt} en {cat_disp} {prep} {b_nom}{f_disp}.", False
+    return tx, f"Listo, quedó {m_fmt} en {cat_disp} {con_que_se_pago(db, tx)}{f_disp}.", False
 
 
 
@@ -484,8 +500,15 @@ _RX_FECHA_ESCRITA = (
 # Lo único que puede acompañar a la fecha cuando la frase entera es una corrección
 _RX_PALABRAS_CORRECCION = (
     r"\b(?:me\s+equivoque|en\s+realidad|perdon|corregi(?:lo)?|cambia(?:lo)?|"
-    r"(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo)|no|eso|es|eran?|fue)\b"
+    r"(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo)|no|eso|es|eran?|fue|sino)\b"
 )
+# Además, lo que se dice de más al corregir la fecha del último movimiento
+_RX_RELLENO_FECHA = (
+    r"\b(?:uh|ah|ay|che|ojo|disculpa|ups|mal|bien|creo|que|me|se|lo|la|las|los|el|del|de|un|una|y|a|al|en|con|desde|"
+    r"ese|esa|este|esta|esto|gasto|ingreso|cobro|compra|pago|movimiento|dia|fecha|pesos|dolares|"
+    r"manana|tarde|noche|pasado|pasada|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b"
+)
+_RX_FECHA_DICHA = rf"(?:{_RX_FECHA_ESCRITA}|\b(?:ayer|anteayer|hoy)\b)"
 _RX_PREGUNTA = r"^¿?\s*(?:cuant[oa]s?|cuando|cual(?:es)?)\b"
 
 
@@ -516,6 +539,31 @@ def _solo_corrige_fecha(norm: str, con_monto: bool, con_cuenta: bool) -> bool:
     return not re.search(r"\w", re.sub(_RX_PALABRAS_CORRECCION, " ", resto))
 
 
+def _sin_fecha_negada(norm: str) -> str:
+    """ "no era el 28/12, era el 27/12" y "era el 27/12, no el 28/12" hablan del 27/12."""
+    if len(re.findall(_RX_FECHA_DICHA, norm)) < 2:
+        return norm
+    return re.sub(rf"\bno\s+(?:(?:es|era|fue)\s+)?(?:de\s+)?{_RX_FECHA_DICHA}", " no era ", norm)
+
+
+def _habla_del_ultimo(norm: str, tx: Transaccion, nombres: list[str], db: Session) -> bool:
+    """
+    False si la fecha es de otra cosa ("el resumen era el 28/12", "netflix es el 15/12"): además
+    de la corrección, solo puede nombrar lo que ya se anotó o lo que se está cambiando.
+    """
+    categoria = db.get(Categoria, tx.categoria_id) if getattr(tx, "categoria_id", None) else None
+    subcategoria = db.get(Subcategoria, tx.subcategoria_id) if getattr(tx, "subcategoria_id", None) else None
+    propias = " ".join([
+        *nombres, getattr(tx, "descripcion", None) or "",
+        categoria.nombre if categoria else "", subcategoria.nombre if subcategoria else "",
+    ])
+    monedas = rf"(?:{monedas_pesos_rx()}|{monedas_dolares_rx()})"
+    resto = re.sub(_RX_FECHA_DICHA, " ", norm)
+    resto = re.sub(rf"\$?\d[\d.,]*(?:\s*{sufijo_multiplicador_rx()}\b)?(?:\s*{monedas}\b)?", " ", resto)
+    resto = re.sub(_RX_RELLENO_FECHA, " ", re.sub(_RX_PALABRAS_CORRECCION, " ", resto))
+    return set(re.findall(r"[a-z]+", resto)) <= set(re.findall(r"[a-z]+", normalizar_texto(propias)))
+
+
 def _detectar_correccion_ultimo_movimiento(
     mensaje: str,
     usuario_id: UUID,
@@ -536,6 +584,10 @@ def _detectar_correccion_ultimo_movimiento(
         r"meti|puse|pase|saque|extraje|retire|vendi|dolarice|mande|movi)\b"
     )
     if re.search(verbos_op_nueva, norm):
+        return False, {}, None
+
+    # "La luz era de 25000 y vence el 28/12" cuenta algo nuevo, no corrige lo anterior
+    if re.search(r"\bvenc(?:e|en|ia|ian|io|imiento)\b", norm):
         return False, {}, None
 
     # Regla A: Señales explícitas de corrección requeridas
@@ -559,6 +611,7 @@ def _detectar_correccion_ultimo_movimiento(
             norm,
         )
         or re.search(r"^(?:es|era|fue)\s+(?:de|del|el)\s+", norm)
+        or re.search(rf"^(?:(?:la\s+)?fecha\s+)?(?:era|fue|es)\s+{_RX_FECHA_DICHA}", norm)
     )
 
     es_senial_explicita = (
@@ -574,6 +627,10 @@ def _detectar_correccion_ultimo_movimiento(
         # Una fecha sola o mensaje sin señal explícita nunca es corrección
         return False, {}, None
 
+    # "Era 28/12" es una fecha: los números de las fechas nunca son el monto
+    dice_fecha = _sin_fecha_negada(norm)
+    norm = re.sub(_RX_FECHA_ESCRITA, " ", norm)
+
     # Descartar si tiene dos o más montos salvo estructuras "X no Y" o "no era X, eran Y"
     suf_base_rx = sufijo_multiplicador_rx()
     suf_rx = rf"(?:\s*{suf_base_rx}\b)?"
@@ -585,10 +642,9 @@ def _detectar_correccion_ultimo_movimiento(
     es_correccion_dos_montos = bool(
         re.search(pat_dos, norm) or re.search(pat_no_era, norm)
     )
-    norm_sin_fechas = re.sub(r"\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b", "", norm)
     montos_detectados = re.findall(
         rf"\$?\s*[0-9]+(?:[.,][0-9]+)?(?:\s*{suf_base_rx})?\b",
-        norm_sin_fechas,
+        re.sub(r"\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b", "", norm),
     )
     # Filtrar solo montos numéricos significativos
     montos_reales = [m for m in montos_detectados if _parsear_monto_argentino(m) is not None]
@@ -596,7 +652,7 @@ def _detectar_correccion_ultimo_movimiento(
         return False, {}, None
 
     cambios: dict = {}
-    texto_restante = mensaje.strip()
+    texto_restante = re.sub(_RX_FECHA_ESCRITA, " ", mensaje, flags=re.IGNORECASE).strip()
     monto_nuevo_raw = None
 
     # 1. Detectar monto: "no era 10, eran 15", "eran 3.000 no 30.000", "no, 5000", "eran 3000"
@@ -722,47 +778,12 @@ def _detectar_correccion_ultimo_movimiento(
             cambios["billetera_id"] = str(b_encontrada.id)
             cambios["billetera_nombre"] = nombre_wpp(b_encontrada)
 
-    # 3. Detectar fecha con resolvedor completo: "ese ingreso es del 27/09", "el 18 de septiembre", "fue ayer", etc.
-    candidato_fecha_str = None
-    m_op_fecha = re.search(
-        r"(?:(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo|último)\s+)?(?:es|era|fue)\s+(?:de|del|el)\s+([^\.,;]+)",
-        norm,
-    )
-    if m_op_fecha:
-        candidato_fecha_str = m_op_fecha.group(1).strip()
-    elif tiene_senial_fecha_rel:
-        m_rel = re.search(r"\b(?:fue|era)\s+(ayer|anteayer|hoy)\b", norm)
-        if m_rel:
-            candidato_fecha_str = m_rel.group(1).strip()
-    else:
-        m_fecha_gen = re.search(r"\b(ayer|anteayer|hoy|(?:el\s+|del\s+)?\d+\s+de\s+[a-z]+(?:\s+de\s+\d+)?|(?:el\s+|del\s+)?\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b", norm)
-        if m_fecha_gen and (tiene_no_inicial or tiene_frase_explicita):
-            candidato_fecha_str = m_fecha_gen.group(1).strip()
-
-    # "no, eran 12.10": es el monto con centavos, no el 12 de octubre
-    if "monto" in cambios and re.fullmatch(r"\d{1,2}\.\d{1,2}", candidato_fecha_str or ""):
-        candidato_fecha_str = None
-
-    # "¿cuánto era el gasto del 20/12?" pregunta, no corrige
-    if re.search(_RX_PREGUNTA, norm):
-        candidato_fecha_str = None
-
-    if candidato_fecha_str:
-        f_obj = _parsear_fecha_texto(candidato_fecha_str)
-        if f_obj:
-            f_val, aviso_fecha = resolver_fecha_correccion(f_obj)
-            if aviso_fecha and _solo_corrige_fecha(
-                norm, "monto" in cambios, b_encontrada is not None
-            ):
-                return True, {}, aviso_fecha
-            if f_val and f_val != tx_actual.fecha:
-                cambios["fecha"] = f_val.isoformat()
-
-    # 4. Detectar categoría: "eso era supermercado", "era supermercado", "era en supermercado"
+    # 3. Detectar categoría: "eso era supermercado", "era supermercado", "era en supermercado"
     m_cat = re.search(r"(?:eso\s+era|era|en\s+realidad\s+era)\s+(?:en\s+)?([a-zA-ZáéíóúÁÉÍÓÚñÑ\s]+)", texto_restante, flags=re.IGNORECASE)
     cat_texto = None
     if m_cat:
-        cat_texto = m_cat.group(1).strip()
+        # "era supermercado y fue el 20/12": la categoría es solo supermercado
+        cat_texto = re.split(r"\s+(?:y|el|del|fue)\b", m_cat.group(1), flags=re.IGNORECASE)[0].strip()
     elif not cambios and norm.startswith("eso era "):
         cat_texto = norm.replace("eso era ", "").strip()
     elif not cambios and norm.startswith("era "):
@@ -781,6 +802,47 @@ def _detectar_correccion_ultimo_movimiento(
                 cat_db = db.get(Categoria, c_id)
                 sub_db = db.get(Subcategoria, s_id) if s_id else None
                 cambios["categoria_nombre"] = sub_db.nombre if sub_db else (cat_db.nombre if cat_db else "Otros")
+
+    # 4. Detectar fecha con resolvedor completo: "ese ingreso es del 27/09", "el 18 de septiembre", "fue ayer", etc.
+    candidato_fecha_str = None
+    m_op_fecha = re.search(
+        r"(?:(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo|último)\s+)?(?:es|era|fue)\s+(?:de|del|el)\s+([^\.,;]+)",
+        dice_fecha,
+    )
+    if m_op_fecha:
+        candidato_fecha_str = m_op_fecha.group(1).strip()
+    elif tiene_senial_fecha_rel:
+        m_rel = re.search(r"\b(?:fue|era)\s+(ayer|anteayer|hoy)\b", dice_fecha)
+        if m_rel:
+            candidato_fecha_str = m_rel.group(1).strip()
+    else:
+        m_fecha_gen = re.search(r"\b(ayer|anteayer|hoy|(?:el\s+|del\s+)?\d+\s+de\s+[a-z]+(?:\s+de\s+\d+)?|(?:el\s+|del\s+)?\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b", dice_fecha)
+        if m_fecha_gen and (tiene_no_inicial or tiene_frase_explicita or tiene_senial_fecha_op):
+            candidato_fecha_str = m_fecha_gen.group(1).strip()
+
+    # "no, eran 12.10": es el monto con centavos, no el 12 de octubre
+    if "monto" in cambios and re.fullmatch(r"\d{1,2}\.\d{1,2}", candidato_fecha_str or ""):
+        candidato_fecha_str = None
+
+    # "¿cuánto era el gasto del 20/12?" pregunta, no corrige
+    if re.search(_RX_PREGUNTA, dice_fecha):
+        candidato_fecha_str = None
+
+    if candidato_fecha_str:
+        f_obj = _parsear_fecha_texto(candidato_fecha_str)
+        if f_obj:
+            f_val, aviso_fecha = resolver_fecha_correccion(f_obj)
+            if aviso_fecha and _solo_corrige_fecha(
+                dice_fecha, "monto" in cambios, b_encontrada is not None
+            ):
+                return True, {}, aviso_fecha
+            if f_val and f_val != tx_actual.fecha and _habla_del_ultimo(
+                dice_fecha, tx_actual, [
+                    nombre_wpp(b_encontrada) if b_encontrada else "", m_bill.group(0) if m_bill else "",
+                    cat_texto if "categoria_id" in cambios else "",
+                ], db,
+            ):
+                cambios["fecha"] = f_val.isoformat()
 
     if cambios:
         return True, cambios, None
@@ -972,5 +1034,5 @@ def _construir_propuesta_corregir(
     if len(pares_cambio) == 1:
         viejo, nuevo = pares_cambio[0]
         return f"¿Lo cambio de {viejo} a {nuevo}?"
-    prep = "en" if tx_actual.tipo == TipoTransaccion.INGRESO else "desde"
-    return f"¿Lo dejo en {m_nuevo_fmt} en {cat_nueva_disp} {prep} {b_nueva_nom}{f_nueva_disp}?"
+    con_que = con_que_se_pago(db, tx_actual, b_nueva_nom)
+    return f"¿Lo dejo en {m_nuevo_fmt} en {cat_nueva_disp} {con_que}{f_nueva_disp}?"

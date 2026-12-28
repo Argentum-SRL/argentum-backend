@@ -155,6 +155,12 @@ D10 Corregir:
   No entendí qué cambiar: No entendí qué querés cambiar. Por ejemplo: _eran 3000_ o _fue con Santander_.
   Reintegro en el medio: Primero sacá el reintegro en miargentum.com y después cambiá la cuenta.
   Fecha que no se puede usar: Todavía no pasó esa fecha: queda como estaba.  /  Solo anoto hasta 60 días para atrás. Cambialo en miargentum.com
+  Compra con tarjeta: igual, con "con {tarjeta}" en lugar de "desde {cuenta}": ¿Lo dejo en {monto} en {subcategoria} con {tarjeta}{fecha}?  /  Listo, quedó {monto} en {subcategoria} con {tarjeta}{fecha}.
+  Lo que no se puede cambiar en una compra con tarjeta o en cuotas se dice ANTES de preguntar:
+    Pasarla a una cuenta: Esa compra es con tarjeta. Borrala con _borralo_ y mandamela de nuevo.
+    Con cuotas pagas (monto, fecha o cuenta): Esa compra ya tiene cuotas pagas. Cambiala en miargentum.com
+    Con reintegro (monto, fecha o cuenta): Primero sacá el reintegro en miargentum.com y después cambiá la compra.
+    Sin tarjeta, con una fecha en la que ya habría salido una cuota: Con esa fecha ya salió una cuota. Borrala con _borralo_ y mandamela de nuevo.
 D11 Transferencias entre cuentas (el modelo a seguir; quedan igual salvo lo que choca con B y C):
   Listo. Pasaste {monto} de {origen} a {destino}{fecha}.   (con comisión: ", con {monto} de comisión")
   Propuesta: ¿Paso {monto} de {origen} a {destino}{fecha}?   Con cuenta nueva: Creé {cuenta}. ¿Paso {monto} de {origen} a {destino}?

@@ -64,6 +64,7 @@ def enriquecer_respuesta_por_intent(
     de deshacer y corregir vía IA.
     Muta resultado_ia in-place y devuelve intent_detectado (que puede ser reasignado).
     """
+    from app.routers.whatsapp.correccion_compra_wpp import aviso_no_se_puede
     from app.routers.whatsapp.deshacer_corregir import (
         _construir_propuesta_corregir,
         _construir_propuesta_deshacer,
@@ -341,6 +342,7 @@ def enriquecer_respuesta_por_intent(
             es_c, cambios, err_c = _detectar_correccion_ultimo_movimiento(
                 mensaje_texto, usuario.id, db, tx_last_corr
             )
+            err_c = err_c or aviso_no_se_puede(db, tx_last_corr, cambios)
             if err_c:
                 resultado_ia["respuesta_usuario"] = err_c
                 resultado_ia["entidades"] = {}
@@ -372,6 +374,7 @@ def enriquecer_respuesta_por_intent(
                     if f_obj:
                         cambios_ia["fecha"] = f_obj.isoformat()
 
+                aviso_fecha = aviso_fecha or aviso_no_se_puede(db, tx_last_corr, cambios_ia)
                 if aviso_fecha:
                     resultado_ia["respuesta_usuario"] = aviso_fecha
                     resultado_ia["entidades"] = {}

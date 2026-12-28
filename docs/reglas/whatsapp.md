@@ -48,3 +48,7 @@ tests/test_reglas_texto_web*.py en backend, y reglasTextoWeb.ts y textosCartelit
   - Varios gastos en un mensaje: si la tarjeta nombrada puede ser más de una se pregunta cuál, igual que con un solo gasto; nunca se anotan desde una cuenta por la duda (`lote_tarjeta_wpp.py`). Si solo algunos dicen con qué tarjeta, se respeta lo que separó la IA.
   - "¿Son el total o cada cuota?" no pierde la tarjeta nombrada; si puede ser más de una, después pregunta cuál.
   - Propuesta sin confirmar: "no, fue con la amex" cambia la tarjeta (con el monto y la fecha si vienen) y "no, fue con efectivo" la pasa a esa cuenta (`correccion_tarjeta_wpp.py`).
+- **Corregir lo último anotado** (8.19, 28/12/2026; `deshacer_corregir.py` y `correccion_compra_wpp.py`):
+  - "Era 28/12" es una fecha: los números de una fecha nunca se leen como monto. Con dos fechas vale la que no se niega ("no era el 28/12, era el 27/12").
+  - La fecha solo se cambia si el mensaje habla de lo último anotado: si nombra otra cosa ("el resumen era el 28/12") o un vencimiento ("la luz era de 25000 y vence el 28/12"), no es una corrección y sigue como mensaje nuevo.
+  - Una compra con tarjeta o en cuotas se corrige entera (monto y fecha por `cuotas_service.actualizar_grupo`) y queda igual que si se hubiera anotado bien. Lo que no se puede se avisa antes de preguntar.

@@ -22,6 +22,7 @@ from app.models.meta import EstadoMeta, Meta
 from app.models.subcategoria import EstadoSubcategoria, Subcategoria
 from app.models.suscripcion import EstadoSuscripcion, Suscripcion
 from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
+from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import (
     EstadoVerificacionTransaccion,
     OrigenTransaccion,
@@ -690,6 +691,10 @@ def _buscar_ultimo_movimiento_whatsapp(usuario_id: UUID, db: Session) -> tuple[T
         ).scalars().first()
         if not tx:
             return None, "SIN_MOVIMIENTOS"
+        # Lo último que se anotó es la compra, no una de sus cuotas (se crean después)
+        if tx.es_cuota_hija and tx.grupo_cuotas_id:
+            grupo = db.get(GrupoCuotas, tx.grupo_cuotas_id)
+            tx = (db.get(Transaccion, grupo.transaccion_padre_id) if grupo else None) or tx
 
     # Verificar plazo temporal
     limite = datetime.now(timezone.utc) - timedelta(minutes=PLAZO_DESHACER_CORREGIR_MINUTOS)
