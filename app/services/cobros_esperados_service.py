@@ -39,6 +39,11 @@ from app.services.ingreso_habitual_service import (
     calcular_mediana,
 )
 
+# Parte de lo que falta cobrar que tiene que haber sumado "Actualizar saldo" para darlo por cobrado.
+# Es menos que en un ingreso cargado (PARECIDO_MINIMO_COBRO): quien corrige el saldo en vez de cargar
+# el sueldo tampoco suele cargar lo que ya gastó de él, y el saldo sube bastante menos que el sueldo.
+MINIMO_EN_ACTUALIZAR_SALDO = Decimal("0.40")
+
 
 @dataclass(frozen=True)
 class CobroEsperado:
@@ -439,21 +444,31 @@ def pendientes_de_fuente(
 
 def sin_los_que_ya_entraron(
     pendientes: list[CobroEsperado],
-    otra_plata: list[tuple[date, Decimal]],
+    ingresos: list[tuple[date, Decimal]],
+    ajustes: list[tuple[date, Decimal]],
     hoy: date,
 ) -> list[CobroEsperado]:
     """
     Saca los cobros que ya tenían que haber entrado (fecha <= hoy) si cerca de su fecha entró otra
-    plata por el 70% o más de lo que falta. `otra_plata` son los ingresos que no son de una fuente
-    habitual y los "Actualizar saldo" (con signo). Cada peso tapa un solo cobro. Ante la duda no se
-    suma: contar un sueldo dos veces es peor que no esperarlo.
+    plata: 70% o más de lo que falta entre `ingresos` (los que no son de una fuente habitual) y
+    `ajustes` (los "Actualizar saldo", con signo), o 40% o más solo con los ajustes. Cada peso tapa
+    un solo cobro. Ante la duda no se suma: contar un sueldo dos veces es peor que no esperarlo.
     """
-    resto = [[fecha, monto] for fecha, monto in sorted(otra_plata)]
+    resto_ajustes = [[fecha, monto] for fecha, monto in sorted(ajustes)]
+    resto = [[fecha, monto] for fecha, monto in sorted(ingresos)] + resto_ajustes
     quedan: list[CobroEsperado] = []
     for cobro in sorted(pendientes, key=lambda c: c.fecha):
         cerca = [r for r in resto if abs((r[0] - cobro.fecha).days) <= cobro.tolerancia]
         entro = sum((r[1] for r in cerca), Decimal("0"))
-        if cobro.fecha > hoy or entro < cobro.monto * PARECIDO_MINIMO_COBRO:
+        por_ajustes = sum(
+            (r[1] for r in resto_ajustes if abs((r[0] - cobro.fecha).days) <= cobro.tolerancia),
+            Decimal("0"),
+        )
+        ya_entro = (
+            entro >= cobro.monto * PARECIDO_MINIMO_COBRO
+            or por_ajustes >= cobro.monto * MINIMO_EN_ACTUALIZAR_SALDO
+        )
+        if cobro.fecha > hoy or not ya_entro:
             quedan.append(cobro)
             continue
         a_tapar = min(cobro.monto, entro)
@@ -661,8 +676,8 @@ def cobros_pendientes(
 
     pendientes.sort(key=lambda c: c.fecha)
     if any(p.fecha <= hoy for p in pendientes):
-        otra_plata.extend(
-            _ajustes_de_saldo(db, usuario, hoy - timedelta(days=2 * TOLERANCIA_COBRO_DIAS), hoy)
+        ajustes = _ajustes_de_saldo(
+            db, usuario, hoy - timedelta(days=2 * TOLERANCIA_COBRO_DIAS), hoy
         )
-        pendientes = sin_los_que_ya_entraron(pendientes, otra_plata, hoy)
+        pendientes = sin_los_que_ya_entraron(pendientes, otra_plata, ajustes, hoy)
     return pendientes

@@ -91,6 +91,38 @@ def test_solo_actualizo_el_saldo(db, monkeypatch):  # noqa: F811
         assert _total(p, hoy) == D("1200000"), hoy
 
 
+@pytest.mark.parametrize("gastado", ["350000", "400000", "600000"])
+def test_gasto_una_parte_antes_de_corregir_el_saldo(db, monkeypatch, gastado):  # noqa: F811
+    """Tenía $150.000, cobró $1.000.000 el 5, gastó sin cargar nada y el 8 corrige el saldo."""
+    p = _con_saldo(db, monkeypatch, "150000", historia(5), hoy=date(2026, 11, 20))
+    fijar_hoy(monkeypatch, date(2026, 12, 8))
+    saldo = D("1150000") - D(gastado)
+    registrar_control(db, p.u.id, p.cuenta.id, saldo)
+    for hoy in dias(date(2026, 12, 8), FIN):
+        assert _total(p, hoy) == saldo, hoy
+
+
+def test_corrige_el_saldo_tres_veces(db, monkeypatch):  # noqa: F811
+    """El 5 cobra y sube $950.000; el 8 baja $200.000 y el 11 baja $250.000: el sueldo no vuelve a sumarse."""
+    p = _con_saldo(db, monkeypatch, "150000", historia(5), hoy=date(2026, 11, 20))
+    for d, saldo in ((5, "1100000"), (8, "900000"), (11, "650000")):
+        hoy = date(2026, 12, d)
+        fijar_hoy(monkeypatch, hoy)
+        registrar_control(db, p.u.id, p.cuenta.id, D(saldo))
+        for f in dias(hoy, date(2026, 12, d + 2)):
+            assert _total(p, f) == D(saldo), f
+
+
+def test_quincena_gasto_una_parte_antes_de_corregir(db, monkeypatch):  # noqa: F811
+    """Quincena de $400.000: el 7 corrige de $100.000 a $300.000. La del 20 se sigue esperando."""
+    cobros = [(date(2026, m, d), D("400000")) for m in range(6, 12) for d in (5, 20)]
+    p = _con_saldo(db, monkeypatch, "100000", cobros, hoy=date(2026, 11, 28))
+    fijar_hoy(monkeypatch, date(2026, 12, 7))
+    registrar_control(db, p.u.id, p.cuenta.id, D("300000"))
+    r = p.fin_de_mes(date(2026, 12, 7))
+    assert (r.libre_ars, r.ingreso_esperado) == (D("300000"), D("400000"))
+
+
 def test_actualizo_el_saldo_y_despues_lo_cargo(db, monkeypatch):  # noqa: F811
     p = _con_saldo(db, monkeypatch, "200000", historia(5), hoy=date(2026, 11, 20))
     fijar_hoy(monkeypatch, date(2026, 12, 6))
@@ -152,6 +184,13 @@ def test_una_plata_mas_chica_no_tapa_el_sueldo(db, monkeypatch, monto):  # noqa:
     assert p.esperado(date(2026, 12, 8)) == MILLON
 
 
+def test_una_correccion_chica_no_tapa_el_sueldo(db, monkeypatch):  # noqa: F811
+    p = _con_saldo(db, monkeypatch, "150000", historia(5), hoy=date(2026, 11, 20))
+    fijar_hoy(monkeypatch, date(2026, 12, 8))
+    registrar_control(db, p.u.id, p.cuenta.id, D("450000"))
+    assert p.esperado(date(2026, 12, 8)) == MILLON
+
+
 def test_una_plata_de_otra_semana_no_tapa_el_sueldo(db, monkeypatch):  # noqa: F811
     p = _con_saldo(db, monkeypatch, "0", historia(20), hoy=date(2026, 12, 4))
     _entra(p, date(2026, 12, 4), MILLON, "Trabajo", "Bonos y extras")
@@ -179,10 +218,17 @@ def test_pase_entre_cuentas_no_tapa_el_sueldo(db, monkeypatch):  # noqa: F811
 def test_cada_peso_tapa_un_solo_cobro():
     hoy = date(2026, 12, 8)
     dos = [CobroEsperado(DIA_5, MILLON), CobroEsperado(date(2026, 12, 7), D("400000"))]
-    un_sueldo = [(DIA_5, MILLON)]
-    assert sin_los_que_ya_entraron(dos, un_sueldo, hoy) == dos[1:]
-    assert sin_los_que_ya_entraron(dos, [(DIA_5, D("1400000"))], hoy) == []
-    assert sin_los_que_ya_entraron(dos, [(DIA_5, D("400000"))], hoy) == dos[:1]
-    assert sin_los_que_ya_entraron(dos, [], hoy) == dos
+
+    def quedan(ingresos=(), ajustes=()):
+        return sin_los_que_ya_entraron(dos, list(ingresos), list(ajustes), hoy)
+
+    assert quedan([(DIA_5, MILLON)]) == dos[1:]
+    assert quedan([(DIA_5, D("1400000"))]) == []
+    assert quedan([(DIA_5, D("400000"))]) == dos[:1]
+    assert quedan() == dos
+    # Lo mismo con Actualizar saldo, aunque alcance con menos
+    assert quedan(ajustes=[(DIA_5, MILLON)]) == dos[1:]
+    assert quedan(ajustes=[(DIA_5, D("600000"))]) == dos[1:]
+    assert quedan(ajustes=[(DIA_5, D("1400000"))]) == []
     # Un ajuste para arriba y otro para abajo se compensan
-    assert sin_los_que_ya_entraron(dos, [(DIA_5, MILLON), (hoy, -MILLON)], hoy) == dos
+    assert quedan(ajustes=[(DIA_5, MILLON), (hoy, -MILLON)]) == dos

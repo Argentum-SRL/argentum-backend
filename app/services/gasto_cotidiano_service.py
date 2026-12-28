@@ -35,6 +35,8 @@ from app.services.gasto_filas import ciclos_cerrados, indices_ipc
 from app.utils.finanzas import deflactar_monto
 
 CICLOS_MAXIMOS = 12
+# Hasta cuántas veces más o menos puede diferir un gasto de una factura que solo tiene categoría
+VECES_MONTO_PARECIDO = Decimal("2")
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,31 @@ def _condiciones(usuario: Usuario, desde: date, hasta: date, hoy: date) -> tuple
     )
 
 
+def _es_de_la_factura(
+    factura: Factura,
+    categoria_id: UUID | None,
+    subcategoria_id: UUID | None,
+    descripcion: str | None,
+    monto: Decimal,
+) -> bool:
+    """
+    Dice si un gasto viejo (a precios de hoy) es de la misma factura. Si la factura tiene categoría
+    pero no subcategoría, un gasto con subcategoría y otro nombre además tiene que ser de un monto
+    parecido: la prepaga cargada solo como Salud no es la farmacia de todos los meses.
+    """
+    if not es_el_mismo_gasto(factura, categoria_id, subcategoria_id, descripcion):
+        return False
+    solo_por_categoria = (
+        factura.subcategoria_id is None
+        and subcategoria_id is not None
+        and not es_el_mismo_gasto(factura, None, None, descripcion)
+    )
+    if not solo_por_categoria:
+        return True
+    de_ahora = Decimal(str(factura.monto))
+    return de_ahora / VECES_MONTO_PARECIDO <= monto <= de_ahora * VECES_MONTO_PARECIDO
+
+
 def _pagado_de_estas_facturas(
     db: Session,
     usuario: Usuario,
@@ -85,13 +112,13 @@ def _pagado_de_estas_facturas(
     )
     pagado: list[dict[UUID, Decimal]] = [{} for _ in cerrados]
     for fecha, monto, cat_id, subcat_id, descripcion in filas:
+        de_hoy = deflactar_monto(Decimal(str(monto)), fecha, hoy, ipc, Moneda.ARS).monto
         factura = next(
-            (f for f in facturas if es_el_mismo_gasto(f, cat_id, subcat_id, descripcion)), None
+            (f for f in facturas if _es_de_la_factura(f, cat_id, subcat_id, descripcion, de_hoy)), None
         )
         ciclo = next((i for i, (ini, fin) in enumerate(cerrados) if ini <= fecha <= fin), None)
         if factura is None or ciclo is None:
             continue
-        de_hoy = deflactar_monto(Decimal(str(monto)), fecha, hoy, ipc, Moneda.ARS).monto
         pagado[ciclo][factura.id] = pagado[ciclo].get(factura.id, Decimal("0")) + de_hoy
     monto_por_id = {f.id: Decimal(str(f.monto)) for f in facturas}
     return [

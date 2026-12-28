@@ -23,6 +23,7 @@ from app.models.usuario import Moneda
 from app.schemas.transaccion import TransaccionCreate
 from app.services.ajuste_saldo_service import registrar_control
 from app.services.factura_service import es_el_mismo_gasto, marcar_pagada
+from app.services.gasto_cotidiano_service import _es_de_la_factura
 from app.services.permitirse_dolares import finales_de_quien_cobra_en_dolares
 from app.services.transaccion_service import crear_transaccion
 from tests.test_cobros_esperados import Persona, historia
@@ -120,6 +121,51 @@ def test_sin_factura_cargada_queda_como_antes(db):  # noqa: F811
     p = _persona(db)
     bajo, alto = _rango(p)
     assert (bajo, alto) == (D("466000"), D("467000"))
+
+
+def test_factura_sin_subcategoria_no_se_confunde_con_otro_gasto(db):  # noqa: F811
+    """
+    Farmacia de $150.000 por mes en tres compras y la primera prepaga de $120.000, cargada solo como
+    Salud: se resta entera.
+    """
+    p = _persona(db, luz="0")
+    for m in range(5, 12):
+        for d in (5, 15, 25):
+            _paga(p, date(2026, m, d), "50000", ("Salud", "Farmacia"), "Farmacity")
+    registrar_control(db, p.u.id, p.cuenta.id, SALDO)
+    antes = _rango(p)
+    _factura(p, monto="120000", concepto=("Salud", None), descripcion="Swiss Medical")
+    assert _rango(p) == tuple(x - D("120000") for x in antes)
+
+
+@pytest.mark.parametrize("luz, alquiler", [("60000", "400000"), ("90000", "200000")])
+def test_luz_cargada_solo_como_vivienda_no_es_el_alquiler(db, luz, alquiler):  # noqa: F811
+    """Con la luz de $60.000 cargada solo como Vivienda sale la luz de antes, no el alquiler."""
+    p = _persona(db, luz="0")
+    for m in range(5, 12):
+        _paga(p, date(2026, m, 3), alquiler, ("Vivienda", "Alquiler"), "Alquiler")
+    registrar_control(db, p.u.id, p.cuenta.id, SALDO)
+    solo_alquiler = _rango(p)
+    for m in range(5, 12):
+        _paga(p, date(2026, m, 22), luz)
+    registrar_control(db, p.u.id, p.cuenta.id, SALDO)
+    _factura(p, monto=luz, concepto=("Vivienda", None), descripcion="Factura")
+    assert _rango(p) == tuple(x - D(luz) for x in solo_alquiler)
+
+
+@pytest.mark.parametrize("monto, es", [
+    ("29999", False), ("30000", True), ("60000", True), ("120000", True), ("120001", False),
+])
+def test_monto_parecido_solo_si_coincide_por_la_categoria(db, monto, es):  # noqa: F811
+    p = _persona(db, luz="0")
+    vivienda, luz = _ids(db, *LUZ)
+    sin_sub = _factura(p, concepto=("Vivienda", None), descripcion="Factura")
+    con_sub = _factura(p)
+    assert _es_de_la_factura(sin_sub, vivienda, luz, "Edesur", D(monto)) is es
+    # Con la misma subcategoría, el mismo nombre o un gasto sin subcategoría, el monto no importa
+    assert _es_de_la_factura(con_sub, vivienda, luz, "Edesur", D(monto)) is True
+    assert _es_de_la_factura(con_sub, None, None, "Luz", D(monto)) is True
+    assert _es_de_la_factura(sin_sub, vivienda, None, "Edesur", D(monto)) is True
 
 
 def test_descartada_o_de_otro_mes_no_cambia_nada(db):  # noqa: F811
