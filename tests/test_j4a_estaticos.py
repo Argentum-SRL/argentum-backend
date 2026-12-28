@@ -34,6 +34,7 @@ DUENOS_NATURALEZA = frozenset(
         "app/services/transaccion_service.py",
         "app/services/cuotas_service.py",
         "app/services/pago_resumen_service.py",
+        "app/services/pago_resumen_editar_service.py",  # la edición, separada de pago_resumen_service
         "app/services/meta_service.py",
         "app/services/reintegro_service.py",
         "app/services/que_es_plata_service.py",

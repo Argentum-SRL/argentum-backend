@@ -292,6 +292,7 @@ def sugerir_pesos_para_usd(
     db: Session,
     monto_usd: Decimal,
     fecha: date | None = None,
+    con_percepcion: bool = True,
 ) -> dict[str, Any]:
     """
     Calcula sugerencia de cotización oficial, percepción y monto en pesos para un monto en dólares.
@@ -302,7 +303,7 @@ def sugerir_pesos_para_usd(
     cotizacion_obj = obtener_cotizacion_por_fecha(
         db, tipo="oficial", fecha_consulta=fecha_consulta
     )
-    percepcion = settings.PERCEPCION_EXTERIOR_PORCENTAJE
+    percepcion = settings.PERCEPCION_EXTERIOR_PORCENTAJE if con_percepcion else 0
 
     if cotizacion_obj is None or cotizacion_obj.venta is None:
         return {

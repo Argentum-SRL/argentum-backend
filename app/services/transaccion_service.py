@@ -16,7 +16,7 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.cuota import Cuota
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, PagoSaldoArrastrado, EstadoSaldoArrastrado
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate
+from app.schemas.transaccion import CAMPOS_PAGO_RESUMEN, TransaccionCreate, TransaccionUpdate
 from app.services.resumen_tarjeta_service import (
     _tabla_saldo_arrastrado_existe,
     filtrar_por_resumen_hasta,
@@ -639,6 +639,18 @@ def actualizar_transaccion(
             for c in ("monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion")
         ):
             raise HTTPException(status_code=400, detail=TEXTO_DEUDA_EDITAR)
+
+    es_pago = transaccion.pago_resumen_vencimiento is not None
+    estados_confirmados = (EstadoVerificacionTransaccion.CONFIRMADA, None)
+    if data.monto_total_pago is not None and not es_pago:
+        raise HTTPException(status_code=400, detail="Ese movimiento no es un pago de tarjeta.")
+    edicion = None
+    if es_pago:
+        if transaccion.estado_verificacion in estados_confirmados:
+            from app.services import pago_resumen_editar_service
+            edicion = pago_resumen_editar_service.preparar_edicion(db, transaccion, data)
+        elif data.monto_total_pago is not None:
+            data.monto = data.monto_total_pago
     
     # D6: si la compra tiene espejo reintegro y cambia billetera_id, tarjeta_id, metodo_pago o moneda:
     # 400 "Primero quitá el reintegro para cambiar el medio de pago o la billetera."
@@ -740,6 +752,10 @@ def actualizar_transaccion(
 
     compra = cuotas_service.compra_de(db, transaccion)
     categoria_antes = (compra.categoria_id, compra.subcategoria_id) if compra is not None else None
+    monto_viejo = transaccion.monto
+    moneda_vieja = transaccion.moneda
+    fecha_vieja = transaccion.fecha
+    estado_viejo = transaccion.estado_verificacion
 
     impacto_saldo_cambia = any([
         data.monto is not None,
@@ -749,12 +765,16 @@ def actualizar_transaccion(
         data.estado_verificacion is not None,
         data.metodo_pago is not None and data.metodo_pago != transaccion.metodo_pago
     ])
+    bloqueadas: dict[UUID, Billetera] = {}
     
     if impacto_saldo_cambia:
-        # Bloquear juntas la billetera vieja y la nueva antes de revertir
+        # Bloquear juntas la billetera vieja, la nueva y las de diferencias antes de revertir
         b_ids = [transaccion.billetera_id]
         if data.billetera_id is not None:
             b_ids.append(data.billetera_id)
+        if edicion is not None:
+            b_ids.extend(d.billetera_id for d in edicion.diferencias)
+            b_ids.extend(p.billetera_id for p in edicion.percepciones)
         bloqueadas = bloquear_billeteras(db, b_ids, usuario_id)
 
         # Revertir impacto anterior si existia
@@ -768,9 +788,12 @@ def actualizar_transaccion(
                 except Exception as e:
                     logger.error(f"Inconsistencia al revertir saldo de billetera vieja {billetera_vieja.id} para tx {transaccion.id}: {e}")
 
-        update_data = data.model_dump(exclude_unset=True)
+        update_data = data.model_dump(exclude_unset=True, exclude=CAMPOS_PAGO_RESUMEN)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
+        # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
+        if es_pago and "tarjeta_id" in update_data and update_data["tarjeta_id"] is None:
+            update_data.pop("tarjeta_id")
         for key, value in update_data.items():
             setattr(transaccion, key, value)
 
@@ -811,11 +834,34 @@ def actualizar_transaccion(
         # Actualizar estado de saldo_aplicado con los datos nuevos tras aplicar cambios de saldo
         transaccion.saldo_aplicado = not _queda_pendiente_por_fecha(transaccion)
     else:
-        update_data = data.model_dump(exclude_unset=True)
+        if edicion is not None and edicion.diferencias:
+            b_ids = [transaccion.billetera_id, *(d.billetera_id for d in edicion.diferencias)]
+            bloqueadas = bloquear_billeteras(db, b_ids, usuario_id)
+        update_data = data.model_dump(exclude_unset=True, exclude=CAMPOS_PAGO_RESUMEN)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
+        # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
+        if es_pago and "tarjeta_id" in update_data and update_data["tarjeta_id"] is None:
+            update_data.pop("tarjeta_id")
         for key, value in update_data.items():
             setattr(transaccion, key, value)
+
+    # Si se editó un pago confirmado del resumen, mantener la deuda, las fechas y su diferencia alineadas
+    if (
+        es_pago
+        and estado_viejo in estados_confirmados
+        and transaccion.estado_verificacion in estados_confirmados
+    ):
+        from app.services import pago_resumen_editar_service
+        try:
+            pago_resumen_editar_service.alinear_pago_editado(
+                db, usuario_id, transaccion, edicion, data, bloqueadas,
+                monto_viejo, moneda_vieja, fecha_vieja,
+            )
+        except HTTPException:
+            if commit:
+                db.rollback()
+            raise
             
     if cambia_presupuesto_cfg:
         transaccion.presupuesto_id = presu_norm
@@ -924,6 +970,11 @@ def eliminar_transaccion(
             grupo = db.get(GrupoCuotas, transaccion.grupo_cuotas_id)
         
         if grupo:
+            # Si el grupo es un reintegro con tarjeta, recordar si ya entró en un resumen pagado
+            if transaccion.reintegro_de_id is not None and transaccion.tipo_espejo != "parte":
+                from app.services import reintegro_service
+                reintegro_service.recordar_resumen_pagado(db, transaccion)
+
             # 2. Revertir saldo: solo las hijas que movieron el saldo (_afecta_saldo y saldo_aplicado)
             cuotas = db.execute(
                 select(Cuota).options(joinedload(Cuota.transaccion)).where(Cuota.grupo_id == grupo.id)
@@ -1023,30 +1074,15 @@ def eliminar_transaccion(
                 raise
 
     # Reversión de pago de resumen de tarjeta (Etapa 3A y 3B):
-    if _tabla_saldo_arrastrado_existe(db):
-        # 1. Si esta transacción redujo un saldo arrastrado, se devuelve el saldo a su monto anterior
-        #    y si estaba saldado, vuelve a estado activo (Tarea 5.4)
-        reducciones_saldo = (
-            db.query(PagoSaldoArrastrado)
-            .filter(PagoSaldoArrastrado.transaccion_pago_id == transaccion.id)
-            .all()
-        )
-        for red in reducciones_saldo:
-            saldo = db.get(SaldoArrastradoTarjeta, red.saldo_arrastrado_id)
-            if saldo:
-                saldo.monto_restante += red.monto_aplicado
-                if saldo.monto_restante > Decimal("0") and saldo.estado == EstadoSaldoArrastrado.SALDADO:
-                    saldo.estado = EstadoSaldoArrastrado.ACTIVO
-            db.delete(red)
-
-        # 2. Si se elimina el pago que generó un saldo arrastrado, ese saldo desaparece (Tarea 5.3)
-        saldos_originados = (
-            db.query(SaldoArrastradoTarjeta)
-            .filter(SaldoArrastradoTarjeta.transaccion_origen_id == transaccion.id)
-            .all()
-        )
-        for s_orig in saldos_originados:
-            db.delete(s_orig)
+    from app.services import pago_resumen_service
+    es_pago_resumen = transaccion.pago_resumen_vencimiento is not None
+    tarjeta_id_pago = pago_resumen_service.tarjeta_del_pago(db, transaccion) if es_pago_resumen else None
+    sin_tocar = (
+        pago_resumen_service.devoluciones_a_favor(db, tarjeta_id_pago)
+        if es_pago_resumen
+        else None
+    )
+    pagos_a_reaplicar = pago_resumen_service.deshacer_pago_resumen(db, transaccion)
 
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
     cuotas_revertir = (
@@ -1062,6 +1098,11 @@ def eliminar_transaccion(
         if tx_hija is not None and isinstance(c.fecha_vencimiento, date) and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento:
             tx_hija.fecha = c.fecha_vencimiento
 
+    # Si se elimina un pago de resumen, las compras que lo recordaban por su reintegro lo olvidan
+    if es_pago_resumen:
+        from app.services import reintegro_service
+        reintegro_service.olvidar_pago_borrado(db, transaccion.id)
+
     # 4. Reversión de percepción impositiva vinculada a este pago (Etapa 3C - Tarea 4.2 y 4.3)
     percepciones_vinculadas = (
         db.query(Transaccion)
@@ -1076,6 +1117,12 @@ def eliminar_transaccion(
                 aplicar_impacto_saldo(b_p, -impacto_p, p.fecha)
         presupuesto_service.registrar_impacto_presupuesto(db, p, revertir=True, commit=False)
         db.delete(p)
+
+    if pagos_a_reaplicar:
+        db.flush()
+        pago_resumen_service.reaplicar_pagos(
+            db, pagos_a_reaplicar, tarjeta_id_pago, sin_tocar=sin_tocar
+        )
 
     # Transaccion normal
     if _afecta_saldo(transaccion) and transaccion.saldo_aplicado:

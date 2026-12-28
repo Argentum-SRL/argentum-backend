@@ -11,8 +11,8 @@ from app.core.database import get_db
 from app.models.usuario import Usuario, Moneda
 from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.models.transaccion import TipoTransaccion
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, GastoParaVincular, QueEsEstaPlataPayload
-from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service
+from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, ReintegroResumenRead, GastoParaVincular, QueEsEstaPlataPayload, PagoResumenRead
+from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service, pago_resumen_editar_service
 from app.utils.fecha import hoy_argentina
 
 router = APIRouter(prefix="/transacciones", tags=["transacciones"])
@@ -85,13 +85,16 @@ def get_pendientes_ia(
 @router.get("/sugerencia-pesos")
 def sugerencia_pesos(
     monto_usd: Decimal = Query(..., gt=0),
+    con_percepcion: bool = Query(True),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
     """
     Sugerencia de cotización, percepción y monto en pesos para un gasto en dólares.
     """
-    sug = dolar_service.sugerir_pesos_para_usd(db, monto_usd, fecha=hoy_argentina())
+    sug = dolar_service.sugerir_pesos_para_usd(
+        db, monto_usd, fecha=hoy_argentina(), con_percepcion=con_percepcion
+    )
     return {
         "cotizacion": float(sug["cotizacion"]) if sug["cotizacion"] is not None else None,
         "percepcion": sug["percepcion"],
@@ -160,6 +163,24 @@ def get_transaccion(
     Obtiene el detalle de una transacción específica.
     """
     return transaccion_service.obtener_transaccion(db, current_user.id, transaccion_id)
+
+
+@router.get("/{transaccion_id}/pago", response_model=PagoResumenRead)
+def get_pago_resumen(
+    transaccion_id: UUID,
+    monto_total: Optional[Decimal] = Query(None, gt=0, le=Decimal("9999999999999.99")),
+    moneda: Optional[Moneda] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve el total y la diferencia de un pago del resumen, o calcula cómo quedaría."""
+    return pago_resumen_editar_service.ver_pago(
+        db=db,
+        usuario_id=current_user.id,
+        transaccion_id=transaccion_id,
+        monto_total=monto_total,
+        moneda=moneda,
+    )
 
 
 @router.post("", response_model=TransaccionRead, status_code=status.HTTP_201_CREATED)
@@ -236,6 +257,23 @@ def confirmar_transaccion(
     return transaccion_service.confirmar_transaccion_ia(db, current_user.id, transaccion_id)
 
 
+@router.get("/{transaccion_id}/reintegro/resumen", response_model=ReintegroResumenRead)
+def obtener_resumen_reintegro(
+    transaccion_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """
+    Informa en qué resumen está o iría el reintegro de una compra con tarjeta.
+    """
+    from app.services import reintegro_service
+    return reintegro_service.opciones_resumen_reintegro(
+        db=db,
+        usuario_id=current_user.id,
+        transaccion_id=transaccion_id,
+    )
+
+
 @router.put("/{transaccion_id}/reintegro", response_model=TransaccionRead)
 def registrar_reintegro(
     transaccion_id: UUID,
@@ -254,6 +292,7 @@ def registrar_reintegro(
         monto=data.monto,
         recibido=data.recibido,
         fecha_recibido=data.fecha_recibido,
+        resumen=data.resumen,
     )
 
 
