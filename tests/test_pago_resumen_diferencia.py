@@ -200,7 +200,7 @@ def test_por_la_api_sin_elegir_son_cargos_del_banco(db: Session, web):
 
 def test_la_diferencia_va_con_la_cuenta_y_la_fecha_del_pago(db: Session):
     caso = Caso(db)
-    caso.compra(0, "100000")
+    caso.compra(0, "100000", fecha=caso.vencs[0] - timedelta(days=30))
     otra = Billetera(
         id=uuid4(), usuario_id=caso.u.id, nombre="Otra", moneda=ARS, saldo_inicial=D("500000"),
         saldo_actual=D("500000"), es_efectivo=False, es_inversion=False, fecha_saldo=date(2020, 1, 1),

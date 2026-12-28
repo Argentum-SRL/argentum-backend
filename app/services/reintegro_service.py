@@ -309,7 +309,7 @@ def registrar_o_actualizar_reintegro(
             )
             if va_al_pagado:
                 vencimiento = venc_pagado
-                fecha_hija = min(vencimiento, pago_situacion.fecha)
+                fecha_hija = max(min(vencimiento, pago_situacion.fecha), min(vencimiento, compra.fecha))
                 cuota_pagada = True
                 pago_cuota_id = pago_situacion.id
             else:

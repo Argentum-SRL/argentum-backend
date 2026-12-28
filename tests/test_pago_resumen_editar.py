@@ -272,7 +272,7 @@ def test_cambiar_solo_la_descripcion_no_mueve_nada(db: Session, web):
 def test_cambiar_la_fecha(db: Session, web):
     """Las compras pagadas antes de vencer figuran el día del pago; si no, el día que vencen."""
     caso = Caso(db)
-    caso.compra(0, "100000")
+    caso.compra(0, "100000", fecha=caso.vencs[0] - timedelta(days=30))
     caso.compra(1, "100000")
     venc = caso.vencs[0]
     pago = caso.pagar(0, "40000")
@@ -290,7 +290,7 @@ def test_cambiar_la_fecha(db: Session, web):
 @COMO
 def test_cambiar_fecha_y_monto_juntos(db: Session, web):
     caso = Caso(db)
-    caso.compra(0, "100000")
+    caso.compra(0, "100000", fecha=caso.vencs[0] - timedelta(days=30))
     pago = caso.pagar(0, "40000")
     editar(caso, pago, web, monto="50000", fecha=caso.vencs[0] - timedelta(days=4))
     assert (caso.deuda(), salio(caso)) == (D("50000"), D("50000"))

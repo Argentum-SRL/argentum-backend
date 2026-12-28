@@ -4,6 +4,7 @@ Servicio para el pago de resúmenes de tarjeta de crédito y simulación de pesi
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -12,7 +13,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, object_session
 
 from app.core.reglas_texto_web import fecha_dm
 
@@ -241,12 +242,32 @@ def _pendiente_hasta(
     )
 
 
-def _fechar_cuota_pagada(cuota: Cuota, fecha_pago: date | None) -> None:
-    """Si el pago es anterior al vencimiento, adelanta la fecha contable de la hija. No avisa nada."""
+def _tarjeta_en_descripcion(tarjeta: TarjetaCredito) -> str:
+    """Los últimos 4 números si el nombre termina en ellos ("•••• 1506"); si no, el nombre entero."""
+    nombre = (tarjeta.nombre or "").strip()
+    return nombre[-4:] if re.search(r"(?<!\d)\d{4}$", nombre) else nombre
+
+
+def _fechar_cuota_pagada(cuota: Cuota, fecha_pago: date | None) -> bool:
+    """
+    Si el pago es anterior al vencimiento, adelanta la fecha contable de la hija; nunca a antes de la
+    compra (el pago pudo cargarse con una fecha anterior). True si la adelantó. No avisa nada.
+    """
     tx_hija = getattr(cuota, "transaccion", None)
     fecha_hija = getattr(tx_hija, "fecha", None)
-    if isinstance(fecha_hija, date) and isinstance(fecha_pago, date) and fecha_hija > fecha_pago:
-        tx_hija.fecha = fecha_pago
+    if not isinstance(fecha_hija, date) or not isinstance(fecha_pago, date):
+        return False
+    compra = getattr(getattr(cuota, "grupo", None), "transaccion_padre", None)
+    if isinstance(compra, Transaccion) and compra.reintegro_de_id is not None:
+        # Un reintegro cuenta con su compra, no con el día que llegó
+        compra = object_session(compra).get(Transaccion, compra.reintegro_de_id)
+    fecha_compra = getattr(compra, "fecha", None)
+    if isinstance(fecha_compra, date):
+        fecha_pago = max(fecha_pago, fecha_compra)
+    if fecha_hija <= fecha_pago:
+        return False
+    tx_hija.fecha = fecha_pago
+    return True
 
 
 def avisar_compras_adelantadas(db: Session, pagos_ids: set[UUID]) -> None:
@@ -375,22 +396,22 @@ def registrar_diferencia(
     from app.services import transaccion_service
 
     categoria = db.query(Categoria).filter(Categoria.nombre.ilike("Banco")).first()
-    ultimos_4 = tarjeta.nombre[-4:] if len(tarjeta.nombre) >= 4 else tarjeta.nombre
+    nombre_tarjeta = _tarjeta_en_descripcion(tarjeta)
 
     if diferencia_tipo == "cargos_banco":
         subcat_cargos = _subcategoria_impuestos_banco(db, categoria)
         cat_excedente_id = categoria.id if categoria else None
         subcat_excedente_id = subcat_cargos.id if subcat_cargos else None
-        desc_excedente = f"Cargos del resumen {ultimos_4}"
+        desc_excedente = f"Cargos del resumen {nombre_tarjeta}"
     elif diferencia_tipo == "intereses":
         subcat_intereses = _subcategoria_intereses_banco(db, categoria)
         cat_excedente_id = categoria.id if categoria else None
         subcat_excedente_id = subcat_intereses.id if subcat_intereses else None
-        desc_excedente = f"Intereses del resumen {ultimos_4}"
+        desc_excedente = f"Intereses del resumen {nombre_tarjeta}"
     else:
         cat_excedente_id = diferencia_categoria_id
         subcat_excedente_id = diferencia_subcategoria_id
-        desc_excedente = f"Compras no cargadas - Resumen {ultimos_4}"
+        desc_excedente = f"Compras no cargadas - Resumen {nombre_tarjeta}"
 
     tx_excedente_data = TransaccionCreate(
         tipo=TipoTransaccion.EGRESO,
@@ -645,13 +666,13 @@ def pagar_resumen_tarjeta(
     from app.schemas.transaccion import TransaccionCreate
     from app.services import transaccion_service
 
-    ultimos_4 = tarjeta.nombre[-4:] if len(tarjeta.nombre) >= 4 else tarjeta.nombre
+    nombre_tarjeta = _tarjeta_en_descripcion(tarjeta)
     if es_pesificacion:
-        descripcion_pago = f"Pago resumen {ultimos_4} ({formatear_monto(monto_pago, Moneda.USD)})"
+        descripcion_pago = f"Pago resumen {nombre_tarjeta} ({formatear_monto(monto_pago, Moneda.USD)})"
     elif moneda_a_pagar == Moneda.USD:
-        descripcion_pago = f"Pago resumen {ultimos_4} (Dólares)"
+        descripcion_pago = f"Pago resumen {nombre_tarjeta} (Dólares)"
     else:
-        descripcion_pago = f"Pago resumen {ultimos_4}"
+        descripcion_pago = f"Pago resumen {nombre_tarjeta}"
 
     fecha_transaccion = fecha_pago or transaccion_service._hoy_argentina()
 
@@ -689,7 +710,7 @@ def pagar_resumen_tarjeta(
                 monto=monto_percepcion,
                 moneda=Moneda.ARS,
                 fecha=fecha_transaccion,
-                descripcion=f"Percepción compras exterior ({porcentaje_percep:.0f}%) - Pago resumen {ultimos_4}",
+                descripcion=f"Percepción compras exterior ({porcentaje_percep:.0f}%) - Pago resumen {nombre_tarjeta}",
                 categoria_id=categoria.id if categoria else None,
                 subcategoria_id=subcat_impuestos.id if subcat_impuestos else (subcategoria.id if subcategoria else None),
                 metodo_pago=MetodoPago.DEBITO,

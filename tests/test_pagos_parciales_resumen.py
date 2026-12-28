@@ -94,9 +94,9 @@ class Caso:
         self.db.flush()
         return tx
 
-    def compra(self, resumen: int, monto, moneda=ARS, cuotas=1):
+    def compra(self, resumen: int, monto, moneda=ARS, cuotas=1, fecha=None):
         """Compra en cuotas iguales desde ese resumen. Con monto negativo es una devolución."""
-        padre = self._tx(D(monto) * cuotas, moneda, self.vencs[resumen], es_padre_cuotas=True, es_cuota_hija=False)
+        padre = self._tx(D(monto) * cuotas, moneda, fecha or self.vencs[resumen], es_padre_cuotas=True, es_cuota_hija=False)
         grupo = GrupoCuotas(
             id=uuid4(), usuario_id=self.u.id, transaccion_padre_id=padre.id, tarjeta_id=self.t.id,
             descripcion="Compra", monto_total=padre.monto, total_financiado=padre.monto,

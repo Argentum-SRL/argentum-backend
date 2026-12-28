@@ -1226,15 +1226,13 @@ def confirmar_transaccion_ia(
             if tarjeta_pago is not None
             else [c for c in cuotas_candidatas if c.fecha_vencimiento <= transaccion.pago_resumen_vencimiento]
         )
+        from app.services import pago_resumen_service
         for c in cuotas_a_pagar:
             c.pagada = True
             c.transaccion_pago_id = transaccion.id
-            tx_hija = getattr(c, "transaccion", None)
-            fecha_hija = getattr(tx_hija, "fecha", None)
-            if isinstance(fecha_hija, date) and isinstance(transaccion.fecha, date) and fecha_hija > transaccion.fecha:
-                tx_hija.fecha = transaccion.fecha
+            if pago_resumen_service._fechar_cuota_pagada(c, transaccion.fecha):
                 presupuesto_service.registrar_impacto_presupuesto(
-                    db, tx_hija, revertir=False, commit=False
+                    db, c.transaccion, revertir=False, commit=False
                 )
 
         # 2. Cancelar cualquier saldo arrastrado activo para esta tarjeta hasta este vencimiento (Tarea 6.2)
