@@ -83,7 +83,7 @@ Copia textual de lo que decía CLAUDE.md hasta el 15/12/2026, ordenada por tema 
 ### Pesificación y transferencias (fase_ec2_front_sin_cuentas)
 - `calcular_montos_pesificacion` única en `pago_resumen_service.py`.
 - `calcular_monto_destino` única en `transferencia_service.py` y `GET /transferencias/simular`.
-- `GET /transacciones/sugerencia-pesos` devuelve `cotizacion_tarjeta`.
+- `GET /transacciones/sugerencia-pesos` devuelve `cotizacion_tarjeta` y `origen`. Vale el cambio del día en que se pagó (`fecha`), no el de hoy; al editar un movimiento sin cambiarle el día (`transaccion_id`), el de ese mismo movimiento (`origen: "movimiento"`): US$20 con $28.000, US$15 son $21.000. El de un día (`origen: "dia"`) es estimado y la pantalla lo dice.
 - Todo redondeo financiero en centavos con ROUND_HALF_UP.
 
 ### Datos viejos, contrato de número y pregunta de saldo (fase_g2_saldo_confianza)

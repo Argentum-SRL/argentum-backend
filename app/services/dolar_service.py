@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
+from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
@@ -13,6 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.cotizacion_dolar import CotizacionDolar
+from app.models.transaccion import Transaccion
+from app.models.usuario import Moneda
 from app.utils.fecha import hoy_argentina
 
 logger = logging.getLogger(__name__)
@@ -325,3 +328,41 @@ def sugerir_pesos_para_usd(
         "cotizacion_tarjeta": cotizacion_tarjeta,
     }
 
+
+def sugerir_pesos_del_movimiento(
+    db: Session,
+    usuario_id: UUID,
+    monto_usd: Decimal,
+    fecha: date | None = None,
+    transaccion_id: UUID | None = None,
+    con_percepcion: bool = True,
+) -> dict[str, Any]:
+    """
+    La sugerencia de pesos para la pantalla de un gasto o pago en dólares. Vale el cambio del día en
+    que se pagó, no el de hoy; y si se edita un movimiento sin cambiarle el día, el de ese mismo
+    movimiento, que se sabe (US$20 con $28.000: US$15 son $21.000). `origen` dice de dónde sale:
+    "movimiento" o "dia" (estimado).
+    """
+    tx = db.get(Transaccion, transaccion_id) if transaccion_id else None
+    if (
+        tx is not None
+        and tx.usuario_id == usuario_id
+        and tx.moneda == Moneda.ARS
+        and tx.moneda_original == Moneda.USD
+        and tx.monto_original
+        and fecha in (None, tx.fecha)
+    ):
+        centavos = Decimal("0.01")
+        cambio = (tx.monto / tx.monto_original).quantize(centavos, rounding=ROUND_HALF_UP)
+        return {
+            "cotizacion": cambio,
+            "percepcion": 0,
+            "monto_pesos": (monto_usd * tx.monto / tx.monto_original).quantize(centavos, rounding=ROUND_HALF_UP),
+            "cotizacion_tarjeta": cambio,
+            "origen": "movimiento",
+        }
+    hoy = hoy_argentina()
+    sugerencia = sugerir_pesos_para_usd(
+        db, monto_usd, fecha=min(fecha or hoy, hoy), con_percepcion=con_percepcion
+    )
+    return {**sugerencia, "origen": "dia"}

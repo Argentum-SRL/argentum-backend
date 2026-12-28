@@ -13,7 +13,6 @@ from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.models.transaccion import TipoTransaccion
 from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, ReintegroResumenRead, GastoParaVincular, QueEsEstaPlataPayload, PagoResumenRead
 from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service, pago_resumen_editar_service
-from app.utils.fecha import hoy_argentina
 
 router = APIRouter(prefix="/transacciones", tags=["transacciones"])
 
@@ -86,20 +85,24 @@ def get_pendientes_ia(
 def sugerencia_pesos(
     monto_usd: Decimal = Query(..., gt=0),
     con_percepcion: bool = Query(True),
+    fecha: Optional[date] = Query(None),
+    transaccion_id: Optional[UUID] = Query(None),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
     """
-    Sugerencia de cotización, percepción y monto en pesos para un gasto en dólares.
+    Sugerencia de cotización, percepción y monto en pesos para un gasto en dólares: con el cambio
+    del día elegido o, si se edita un movimiento sin cambiarle el día, con el de ese movimiento.
     """
-    sug = dolar_service.sugerir_pesos_para_usd(
-        db, monto_usd, fecha=hoy_argentina(), con_percepcion=con_percepcion
+    sug = dolar_service.sugerir_pesos_del_movimiento(
+        db, current_user.id, monto_usd, fecha=fecha, transaccion_id=transaccion_id, con_percepcion=con_percepcion
     )
     return {
         "cotizacion": float(sug["cotizacion"]) if sug["cotizacion"] is not None else None,
         "percepcion": sug["percepcion"],
         "monto_pesos": float(sug["monto_pesos"]) if sug["monto_pesos"] is not None else None,
         "cotizacion_tarjeta": float(sug["cotizacion_tarjeta"]) if sug["cotizacion_tarjeta"] is not None else None,
+        "origen": sug["origen"],
     }
 
 

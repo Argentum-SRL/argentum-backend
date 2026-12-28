@@ -6,7 +6,7 @@ La web manda los dólares en monto_original y los pesos en monto.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -146,3 +146,44 @@ def test_la_sugerencia_de_un_pago_no_suma_la_percepcion(db: Session, monkeypatch
     pago = dolar_service.sugerir_pesos_para_usd(db, D("30"), con_percepcion=False)
     assert comun["monto_pesos"] > D("30000") and comun["percepcion"] > 0
     assert (pago["monto_pesos"], pago["percepcion"], pago["cotizacion_tarjeta"]) == (D("30000.00"), 0, D("1000.00"))
+
+
+def test_al_cambiar_los_dolares_vale_el_cambio_de_ese_pago(db: Session, monkeypatch):
+    """Pago de US$ 40 con $40.000 (a 1.000): US$ 15 son $15.000 aunque hoy el dólar esté a otro precio."""
+    dias = {}
+
+    class Cotizacion:
+        def __init__(self, dia):
+            dias["ultimo"], self.venta = dia, D("1450")
+
+    monkeypatch.setattr(
+        dolar_service, "obtener_cotizacion_por_fecha", lambda _db, tipo, fecha_consulta: Cotizacion(fecha_consulta)
+    )
+    caso, pago = armar(db)
+
+    def sugerir(usuario=caso.u.id, **datos):
+        return dolar_service.sugerir_pesos_del_movimiento(
+            db, usuario, D("15"), con_percepcion=False, **{"transaccion_id": pago.id, **datos}
+        )
+
+    for fecha in (None, pago.fecha):
+        igual = sugerir(fecha=fecha)
+        assert (igual["monto_pesos"], igual["cotizacion"], igual["origen"]) == (D("15000.00"), D("1000.00"), "movimiento")
+
+    # Con otro día vale el dólar de ese día, estimado; y nunca uno que todavía no existe
+    otro_dia = pago.fecha - timedelta(days=3)
+    movido = sugerir(fecha=otro_dia)
+    assert (movido["monto_pesos"], movido["origen"], dias["ultimo"]) == (D("21750.00"), "dia", otro_dia)
+    sugerir(fecha=dolar_service.hoy_argentina() + timedelta(days=9))
+    assert dias["ultimo"] == dolar_service.hoy_argentina()
+
+    # Un gasto nuevo, o el movimiento de otra persona, usan el del día
+    assert sugerir(transaccion_id=None, fecha=otro_dia)["origen"] == "dia"
+    assert sugerir(usuario=uuid4())["origen"] == "dia"
+
+
+def test_el_cambio_del_pago_redondea_a_centavos(db: Session):
+    caso, pago = armar(db)
+    editar(caso, pago, web=True, monto="31000.40", monto_original=D("30.55"))
+    sugerido = dolar_service.sugerir_pesos_del_movimiento(db, caso.u.id, D("10"), transaccion_id=pago.id)
+    assert sugerido["monto_pesos"] == D("10147.43")
