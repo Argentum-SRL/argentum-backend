@@ -18,7 +18,7 @@ RX_DEBITO = re.compile(r"\b(?:(?:visa|mastercard|master|cabal|tarjeta)\s+)*(?:de
 
 # Lo que se nombra igual que una tarjeta de crédito y es otra cosa
 _NO_ES_TARJETA = re.compile(
-    r"\btarjetas\b(?!\s+de\s+credito)"
+    r"\btarjetas\s+(?:de|del|para)\s+(?!credito\b|siempre\b|banco\b)\w+|\btarjetas\b(?!\s+(?:de|del)\s+(?:credito|siempre|banco)\b)"
     r"|\b(?:tarjeta|tarje|credi|credito)\s+(?:(?:de|del|para|al)\s+(?!credito\b|siempre\b|banco\b)\w+"
     r"|sube\b|gift\b|regalo\b|prepaga\b|prepago\b|pre\s*paga\b|virtual\s+de\b|alimentar\b|telefonic\w+|grafica\b|sd\b|"
     r"personal\b|hipotecario\b|prendario\b|uva\b|fiscal\b|que\b)"
@@ -30,6 +30,14 @@ _NO_ES_TARJETA = re.compile(
     r"|\b(?:una|de|la|mi|en)\s+visita\b"
     r"|\b(?:jugos?|kilos?|kg|torta|gaseosa|licuado|mermelada|exprimido|helado|budin|cajon)\s+(?:de\s+)?naranja\b"
 )
+# ... salvo que diga que pagó así: "con la visa para el cumple", "con la tarjeta que siempre uso"
+_DICE_QUE_PAGO = re.compile(
+    r"\b(?:(?:con|usando|use|usamos|pase|puse)\s+(?:(?:la|las|mi|mis|nuestra)\s+)?(?:(?:tarjeta\s+)?de\s+)?|a\s+)$"
+)
+_PUEDE_SER_PAGO = re.compile(
+    r"(?:(?:tarjeta|tarje|visa)\s+(?:para|al|que)\b|tarjetas\b(?!\s+(?:de|del|para)\s+\w+)|credito\s+(?:que\b|para\b(?!\s+(?:(?:el|la|mi)\s+)?(?:celu|tele|linea)))"
+    r"|(?:tarjeta|visa)\s+(?:del|de\s+la|de)\s+(?:trabajo|laburo|empresa|oficina)\b)"
+)
 # "la tarjeta mercado pago", "la tarjeta de ualá": son de una billetera, no una de las cargadas
 _ENTIDADES = "|".join(sorted((re.escape(a) for a in ALIAS_ENTIDADES if len(a) > 2), key=len, reverse=True))
 _TARJETA_DE_OTRA_ENTIDAD = re.compile(rf"\b(?:tarjeta|tarje)\s+(?:(?:de|del)\s+)?(?:{_ENTIDADES})(?!\w)")
@@ -37,6 +45,7 @@ _TARJETA_DE_OTRA_ENTIDAD = re.compile(rf"\b(?:tarjeta|tarje)\s+(?:(?:de|del)\s+)
 _PAGO = r"(?:con|a|en|por|usando|use|pase|puse)"
 _FORMA_DE_PAGO = re.compile(
     rf"\b{_PAGO}\s+(?:(?:la|mi)\s+)?(?:tarjeta|tarje|credi)\b"
+    r"|\b(?:con|usando|use|pase|puse)\s+(?:las|mis)\s+tarjetas\b"
     rf"|\b{_PAGO}\s+(?:(?:la|mi)\s+)?(?:tarjeta\s+)?(?:de\s+)?credito\b"
     r"|(?<!pague )(?<!cuota de )(?<!resumen de )\bla\s+de\s+credito\b"
     r"|(?:^|[,;:(]\s*)(?:tarjeta|credito)(?:\s+de\s+credito)?\b"
@@ -69,7 +78,9 @@ def sin_lo_que_no_es_tarjeta(norm: str, tarjetas: list[TarjetaCredito]) -> str:
     rx_propias = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, propias))})(?!\w)") if propias else None
 
     def borrar(m: re.Match) -> str:
-        return m.group(0) if rx_propias and rx_propias.search(m.group(0)) else " "
+        dicho = m.group(0)
+        paga = _PUEDE_SER_PAGO.match(m.string, m.start()) and _DICE_QUE_PAGO.search(m.string[:m.start()])
+        return dicho if paga or (rx_propias and rx_propias.search(dicho)) else " "
 
     return _TARJETA_DE_OTRA_ENTIDAD.sub(borrar, _NO_ES_TARJETA.sub(borrar, norm))
 

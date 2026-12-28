@@ -513,9 +513,16 @@ _RX_RELLENO_FECHA = (
     r"ese|esa|este|esta|esto|gasto|ingreso|cobro|compra|pago|movimiento|dia|fecha|pesos|dolares|"
     r"manana|tarde|noche|pasado|pasada|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b"
 )
+# "Sí, pero fue ayer", "dale, pero la compra fue ayer": acepta y corrige la fecha
+_RX_ACEPTA = (
+    r"si+|sip|sisi|dale|ok|oka|okey|okay|va|bien|joya|listo|bueno|buenisimo|perfecto|genial|barbaro|claro|"
+    r"correcto|exacto|aja|obvio|impecable|excelente|(?:es)?ta\s+bien|de\s+una|anotal[oa]s?|pero|ojo|igual|esa|"
+    r"epa|ay|uf|posta|aunque|es\s+que"
+)
 # "No, el alfajor fue el 26/12", "perdón era el 26/12 eh": corrige aunque diga algo de más...
 _RX_EMPIEZA_CORRIGIENDO = (
-    r"^(?:(?:uy|uh|ah|che)\s*,?\s+)?(?:no|nop|nono|na|perdon|perdona|disculpa|fue|fueron|era|eran|eso|"
+    rf"^(?:(?:uy|uh|ah|che|epa)\s*,?\s+)?(?:{_RX_ACEPTA}|"
+    r"no|nop|nono|na|perdon|perdona|disculpa|fue|fueron|era|eran|eso|"
     r"me\s+(?:equivoque|confundi)|en\s+realidad)\b"
 )
 _RX_NO_PUEDO = r"^no\s*,?\s+(?:falta|puedo|tengo|hay|voy|llego|quiero|me|se|anotaste|cobre)\b(?!.*\b(?:fue|era)\b)"

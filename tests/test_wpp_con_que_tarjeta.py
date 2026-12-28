@@ -5,6 +5,7 @@ una lista de gastos, qué se puede contestar a "¿Con qué tarjeta fue?" y cómo
 """
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -64,6 +65,12 @@ TARJETAS = [
         "5000 super y 7000 verdu con visa debito",
         "5000 super y 7000 verdu con la tarjeta de debito",
         "5000 en la visa del pasaporte y 7000 verdu",
+        "5000 flores con una tarjeta para el cumple y 7000 verdu",
+        "5000 en tarjetas para el cumple y 7000 verdu",
+        "5000 super y 7000 verdu con las tarjetas de mis viejos",
+        "5000 super y 7000 verdu con la tarjeta alimentar",
+        "5000 super y 7000 verdu con la tarjeta de débito que siempre uso",
+        "5000 con crédito para el celu y 7000 verdu",
         "5000 en una visita al médico y 7000 verdu",
         "5000 jugo de naranja y 7000 verdu",
         "5000 super y 7000 verdu",
@@ -83,6 +90,18 @@ def test_lo_que_no_es_una_tarjeta_de_credito(mensaje):
         ("5000 super y 7000 verdu con la de crédito", [0, 1, 2]),
         ("pasé la tarjeta por 5000 super y 7000 verdu", [0, 1, 2]),
         ("5000 super y 7000 verdu con la tarjeta de siempre", [0, 1, 2]),
+        ("5000 super y 7000 verdu con las tarjetas", [0, 1, 2]),
+        ("5000 super y 7000 verdu con la tarjeta para el cumple", [0, 1, 2]),
+        ("con la tarjeta para el cumple 5000 super y 7000 verdu", [0, 1, 2]),
+        ("5000 super y 7000 verdu con la tarjeta que siempre uso", [0, 1, 2]),
+        ("5000 super y 7000 verdu con la de crédito que siempre uso", [0, 1, 2]),
+        ("5000 super y 7000 verdu a crédito para el cumple", [0, 1, 2]),
+        ("5000 super y 7000 verdu, usé la tarjeta que siempre uso", [0, 1, 2]),
+        ("5000 super y 7000 verdu con la tarjeta de la empresa", [0, 1, 2]),
+        ("5000 super y 7000 verdu con la visa para el cumple", [0, 2]),
+        ("5000 super y 7000 verdu con la visa que siempre uso", [0, 2]),
+        ("5000 super y 7000 verdu con la visa del trabajo", [0, 2]),
+        ("5000 super y 7000 verdu con la visa galicia para el cumple", [0]),
         ("5000 super y 7000 verdu con la visa", [0, 2]),
         ("5000 super y 7000 verdu con la tarjeta galicia", [0, 1]),
         ("5000 super y 7000 verdu con mi tarjeta visa galicia", [0]),
@@ -180,6 +199,27 @@ def test_si_no_fue_con_esa_pregunta_con_cual(db, decir, corrige):
 def test_otra_compra_no_corrige_la_propuesta(db, decir, otra_cosa):
     decir("gasté 90000 con la amex", _ia((90000, SUPER, "amex")))
     assert decir(otra_cosa, _ia((3000, SUPER, "visa galicia"))).startswith("$3.000")
+
+
+@pytest.mark.parametrize("cuotas", [0, 1, 3])
+@pytest.mark.parametrize("respuesta,dia", [
+    ("sí, pero fue ayer", 27), ("si pero fue ayer", 27), ("sí, era ayer", 27), ("sí fue ayer", 27),
+    ("sip, fue ayer", 27), ("dale, pero fue ayer", 27), ("ok pero fue ayer", 27), ("bien, pero fue ayer", 27),
+    ("joya pero fue ayer", 27), ("listo, pero fue ayer", 27), ("bueno, pero era de ayer", 27),
+    ("perfecto, pero fue ayer", 27), ("pero fue ayer", 27), ("sí pero la compra fue ayer", 27),
+    ("anotalo, pero fue ayer", 27), ("sí, pero fue el 26/12", 26), ("dale, pero era el 26/12", 26),
+    ("ok, pero la compra fue el 26/12 a la noche", 26), ("sí, pero fue anteayer", 26),
+])
+def test_acepta_pero_corrige_la_fecha(db, decir, respuesta, dia, cuotas):
+    """0 es un gasto común sin confirmar, desde una cuenta."""
+    if cuotas:
+        decir("gasté 90000 con la amex", _ia((90000, SUPER, "amex"), num_cuotas=cuotas))
+    else:
+        decir("gasté 90000 con la amex", _ia((90000, SUPER, "amex")))
+        assert decir("no, con débito galicia").startswith("¿Anoto $90.000 en Supermercado desde Galicia")
+    assert ("(ayer" if dia == 27 else "26/12") in decir(respuesta)
+    decir("sí")
+    assert _compras(db) == [(90000, AMEX if cuotas else "Galicia", date(2026, 12, dia))]
 
 
 # ---------------------------------------------------------------- las cuotas nunca son el monto

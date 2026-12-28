@@ -88,6 +88,12 @@ def decir_fixture(db, monkeypatch):
         ("no, fue ayer a la noche en lo de juan", AYER),
         ("fue ayer con los pibes", AYER),
         ("era de ayer, me colgué", AYER),
+        ("sí pero fue ayer", AYER),
+        ("dale, pero la compra fue ayer", AYER),
+        ("ok, pero fue el 26/12", SABADO),
+        ("epa, fue el 26/12", SABADO),
+        ("igual fue ayer", AYER),
+        ("ah, obvio, pero fue ayer", AYER),
         # Los montos de siempre
         ("era 3000", "¿Lo cambio de $5.000 a $3.000?"),
         ("no, eran 28000", "¿Lo cambio de $5.000 a $28.000?"),
@@ -120,6 +126,9 @@ def test_que_se_corrige(db, decir, frase, propuesta):
         "no, el cumple de juan era el 26/12",
         "el turno era el 26/12",
         "no, internet era el 26/12",
+        "ok, la luz fue ayer",
+        "sí, el sueldo fue ayer",
+        "dale, el alquiler era el 26/12",
     ],
 )
 def test_lo_que_habla_de_otra_cosa_no_cambia_lo_anterior(db, decir, frase):
