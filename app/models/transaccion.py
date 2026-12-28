@@ -101,6 +101,11 @@ class Transaccion(Base):
             "rol_deuda IS NULL OR rol_deuda = 'perdon' OR (rol_deuda IN ('pedido', 'cobrado') AND tipo = 'ingreso') OR (rol_deuda IN ('devuelto', 'prestado', 'costo') AND tipo = 'egreso')",
             name="ck_transacciones_rol_deuda_tipo",
         ),
+        Index("ix_transacciones_presupuesto_id", "presupuesto_id", postgresql_where=text("presupuesto_id IS NOT NULL")),
+        CheckConstraint(
+            "NOT (excluir_presupuestos AND presupuesto_id IS NOT NULL)",
+            name="ck_transacciones_presupuesto_exclusivo",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -182,6 +187,14 @@ class Transaccion(Base):
         PGUUID(as_uuid=True), ForeignKey("movimientos_deuda.id"), nullable=True
     )
     rol_deuda: Mapped[str | None] = mapped_column(String(12), nullable=True)
+
+    # Asignación manual o exclusión de presupuestos (híbrido: NULL + False = automático por categoría)
+    presupuesto_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("presupuestos.id", ondelete="SET NULL"), nullable=True
+    )
+    excluir_presupuestos: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     # Campos de reintegro de compras (Fase 5C y Fase F1)
     reintegro_esperado: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)

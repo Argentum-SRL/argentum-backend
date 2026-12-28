@@ -274,6 +274,37 @@ def deducir_metodo_pago(
     return MetodoPago.DEBITO
 
 
+def _validar_y_normalizar_presupuesto(
+    db: Session,
+    usuario_id: UUID,
+    tipo: TipoTransaccion,
+    presupuesto_id: Optional[UUID],
+    excluir_presupuestos: bool,
+) -> tuple[Optional[UUID], bool]:
+    """
+    Normaliza y valida la asignación manual / exclusión de presupuestos en una transacción:
+    - Solo los egresos pueden asignarse o excluirse de presupuestos.
+    - excluir_presupuestos=True y presupuesto_id son mutuamente excluyentes.
+    - Si se indica presupuesto_id, debe existir, pertenecer al usuario y no estar eliminado.
+    """
+    if tipo != TipoTransaccion.EGRESO:
+        return None, False
+    if excluir_presupuestos:
+        return None, True
+    if presupuesto_id is not None:
+        from app.models.presupuesto import Presupuesto
+        presu = db.execute(
+            select(Presupuesto.id).where(
+                Presupuesto.id == presupuesto_id,
+                Presupuesto.usuario_id == usuario_id,
+                Presupuesto.eliminado_en.is_(None),
+            )
+        ).scalar_one_or_none()
+        if presu is None:
+            raise HTTPException(status_code=404, detail="No se encontró ese presupuesto.")
+    return presupuesto_id, False
+
+
 def _validar_tarjeta(db: Session, tarjeta_id: UUID, usuario_id: UUID) -> TarjetaCredito:
     """Valida que la tarjeta pertenezca al usuario."""
     tarjeta = db.query(TarjetaCredito).filter(
@@ -363,7 +394,16 @@ def crear_transaccion(
         ).scalar_one_or_none()
         if not subcategoria:
             raise HTTPException(status_code=400, detail="La subcategoría no pertenece a la categoría seleccionada.")
-    
+
+    # 3b. Validar y normalizar asignación/exclusión de presupuesto
+    data.presupuesto_id, data.excluir_presupuestos = _validar_y_normalizar_presupuesto(
+        db,
+        usuario_id,
+        data.tipo,
+        getattr(data, "presupuesto_id", None),
+        bool(getattr(data, "excluir_presupuestos", False)),
+    )
+
     # 4. Manejo de Cuotas
     # DECISIÓN DE PRODUCTO: Todo consumo con tarjeta de crédito genera siempre un grupo de cuotas,
     # aunque sea de un solo pago. Se unifica el modelo de datos.
@@ -664,6 +704,33 @@ def actualizar_transaccion(
             )
 
     tipo_final = data.tipo if data.tipo is not None else transaccion.tipo
+    datos_enviados = data.model_dump(exclude_unset=True)
+    cambia_presupuesto_cfg = (
+        "presupuesto_id" in datos_enviados
+        or "excluir_presupuestos" in datos_enviados
+        or data.tipo is not None
+    )
+    if cambia_presupuesto_cfg:
+        presu_cand = (
+            datos_enviados["presupuesto_id"]
+            if "presupuesto_id" in datos_enviados
+            else transaccion.presupuesto_id
+        )
+        excluir_cand = (
+            bool(datos_enviados["excluir_presupuestos"])
+            if "excluir_presupuestos" in datos_enviados
+            else bool(transaccion.excluir_presupuestos)
+        )
+        # Si se pasa explícitamente un presupuesto_id no nulo sin marcar excluir, limpiamos excluir
+        if "presupuesto_id" in datos_enviados and datos_enviados["presupuesto_id"] is not None and "excluir_presupuestos" not in datos_enviados:
+            excluir_cand = False
+        presu_norm, excluir_norm = _validar_y_normalizar_presupuesto(
+            db, usuario_id, tipo_final, presu_cand, excluir_cand
+        )
+    else:
+        presu_norm = transaccion.presupuesto_id
+        excluir_norm = bool(transaccion.excluir_presupuestos)
+
     if tipo_final == TipoTransaccion.INGRESO:
         metodo_final = data.metodo_pago if data.metodo_pago is not None else transaccion.metodo_pago
         if metodo_final in (MetodoPago.DEBITO, MetodoPago.CREDITO):
@@ -747,6 +814,16 @@ def actualizar_transaccion(
         for key, value in update_data.items():
             setattr(transaccion, key, value)
             
+    if cambia_presupuesto_cfg:
+        transaccion.presupuesto_id = presu_norm
+        transaccion.excluir_presupuestos = excluir_norm
+        espejos_tx = db.execute(
+            select(Transaccion).where(Transaccion.reintegro_de_id == transaccion.id)
+        ).scalars().all()
+        for esp in espejos_tx:
+            esp.presupuesto_id = presu_norm
+            esp.excluir_presupuestos = excluir_norm
+
     campos_cuota = set(update_data.keys()) & {"descripcion", "categoria_id", "subcategoria_id"}
     if campos_cuota and (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
         cuotas_service.igualar_compra_y_cuotas(db, transaccion, campos_cuota)

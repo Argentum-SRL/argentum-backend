@@ -94,8 +94,8 @@ def obtener_resumen_presupuestos(
 
         clausulas = []
         for p, per in pares:
-            cond_cats = presupuesto_service.condiciones_categorias(p.categorias)
-            if not cond_cats:
+            cond_p = presupuesto_service.condicion_presupuesto(p.id, p.categorias)
+            if cond_p is None:
                 continue
             cond_base = condicion_gasto(
                 usuario_id,
@@ -103,7 +103,7 @@ def obtener_resumen_presupuestos(
                 hasta=per.fecha_fin,
                 hoy=ref_hoy,
             )
-            clausulas.append(and_(cond_base, or_(*cond_cats)))
+            clausulas.append(and_(cond_base, cond_p))
 
         if clausulas:
             rows_raw = db.execute(

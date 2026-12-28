@@ -346,14 +346,20 @@ def crear_entorno_contrato(monkeypatch: Any | None = None):
 
 
 def _sin_campos_nuevos(valor):
-    """Saca, si van vacíos, los campos posteriores a la referencia: deudas (7.1 T7b) y compra en un pago."""
+    """Saca, si vienen vacíos, los campos posteriores a la referencia: deudas, compra en un pago y presupuesto elegido."""
     if isinstance(valor, list):
         return [_sin_campos_nuevos(v) for v in valor]
     if isinstance(valor, dict):
         return {
             k: _sin_campos_nuevos(v)
             for k, v in valor.items()
-            if not (k in ("rol_deuda", "movimiento_deuda_id", "cuenta_el", "fecha_compra") and v is None)
+            if not (
+                (
+                    k in ("rol_deuda", "movimiento_deuda_id", "cuenta_el", "fecha_compra", "presupuesto_id")
+                    and v is None
+                )
+                or (k == "excluir_presupuestos" and v is False)
+            )
         }
     return valor
 

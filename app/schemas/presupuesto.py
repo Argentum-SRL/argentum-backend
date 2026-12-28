@@ -35,7 +35,7 @@ class PresupuestoCreate(BaseModel):
     moneda: Moneda
     periodo: PeriodoPresupuestoTipo
     renovacion: RenovacionPresupuesto
-    categorias: List[PresupuestoCategoriaInput] = Field(..., min_length=1)
+    categorias: List[PresupuestoCategoriaInput] = Field(default_factory=list)
     alertas_porcentajes: Optional[List[int]] = None
 
     @field_validator("nombre")
@@ -62,7 +62,7 @@ class PresupuestoCreate(BaseModel):
     @classmethod
     def validate_categorias(cls, v: List[PresupuestoCategoriaInput]) -> List[PresupuestoCategoriaInput]:
         if not v:
-            raise ValueError("Elegí al menos una categoría.")
+            return []
         seen = set()
         deduped = []
         for cat in v:
@@ -110,7 +110,7 @@ class PresupuestoUpdate(BaseModel):
         if v is None:
             return None
         if not v:
-            raise ValueError("Elegí al menos una categoría.")
+            return []
         seen = set()
         deduped = []
         for cat in v:

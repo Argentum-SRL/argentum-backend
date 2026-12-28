@@ -142,6 +142,8 @@ def revertir_parte(db: Session, tx: Transaccion) -> Transaccion:
     tx.monto = abs(Decimal(str(tx.monto)))
     tx.reintegro_de_id = None
     tx.tipo_espejo = None
+    tx.presupuesto_id = None
+    tx.excluir_presupuestos = False
 
     cat_otros = db.execute(
         select(Categoria).where(
@@ -313,6 +315,8 @@ def responder(
         tx.subcategoria_id = gasto.subcategoria_id
         tx.reintegro_de_id = gasto.id
         tx.tipo_espejo = "parte"
+        tx.presupuesto_id = getattr(gasto, "presupuesto_id", None)
+        tx.excluir_presupuestos = bool(getattr(gasto, "excluir_presupuestos", False))
         if not (tx.descripcion or "").strip():
             tx.descripcion = f"Parte de: {gasto.descripcion}".strip()
 

@@ -166,6 +166,8 @@ def registrar_o_actualizar_reintegro(
                 es_cuota_hija=False,
                 reintegro_de_id=compra.id,
                 tipo_espejo="reintegro",
+                presupuesto_id=getattr(compra, "presupuesto_id", None),
+                excluir_presupuestos=bool(getattr(compra, "excluir_presupuestos", False)),
             )
             espejo_padre.saldo_aplicado = not _queda_pendiente_por_fecha(espejo_padre)
             db.add(espejo_padre)
@@ -208,6 +210,8 @@ def registrar_o_actualizar_reintegro(
                 grupo_cuotas_id=grupo.id,
                 reintegro_de_id=compra.id,
                 tipo_espejo="reintegro",
+                presupuesto_id=getattr(compra, "presupuesto_id", None),
+                excluir_presupuestos=bool(getattr(compra, "excluir_presupuestos", False)),
             )
             hija.saldo_aplicado = not _queda_pendiente_por_fecha(hija)
             db.add(hija)
@@ -249,6 +253,8 @@ def registrar_o_actualizar_reintegro(
                 es_cuota_hija=False,
                 reintegro_de_id=compra.id,
                 tipo_espejo="reintegro",
+                presupuesto_id=getattr(compra, "presupuesto_id", None),
+                excluir_presupuestos=bool(getattr(compra, "excluir_presupuestos", False)),
             )
             espejo.saldo_aplicado = not _queda_pendiente_por_fecha(espejo)
             db.add(espejo)
