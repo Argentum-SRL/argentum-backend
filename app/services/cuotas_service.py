@@ -589,7 +589,7 @@ def _descripcion_hija(
     return f"{limpia} (Cuota {numero_cuota}/{cantidad_cuotas})"
 
 
-def _limpiar_desc_un_pago(texto: str | None) -> str:
+def limpiar_desc_un_pago(texto: str | None) -> str:
     """Quita el sufijo '(Cuota 1/1)' o el texto literal 'Cuota 1/1' de una descripción."""
     limpia = (texto or "").strip()
     if limpia.lower() == "cuota 1/1":
@@ -644,7 +644,7 @@ def igualar_compra_y_cuotas(
     if grupo.cantidad_cuotas == 1:
         # Compra en un pago: padre, hija y grupo quedan iguales, esté pagada o no.
         if "descripcion" in campos_validos:
-            texto = _limpiar_desc_un_pago(transaccion.descripcion)
+            texto = limpiar_desc_un_pago(transaccion.descripcion)
             grupo.descripcion = texto
             if padre is not None:
                 padre.descripcion = texto

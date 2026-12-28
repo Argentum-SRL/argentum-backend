@@ -15,6 +15,7 @@ from app.models.notificacion import Notificacion
 from app.models.presupuesto import PeriodoPresupuestoTipo, RenovacionPresupuesto
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda
+from app.routers.presupuestos import obtener_transacciones_presupuesto
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
 from app.schemas.presupuesto import PresupuestoCategoriaInput, PresupuestoCreate
 from app.schemas.transaccion import TransaccionUpdate
@@ -208,6 +209,20 @@ def test_eliminar_el_presupuesto_devuelve_la_compra_al_automatico(db, e, dos, mo
     assert elecciones(db, compra) == {(None, False)}
     fijar_hoy(monkeypatch, VENCE)
     assert usado(db, super_, VENCE) == D(30000)
+
+
+@pytest.mark.parametrize("descripcion, se_ve", [("Coto", "Coto"), ("", "")])
+def test_el_detalle_no_dice_cuota_en_un_pago(db, e, dos, monkeypatch, descripcion, se_ve):
+    """Sin nombre queda vacío y la web muestra la categoría. En varias cuotas sí dice cuál es."""
+    super_, _ = dos
+    comprar(db, e, COMPRA, "30000", desc=descripcion)
+    comprar(db, e, COMPRA, "9000", desc="Tele", cuotas=3)
+    fijar_hoy(monkeypatch, VENCE)
+    usado(db, super_, VENCE)
+    filas = obtener_transacciones_presupuesto(super_.id, db, e["usuario"])
+    assert sorted(f.descripcion for f in filas) == sorted([se_ve, "Tele (Cuota 1/3)"])
+    db.expire_all()
+    assert sum(1 for t in db.execute(select(Transaccion)).scalars() if "1/1" in t.descripcion) == 1  # solo cambia lo que se ve
 
 
 # --- Varias cuotas: la misma regla que el nombre y la categoría ----------------------------------------
