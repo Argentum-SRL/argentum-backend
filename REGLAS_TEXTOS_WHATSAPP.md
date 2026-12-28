@@ -79,8 +79,11 @@ D5 Tarjeta de crédito:
                      La primera entra en el resumen de {mes}.
   Anotado en un pago: Listo, anoté {total} en {subcategoria} con {tarjeta}, en un pago.
                       Entra en el resumen de {mes}.
+  Con otra fecha que hoy, la propuesta la dice: "... con {tarjeta} ({total}, {ayer o 9/10})." en cuotas y "..., en un pago{fecha}." en un pago (igual en D5b).
+  Si la fecha pedida no se puede usar, primera línea: el texto de D12 (Fecha futura o Más de 60 días).
   ¿Total o cuota?: ¿Los {monto} son el total o cada cuota?   (si no se entiende: Decime si es el total o cada cuota.)
   ¿Con qué tarjeta?: ¿Con qué tarjeta fue?  + lista numerada "1. Visa Galicia •••• 1506"
+    Varios gastos en un mensaje: ¿Con qué tarjeta fueron los gastos?  Si falta en algunos: ¿Con qué tarjeta fueron los {monto} de {subcategoria}?  + la lista.
   Sin tarjetas: No tenés tarjetas de crédito cargadas.
                 Agregala en miargentum.com o decime de qué cuenta salió y lo anoto como gasto.
   Pago del resumen: El pago del resumen se carga en miargentum.com, no por acá.

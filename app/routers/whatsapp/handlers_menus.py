@@ -36,6 +36,7 @@ from app.routers.whatsapp.detectors import (
     _es_confirmacion_nuevo_movimiento,
     _es_descarte_duplicado,
 )
+from app.routers.whatsapp import lote_tarjeta_wpp
 from app.routers.whatsapp.parsers import (
     _nombre_corto_categoria,
     _resolver_y_validar_fecha,
@@ -318,7 +319,7 @@ Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la resp
     mensaje_limpio = mensaje_texto.strip()
     tarjeta_elegida = None
     es_sel = False
-    if mensaje_limpio.isdigit():
+    if mensaje_limpio.isdigit() and len(mensaje_limpio) < 4:  # con 4 es la terminación de la tarjeta
         num = int(mensaje_limpio)
         n_opciones = len(lista_ids)
         if 1 <= num <= n_opciones:
@@ -377,6 +378,10 @@ Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la resp
             db.commit()
             whatsapp_service.enviar_whatsapp(from_number, menu)
             return True
+    if es_sel and tarjeta_elegida and estado_prev_tarj.get("tipo_flujo") == lote_tarjeta_wpp.TIPO_FLUJO:
+        return lote_tarjeta_wpp.continuar(
+            tarjeta_elegida, mensaje_texto, usuario, db, from_number, wamid, conv_activa
+        )
     if es_sel and tarjeta_elegida:
         estado_prev_tarj.pop("opciones_menu_ids", None)
         estado_prev_tarj.pop("candidatas_tarjetas_ids", None)
@@ -443,6 +448,17 @@ Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la resp
     if 'datos_faltantes' in estado_prev_cuotas:
         estado_prev_cuotas['datos_faltantes'] = [d for d in estado_prev_cuotas['datos_faltantes'] if 'aclarar_cuotas' not in d]
     tarjetas_activas = _obtener_tarjetas_activas(usuario.id, db)
+    posibles_ids = estado_prev_cuotas.pop("tarjetas_posibles_ids", None) or []
+    posibles = [t for t in tarjetas_activas if str(t.id) in posibles_ids]
+    if len(posibles) > 1:  # nombró una tarjeta que puede ser más de una: se pregunta cuál
+        menu = _generar_menu_tarjetas(posibles)
+        estado_prev_cuotas["datos_faltantes"] = ["tarjeta"]
+        estado_prev_cuotas["opciones_menu_ids"] = ids_opciones_menu(posibles)
+        conv_activa.slot_filling_activo = False
+        db.add(ConversacionWpp(usuario_id=usuario.id, wamid=wamid, mensaje_usuario=mensaje_texto, tipo_mensaje=TipoMensajeWpp.TEXTO, transcripcion=None, mensaje_bot=menu, intent_detectado='slot_filling', entidades=estado_prev_cuotas, accion_ejecutada=None, confianza=Decimal('1.000'), slot_filling_activo=True, slot_filling_estado=estado_prev_cuotas))
+        db.commit()
+        whatsapp_service.enviar_whatsapp(from_number, menu)
+        return True
     t_id_prev = estado_prev_cuotas.get('tarjeta_id')
     tarjeta_obj = db.get(TarjetaCredito, UUID(t_id_prev)) if t_id_prev else None
     if not tarjeta_obj:

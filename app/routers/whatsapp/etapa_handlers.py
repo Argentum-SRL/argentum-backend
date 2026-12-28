@@ -16,6 +16,7 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
 from app.routers.whatsapp import (
+    correccion_tarjeta_wpp,
     cuotas_sin_tarjeta_wpp,
     deudas_acciones_wpp,
     deudas_cobro_wpp,
@@ -236,6 +237,12 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         ctx.terminado = True
         return
 
+    if prop_para_editar and correccion_tarjeta_wpp.corregir_tarjeta(
+        mensaje_texto, usuario, db, from_number, wamid, prop_para_editar
+    ):
+        ctx.terminado = True
+        return
+
     if prop_para_editar and not conv_activa:
         es_corr, b_nueva, cands, err_moneda = _evaluar_correccion_billetera(
             mensaje_texto, usuario.id, prop_para_editar, db
@@ -287,6 +294,7 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
                 clave_otra = "billetera_origen" if tipo_prop == "ingreso" else "billetera_destino"
 
                 entidades_nuevas = dict(prop_para_editar.entidades)
+                correccion_tarjeta_wpp.pasar_a_cuenta(entidades_nuevas)
                 entidades_nuevas[clave_bill] = nombre_wpp(b_nueva)
                 entidades_nuevas["billetera"] = nombre_wpp(b_nueva)
                 entidades_nuevas.pop(clave_otra, None)
@@ -355,7 +363,7 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
             if es_cp and cambios_p:
                 if "monto" in cambios_p:
                     ents_act["monto"] = cambios_p["monto"]
-                    if ents_act.get("tarjeta_id"):
+                    if ents_act.get("tarjeta_id") or ents_act.get("cuotas_sin_tarjeta"):
                         ents_act["monto_total"] = cambios_p["monto"]
                         cant_c = int(ents_act.get("cantidad_cuotas") or 1)
                         ents_act["monto_cuota"] = round(cambios_p["monto"] / cant_c, 2)
@@ -380,10 +388,16 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
                         texto_propuesta_usd_pesos,
                     )
                     nuevo_msg = texto_propuesta_usd_pesos(ents_act, b_nom_p or "tu cuenta")
-                elif (
-                    ents_act.get("tipo_flujo") == "propuesta_credito"
-                    and ents_act.get("tarjeta_id")
-                ):
+                elif ents_act.get("cuotas_sin_tarjeta") and ents_act.get("cuenta_cuotas_id"):
+                    from app.routers.whatsapp.cuotas_sin_tarjeta_wpp import proponer
+                    cuenta_c = b_obj_n if "billetera_id" in cambios_p else None
+                    nuevo_msg = proponer(
+                        ents_act,
+                        cuenta_c or db.get(Billetera, UUID(str(ents_act["cuenta_cuotas_id"]))),
+                        db,
+                        usuario.id,
+                    )
+                elif ents_act.get("tarjeta_id") and not ents_act.get("transacciones_adicionales"):
                     tarj_obj = db.get(TarjetaCredito, UUID(str(ents_act["tarjeta_id"])))
                     if tarj_obj:
                         f_c, _ = _resolver_y_validar_fecha(ents_act.get("fecha"))

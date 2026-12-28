@@ -44,6 +44,11 @@ from app.routers.whatsapp.db_lookups import (
     _resolver_categoria_y_subcategoria,
 )
 from app.routers.whatsapp.detectors import _debe_bloquear_mezcla_lote
+from app.routers.whatsapp.lote_tarjeta_wpp import (
+    preguntar_tarjeta,
+    tarjetas_por_movimiento,
+    usar_tarjeta,
+)
 from app.routers.whatsapp.precio_contado_lote import (
     ajustar_propuesta_lote_cuotas,
     quitar_precio_contado_de_lote,
@@ -190,33 +195,23 @@ def _resolver_lote_movimientos(
         or bool(entidades_actuales.get("origen_imagen"))
         or bool(entidades_actuales.get("es_imagen"))
     )
-    es_debito_lote = any(
-        d in normalizar_texto(mensaje_texto) for d in PALABRAS_FUERZAN_DEBITO
+    tarjetas_por_op = tarjetas_por_movimiento(
+        operaciones, mensaje_texto, tarjetas_usuario, es_img_doc, entidades_actuales.get("tarjetas_lote")
     )
-    if not es_debito_lote and tarjetas_usuario:
-        _, cands_tarj_lote = _resolver_mencion_tarjeta_en_texto(
-            mensaje_texto, tarjetas_usuario
-        )
-    else:
-        cands_tarj_lote = []
 
     crear_lote: list = []
+    tarjetas_dudosas: list = []
     for op in operaciones:
         m_norm_ia = _parsear_monto_ia(op.get("monto"))
         op["monto"] = float(m_norm_ia) if m_norm_ia is not None else None
-        if op.get("tarjeta") and tarjetas_usuario and not es_img_doc:
-            t_chk, _ = resolver_tarjeta_cascada(op["tarjeta"], tarjetas_usuario)
-            if es_debito_lote or not t_chk or not any(
-                c.id == t_chk.id for c in cands_tarj_lote
-            ):
-                op["tarjeta"] = None
-        if op.get("tarjeta") and tarjetas_usuario:
-            t_match, _ = resolver_tarjeta_cascada(op["tarjeta"], tarjetas_usuario)
-            if t_match:
-                op["tarjeta_id"] = str(t_match.id)
-                op["tarjeta"] = nombre_tarjeta_wpp(t_match) or t_match.nombre
-                op["resuelta"] = True
-                continue
+        posibles_t = tarjetas_por_op[op["id"]]
+        if len(posibles_t) == 1:
+            usar_tarjeta(op, posibles_t[0])
+            continue
+        if posibles_t:
+            tarjetas_dudosas.append((op, posibles_t))
+            continue
+        op["tarjeta"] = None
 
         mon_op = Moneda.USD if op.get("moneda") == "USD" else Moneda.ARS
         bills_mon = [b for b in billeteras_todas if b.moneda == mon_op]
@@ -252,6 +247,9 @@ def _resolver_lote_movimientos(
             op["resuelta"] = True
         else:
             op["resuelta"] = False
+
+    if preguntar_tarjeta(ctx, entidades_actuales, operaciones, tarjetas_dudosas):
+        return
 
     if preguntar_crearla_lote(ctx, entidades_actuales, operaciones, crear_lote):
         return
@@ -314,6 +312,7 @@ def _resolver_lote_movimientos(
         entidades_actuales.pop("billetera_origen", None)
         entidades_actuales.pop("billetera_destino", None)
         entidades_actuales["tarjeta"] = operaciones[0].get("tarjeta")
+        entidades_actuales["tarjeta_id"] = operaciones[0].get("tarjeta_id")
         entidades_actuales["transacciones_adicionales"] = [dict(o) for o in operaciones[1:]]
 
         hay_lote_dup, m_dup, mon_dup, cat_dup = _detectar_duplicados_en_lote(entidades_actuales)
@@ -468,12 +467,55 @@ def _resolver_tarjeta_y_cuotas(
             mensaje_texto, monto_actual_val
         )
 
+        t_match = None
+        cands_res = []
+        se_asumio_tarjeta = False
+
+        if tarjeta_match_mencion:
+            t_match = tarjeta_match_mencion
+            cands_res = [tarjeta_match_mencion]
+        elif len(tarjeta_mencionada_cands) > 1:
+            t_match = None
+            cands_res = tarjeta_mencionada_cands
+        else:
+            estado_prev = ctx.estado_previo if isinstance(ctx.estado_previo, dict) else {}
+            dfs_prev = estado_prev.get("datos_faltantes") or []
+            en_menu_tarj = any("tarjeta" in str(d) for d in dfs_prev)
+            t_ia_menu = None
+            if en_menu_tarj and entidades_actuales.get("tarjeta"):
+                t_ia_menu, _ = resolver_tarjeta_cascada(
+                    str(entidades_actuales.get("tarjeta")), tarjetas_usuario
+                )
+            if t_ia_menu:
+                t_match = t_ia_menu
+                cands_res = [t_ia_menu]
+            elif tiene_mencion_tarjeta or "tarjeta" in m_norm:
+                if len(tarjetas_usuario) == 1:
+                    t_match = tarjetas_usuario[0]
+                    cands_res = tarjetas_usuario
+                else:
+                    t_match = None
+                    cands_res = tarjetas_usuario
+            else:
+                if len(tarjetas_usuario) == 1:
+                    t_match = tarjetas_usuario[0]
+                    cands_res = tarjetas_usuario
+                    se_asumio_tarjeta = False
+                else:
+                    t_match = next((t for t in tarjetas_usuario if t.billetera and t.billetera.es_principal), tarjetas_usuario[0])
+                    cands_res = [t_match]
+                    se_asumio_tarjeta = True
+
         if err_msg:
             resultado_ia["respuesta_usuario"] = err_msg
             resultado_ia["intent"] = "error_cuotas"
             resultado_ia["slot_filling"] = False
             resultado_ia["datos_faltantes"] = []
         elif es_ambiguo:
+            if t_match and not se_asumio_tarjeta:
+                entidades_actuales["tarjeta_id"] = str(t_match.id)
+            elif not t_match:
+                entidades_actuales["tarjetas_posibles_ids"] = [str(t.id) for t in cands_res]
             m_fmt = formatear_monto(
                 float(monto_actual_val), moneda_cred, con_decimales=False
             )
@@ -485,45 +527,6 @@ def _resolver_tarjeta_y_cuotas(
             entidades_actuales["cantidad_cuotas"] = cant_cuotas
             entidades_actuales["monto"] = float(monto_actual_val)
         else:
-            t_match = None
-            cands_res = []
-            se_asumio_tarjeta = False
-
-            if tarjeta_match_mencion:
-                t_match = tarjeta_match_mencion
-                cands_res = [tarjeta_match_mencion]
-            elif len(tarjeta_mencionada_cands) > 1:
-                t_match = None
-                cands_res = tarjeta_mencionada_cands
-            else:
-                estado_prev = ctx.estado_previo if isinstance(ctx.estado_previo, dict) else {}
-                dfs_prev = estado_prev.get("datos_faltantes") or []
-                en_menu_tarj = any("tarjeta" in str(d) for d in dfs_prev)
-                t_ia_menu = None
-                if en_menu_tarj and entidades_actuales.get("tarjeta"):
-                    t_ia_menu, _ = resolver_tarjeta_cascada(
-                        str(entidades_actuales.get("tarjeta")), tarjetas_usuario
-                    )
-                if t_ia_menu:
-                    t_match = t_ia_menu
-                    cands_res = [t_ia_menu]
-                elif tiene_mencion_tarjeta or "tarjeta" in m_norm:
-                    if len(tarjetas_usuario) == 1:
-                        t_match = tarjetas_usuario[0]
-                        cands_res = tarjetas_usuario
-                    else:
-                        t_match = None
-                        cands_res = tarjetas_usuario
-                else:
-                    if len(tarjetas_usuario) == 1:
-                        t_match = tarjetas_usuario[0]
-                        cands_res = tarjetas_usuario
-                        se_asumio_tarjeta = False
-                    else:
-                        t_match = next((t for t in tarjetas_usuario if t.billetera and t.billetera.es_principal), tarjetas_usuario[0])
-                        cands_res = [t_match]
-                        se_asumio_tarjeta = True
-
             if len(cands_res) > 1 and not t_match:
                 resultado_ia["intent"] = "slot_filling"
                 resultado_ia["slot_filling"] = True

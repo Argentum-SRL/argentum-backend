@@ -42,3 +42,9 @@ tests/test_reglas_texto_web*.py en backend, y reglasTextoWeb.ts y textosCartelit
 - El webhook procesa en el grupo propio de 8 hilos (`cola_wpp_service.POOL_WPP`); lo que ya empezó (`procesando`) nunca se repite.
 - La tarea `rescatar_mensajes_wpp` (cada 2 minutos) procesa los `pendiente` con más de 60 segundos y menos de 1 hora de atraso.
 - El SSE (`/notificaciones/sse`) consulta novedades en un hilo aparte con `_leer_novedades_sse` usando cursores de `created_at`; `eventos_actualizacion` se purga a partir de 1 día en `_job_limpiar_tokens`.
+- **Compras con tarjeta** (28/12/2026):
+  - Monto: si el que entendió la IA está escrito en el mensaje (y no es el de contado), manda ese; "2 remeras por 40000 en 3 cuotas" son $40.000 (`parsers._interpretar_cuotas`). "4 cubiertas a 100000 cada una en 6 cuotas" son $400.000: ahí "cada una" es cada cubierta. Se leen montos con más de un punto ("1.200.000").
+  - Fecha: la propuesta dice la fecha si no es hoy, y si no se puede usar (futura o más de 60 días) lo avisa en la primera línea (`propuestas.fecha_y_aviso_propuesta`), también en cuotas sin tarjeta.
+  - Varios gastos en un mensaje: si la tarjeta nombrada puede ser más de una se pregunta cuál, igual que con un solo gasto; nunca se anotan desde una cuenta por la duda (`lote_tarjeta_wpp.py`). Si solo algunos dicen con qué tarjeta, se respeta lo que separó la IA.
+  - "¿Son el total o cada cuota?" no pierde la tarjeta nombrada; si puede ser más de una, después pregunta cuál.
+  - Propuesta sin confirmar: "no, fue con la amex" cambia la tarjeta (con el monto y la fecha si vienen) y "no, fue con efectivo" la pasa a esa cuenta (`correccion_tarjeta_wpp.py`).

@@ -17,6 +17,7 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.usuario import Moneda
 from app.routers.whatsapp.db_lookups import _resolver_categoria_y_subcategoria
 from app.routers.whatsapp.parsers import (
+    _formatear_fecha_natural,
     _nombre_corto_categoria,
     _resolver_y_validar_fecha,
 )
@@ -93,6 +94,12 @@ def _resolver_cat_display_wpp(
     return _nombre_corto_categoria(cat_raw) if cat_raw else "Otros"
 
 
+def fecha_y_aviso_propuesta(entidades: dict) -> tuple[str, str]:
+    """(fecha corta o "" si es hoy, renglón de aviso o ""): la fecha con la que se va a anotar."""
+    fecha, aviso = _resolver_y_validar_fecha(entidades.get("fecha"))
+    return _formatear_fecha_natural(fecha) or "", f"{aviso}\n" if aviso else ""
+
+
 def _construir_propuesta_credito(
     entidades: dict,
     tarjeta: TarjetaCredito,
@@ -104,7 +111,11 @@ def _construir_propuesta_credito(
     db: Session | None = None,
     usuario_id: UUID | None = None,
 ) -> str:
-    """Construye la propuesta de consumo con tarjeta de crédito (D5)."""
+    """
+    Construye la propuesta de consumo con tarjeta de crédito (D5). Con otra fecha que hoy la
+    muestra, y si la fecha pedida no se puede usar lo avisa en la primera línea.
+    """
+    f_corta, aviso_fecha = fecha_y_aviso_propuesta(entidades)
     moneda_enum = (
         Moneda.USD
         if str(entidades.get("moneda") or "").upper() == "USD"
@@ -118,13 +129,15 @@ def _construir_propuesta_credito(
 
     if cant_cuotas > 1:
         total_cuotas_fmt = formatear_monto(float(monto_total), moneda_enum)
+        f_disp = f", {f_corta}" if f_corta else ""
         return (
-            f"{cant_cuotas} cuotas de {cuota_fmt} en {cat_disp} "
-            f"con la {nom_t} ({total_cuotas_fmt}).\n"
+            f"{aviso_fecha}{cant_cuotas} cuotas de {cuota_fmt} en {cat_disp} "
+            f"con la {nom_t} ({total_cuotas_fmt}{f_disp}).\n"
             f"La primera vence el {venc_str}. ¿Las anoto?"
         )
+    f_disp = f" ({f_corta})" if f_corta else ""
     return (
-        f"{total_fmt} en {cat_disp} con la {nom_t}, en un pago.\n"
+        f"{aviso_fecha}{total_fmt} en {cat_disp} con la {nom_t}, en un pago{f_disp}.\n"
         f"Vence el {venc_str}. ¿Lo anoto?"
     )
 
@@ -228,7 +241,8 @@ def _construir_propuesta_transaccion(
             entidades["fecha"] = nuevo_ppal.get("fecha")
             entidades["billetera"] = nuevo_ppal.get("billetera")
             entidades["billetera_origen"] = nuevo_ppal.get("billetera")
-            entidades["tarjeta"] = nuevo_ppal.get("tarjeta")
+            for clave in ("tarjeta", "tarjeta_id", "cantidad_cuotas"):
+                entidades[clave] = nuevo_ppal.get(clave)
             entidades["transacciones_adicionales"] = adicionales_validos
             item_ppal_limpio = nuevo_ppal
         else:

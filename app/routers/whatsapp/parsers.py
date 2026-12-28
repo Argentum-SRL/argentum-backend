@@ -74,6 +74,35 @@ def _parsear_monto_texto_cuota(t: str) -> Decimal | None:
         return None
 
 
+def _monto_ia_escrito(mensaje: str, monto_ia: Decimal | None) -> bool:
+    """El monto que entendió la IA está escrito en el mensaje y no es el precio de contado."""
+    from app.routers.whatsapp.precio_contado_lote import _extraer_precio_contado
+    from app.routers.whatsapp.regla_registro import monto_esta_en_texto
+
+    if monto_ia is None or not monto_esta_en_texto(mensaje, monto_ia):
+        return False
+    return _extraer_precio_contado(mensaje) != monto_ia
+
+
+def _total_por_unidades(m_norm: str, monto_rx: str, monto_ia: Decimal | None) -> Decimal | None:
+    """
+    Total de "4 cubiertas a 100000 cada una": ahí "cada una" es cada cubierta, no cada cuota.
+    Sin "cada una" ("2 remeras de 20000") se multiplica solo si la IA también entendió ese total.
+    """
+    pat = re.search(
+        rf"(?<![\d.,/$])(\d{{1,2}})\s+(?!cuotas?\b|pagos?\b|de\b)(?:[a-z]+\s+){{1,3}}?"
+        rf"(?:a|de|por)\s+({monto_rx})(\s+(?:cada\s+un[oa]|c/u))?(?!\S)",
+        m_norm,
+    )
+    if not pat or re.search(r"\bcuotas?\b|\bpagos?\b", pat.group(0)):
+        return None
+    precio = _parsear_monto_texto_cuota(pat.group(2).strip())
+    if precio is None:
+        return None
+    total = int(pat.group(1)) * precio
+    return total if pat.group(3) or total == monto_ia else None
+
+
 def _interpretar_cuotas(
     mensaje: str,
     monto_ia: Decimal | None,
@@ -86,7 +115,7 @@ def _interpretar_cuotas(
 
     # Caso 1: "N cuotas de X", "N cuotas sin interés de X", "N cuotas fijas de X", "X por mes/cuota"
     suf_rx = sufijo_multiplicador_rx()
-    monto_rx = rf"\$?\s*[0-9]+(?:[.,][0-9]+)?(?:\s*{suf_rx})?"
+    monto_rx = rf"(?<![\d.,/])\$?\s*(?<![\d.,/])[0-9]+(?:[.,][0-9]+)*(?:\s*{suf_rx})?"
     pat_de = re.search(
         rf"(?:en\s+)?(\d+)\s*(?:cuotas?|pagos?)"
         rf"(?:\s+(?:sin\s+interes|fijas?))?\s+de\s+"
@@ -107,7 +136,8 @@ def _interpretar_cuotas(
             return cant, monto_cuota, monto_total, False, None
 
     pat_gen = re.search(r"(?:en\s+)?(\d+)\s*(?:cuotas?|pagos?)", m_norm)
-    if pat_gen:
+    total_unidades = _total_por_unidades(m_norm, monto_rx, monto_ia)
+    if pat_gen and total_unidades is None:
         cant_gen = int(pat_gen.group(1))
         pat_cada = re.search(
             rf"({monto_rx})\s+(?:por\s+mes|cada\s+una|por\s+cuota)\b",
@@ -164,19 +194,21 @@ def _interpretar_cuotas(
                     None,
                 )
 
-    pat_en = re.search(
-        rf"({monto_rx})\s+"
-        rf"(?:(?:a\s+pagar|(?!por\s+mes|cada\s+una|por\s+cuota)[a-z0-9]+)\s+){{0,4}}?"
-        rf"en\s+(\d+)\s*(?:cuotas?|pagos?)(?:\b|$)",
+    # Con el lookahead salen todos los números que hay antes de "en N cuotas", no solo el primero:
+    # en "2 remeras por 40000 en 3 cuotas" el monto es 40000, no 2.
+    pats_en = list(re.finditer(
+        rf"(?=({monto_rx})\s+"
+        rf"(?:(?:a\s+pagar|(?!por\s+mes|cada\s+una|por\s+cuota)[a-z0-9$.,/]+)\s+){{0,4}}?"
+        rf"en\s+(\d+)\s*(?:cuotas?|pagos?)(?:\b|$))",
         m_norm,
-    )
-    if pat_en:
-        cant = int(pat_en.group(2))
+    ))
+    if pats_en or (pat_gen and total_unidades is not None):
+        cant = int(pats_en[0].group(2) if pats_en else pat_gen.group(1))
         if cant < 1 or cant > 48:
             return cant, None, None, False, "Las cuotas tienen que ser entre 1 y 48."
-        m_str = pat_en.group(1).strip()
-        m_val = _parsear_monto_texto_cuota(m_str)
-        if m_val is None and monto_ia is not None:
+        leidos = [_parsear_monto_texto_cuota(p.group(1).strip()) for p in pats_en]
+        m_val = total_unidades or max((v for v in leidos if v is not None), default=None)
+        if m_val is None or (total_unidades is None and _monto_ia_escrito(mensaje, monto_ia)):
             m_val = monto_ia
         if m_val is not None:
             monto_total = m_val
