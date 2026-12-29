@@ -43,7 +43,11 @@ from app.services.aviso_fin_de_mes_service import (
     faltante_por_fechas,
     texto_aviso_fin_de_mes,
 )
-from app.services.cobros_aprendidos_service import lo_mas_bajo, proxima_fecha_aguinaldo
+from app.services.cobros_aprendidos_service import (
+    lo_mas_bajo,
+    lo_que_suele_cobrar,
+    proxima_fecha_aguinaldo,
+)
 from app.services.ajuste_saldo_service import registrar_control
 from app.services.cobros_esperados_service import cobros_pendientes
 from app.services.deudas.altas import crear_adelanto, proximo_cobro
@@ -1171,3 +1175,125 @@ def test_mes_raro_no_se_espera_al_mes_siguiente(db, codigo):  # noqa: F811
 def test_pocos_meses_variables_cuenta_el_mas_bajo():
     assert lo_mas_bajo([D("1200000"), D("800000"), D("1500000")]) == D("800000.00")
     assert lo_mas_bajo([D("900000"), D("800000"), D("1500000"), D("1000000")]) == D("900000.00")
+
+
+# ------------------------------------------------------------------------------
+# Correcciones de la revisión del 28/12/2026
+# ------------------------------------------------------------------------------
+
+def _con_cotizacion(db):  # noqa: F811
+    """Dólar oficial a $1.000 desde junio, para que tapar o no dependa solo de la regla."""
+    for mes in range(6, 13):
+        for dia in (1, 3, 5):
+            if not db.query(CotizacionDolar).filter_by(fecha=date(2026, mes, dia), tipo="oficial").first():
+                db.add(CotizacionDolar(
+                    id=uuid.uuid4(), fecha=date(2026, mes, dia), tipo="oficial",
+                    compra=D("1000"), venta=D("1000"), promedio=D("1000"),
+                ))
+    db.commit()
+
+
+def test_parte_en_dolares_y_parte_en_pesos_todos_los_meses(db, monkeypatch):  # noqa: F811
+    """US$500 el 3 y $500.000 el 5: anotar los dólares no da por cobrados los pesos."""
+    fijar_hoy(monkeypatch, date(2026, 12, 4))
+    p = Persona(db)
+    _con_cotizacion(db)
+    p.cobra(*[(date(2026, m, 5), D("500000")) for m in range(6, 12)])
+    p.cobra(*[(date(2026, m, 3), D("500")) for m in range(6, 13)], moneda=Moneda.USD)
+    assert p.esperado(date(2026, 12, 4)) == D("500000")
+
+
+def test_dos_meses_seguidos_cobra_el_sueldo_en_dolares(db, monkeypatch):  # noqa: F811
+    """En noviembre y diciembre los dólares vinieron en lugar de los pesos: no se esperan aparte."""
+    fijar_hoy(monkeypatch, date(2026, 12, 4))
+    p = Persona(db)
+    _con_cotizacion(db)
+    p.cobra(*[(date(2026, m, 5), MILLON) for m in range(5, 11)])
+    p.cobra((date(2026, 11, 5), D("1000")), (date(2026, 12, 3), D("1000")), moneda=Moneda.USD)
+    assert p.esperado(date(2026, 12, 4)) == 0
+
+
+@pytest.mark.parametrize(
+    "ultimos",
+    [
+        pytest.param([(date(2026, 12, 5), MILLON), (date(2026, 12, 5), MILLON)], id="dos_veces"),
+        pytest.param([(date(2026, 12, 5), D("500000")), (date(2026, 12, 6), D("500000"))], id="mitades"),
+        pytest.param([(date(2026, 12, 5), D("10000000"))], id="un_cero_de_mas"),
+    ],
+)
+def test_numero_alto_no_promete_un_error_de_carga(db, monkeypatch, ultimos):  # noqa: F811
+    p = Persona(db).cobra(*[(date(2026, m, 5), MILLON) for m in range(6, 12)], *ultimos)
+    for hoy in (date(2026, 12, 7), date(2026, 12, 20)):
+        assert p.fin_de_mes(hoy).ingreso_posible == 0, hoy
+    for hoy in (date(2027, 1, 2), date(2027, 1, 4)):
+        assert p.fin_de_mes(hoy).ingreso_posible == MILLON, hoy
+
+
+def test_aviso_cuenta_el_cobro_el_dia_mas_tarde_en_que_entro(db, monkeypatch):  # noqa: F811
+    """Cobra entre el 1 y el 10: algo que vence el 8 puede quedar sin cubrir; el 10, no."""
+    cobros = [(date(2026, 6 + i, d), MILLON) for i, d in enumerate((7, 3, 10, 7, 6, 10))]
+    p = Persona(db).cobra(*cobros)
+    r = p.fin_de_mes(date(2026, 12, 2))
+    assert r.ingreso_esperado == MILLON
+    ((dia, monto),) = r.cobros_ars
+    assert (dia, monto) == (date(2026, 12, 10), MILLON)
+    saldo = D("0")
+    assert faltante_por_fechas(saldo, [(date(2026, 12, 8), D("400000"))], list(r.cobros_ars), r.hoy) == (
+        D("400000"), date(2026, 12, 8),
+    )
+    assert faltante_por_fechas(saldo, [(date(2026, 12, 10), D("400000"))], list(r.cobros_ars), r.hoy) is None
+
+
+def test_aviso_con_fecha_fija_no_corre_el_dia(db, monkeypatch):  # noqa: F811
+    p = Persona(db).cobra(*[(date(2026, m, 5), MILLON) for m in range(6, 12)])
+    assert p.fin_de_mes(date(2026, 12, 2)).cobros_ars == ((date(2026, 12, 5), MILLON),)
+
+
+def test_aguinaldo_solo_si_sigue_el_sueldo(db, monkeypatch):  # noqa: F811
+    """Con sueldo se espera, y el aviso le da 6 días más; con solo changas, no."""
+    con_sueldo = Persona(db).cobra(*[(date(2026, m, 5), MILLON) for m in range(6, 13)])
+    con_sueldo.cobra((date(2026, 6, 30), D("500000")), sub="Aguinaldo")
+    r = con_sueldo.fin_de_mes(date(2026, 12, 10))
+    assert r.ingreso_esperado == D("500000")
+    assert r.cobros_ars == ((date(2026, 12, 24), D("500000")),)
+
+    sin_sueldo = Persona(db).cobra(
+        *[(date(2026, m, 5), D("400000")) for m in range(6, 13)], sub="Freelance y changas"
+    )
+    sin_sueldo.cobra((date(2026, 6, 30), D("500000")), sub="Aguinaldo")
+    assert sin_sueldo.esperado(date(2026, 12, 10)) == 0
+
+
+@pytest.mark.parametrize(
+    ("serie", "esperado"),
+    [
+        ([1000, 1000, 1000, 1000, 1350, 1350], ("1350000", "parejo")),
+        ([1000, 1000, 1000, 1000, 1700, 1700], ("1700000", "parejo")),
+        ([1000, 1000, 1000, 1000, 600, 600], ("600000", "parejo")),
+        # Uno solo puede ser un bono: se espera lo de siempre
+        ([1000, 1000, 1000, 1000, 1000, 1350], ("1000000", "variable")),
+        ([1000, 1000, 1000, 1000, 1350, 1000], ("1000000", "variable")),
+        # Dos meses anotados dos veces, o con un cero de más
+        ([1000, 1000, 1000, 1000, 2000, 2000], ("1000000", "variable")),
+        ([1000, 1000, 1000, 1000, 10000, 10000], ("1000000", "variable")),
+    ],
+)
+def test_aumento_grande_se_toma_con_dos_cobros(serie, esperado):
+    monto, tipo = lo_que_suele_cobrar([D(v) * 1000 for v in serie])
+    assert (monto, tipo) == (D(esperado[0]), esperado[1])
+
+
+def test_aumento_del_35_se_espera_desde_el_segundo_cobro(db, monkeypatch):  # noqa: F811
+    nuevo = D("1350000")
+    p = Persona(db).cobra(*[(date(2026, m, 5), MILLON) for m in range(4, 10)])
+    p.cobra((date(2026, 10, 5), nuevo))
+    assert p.esperado(date(2026, 11, 2)) == MILLON
+    p.cobra((date(2026, 11, 5), nuevo))
+    assert p.esperado(date(2026, 12, 2)) == nuevo
+
+
+def test_ultimo_dia_del_mes_un_cero_de_menos_no_cuenta_dos_veces(db, monkeypatch):  # noqa: F811
+    p = Persona(db).cobra(*[(date(2026, m, 5), MILLON) for m in range(5, 12)])
+    p.cobra((date(2026, 12, 5), D("100000")))
+    for hoy in (date(2026, 12, 30), date(2026, 12, 31)):
+        assert obtener_ingreso_habitual(db, p.u, hoy=hoy, moneda="ARS").monto == MILLON, hoy

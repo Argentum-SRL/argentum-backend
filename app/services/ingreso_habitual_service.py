@@ -655,7 +655,7 @@ def _calcular_ingreso_habitual_moneda_pura(
             monto_est, tipo_est = lo_mas_bajo(totales_12), "variable"
 
         # Con un cobro por ciclo, el de este mes ya dice cuánto cobra
-        if tipo_est == "parejo" and max_cobros_ciclo <= 1 and ciclo_actual:
+        if tipo_est == "parejo" and max_cobros_ciclo <= 1 and ciclo_actual and ciclo_actual not in ultimos_12:
             act_idx = mapa_ciclo_a_idx[ciclo_actual]
             txs_actual = [t for t in cand["txs"] if asig_serie.get(str(t.id)) == act_idx]
             txs_act_sel = cand["selector"](txs_actual)

@@ -344,6 +344,35 @@ def separar_por_fecha(
     return grupos
 
 
+def _un_cobro_por_mes(cobros: list[tuple[date, Decimal]]) -> list[tuple[date, Decimal]]:
+    """
+    Si cobra una vez por mes pero algún mes entró en partes o se anotó dos veces, junta lo que cayó
+    a 7 días o menos. Con otra forma de cobro devuelve la lista como está.
+    """
+    juntos: list[list[tuple[date, Decimal]]] = []
+    for cobro in cobros:
+        if juntos and (cobro[0] - juntos[-1][0][0]).days <= TOLERANCIA_ATRASO_DIAS:
+            juntos[-1].append(cobro)
+        else:
+            juntos.append([cobro])
+    sueltos = sum(1 for g in juntos if len(g) == 1)
+    saltos = [(b[0][0] - a[0][0]).days for a, b in zip(juntos, juntos[1:])]
+    if len(juntos) < 3 or sueltos * 3 < len(juntos) * 2 or min(saltos) < SALTO_MINIMO_MENSUAL:
+        return cobros
+    return [(g[0][0], sum((m for _, m in g), Decimal("0"))) for g in juntos]
+
+
+def _mayor_sin_raro(montos: Sequence[Decimal]) -> Decimal:
+    """El mayor de los últimos 3; si uno solo se escapa de lo común de los últimos 6, no cuenta."""
+    ultimos = list(montos[-6:])
+    if len(ultimos) >= 4:
+        comun = _mediana_decimal(ultimos)
+        normales = [m for m in ultimos if comun * MES_RARO_BAJO <= m <= comun * MES_RARO_ALTO]
+        if len(normales) == len(ultimos) - 1:
+            ultimos = normales
+    return max(ultimos[-3:])
+
+
 def _techo_por_bloques(
     recientes: Sequence[tuple[date, Decimal]],
     hoy: date,
@@ -439,7 +468,7 @@ def _techo_por_mes(
     total = Decimal("0")
 
     for grupo, regla in reglas_grupos:
-        monto_techo = max(monto for _, monto in grupo[-3:])
+        monto_techo = _mayor_sin_raro([monto for _, monto in grupo])
         ultima_fecha = grupo[-1][0]
         turno_ultimo = _fecha_mas_cercana(regla.regla, regla.ajuste, ultima_fecha)
 
@@ -498,6 +527,7 @@ def techo_de_fuente(
             recientes = recientes[indice:]
             break
 
+    recientes = _un_cobro_por_mes(recientes)
     if len(recientes) == 1:
         return _techo_por_bloques(recientes, hoy, hasta)
 
@@ -523,6 +553,25 @@ def lo_mas_bajo(totales: Sequence[Decimal]) -> Decimal:
     return _redondear_centavos(sum(ultimos_doce[:3], Decimal("0")) / Decimal("3"))
 
 
+def _es_parejo(montos: Sequence[Decimal]) -> bool:
+    """Los montos varían 0,10 o menos (desvío poblacional sobre promedio)."""
+    from app.services.ingreso_habitual_service import calcular_estadisticas_serie
+
+    promedio, _, coeficiente_variacion = calcular_estadisticas_serie(list(montos))
+    return promedio > Decimal("0") and coeficiente_variacion <= CV_MAXIMO_PAREJO
+
+
+def _cambio_de_nivel(serie: Sequence[Decimal]) -> bool:
+    """
+    Aumento grande (o baja): tres meses parejos y después dos parecidos entre sí. Con uno solo no
+    alcanza, porque puede ser un bono. El doble o más no cuenta: suele ser un error de carga.
+    """
+    if len(serie) < 5:
+        return False
+    antes, ahora = serie[-5:-2], serie[-2:]
+    return _es_parejo(antes) and _es_parejo(ahora) and max(ahora) < min(antes) * 2
+
+
 def lo_que_suele_cobrar(totales: Sequence[Decimal]) -> tuple[Decimal, str] | None:
     """
     Estima el monto habitual y tipo ("parejo" | "variable") a partir de totales de meses
@@ -532,8 +581,10 @@ def lo_que_suele_cobrar(totales: Sequence[Decimal]) -> tuple[Decimal, str] | Non
         return None
 
     serie = [_normalizar_monto(valor) for valor in totales]
-    ventana = list(serie[-6:])
+    if _cambio_de_nivel(serie):
+        return _redondear_centavos(serie[-1]), "parejo"
 
+    ventana = list(serie[-6:])
     if len(ventana) >= 4:
         mediana = _mediana_decimal(ventana)
         limite_bajo = mediana * MES_RARO_BAJO
@@ -547,13 +598,8 @@ def lo_que_suele_cobrar(totales: Sequence[Decimal]) -> tuple[Decimal, str] | Non
             indice_raro = indices_raros[0]
             ventana = [valor for indice, valor in enumerate(ventana) if indice != indice_raro]
 
-    if len(ventana) >= 3:
-        from app.services.ingreso_habitual_service import calcular_estadisticas_serie
-
-        ultimos_tres = ventana[-3:]
-        promedio, _, coeficiente_variacion = calcular_estadisticas_serie(ultimos_tres)
-        if promedio > Decimal("0") and coeficiente_variacion <= CV_MAXIMO_PAREJO:
-            return _redondear_centavos(ultimos_tres[-1]), "parejo"
+    if len(ventana) >= 3 and _es_parejo(ventana[-3:]):
+        return _redondear_centavos(ventana[-1]), "parejo"
 
     return lo_mas_bajo(serie), "variable"
 

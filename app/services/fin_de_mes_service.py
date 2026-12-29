@@ -383,7 +383,7 @@ def calcular_fin_de_mes(
     techo = techo_de_cobros(db, usuario, fecha_ref, fin_ciclo) - ya_entro
     ingreso_posible = max(ingreso_esperado, techo)
     cobros_ars = tuple(
-        (p.fecha, p.monto)
+        (p.fecha + timedelta(days=p.atraso), p.monto)
         for p in pendientes_ciclo
         if fecha_ref <= p.fecha <= fin_ciclo
     )
@@ -395,7 +395,7 @@ def calcular_fin_de_mes(
                 db, usuario, res_ingreso_usd, fecha_ref, fin_ciclo, moneda="USD"
             )
             cobros_usd = tuple(
-                (p.fecha, p.monto)
+                (p.fecha + timedelta(days=p.atraso), p.monto)
                 for p in pendientes_usd
                 if fecha_ref <= p.fecha <= fin_ciclo
             )

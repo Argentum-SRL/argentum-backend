@@ -16,7 +16,7 @@ el sueldo, o el sueldo queda en otra categoría, y sin esto esa plata se contar�
 from __future__ import annotations
 
 import calendar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
@@ -58,6 +58,8 @@ class CobroEsperado:
     fecha: date
     monto: Decimal
     tolerancia: int = TOLERANCIA_COBRO_DIAS
+    # Lo más tarde que entró después de `fecha` en los últimos turnos (lo usa el aviso "te faltan")
+    atraso: int = 0
 
 
 @dataclass(frozen=True)
@@ -311,6 +313,25 @@ def pendientes_de_turnos(
     return pendientes
 
 
+def _con_atraso(
+    pendientes: list[CobroEsperado],
+    cobros: list[tuple[date, Decimal]],
+    fechas_turnos: list[date],
+    tolerancia: int,
+) -> list[CobroEsperado]:
+    """Agrega a cada cobro lo más tarde que entró en los últimos turnos con cobros (6 como mucho)."""
+    turnos = sorted(set(fechas_turnos))
+    if not pendientes or not turnos:
+        return pendientes
+    primero: dict[date, int] = {}
+    for f, _ in sorted(cobros):
+        turno = min(turnos, key=lambda t: (abs((f - t).days), t))
+        if abs((f - turno).days) <= tolerancia:
+            primero.setdefault(turno, (f - turno).days)
+    atraso = max([0, *(primero[t] for t in sorted(primero)[-6:])])
+    return [replace(p, atraso=atraso) for p in pendientes]
+
+
 def _dejo_de_cobrar(turnos: list[Turno], hoy: date, tolerancia: int) -> bool:
     """Dos turnos seguidos vencidos y sin ningún cobro: no se espera más plata de esa fuente."""
     cerrados = [t for t in turnos if t.fecha + timedelta(days=tolerancia) < hoy]
@@ -391,7 +412,10 @@ def pendientes_de_fuente(
         tolerancia = TOLERANCIA_COBRO_DIAS
         turnos = asignar_a_turnos(cobros, fechas_turnos, tolerancia)
         monto = monto_del_turno(turnos, hoy, tolerancia, regular=True, monto_regular=monto_regular)
-        return sorted(pendientes_de_turnos(turnos, hoy, tolerancia, monto), key=lambda c: c.fecha)
+        return _con_atraso(
+            sorted(pendientes_de_turnos(turnos, hoy, tolerancia, monto), key=lambda c: c.fecha),
+            cobros, fechas_turnos, tolerancia,
+        )
 
     fechas_distintas = sorted({f for f, _ in cobros})
     paso = paso_fijo(fechas_distintas)
@@ -418,7 +442,10 @@ def pendientes_de_fuente(
             return []
 
         monto = monto_del_turno(turnos, hoy, tolerancia, regular=False, monto_regular=monto_regular)
-        return sorted(pendientes_de_turnos(turnos, hoy, tolerancia, monto), key=lambda c: c.fecha)
+        return _con_atraso(
+            sorted(pendientes_de_turnos(turnos, hoy, tolerancia, monto), key=lambda c: c.fecha),
+            cobros, fechas_turnos_paso, tolerancia,
+        )
 
     # Si cobra casi todos los días (5 o más fechas distintas cada 30 días), no se puede predecir cuándo
     dias_ventana = min(120, max(30, (hoy - fechas_distintas[0]).days))
@@ -447,7 +474,14 @@ def pendientes_de_fuente(
         monto_dia = monto_del_turno(turnos_dia, hoy, tolerancia, regular=False, monto_regular=None)
         if tope is not None and len(dias) == 1:
             monto_dia = min(monto_dia, tope)
-        pendientes.extend(pendientes_de_turnos(turnos_dia, hoy, tolerancia, monto_dia))
+        propios = [
+            c for c in cobros
+            if min(todas_fechas, key=lambda t: (abs((c[0] - t).days), t)) in fechas_por_dia[d]
+        ]
+        pendientes.extend(_con_atraso(
+            pendientes_de_turnos(turnos_dia, hoy, tolerancia, monto_dia),
+            propios, fechas_por_dia[d], tolerancia,
+        ))
 
     pendientes.sort(key=lambda c: c.fecha)
     return pendientes
@@ -597,17 +631,33 @@ def inicios_de_ciclo(usuario: Usuario, desde: date, hasta: date) -> list[date]:
     return inicios
 
 
+def _cobra_en_las_dos_monedas(
+    en_dolares: list[date], en_pesos: list[date], desde: date
+) -> bool:
+    """
+    Dice si los dólares se suman a los pesos y no los reemplazan: la última vez que cobró en dólares
+    antes de `desde` también le entraron pesos de lo mismo a 7 días o menos.
+    """
+    anteriores = [f for f in en_dolares if f < desde]
+    if not anteriores:
+        return False
+    ultima = max(anteriores)
+    return any(abs((f - ultima).days) <= TOLERANCIA_COBRO_DIAS for f in en_pesos)
+
+
 def _sin_los_tapados_en_dolares(
     db: Session,
     usuario: Usuario,
     pendientes_por_par: list[tuple[tuple[str | None, str | None], list[CobroEsperado]]],
+    cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]],
     hoy: date,
 ) -> list[CobroEsperado]:
     """
     Saca los cobros en pesos que ese mes entraron en dólares (8.26 b): mismo par
     (categoría, subcategoría), a 7 días o menos de su fecha y >= 70% al dólar oficial compra
-    de ese día. Cada cobro en dólares tapa uno solo. Sin ingresos en dólares no consulta
-    cotizaciones; sin cotización de ese día ni anterior no tapa nada.
+    de ese día. Cada cobro en dólares tapa uno solo. Quien cobra una parte en dólares y otra en
+    pesos (`cobros_por_par`, los pesos de los últimos 120 días) los espera igual. Sin ingresos en
+    dólares no consulta cotizaciones; sin cotización de ese día ni anterior no tapa nada.
     """
     con_pendientes = [(par, lista) for par, lista in pendientes_por_par if lista]
     if not con_pendientes:
@@ -615,9 +665,10 @@ def _sin_los_tapados_en_dolares(
 
     pares_buscados = {par for par, _ in con_pendientes}
     min_fecha = min(c.fecha for _, lista in con_pendientes for c in lista)
+    desde = min_fecha - timedelta(days=TOLERANCIA_COBRO_DIAS)
     cond_usd = condicion_ingreso(
         usuario_id=usuario.id,
-        desde=min_fecha - timedelta(days=TOLERANCIA_COBRO_DIAS),
+        desde=hoy - timedelta(days=120),
         hasta=hoy,
         moneda="USD",
         hoy=hoy,
@@ -633,7 +684,6 @@ def _sin_los_tapados_en_dolares(
         .all()
     )
     usd_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
-    fechas_usd: set[date] = set()
     for f_raw, m_raw, cat_id, subcat_id in filas_usd:
         par = (_id_texto(cat_id), _id_texto(subcat_id))
         if par not in pares_buscados:
@@ -641,8 +691,15 @@ def _sin_los_tapados_en_dolares(
         fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
         monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
         usd_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
-        fechas_usd.add(fecha_tx)
 
+    usd_por_par = {
+        par: [(f, m) for f, m in lista_usd if f >= desde]
+        for par, lista_usd in usd_por_par.items()
+        if not _cobra_en_las_dos_monedas(
+            [f for f, _ in lista_usd], [f for f, _ in cobros_por_par.get(par, [])], desde
+        )
+    }
+    fechas_usd = {f for lista_usd in usd_por_par.values() for f, _ in lista_usd}
     if not fechas_usd:
         return [c for _, lista in con_pendientes for c in lista]
 
@@ -732,6 +789,15 @@ def techo_de_cobros(
         ),
         Decimal("0"),
     )
+
+
+def _da_aguinaldo(fuente: Any) -> bool:
+    """Sueldo o jubilación que sigue entrando, o plata de Trabajo sin aclarar de qué."""
+    subcategoria = (getattr(fuente, "subcategoria_nombre", None) or "").lower()
+    if "sueldo" in subcategoria or "jubil" in subcategoria:
+        return True
+    categoria = (getattr(fuente, "categoria_nombre", None) or "").lower()
+    return not getattr(fuente, "subcategoria_id", None) and "trabajo" in categoria
 
 
 def cobros_pendientes(
@@ -828,7 +894,9 @@ def cobros_pendientes_y_tapados(
 
     de_fuentes = [c for _, lista in pendientes_por_par for c in lista]
     if moneda_str == "ARS":
-        pendientes = _sin_los_tapados_en_dolares(db, usuario, pendientes_por_par, hoy)
+        pendientes = _sin_los_tapados_en_dolares(
+            db, usuario, pendientes_por_par, cobros_por_par, hoy
+        )
     else:
         pendientes = list(de_fuentes)
 
@@ -852,8 +920,9 @@ def cobros_pendientes_y_tapados(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
         ag = aguinaldo_pendiente(fechas_aguinaldo, monto_ag, hoy, hasta)
-        if ag is not None:
-            pendientes.append(ag)
+        # Puede llegar 4 días hábiles después de su fecha
+        if ag is not None and any(_da_aguinaldo(f) for f in res_ingreso.fuentes):
+            pendientes.append(replace(ag, atraso=6))
 
     pendientes.sort(key=lambda c: c.fecha)
     if any(p.fecha <= hoy + timedelta(days=p.tolerancia) for p in pendientes):
