@@ -879,3 +879,100 @@ def test_casoB_un_mes_con_las_fechas_dadas_vuelta():
     assert {m for _, m, _ in reparto.propios_por_id["A"]} == {D("300000")}
     assert {m for _, m, _ in reparto.propios_por_id["B"]} == {D("900000")}
     assert len(reparto.propios_por_id["A"]) == len(reparto.propios_por_id["B"]) == 4
+
+
+# ------------------------------------------------------------------------------
+# Segunda revisión: trabajo nuevo sin cargar y ventas de todos los meses
+# ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("dia", "texto"), [(20, "El 20 de cada mes"), (5, "El 5 de cada mes")]
+)
+def test_trabajo_nuevo_sin_cargar_se_espera_y_se_ve(db, monkeypatch, dia, texto):  # noqa: F811
+    """Terminó el del 5 ($1.000.000); cobra $1.600.000 en otro que no cargó: se cuenta y se ve."""
+    hoy = HOY_DEFECTO
+    fijar_hoy(monkeypatch, hoy)
+    p = _cargar_mensual(Persona(db), 5, MILLON)
+    r0 = cobros_persona_service.obtener_cobros(db, p.u, hoy=hoy)
+    cobros_persona_service.editar_cobro(
+        db, p.u, r0.cobros[0].id, CobroPatchRequest(estado="terminado"), hoy=hoy
+    )
+    p.cobra(*[(f, D("1600000")) for f in (date(2026, 12, dia), date(2027, 1, dia), date(2027, 2, dia))])
+    hoy_mar = date(2027, 3, 2)
+    fijar_hoy(monkeypatch, hoy_mar)
+    assert p.fin_de_mes(hoy_mar).ingreso_esperado == D("1600000")
+    resp = cobros_persona_service.obtener_cobros(db, p.u, hoy=hoy_mar)
+    assert [(c.texto, c.monto_texto, c.origen) for c in resp.cobros] == [
+        (texto, "Suele ser unos $1.600.000.", "app")
+    ]
+    assert [c.texto for c in resp.terminados] == ["El 5 de cada mes"]
+
+    # Se puede tocar como cualquier otro: queda uno solo y se sigue esperando.
+    resp = cobros_persona_service.editar_cobro(
+        db, p.u, resp.cobros[0].id, CobroPatchRequest(nombre="Nuevo", arranca_mes=True), hoy=hoy_mar
+    )
+    assert [(c.nombre, c.texto, c.arranca_mes) for c in resp.cobros] == [("Nuevo", texto, True)]
+    assert len(resp.terminados) == 1
+    assert p.fin_de_mes(hoy_mar).ingreso_esperado == D("1600000")
+
+
+def test_trabajo_nuevo_sin_cargar_por_semana_se_ve(db, monkeypatch):  # noqa: F811
+    """Terminó el sueldo y pasa a cobrar $200.000 todos los viernes sin cargarlo: aparece."""
+    hoy = HOY_DEFECTO
+    fijar_hoy(monkeypatch, hoy)
+    p = _cargar_mensual(Persona(db), 5, MILLON)
+    r0 = cobros_persona_service.obtener_cobros(db, p.u, hoy=hoy)
+    cobros_persona_service.editar_cobro(
+        db, p.u, r0.cobros[0].id, CobroPatchRequest(estado="terminado"), hoy=hoy
+    )
+    p.cobra(*[(date(2026, 12, 4) + timedelta(days=7 * i), D("200000")) for i in range(13)])
+    hoy_mar = date(2027, 3, 1)
+    fijar_hoy(monkeypatch, hoy_mar)
+    resp = cobros_persona_service.obtener_cobros(db, p.u, hoy=hoy_mar)
+    assert [(c.texto, c.monto_texto) for c in resp.cobros] == [
+        ("Todos los viernes", "Suele ser unos $200.000.")
+    ]
+    assert len(resp.terminados) == 1
+
+
+def test_termina_uno_de_dos_y_el_que_sigue_se_corre_solo(db, monkeypatch):  # noqa: F811
+    """Cobraba el 5 y el 12, terminó el del 12 y el del 5 pasa al 20 sin avisar: se espera."""
+    hoy = HOY_DEFECTO
+    fijar_hoy(monkeypatch, hoy)
+    p = _cargar_mensual(_cargar_mensual(Persona(db), 5, D("300000")), 12, D("900000"))
+    r0 = cobros_persona_service.obtener_cobros(db, p.u, hoy=hoy)
+    doce = next(c for c in r0.cobros if c.regla == "12")
+    cobros_persona_service.editar_cobro(
+        db, p.u, doce.id, CobroPatchRequest(estado="terminado"), hoy=hoy
+    )
+    p.cobra(
+        (date(2026, 12, 20), D("330000")),
+        *[(date(2027, m, 20), D("330000")) for m in (1, 2, 3, 4)],
+    )
+    hoy_may = date(2027, 5, 2)
+    fijar_hoy(monkeypatch, hoy_may)
+    assert p.fin_de_mes(hoy_may).ingreso_esperado == D("330000")
+    resp = cobros_persona_service.obtener_cobros(db, p.u, hoy=hoy_may)
+    assert ("El 20 de cada mes", "Suele ser unos $330.000.") in [
+        (c.texto, c.monto_texto) for c in resp.cobros
+    ]
+    assert len(resp.terminados) == 1
+
+
+@pytest.mark.parametrize("con_otro", [False, True])
+def test_vive_de_ventas_y_una_changa_grande_suelta_no_gana(db, monkeypatch, con_otro):  # noqa: F811
+    """Vende $500.000 todos los 5 y una sola changa de $2.000.000 el 6/11: espera $500.000."""
+    hoy = HOY_DEFECTO
+    fijar_hoy(monkeypatch, hoy)
+    p = _cargar_mensual(Persona(db), 5, D("500000"), sub="Ventas")
+    p.cobra((date(2026, 11, 6), D("2000000")), sub="Freelance y changas")
+    cobros = [CobroDichoIn(nombre="Ventas mías", forma="mes", regla="5")]
+    if con_otro:
+        cobros.append(CobroDichoIn(nombre="Alquiler", forma="mes", regla="25"))
+    resp = cobros_persona_service.guardar_forma(
+        db, p.u, CobrosFormaRequest(cobros=cobros), hoy=hoy
+    )
+    assert p.fin_de_mes(hoy).ingreso_esperado == D("500000")
+    ventas = next(c for c in resp.cobros if c.nombre == "Ventas mías")
+    assert ventas.monto_texto == "Suele ser unos $500.000."

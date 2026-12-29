@@ -163,9 +163,17 @@ def _puntaje_par(
 
 
 def _clave_eleccion_par(par: ParFuente, puntaje: Fraction, nivel: int) -> tuple:
-    """Orden de prioridad de una fuente para un dicho con fecha (menor es mejor)."""
+    """Orden de prioridad de una fuente para un dicho con fecha (menor es mejor).
+
+    Las eventuales (ventas, regalos) van después de las demás, salvo que caigan todos los
+    meses en esa fecha y lo otro sea un ingreso suelto que no es sueldo ni jubilación.
+    """
+    if nivel == 2:
+        grupo = 1 if puntaje >= Fraction(5, 2) else 3
+    else:
+        grupo = 2 if nivel == 1 and puntaje < Fraction(3, 2) else 0
     return (
-        1 if nivel == 2 else 0,
+        grupo,
         -int(puntaje + Fraction(1, 2)),
         nivel,
         -puntaje,
@@ -610,6 +618,15 @@ def _quitar_meta_multiconjunto(
     return sacados, quedan
 
 
+def _de_antes_del_cambio(
+    dicho: CobroDicho, cobros: Sequence[CobroConMeta]
+) -> list[CobroConMeta]:
+    """Cobros anteriores a que se terminó: lo que entra después es de otro trabajo."""
+    if dicho.cambiado_en is None:
+        return list(cobros)
+    return [c for c in cobros if not es_posterior_al_cambio(c[0], c[2], dicho.cambiado_en)]
+
+
 def _procesar_sobrantes_par(
     par: ParFuente,
     sobrantes_par: list[CobroConMeta],
@@ -684,6 +701,8 @@ def _procesar_sobrantes_par(
                 es_posterior_al_cambio(f, fc, corte) for f, _, fc in meta_t
             ):
                 continue
+            if d.estado == "terminado" and not _de_antes_del_cambio(d, meta_t):
+                continue
             prio = 0 if d.estado == "activo" else 1
             d_d = dia_de_orden_dicho(d, hoy)
             if d_d is not None and d_a is not None:
@@ -703,6 +722,8 @@ def _procesar_sobrantes_par(
         if d.id in historia_par or ap.clave in turnos_usados:
             continue
         meta_t = cobros_de_turno[ap.clave]
+        if d.estado == "terminado":
+            meta_t = _de_antes_del_cambio(d, meta_t)
         historia_par[d.id] = HistoriaAnterior(aprendido=ap, cobros=tuple(meta_t))
         turnos_usados.add(ap.clave)
         quitar_simples.extend((f, m) for f, m, _ in meta_t)

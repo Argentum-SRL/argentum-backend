@@ -18,7 +18,12 @@ from app.schemas.cobros import (
     ParteCobroOut,
     opciones_cobros,
 )
-from app.services.cobros_aprender_service import CobroAprendido, CobroSimple, ParFuente
+from app.services.cobros_aprender_service import (
+    CobroAprendido,
+    CobroSimple,
+    ParFuente,
+    aprender_cobros,
+)
 from app.services.cobros_aprendidos_service import lo_que_suele_cobrar
 from app.services.cobros_dichos_service import (
     a_utc,
@@ -141,11 +146,54 @@ def _es_fila_como_aprendida(fila: CobroPersona, par_eff: ParFuente | None) -> bo
     )
 
 
-def _emparejar_filas_y_sueltos(
-    usuario_id: UUID,
+def _aprendidos_vigentes(
     filas: Sequence[CobroPersona],
     lista_aprendidos: Sequence[CobroAprendido],
     datos_ing: DatosIngresos,
+    repartos: Mapping[str, Reparto],
+    hoy: date,
+) -> tuple[
+    dict[tuple[str, ParFuente], list[CobroAprendido]],
+    dict[tuple[str, ParFuente], list[CobroSimple]],
+]:
+    """Lo aprendido y sus cobros por fuente. Donde hay algo terminado se aprende sin esos cobros."""
+    ap_por_grupo: dict[tuple[str, ParFuente], list[CobroAprendido]] = {}
+    for a in lista_aprendidos:
+        ap_por_grupo.setdefault((a.moneda, a.par), []).append(a)
+    cobros_por_grupo = {
+        (moneda, par): list(cobros)
+        for moneda, por_par in datos_ing.por_moneda_par.items()
+        for par, cobros in por_par.items()
+    }
+
+    con_terminado: set[tuple[str, ParFuente]] = set()
+    propios_app: dict[tuple[str, ParFuente], list[CobroSimple]] = {}
+    for fila in filas:
+        par = repartos[fila.moneda].par_por_id.get(str(fila.id))
+        if par is None:
+            continue
+        if fila.estado == "terminado":
+            con_terminado.add((fila.moneda, par))
+        elif fila.estado == "activo" and not fila.fecha_dicha:
+            propios_app.setdefault((fila.moneda, par), []).extend(
+                (f, m) for f, m, _ in repartos[fila.moneda].propios_por_id.get(str(fila.id), ())
+            )
+
+    for grupo in con_terminado & cobros_por_grupo.keys():
+        moneda, par = grupo
+        vivos = [(f, m) for f, m, _ in repartos[moneda].sobrantes.get(par, ())]
+        vivos.extend(propios_app.get(grupo, ()))
+        vivos.sort()
+        cobros_por_grupo[grupo] = vivos
+        ap_por_grupo[grupo] = aprender_cobros({par: vivos}, moneda, hoy) if vivos else []
+    return ap_por_grupo, cobros_por_grupo
+
+
+def _emparejar_filas_y_sueltos(
+    usuario_id: UUID,
+    filas: Sequence[CobroPersona],
+    ap_por_grupo: Mapping[tuple[str, ParFuente], list[CobroAprendido]],
+    cobros_por_grupo: Mapping[tuple[str, ParFuente], list[CobroSimple]],
     repartos: Mapping[str, Reparto],
     hoy: date,
     id_fn: Callable[[UUID, str], UUID],
@@ -154,12 +202,10 @@ def _emparejar_filas_y_sueltos(
     emparejado: dict[UUID, CobroAprendido] = {}
     usados_ap: set[str] = set()
 
-    ap_por_grupo: dict[tuple[str, ParFuente], list[CobroAprendido]] = {}
-    for a in lista_aprendidos:
-        ap_por_grupo.setdefault((a.moneda, a.par), []).append(a)
-
     filas_por_grupo: dict[tuple[str, ParFuente], list[CobroPersona]] = {}
     for f in filas:
+        if f.estado == "terminado":
+            continue
         d = fila_a_dicho(f)
         par_eff = d.par if d.par is not None else repartos[f.moneda].par_por_id.get(str(f.id))
         if par_eff is not None and _es_fila_como_aprendida(f, par_eff):
@@ -192,10 +238,11 @@ def _emparejar_filas_y_sueltos(
 
     # Un turno aprendido se muestra suelto solo si más de la mitad de sus cobros está en sobrantes.
     sueltos_validos: list[CobroAprendido] = []
-    for ap in sorted(lista_aprendidos, key=lambda x: x.clave):
+    todos = [a for lista in ap_por_grupo.values() for a in lista]
+    for ap in sorted(todos, key=lambda x: x.clave):
         if ap.clave in usados_ap:
             continue
-        cobros_par = datos_ing.por_moneda_par[ap.moneda].get(ap.par, ())
+        cobros_par = cobros_por_grupo.get((ap.moneda, ap.par), ())
         cobros_ap = cobros_de_aprendido_en_par(
             ap, ap_por_grupo.get((ap.moneda, ap.par), ()), cobros_par, hoy
         )
@@ -247,12 +294,12 @@ def armar_items(
     id_fn: Callable[[UUID, str], UUID],
 ) -> tuple[list[ItemArmado], dict[UUID, CobroAprendido]]:
     """Arma todos los ítems visibles y devuelve también el mapa de aprendidos sueltos por id."""
-    emparejado, sueltos_con_id = _emparejar_filas_y_sueltos(
-        usuario_id, filas, lista_aprendidos, datos_ing, repartos, hoy, id_fn
+    ap_por_par, cobros_por_grupo = _aprendidos_vigentes(
+        filas, lista_aprendidos, datos_ing, repartos, hoy
     )
-    ap_por_par: dict[tuple[str, ParFuente], list[CobroAprendido]] = {}
-    for a in lista_aprendidos:
-        ap_por_par.setdefault((a.moneda, a.par), []).append(a)
+    emparejado, sueltos_con_id = _emparejar_filas_y_sueltos(
+        usuario_id, filas, ap_por_par, cobros_por_grupo, repartos, hoy, id_fn
+    )
 
     items: list[ItemArmado] = []
     for fila in filas:
@@ -296,7 +343,7 @@ def armar_items(
             cobros_ap = cobros_de_aprendido_en_par(
                 ap,
                 ap_por_par.get((ap.moneda, ap.par), ()),
-                datos_ing.por_moneda_par[ap.moneda].get(ap.par, ()),
+                cobros_por_grupo.get((ap.moneda, ap.par), ()),
                 hoy,
             )
             meses_dist = {(f.year, f.month) for f, _ in cobros_ap}
@@ -359,7 +406,7 @@ def armar_items(
         cobros_ap = cobros_de_aprendido_en_par(
             ap,
             ap_por_par.get((ap.moneda, ap.par), ()),
-            datos_ing.por_moneda_par[ap.moneda].get(ap.par, ()),
+            cobros_por_grupo.get((ap.moneda, ap.par), ()),
             hoy,
         )
         items.append(
