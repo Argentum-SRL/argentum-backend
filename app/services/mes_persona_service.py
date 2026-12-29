@@ -17,14 +17,13 @@ from app.models.notificacion import Notificacion, TipoNotificacion
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import TipoTransaccion, Transaccion
 from app.models.usuario import Usuario
-from app.services.cobros_aprender_service import ParFuente
+from app.services.cobros_aprender_service import ParFuente, a_utc
 from app.services.cobros_aprendidos_service import (
     ReglaCobro,
     _fecha_mas_cercana,
     fechas_de_regla,
 )
 from app.services.cobros_dichos_service import (
-    a_utc,
     dicho_desde_aprendido,
     fila_a_dicho,
     id_texto,
@@ -58,6 +57,7 @@ from app.services.dashboard_service import (
 from app.services.definiciones_service import condicion_ingreso
 from app.services.mes_persona_calculo import (
     Arranque,
+    EsperaTurno,
     FilaEscrita,
     Inicio,
     Turno,
@@ -66,6 +66,10 @@ from app.services.mes_persona_calculo import (
     calcular_primera_fila,
     inicios_reactivacion,
     umbral_de_mitad,
+)
+from app.services.respuestas_cobro_service import (
+    DIAS_ESPERA_TODAVIA_NO,
+    cargar_respuestas,
 )
 from app.utils.fecha import TZ_ARGENTINA, hoy_argentina
 
@@ -139,8 +143,9 @@ def _construir_arranque(
     usuario: Usuario,
     ref_hoy: date,
     datos_ing: DatosIngresos,
+    elegido_id: UUID | None = None,
 ) -> Arranque | None:
-    """Arma el Arranque del cobro activo que arranca el mes, o None si no hay."""
+    """Arma el Arranque del cobro activo que arranca el mes (o de `elegido_id`), o None."""
     from app.services.cobros_persona_service import id_de_aprendido
 
     filas = cargar_filas_usuario(db, usuario.id)
@@ -152,10 +157,16 @@ def _construir_arranque(
     )
     agrupados = agrupar_partes(items)
 
-    elegido = next(
-        ((p, ps) for p, ps in agrupados if p.arranca_mes and p.estado == "activo"),
-        None,
-    )
+    if elegido_id is not None:
+        elegido = next(
+            ((p, ps) for p, ps in agrupados if p.id == elegido_id and p.estado == "activo"),
+            None,
+        )
+    else:
+        elegido = next(
+            ((p, ps) for p, ps in agrupados if p.arranca_mes and p.estado == "activo"),
+            None,
+        )
     if elegido is None:
         return None
 
@@ -196,8 +207,11 @@ def _construir_arranque(
 
         turnos_fn = _turnos_ap
     else:
-        assert principal.fila is not None
-        dicho = fila_a_dicho(principal.fila)
+        if principal.fila is not None:
+            dicho = fila_a_dicho(principal.fila)
+        else:
+            assert principal.aprendido is not None
+            dicho = dicho_desde_aprendido(principal.aprendido)
 
         if dicho.forma == "mes" and dicho.regla:
             dists: list[int] = []
@@ -466,6 +480,62 @@ def _aplicar_cambios_cola(
     return True
 
 
+def _esperas_de_arranque(
+    db: Session,
+    usuario_id: UUID,
+    arranque: Arranque | None,
+    ref_hoy: date,
+) -> list[EsperaTurno]:
+    """Traduce respuestas de tipo 'cobro' de los pares del arranque a EsperaTurno."""
+    if arranque is None or not arranque.pares:
+        return []
+    resps = cargar_respuestas(db, usuario_id, arranque.moneda, ref_hoy)
+    esperas: list[EsperaTurno] = []
+    for resp in resps:
+        if resp.tipo != "cobro" or resp.par not in arranque.pares:
+            continue
+        if resp.respuesta in ("todavia_no", "una_parte", "no_entro"):
+            esperas.append(
+                EsperaTurno(
+                    fecha=resp.fecha,
+                    hasta=resp.fecha + timedelta(days=DIAS_ESPERA_TODAVIA_NO),
+                )
+            )
+        elif resp.respuesta in ("no_este_mes", "entro"):
+            esperas.append(EsperaTurno(fecha=resp.fecha, hasta=None))
+    return esperas
+
+
+def preview_mes(
+    db: Session,
+    usuario: Usuario,
+    cobro_id: UUID,
+    hoy: date | None = None,
+) -> tuple[date, date | None] | None:
+    """Comienzo y fin del mes actual si arrancara con `cobro_id` (fin=None si espera). Solo lectura."""
+    ref_hoy = hoy or hoy_argentina()
+    datos_ing = cargar_ingresos_800(db, usuario.id, ref_hoy)
+    arranque = _construir_arranque(
+        db, usuario, ref_hoy, datos_ing, elegido_id=cobro_id
+    )
+    if arranque is None:
+        return None
+    siguiente = lambda d: siguiente_de_siempre(usuario, d)
+    base_act = get_ciclo_de_siempre(
+        usuario, ref_hoy - timedelta(days=_DIAS_ACTIVACION)
+    )[0]
+    calculados = calcular_inicios(base_act, (), arranque, siguiente, ref_hoy)
+    if not calculados:
+        return None
+    comienzo = calculados[-1].fecha
+    fin = siguiente_de_siempre(
+        usuario, comienzo + timedelta(days=MIN_DIAS_MES)
+    ) - timedelta(days=1)
+    if fin < ref_hoy:
+        return comienzo, None
+    return comienzo, fin
+
+
 def _revisar_bloqueado(
     db: Session,
     usuario: Usuario,
@@ -483,13 +553,16 @@ def _revisar_bloqueado(
 
     datos_ing = cargar_ingresos_800(db, usuario.id, ref_hoy)
     arranque = _construir_arranque(db, usuario, ref_hoy, datos_ing)
+    esperas = _esperas_de_arranque(db, usuario.id, arranque, ref_hoy)
     siguiente = lambda d: siguiente_de_siempre(usuario, d)
     ciclo_siempre = lambda d: get_ciclo_de_siempre(usuario, d)
     fecha_ultima = filas[-1].fecha if filas else None
 
     if not filas:
         base_act = ciclo_siempre(ref_hoy - timedelta(days=_DIAS_ACTIVACION))[0]
-        calculados = calcular_inicios(base_act, (), arranque, siguiente, ref_hoy)
+        calculados = calcular_inicios(
+            base_act, (), arranque, siguiente, ref_hoy, esperas=esperas
+        )
         elegido = (
             calculados[-1]
             if calculados
@@ -498,7 +571,9 @@ def _revisar_bloqueado(
         cola_actual: Sequence[InicioMes] = ()
         deseados: list[Inicio] = [elegido]
     elif reactivando:
-        deseados = inicios_reactivacion(filas[-1].fecha, arranque, siguiente, ref_hoy)
+        deseados = inicios_reactivacion(
+            filas[-1].fecha, arranque, siguiente, ref_hoy, esperas=esperas
+        )
         cola_actual = ()
     elif cambio_de_cobro:
         if len(filas) >= 2:
@@ -507,7 +582,7 @@ def _revisar_bloqueado(
                 db, usuario.id, cola_actual, fecha_ultima, ref_hoy
             )
             deseados = calcular_inicios(
-                filas[-2].fecha, escritas, arranque, siguiente, ref_hoy
+                filas[-2].fecha, escritas, arranque, siguiente, ref_hoy, esperas=esperas
             )
             if filas[-2].origen == "siempre" or not deseados:
                 # El mes cerrado queda fijo: el cobro nuevo no lo mueve, tampoco si todavía no entró
@@ -516,7 +591,9 @@ def _revisar_bloqueado(
         else:
             cola_actual = filas
             base_act = ciclo_siempre(ref_hoy - timedelta(days=_DIAS_ACTIVACION))[0]
-            calculados = calcular_inicios(base_act, (), arranque, siguiente, ref_hoy)
+            calculados = calcular_inicios(
+                base_act, (), arranque, siguiente, ref_hoy, esperas=esperas
+            )
             elegido = (
                 calculados[-1]
                 if calculados
@@ -529,7 +606,7 @@ def _revisar_bloqueado(
             db, usuario.id, cola_actual, fecha_ultima, ref_hoy
         )
         deseados = calcular_inicios(
-            filas[-3].fecha, escritas, arranque, siguiente, ref_hoy
+            filas[-3].fecha, escritas, arranque, siguiente, ref_hoy, esperas=esperas
         )
     else:
         cola_actual = filas
@@ -537,10 +614,10 @@ def _revisar_bloqueado(
             db, usuario.id, cola_actual, fecha_ultima, ref_hoy
         )
         primera = calcular_primera_fila(
-            escritas[0], arranque, siguiente, ciclo_siempre, ref_hoy
+            escritas[0], arranque, siguiente, ciclo_siempre, ref_hoy, esperas=esperas
         )
         siguientes = calcular_inicios(
-            primera.fecha, escritas[1:], arranque, siguiente, ref_hoy
+            primera.fecha, escritas[1:], arranque, siguiente, ref_hoy, esperas=esperas
         )
         deseados = [primera, *siguientes]
 

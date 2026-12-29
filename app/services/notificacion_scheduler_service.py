@@ -1,5 +1,6 @@
 import logging
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func
 import structlog
@@ -121,15 +122,32 @@ def _job_notificaciones_cuotas(db_session_factory):
                 if not montos_resumen:
                     continue
 
+                vencidos_resumen: dict[str, Decimal] = {}
+                for mon, bloque in (getattr(resumen, "totales_por_moneda", None) or {}).items():
+                    suma_venc = sum(
+                        (
+                            item.monto_restante
+                            for item in getattr(bloque, "items_saldo_arrastrado", ())
+                            if item.fecha_vencimiento_origen < hoy
+                            and item.monto_restante > Decimal("0")
+                        ),
+                        Decimal("0"),
+                    )
+                    if suma_venc > Decimal("0"):
+                        vencidos_resumen[mon] = suma_venc
+
                 if fecha_vencimiento_resumen == hoy:
                     mensaje = texto_resumen_tarjeta_vence_hoy(
-                        nombre_tarjeta_wpp(tarjeta), montos_resumen
+                        nombre_tarjeta_wpp(tarjeta),
+                        montos_resumen,
+                        vencidos=vencidos_resumen or None,
                     )
                 else:
                     mensaje = texto_resumen_tarjeta_vence(
                         nombre_tarjeta_wpp(tarjeta),
                         resumen.fecha_cierre_proximo,
                         fecha_vencimiento_resumen,
+                        vencidos=vencidos_resumen or None,
                     )
 
                 grupo_override = f"RESUMEN_TARJETA_{tarjeta.id}_{hoy.strftime('%Y%m%d')}"

@@ -22,11 +22,11 @@ from app.services.cobros_aprender_service import (
     CobroAprendido,
     CobroSimple,
     ParFuente,
+    a_utc,
     aprender_cobros,
 )
 from app.services.cobros_aprendidos_service import lo_que_suele_cobrar
 from app.services.cobros_dichos_service import (
-    a_utc,
     dia_de_orden_aprendido,
     dia_de_orden_dicho,
     distancia_circular_dias,
@@ -76,6 +76,7 @@ class ItemArmado:
     creado_en: datetime | None
     dia_orden: int | None
     junto_con_id: UUID | None
+    cobros: tuple[CobroSimple, ...] = ()
 
 
 def puede_arrancar(forma: str) -> bool:
@@ -332,6 +333,7 @@ def armar_items(
                 suele = lo_que_suele_cobrar(ultimos)
                 tipico = suele[0] if suele is not None else None
             cobros_todos = propios + hist_cobros
+            cobros_item = tuple(sorted(cobros_todos, key=lambda c: (c[0], c[1])))
             meses_dist = {(f.year, f.month) for f, _ in cobros_todos}
             ultimo_c = max((f for f, _ in cobros_todos), default=None)
             dia_ord = dia_de_orden_dicho(fila, hoy)
@@ -346,6 +348,7 @@ def armar_items(
                 cobros_por_grupo.get((ap.moneda, ap.par), ()),
                 hoy,
             )
+            cobros_item = tuple(sorted(cobros_ap, key=lambda c: (c[0], c[1])))
             meses_dist = {(f.year, f.month) for f, _ in cobros_ap}
             ultimo_c = max((f for f, _ in cobros_ap), default=ap.ultima)
             dia_ord = dia_de_orden_aprendido(ap, hoy)
@@ -364,6 +367,7 @@ def armar_items(
             else:
                 origen, detalle = "app", "Según lo que anotaste."
             cobros_f = _cobros_de_fila_sin_aprendido(fila, par_eff, filas, reparto_m)
+            cobros_item = tuple(cobros_f)
             suele = (
                 lo_que_suele_cobrar([m for _, m in cobros_f[-12:]])
                 if len(cobros_f) >= 2
@@ -398,6 +402,7 @@ def armar_items(
                 creado_en=fila.creado_en,
                 dia_orden=dia_ord,
                 junto_con_id=fila.junto_con_id,
+                cobros=cobros_item,
             )
         )
 
@@ -433,6 +438,7 @@ def armar_items(
                 creado_en=None,
                 dia_orden=dia_de_orden_aprendido(ap, hoy),
                 junto_con_id=None,
+                cobros=tuple(sorted(cobros_ap, key=lambda c: (c[0], c[1]))),
             )
         )
 
@@ -464,17 +470,12 @@ def _tipico_mensual_grupo(principal: ItemArmado, partes: Sequence[ItemArmado]) -
     return total
 
 
-def elegir_principal(
+def el_que_mas_paga(
     db: Session,
-    usuario: Usuario,
-    filas: Sequence[CobroPersona],
     agrupados: Sequence[tuple[ItemArmado, list[ItemArmado]]],
     hoy: date,
 ) -> ItemArmado | None:
-    """Decide qué cobro arranca el mes cuando mes_modo='cobro' sin elegido (2.6). Solo lectura."""
-    if usuario.mes_modo != "cobro" or any(f.arranca_mes for f in filas):
-        return None
-
+    """Devuelve el cobro activo que puede arrancar y más paga por mes, o None si aún no se sabe."""
     activos = [(p, ps) for p, ps in agrupados if p.estado == "activo"]
     pueden = [(p, ps) for p, ps in activos if puede_arrancar(p.forma)]
     if not pueden:
@@ -526,6 +527,19 @@ def elegir_principal(
         ),
     )
     return ganador_p
+
+
+def elegir_principal(
+    db: Session,
+    usuario: Usuario,
+    filas: Sequence[CobroPersona],
+    agrupados: Sequence[tuple[ItemArmado, list[ItemArmado]]],
+    hoy: date,
+) -> ItemArmado | None:
+    """Decide qué cobro arranca el mes cuando mes_modo='cobro' sin elegido (2.6). Solo lectura."""
+    if usuario.mes_modo != "cobro" or any(f.arranca_mes for f in filas):
+        return None
+    return el_que_mas_paga(db, agrupados, hoy)
 
 
 def _mes_texto(usuario: Usuario, filas: Sequence[CobroPersona]) -> str:

@@ -63,16 +63,31 @@ def texto_factura_vence(
     )
 
 
+def _cola_vencidos(vencidos: Mapping[str, Monto] | None) -> str:
+    """Agrega lo vencido al final de N6 si hay saldo atrasado de resúmenes anteriores."""
+    if not vencidos:
+        return "."
+    positivos = {
+        m: v for m, v in vencidos.items() if v is not None and Decimal(str(v)) > 0
+    }
+    if not positivos:
+        return "."
+    venc_fmt = formatear_montos(positivos, con_decimales=False)
+    return f" y te quedan {venc_fmt} vencidos." if venc_fmt else "."
+
+
 def texto_resumen_tarjeta_vence(
     tarjeta_nombre: str,
     fecha_cierre: date,
     fecha_vencimiento: date,
+    vencidos: Mapping[str, Monto] | None = None,
 ) -> str:
     """N6: Resumen de tarjeta por vencer."""
+    cola = _cola_vencidos(vencidos)
     return (
         f"El resumen de tu {tarjeta_nombre} "
         f"cierra el {fecha_dm(fecha_cierre)} "
-        f"y vence el {fecha_dm(fecha_vencimiento)}."
+        f"y vence el {fecha_dm(fecha_vencimiento)}{cola}"
     )
 
 
@@ -87,10 +102,12 @@ def texto_resumen_tarjeta_vence_hoy(
     tarjeta_nombre: str,
     monto: Union[Monto, Mapping[str, Monto]],
     moneda: Union[Moneda, str] = Moneda.ARS,
+    vencidos: Mapping[str, Monto] | None = None,
 ) -> str:
     """N6, el día del vencimiento (7.1 T5): con lo que hay que pagar."""
     monto_fmt = _monto_del_resumen(monto, moneda)
-    return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}."
+    cola = _cola_vencidos(vencidos)
+    return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}{cola}"
 
 
 def texto_cuota_sin_tarjeta_vence(
@@ -456,3 +473,102 @@ def texto_aviso_cuenta(tipo: str, cuenta: str, a: str, b: str = "", c: str = "")
     if tipo == "inflacion":
         return f"{cuenta} rinde menos que la inflación.\n" + texto_cuenta_inflacion(a, b, c)
     return f"{cuenta} te cobra comisiones todos los meses.\n" + texto_cuenta_mantenimiento(a, b)
+
+
+# E8 (S4): textos de preguntas sobre cobros (tope 90 caracteres; nombre recortado con "…").
+
+
+def _recortar_con_nombre(armar: Any, nombre: str) -> str:
+    """Arma un texto de 90 caracteres o menos recortando el nombre con '…' si hace falta."""
+    texto = armar(nombre)
+    if len(texto) <= 90:
+        return texto
+    sobra = len(texto) - 90
+    largo = max(len(nombre) - sobra - 1, 1)
+    corto = nombre[:largo].rstrip() + "…"
+    return armar(corto)
+
+
+def _frase_cuando_cobra(texto_cobro: str) -> str:
+    """Normaliza un texto_de_cobro para encajar tras 'cobrando' o 'Cobrás'."""
+    base = texto_cobro.strip()
+    if not base:
+        return base
+    minus = base[0].lower() + base[1:]
+    if minus.startswith(("el ", "entre ", "todos ", "una ")):
+        return minus
+    return f"el {minus}"
+
+
+def texto_pregunta_cobro(
+    nombre: str,
+    fecha: date,
+    monto_faltante: Monto,
+    moneda: Union[Moneda, str],
+    parcial: bool = False,
+) -> tuple[str, str]:
+    """E8: pregunta '¿Ya cobraste?' o '¿Ya cobraste lo que faltaba?' con su detalle."""
+    if parcial:
+        monto_fmt = formatear_monto(monto_faltante, moneda, con_decimales=False)
+        detalle = _recortar_con_nombre(lambda n: f"{n}: faltan {monto_fmt}.", nombre)
+        return "¿Ya cobraste lo que faltaba?", detalle
+    f_txt = fecha_dm(fecha)
+    detalle = _recortar_con_nombre(lambda n: f"{n}, esperado el {f_txt}.", nombre)
+    return "¿Ya cobraste?", detalle
+
+
+def texto_pregunta_cuales_entraron() -> tuple[str, str]:
+    """E8: pregunta con lista cuando hubo un ajuste de saldo y faltaban dos o más cobros."""
+    return "¿Cuáles te entraron?", "Marcá los que ya cobraste."
+
+
+def texto_opcion_cobro_lista(
+    nombre: str,
+    fecha: date,
+    monto: Monto,
+    moneda: Union[Moneda, str],
+) -> str:
+    """E8: texto de cada opción en la lista de '¿Cuáles te entraron?'."""
+    f_txt = fecha_dm(fecha)
+    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    return _recortar_con_nombre(lambda n: f"{n}, {f_txt}: {monto_fmt}", nombre)
+
+
+def texto_pregunta_cambio_monto(
+    nombre: str,
+    fecha: date,
+    monto: Monto,
+    moneda: Union[Moneda, str],
+) -> tuple[str, str]:
+    """E8: pregunta cuando un cobro supera en 50% o más lo habitual."""
+    f_txt = fecha_dm(fecha)
+    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    detalle = _recortar_con_nombre(lambda n: f"{n} del {f_txt}: {monto_fmt}.", nombre)
+    return "¿Es lo que vas a cobrar ahora o hubo algo extra?", detalle
+
+
+def texto_pregunta_cambio_fecha(texto_cobro: str) -> str:
+    """E8: pregunta tras 3 cobros seguidos fuera de la fecha declarada."""
+    cuando = _frase_cuando_cobra(texto_cobro)
+    return f"Estás cobrando {cuando}. ¿Lo cambio?"
+
+
+def texto_pregunta_ofrecer_modo(
+    texto_cobro: str,
+    preview: tuple[date, date | None] | None,
+) -> tuple[str, str | None]:
+    """E8: ofrecimiento del modo 'cuando cobrás' con vista previa del mes actual."""
+    cuando = _frase_cuando_cobra(texto_cobro)
+    texto = f"Cobrás {cuando}. ¿Querés que tu mes arranque cuando cobrás?"
+    if preview is None:
+        return texto, None
+    inicio, fin = preview
+    if fin is None:
+        return texto, f"Este mes iría del {fecha_dm(inicio)} hasta que cobres."
+    return texto, f"Este mes iría del {fecha_dm(inicio)} al {fecha_dm(fin)}."
+
+
+def texto_ultima_vez_cobro(monto: Monto, moneda: Union[Moneda, str]) -> str:
+    """E8: pista de la última vez en los datos de alta tras 'Sí, anotarlo' o 'Una parte'."""
+    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    return f"La última vez: {monto_fmt}."

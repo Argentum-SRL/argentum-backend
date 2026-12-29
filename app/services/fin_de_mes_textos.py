@@ -131,7 +131,7 @@ def _armar_filas_tarjeta(
     if r.cobra_en_ciclo and r.proximo_ingreso and r.ingreso_esperado > Decimal("0"):
         if cobros_en_ciclo > 1:
             notas_cuenta.append(
-                f"Suma los {cobros_en_ciclo} cobros habituales que te faltan: +{_m(r.ingreso_esperado)}."
+                f"Suma los {cobros_en_ciclo} cobros habituales que te faltan: +{_m(r.ingreso_esperado)}{sufijo_est}."
             )
         elif cobro_atrasado:
             notas_cuenta.append(

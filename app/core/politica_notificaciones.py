@@ -42,6 +42,7 @@ MAPA_INTERRUPTOR: dict[TipoNotificacion, str] = {
     TipoNotificacion.RESUMEN_CICLO: "resumen_ciclo_activo",
     # V6: el aviso del mes de una cuenta se apaga junto con los consejos del Inicio
     TipoNotificacion.AVISO_CUENTA: "consejos_activo",
+    TipoNotificacion.PREGUNTA_COBRO: "preguntas_cobro_activo",
 }
 
 # Subconjunto de tipos cuyos emisores consultan aviso_activo desde fase_k1.

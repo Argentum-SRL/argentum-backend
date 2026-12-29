@@ -7,7 +7,7 @@ from __future__ import annotations
 import calendar
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 from uuid import UUID
@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.models.cobro_persona import CobroPersona
 from app.services.cobros_aprender_service import (
+    id_texto,
     CobroAprendido,
     CobroSimple,
     ParFuente,
@@ -30,7 +31,12 @@ from app.services.cobros_aprendidos_service import (
     aprender_regla,
     fechas_de_regla,
 )
-from app.services.ingreso_habitual_service import TOLERANCIA_COBRO_DIAS
+from app.services.ingreso_habitual_service import (
+    PARECIDO_MINIMO_COBRO,
+    TOLERANCIA_COBRO_DIAS,
+    calcular_mediana,
+)
+from app.services.respuestas_cobro_service import ReglasTurno, corresponde
 
 CobroConMeta = tuple[date, Decimal, datetime | None]
 
@@ -61,23 +67,6 @@ class SerieDicha:
     fechas: list[date]
     tolerancia: int
     atraso: int = 0
-
-
-def id_texto(valor: Any) -> str | None:
-    """Normaliza un UUID o texto de id a string canónico."""
-    if valor is None or valor == "":
-        return None
-    try:
-        return str(UUID(str(valor)))
-    except (ValueError, AttributeError):
-        return str(valor)
-
-
-def a_utc(dt: datetime) -> datetime:
-    """Devuelve un datetime consciente en UTC (trata los naive como UTC)."""
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
 
 
 def tiene_fecha(dicho: CobroDicho) -> bool:
@@ -373,6 +362,222 @@ def _historia_por_mes_calendario(historia: Any) -> dict[tuple[int, int], tuple[D
     return por_mes
 
 
+def _habitual_antes(turnos: Sequence[Any], idx: int) -> Decimal:
+    """Lo del medio de los tres turnos con cobros anteriores a turnos[idx]; 0 si no hay."""
+    previos = [t.recibido for t in turnos[:idx] if t.cobros > 0]
+    return calcular_mediana(previos[-3:]) if previos else Decimal("0")
+
+
+def _incompleto(turnos: Sequence[Any], idx: int) -> bool:
+    """True si a turnos[idx] le falta 30% o más de lo que entró en los tres anteriores con cobros."""
+    if turnos[idx].cobros == 0:
+        return True
+    return turnos[idx].recibido < _habitual_antes(turnos, idx) * PARECIDO_MINIMO_COBRO
+
+
+def _sacar(turno: Any, monto: Decimal) -> Any:
+    """El turno sin un cobro de ese monto."""
+    return replace(turno, recibido=turno.recibido - monto, cobros=turno.cobros - 1)
+
+
+def con_tardios(
+    series: Sequence[list[Any]],
+    cobros_por_serie: Sequence[Sequence[CobroSimple]],
+    tolerancias: Sequence[int],
+    hoy: date,
+    reglas: ReglasTurno | None,
+    sueltos: Sequence[CobroSimple] = (),
+) -> list[list[Any]]:
+    """
+    Pasa al turno que se esperaba lo que entró tarde, hasta completarlo: lo que no cayó en ningún turno,
+    lo que cayó en el siguiente antes de su fecha y lo que cayó en otro cobro de la misma fuente que ya
+    estaba completo sin eso. Vale para los turnos con "Todavía no" o "Una parte" (también los de meses
+    anteriores: si no, ese cobro tapa el del mes siguiente) y, para preguntar, para el último vencido.
+    """
+    salida = [sorted(turnos, key=lambda t: t.fecha) for turnos in series]
+    if reglas is None or (not reglas.esperar and not reglas.atras):
+        return salida
+
+    # Cada cobro con el turno donde está hoy: (fecha, monto, serie, posición), o serie None si está suelto
+    ubicados: list[tuple[date, Decimal, int | None, int]] = []
+    for num, cobros in enumerate(cobros_por_serie):
+        for fecha_c, monto_c in cobros:
+            pos = min(
+                range(len(salida[num])),
+                key=lambda i: (abs((fecha_c - salida[num][i].fecha).days), i),
+                default=None,
+            )
+            en_turno = (
+                pos is not None
+                and abs((fecha_c - salida[num][pos].fecha).days) <= tolerancias[num]
+            )
+            ubicados.append((fecha_c, monto_c, num if en_turno else None, pos if en_turno else -1))
+    ubicados.extend((f, m, None, -1) for f, m in sueltos)
+    ubicados.sort(key=lambda u: (u[0], u[1]))
+    movidos: set[int] = set()
+
+    esperados = sorted(
+        (turno.fecha, num, idx)
+        for num, turnos in enumerate(salida)
+        for idx, turno in enumerate(turnos)
+        if turno.fecha + timedelta(days=tolerancias[num]) < hoy
+        and (
+            corresponde(turno.fecha, reglas.esperar)
+            or (
+                reglas.atras
+                and idx == max(i for i, t in enumerate(turnos) if t.fecha <= hoy)
+            )
+        )
+    )
+    for fecha_t, num, idx in esperados:
+        turnos = salida[num]
+        siguiente = turnos[idx + 1].fecha if idx + 1 < len(turnos) else None
+        for orden, (fecha_c, monto_c, otra, pos) in enumerate(ubicados):
+            if orden in movidos or not _incompleto(turnos, idx):
+                continue
+            if not fecha_t + timedelta(days=tolerancias[num]) < fecha_c <= hoy:
+                continue
+            if siguiente is not None and fecha_c >= siguiente:
+                continue
+            if otra is not None and otra != num:
+                sin_ese = list(salida[otra])
+                sin_ese[pos] = _sacar(sin_ese[pos], monto_c)
+                falta = _habitual_antes(turnos, idx) - turnos[idx].recibido
+                if (
+                    sin_ese[pos].cobros == 0
+                    or _incompleto(sin_ese, pos)
+                    or monto_c < falta * PARECIDO_MINIMO_COBRO
+                ):
+                    continue
+            if otra is not None:
+                salida[otra][pos] = _sacar(salida[otra][pos], monto_c)
+            movidos.add(orden)
+            turnos[idx] = replace(
+                turnos[idx],
+                recibido=turnos[idx].recibido + monto_c,
+                cobros=turnos[idx].cobros + 1,
+            )
+    return salida
+
+
+def turnos_para_monto(
+    turnos: list[Any],
+    reglas: ReglasTurno | None,
+    tolerancia: int,
+) -> tuple[list[Any], bool]:
+    """
+    Turnos de los que sale lo que se espera cobrar, y si las respuestas cambiaron algo: "Es lo nuevo"
+    deja los de ese cobro en adelante, "Hubo algo extra" saca ese, y un cobro que se espera ("Todavía
+    no", "Una parte") no baja lo habitual mientras está incompleto. Si no queda ninguno, como siempre.
+    """
+    if reglas is None:
+        return turnos, False
+
+    ordenados = sorted(turnos, key=lambda t: t.fecha)
+    filtrados: list[Any] = []
+    aplicado = False
+    for idx, turno in enumerate(ordenados):
+        if (
+            reglas.monto_desde is not None
+            and turno.fecha < reglas.monto_desde - timedelta(days=tolerancia)
+        ):
+            aplicado = True
+            continue
+        if any(abs((turno.fecha - f).days) <= tolerancia for f in reglas.sin_monto):
+            aplicado = True
+            continue
+        if turno.cobros > 0 and corresponde(turno.fecha, reglas.esperar):
+            if _incompleto(ordenados, idx):
+                aplicado = True
+                continue
+            # Entró en partes: el monto es el del turno entero, no el de un cobro
+            aplicado = aplicado or turno.cobros > 1
+        filtrados.append(turno)
+
+    if aplicado and any(t.cobros > 0 for t in filtrados):
+        return filtrados, True
+    return turnos, False
+
+
+def es_de_ese_cobro(fecha: date, cobro: Any) -> bool:
+    """True si una plata en `fecha` cae dentro de la ventana que puede tapar `cobro`."""
+    if cobro.plata_desde is not None and fecha <= cobro.plata_desde:
+        return False
+    diff = (fecha - cobro.fecha).days
+    limite_despues = cobro.despues if cobro.despues is not None else cobro.tolerancia
+    return -cobro.tolerancia <= diff <= limite_despues
+
+
+def descartar_por_respuestas(
+    pendientes_por_par: list[tuple[ParFuente, list[Any]]],
+    respuestas: Sequence[Any],
+) -> list[tuple[ParFuente, list[Any]]]:
+    """Saca de pendientes el turno más cercano a cada 'no_este_mes', 'entro' o 'ya_no'."""
+    from app.services.respuestas_cobro_service import DIAS_MISMO_TURNO
+
+    descartar = [
+        r for r in respuestas
+        if r.tipo == "cobro" and r.respuesta in ("no_este_mes", "entro", "ya_no")
+    ]
+    if not descartar:
+        return pendientes_por_par
+    listas = [(par, list(lista)) for par, lista in pendientes_por_par]
+    for resp in descartar:
+        cands = [
+            (abs((c.fecha - resp.fecha).days), c.fecha, idx_g, idx_c)
+            for idx_g, (par, lista) in enumerate(listas)
+            if par == resp.par
+            for idx_c, c in enumerate(lista)
+            if abs((c.fecha - resp.fecha).days) <= DIAS_MISMO_TURNO
+        ]
+        if cands:
+            _, _, idx_g, idx_c = min(cands)
+            listas[idx_g][1].pop(idx_c)
+    return listas
+
+
+def marcar_par_y_plata_desde(
+    par: ParFuente,
+    lista_p: Sequence[Any],
+    no_entro_por_par: Mapping[ParFuente, Sequence[Any]],
+) -> list[Any]:
+    """Completa `par` y `plata_desde` (si hubo 'no_entro') en cada CobroEsperado."""
+    resps_ne = no_entro_por_par.get(par)
+    if not resps_ne:
+        return [replace(c, par=par) for c in lista_p]
+    salida: list[Any] = []
+    for c in lista_p:
+        coinc = [r.respondida for r in resps_ne if corresponde(c.fecha, [r.fecha])]
+        salida.append(replace(c, par=par, plata_desde=max(coinc) if coinc else c.plata_desde))
+    return salida
+
+
+def monto_con_reglas(
+    turnos: list[Any],
+    hoy: date,
+    tolerancia: int,
+    regular: bool,
+    monto_regular: Decimal | None,
+    reglas: ReglasTurno | None,
+    tope: Decimal | None = None,
+) -> Decimal:
+    """Aplica turnos_para_monto, monto_del_turno y tope opcional respetando las reglas."""
+    from app.services.cobros_esperados_service import monto_del_turno
+
+    turnos_m, uso_rm = turnos_para_monto(turnos, reglas, tolerancia)
+    monto = monto_del_turno(
+        turnos_m,
+        hoy,
+        tolerancia,
+        regular=False if uso_rm else regular,
+        monto_regular=None if uso_rm else monto_regular,
+        monto_desde=reglas.monto_desde if reglas is not None else None,
+    )
+    if tope is not None and not uso_rm:
+        monto = min(monto, tope)
+    return monto
+
+
 def pendientes_de_dichos(
     dichos_par: Sequence[CobroDicho],
     propios_por_id: Mapping[str, Sequence[Any]],
@@ -383,6 +588,8 @@ def pendientes_de_dichos(
     es_regular: bool,
     monto_regular: Decimal | None,
     tope: Decimal | None,
+    reglas: ReglasTurno | None = None,
+    sueltos: Sequence[CobroSimple] = (),
 ) -> list[Any]:
     """Calcula CobroEsperado de los dichos activos con fecha dicha de una fuente."""
     from app.services.cobros_esperados_service import (
@@ -390,15 +597,18 @@ def pendientes_de_dichos(
         _con_atraso,
         _dejo_de_cobrar,
         asignar_a_turnos,
-        monto_del_turno,
         pendientes_de_turnos,
     )
 
-    desde_turnos = hoy - timedelta(days=150)
-    desde_120 = hoy - timedelta(days=120)
+    extra = reglas.dias_extra if reglas is not None else 0
+    desde_turnos = hoy - timedelta(days=150 + extra)
+    desde_120 = hoy - timedelta(days=120 + extra)
     conteo_par_120 = Counter(cobros_par_120)
     pendientes: list[Any] = []
 
+    # (id del dicho, posición, serie, sus cobros, si usa el monto regular, si es la única de la fuente)
+    armadas: list[tuple[str, int, SerieDicha, list[CobroSimple], bool, bool]] = []
+    turnos_por_serie: list[list[Any]] = []
     for dicho in dichos_par:
         propios_raw = propios_por_id.get(dicho.id, ())
         propios: list[CobroSimple] = [(c[0], c[1]) for c in propios_raw]
@@ -426,7 +636,7 @@ def pendientes_de_dichos(
         hist_mes = _historia_por_mes_calendario(historia) if usar_historia else {}
 
         cobros_por_serie = _repartir_en_series(propios, series)
-        for serie, cobros_serie in zip(series, cobros_por_serie):
+        for idx, (serie, cobros_serie) in enumerate(zip(series, cobros_por_serie)):
             if not cobros_serie and not usar_historia:
                 continue
             turnos = asignar_a_turnos(cobros_serie, serie.fechas, serie.tolerancia)
@@ -444,26 +654,45 @@ def pendientes_de_dichos(
             primero = next((i for i, t in enumerate(turnos) if t.cobros > 0), None)
             if primero is None:
                 continue
-            turnos = turnos[primero:]
-            if _dejo_de_cobrar(turnos, hoy, serie.tolerancia):
-                continue
-            monto = monto_del_turno(
-                turnos,
-                hoy,
-                serie.tolerancia,
-                regular=usar_regular,
-                monto_regular=monto_regular if usar_regular else None,
+            turnos_por_serie.append(turnos[primero:])
+            armadas.append((dicho.id, idx, serie, cobros_serie, usar_regular, una_sola_serie))
+
+    turnos_por_serie = con_tardios(
+        turnos_por_serie,
+        [cobros_serie for _, _, _, cobros_serie, _, _ in armadas],
+        [serie.tolerancia for _, _, serie, _, _, _ in armadas],
+        hoy,
+        reglas,
+        sueltos,
+    )
+    for turnos, (dicho_id, idx, serie, cobros_serie, usar_regular, una_sola_serie) in zip(
+        turnos_por_serie, armadas
+    ):
+        if _dejo_de_cobrar(turnos, hoy, serie.tolerancia, reglas=reglas):
+            continue
+        monto = monto_con_reglas(
+            turnos,
+            hoy,
+            serie.tolerancia,
+            usar_regular,
+            monto_regular if usar_regular else None,
+            reglas,
+            tope if una_sola_serie else None,
+        )
+        pends = pendientes_de_turnos(turnos, hoy, serie.tolerancia, monto, reglas=reglas)
+        pends = _con_atraso(pends, cobros_serie, [t.fecha for t in turnos], serie.tolerancia)
+        turnos_con_cobros = sum(1 for t in turnos if t.cobros > 0)
+        es_estimado = turnos_con_cobros < 3
+        pendientes.extend(
+            replace(
+                p,
+                atraso=max(p.atraso, serie.atraso),
+                estimado=es_estimado,
+                serie=f"{dicho_id}:{idx}",
+                cobro_id=dicho_id,
             )
-            if tope is not None and una_sola_serie:
-                monto = min(monto, tope)
-            pends = pendientes_de_turnos(turnos, hoy, serie.tolerancia, monto)
-            pends = _con_atraso(pends, cobros_serie, [t.fecha for t in turnos], serie.tolerancia)
-            turnos_con_cobros = sum(1 for t in turnos if t.cobros > 0)
-            es_estimado = turnos_con_cobros < 3
-            pendientes.extend(
-                replace(p, atraso=max(p.atraso, serie.atraso), estimado=es_estimado)
-                for p in pends
-            )
+            for p in pends
+        )
 
     pendientes.sort(key=lambda c: c.fecha)
     return pendientes
@@ -475,6 +704,7 @@ def estimados_sin_decir(
     pendientes_existentes: Sequence[Any],
     hoy: date,
     hasta: date,
+    reglas: ReglasTurno | Mapping[ParFuente, ReglasTurno] | None = None,
 ) -> list[tuple[ParFuente, list[Any]]]:
     """Lo que se espera de una fuente nueva con dos cobros parecidos a 25-35 días, sin nada dicho.
 
@@ -484,10 +714,10 @@ def estimados_sin_decir(
         _con_atraso,
         _dejo_de_cobrar,
         asignar_a_turnos,
+        monto_del_turno,
         pendientes_de_turnos,
     )
 
-    desde_turnos = hoy - timedelta(days=150)
     resultado: list[tuple[ParFuente, list[Any]]] = []
 
     for par, cobros in sorted(
@@ -496,6 +726,9 @@ def estimados_sin_decir(
         if par in pares_excluidos or not son_dos_parecidos(cobros):
             continue
         ordenados = sorted(cobros, key=lambda c: c[0])
+        regla_par = reglas.get(par) if isinstance(reglas, Mapping) else reglas
+        extra = regla_par.dias_extra if regla_par is not None else 0
+        desde_turnos = hoy - timedelta(days=150 + extra)
 
         regla = aprender_regla([f for f, _ in ordenados])
         if regla is None:
@@ -506,16 +739,31 @@ def estimados_sin_decir(
         if primero is None:
             continue
         turnos = turnos[primero:]
-        if _dejo_de_cobrar(turnos, hoy, TOLERANCIA_COBRO_DIAS):
+        if regla_par is not None:
+            turnos = con_tardios([turnos], [ordenados], [TOLERANCIA_COBRO_DIAS], hoy, regla_par)[0]
+        if _dejo_de_cobrar(turnos, hoy, TOLERANCIA_COBRO_DIAS, reglas=regla_par):
             continue
 
-        monto = min(m for _, m in ordenados)
-        pends = pendientes_de_turnos(turnos, hoy, TOLERANCIA_COBRO_DIAS, monto)
+        turnos_m, uso_rm = turnos_para_monto(turnos, regla_par, TOLERANCIA_COBRO_DIAS)
+        if uso_rm:
+            monto = monto_del_turno(
+                turnos_m,
+                hoy,
+                TOLERANCIA_COBRO_DIAS,
+                regular=False,
+                monto_regular=None,
+                monto_desde=regla_par.monto_desde if regla_par is not None else None,
+            )
+        else:
+            monto = min(m for _, m in ordenados)
+        pends = pendientes_de_turnos(
+            turnos, hoy, TOLERANCIA_COBRO_DIAS, monto, reglas=regla_par
+        )
         pends = _con_atraso(
             pends, ordenados, [t.fecha for t in turnos], TOLERANCIA_COBRO_DIAS
         )
         filtrados = [
-            replace(p, estimado=True)
+            replace(p, estimado=True, par=par)
             for p in pends
             if not any(
                 abs((p.fecha - ex.fecha).days) <= TOLERANCIA_COBRO_DIAS

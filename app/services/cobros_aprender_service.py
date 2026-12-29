@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Sequence
+from uuid import UUID
 
 from app.services.cobros_aprendidos_service import (
     DIAS_CORTE_INACTIVIDAD,
@@ -353,3 +354,20 @@ def datos_a_aprendido(
         casos=int(casos),
         ultima=ultima,
     )
+
+
+def id_texto(valor: Any) -> str | None:
+    """Normaliza un UUID o texto de id a string canónico."""
+    if valor is None or valor == "":
+        return None
+    try:
+        return str(UUID(str(valor)))
+    except (ValueError, AttributeError):
+        return str(valor)
+
+
+def a_utc(dt: datetime) -> datetime:
+    """Devuelve un datetime consciente en UTC (trata los naive como UTC)."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)

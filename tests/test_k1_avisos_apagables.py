@@ -686,6 +686,7 @@ def test_av6_esquemas_y_defaults_en_true(db_and_factory):
         "resumen_impago_activo",
         "reintegro_pendiente_activo",
         "consejos_activo",
+        "preguntas_cobro_activo",
     )
     for campo in campos_nuevos:
         assert campo in ConfiguracionNotificacionRead.model_fields

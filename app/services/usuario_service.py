@@ -602,6 +602,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
         from app.models.cobro_persona import CobroPersona
         from app.models.patron_persona import PatronPersona
         from app.models.inicio_mes import InicioMes
+        from app.models.respuesta_cobro import RespuestaCobro
 
         db.execute(
             update(CobroPersona)
@@ -634,6 +635,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             CobroPersona,
             PatronPersona,
             InicioMes,
+            RespuestaCobro,
             Transaccion,
             ImportacionResumen,
             TarjetaCredito,

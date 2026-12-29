@@ -857,3 +857,82 @@ def test_admin_elimina_cuenta_con_inicios_mes_sin_tocar_los_de_otro(
     assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
     assert _quedan_inicios(db_session, del_target) == (False, False)
     assert _quedan_inicios(db_session, del_admin) == (True, True)
+
+
+# ---------------------------------------------------------------------------
+# S4: respuestas_cobro
+# ---------------------------------------------------------------------------
+
+def _respuestas_cobro_de(db_session, usuario_id) -> dict:
+    """Crea dos filas en respuestas_cobro para la cuenta."""
+    from app.models.respuesta_cobro import RespuestaCobro
+
+    r1 = RespuestaCobro(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        tipo="cobro",
+        clave="ARS|||2026-12-05",
+        respuesta="todavia_no",
+        volver_a_preguntar=date(2026, 12, 11),
+    )
+    r2 = RespuestaCobro(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        tipo="ofrecer_modo",
+        clave="modo",
+        respuesta="no",
+    )
+    db_session.add_all([r1, r2])
+    db_session.flush()
+    return {"cobro": r1.id, "modo": r2.id}
+
+
+def _quedan_respuestas_cobro(db_session, ids: dict) -> tuple[bool, bool]:
+    from app.models.respuesta_cobro import RespuestaCobro
+
+    db_session.expire_all()
+    return (
+        db_session.scalar(
+            select(RespuestaCobro).where(RespuestaCobro.id == ids["cobro"])
+        )
+        is not None,
+        db_session.scalar(
+            select(RespuestaCobro).where(RespuestaCobro.id == ids["modo"])
+        )
+        is not None,
+    )
+
+
+def test_admin_elimina_cuenta_con_respuestas_cobro_sin_tocar_las_de_otro(
+    db_session, client, monkeypatch
+):
+    admin = _admin("admin_resp_cobro@argentum.app")
+    target = Usuario(
+        id=uuid4(),
+        email="resp_s4@argentum.app",
+        nombre="Lucía",
+        apellido="Respuestas",
+        password_hash=get_password_hash("UserPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, target])
+    db_session.flush()
+    del_target = _respuestas_cobro_de(db_session, target.id)
+    del_admin = _respuestas_cobro_de(db_session, admin.id)
+    db_session.commit()
+    target_id = target.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{target_id}",
+        json={"email_confirmacion": "resp_s4@argentum.app", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 200, res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
+    assert _quedan_respuestas_cobro(db_session, del_target) == (False, False)
+    assert _quedan_respuestas_cobro(db_session, del_admin) == (True, True)

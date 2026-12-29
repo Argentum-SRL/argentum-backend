@@ -28,6 +28,14 @@ class Turno:
 
 
 @dataclass(frozen=True)
+class EsperaTurno:
+    """Cambio de espera de un turno según respuesta (hasta=None: ese mes no se espera más)."""
+
+    fecha: date
+    hasta: date | None
+
+
+@dataclass(frozen=True)
 class Inicio:
     """Comienzo de mes calculado con su origen ('cobro', 'siempre' o 'persona')."""
 
@@ -113,17 +121,53 @@ def _es_fila_escrita_valida(fila: FilaEscrita, arranque: Arranque | None) -> boo
     return True
 
 
+def _espera_de_turno(
+    arranque: Arranque,
+    turno: Turno,
+    esperas: Sequence[EsperaTurno],
+) -> EsperaTurno | None:
+    """Devuelve la espera aplicable a `turno` (a 7 días o menos y no más cerca de otro)."""
+    if not esperas:
+        return None
+    otros = arranque.otros(
+        turno.esperada - timedelta(days=35),
+        turno.esperada + timedelta(days=35),
+    )
+    candidatas: list[tuple[int, int, EsperaTurno]] = []
+    for idx, esp in enumerate(esperas):
+        dist = abs((esp.fecha - turno.esperada).days)
+        if dist > DIAS_MARGEN_TURNO:
+            continue
+        if any(abs((otro - esp.fecha).days) < dist for otro in otros):
+            continue
+        candidatas.append((dist, -idx, esp))
+    if not candidatas:
+        return None
+    return min(candidatas, key=lambda x: (x[0], x[1]))[2]
+
+
 def _candidatos_de_arranque(
     arranque: Arranque,
     turno: Turno,
     min_fecha: date | None,
     hoy: date,
+    hasta_orig: date | None = None,
 ) -> list[tuple[date, str]]:
     """Cobros de los pares dentro del turno, >= mitad y no más cerca de otro cobro."""
     otros = arranque.otros(
         turno.desde - timedelta(days=35),
         turno.hasta + timedelta(days=35),
     )
+    turnos_propios: list[date] | None = None
+    if hasta_orig is not None and turno.hasta > hasta_orig:
+        turnos_propios = [
+            t.esperada
+            for t in arranque.turnos(
+                turno.desde - timedelta(days=35),
+                turno.hasta + timedelta(days=35),
+            )
+        ]
+
     salida: list[tuple[date, str]] = []
     for fecha_c, monto_c in arranque.cobros:
         if fecha_c > hoy:
@@ -134,7 +178,14 @@ def _candidatos_de_arranque(
             continue
         if monto_c < arranque.umbral_para(fecha_c):
             continue
-        dist_esp = abs((turno.esperada - fecha_c).days)
+        if (
+            hasta_orig is not None
+            and fecha_c > hasta_orig
+            and turnos_propios
+        ):
+            dist_esp = min(abs((tp - fecha_c).days) for tp in turnos_propios)
+        else:
+            dist_esp = abs((turno.esperada - fecha_c).days)
         if any(abs((otro - fecha_c).days) < dist_esp for otro in otros):
             continue
         salida.append((fecha_c, "cobro"))
@@ -156,7 +207,7 @@ def calcular_inicios(
     arranque: Arranque | None,
     siguiente: Callable[[date], date],
     hoy: date,
-    esperar_hasta: date | None = None,
+    esperas: Sequence[EsperaTurno] = (),
 ) -> list[Inicio]:
     """Calcula la secuencia de comienzos de mes posteriores a `base` hasta `hoy`."""
     resultado: list[Inicio] = []
@@ -167,6 +218,8 @@ def calcular_inicios(
         fecha_siempre = siguiente(min_fecha)
 
         turno: Turno | None = None
+        espera_turno: EsperaTurno | None = None
+        hasta_orig: date | None = None
         if arranque is not None:
             lista_t = arranque.turnos(
                 ultimo - timedelta(days=35),
@@ -176,10 +229,22 @@ def calcular_inicios(
             validos_t = [t for t in lista_t if t.esperada >= min_fecha]
             if validos_t:
                 turno = min(validos_t, key=lambda t: t.esperada)
+                espera_turno = _espera_de_turno(arranque, turno, esperas)
+                if espera_turno is not None and espera_turno.hasta is not None:
+                    hasta_orig = turno.hasta
+                    turno = Turno(
+                        esperada=turno.esperada,
+                        desde=turno.desde,
+                        hasta=max(turno.hasta, espera_turno.hasta),
+                    )
 
         candidatos: list[tuple[date, str]] = []
         if arranque is not None and turno is not None:
-            candidatos.extend(_candidatos_de_arranque(arranque, turno, min_fecha, hoy))
+            candidatos.extend(
+                _candidatos_de_arranque(
+                    arranque, turno, min_fecha, hoy, hasta_orig=hasta_orig
+                )
+            )
 
         siempre_sig = siguiente(fecha_siempre + timedelta(days=MIN_DIAS_MES))
         for fila in escritas:
@@ -204,9 +269,12 @@ def calcular_inicios(
             ultimo = elegido.fecha
             continue
 
-        limite = turno.hasta if turno is not None else (fecha_siempre - timedelta(days=1))
-        if esperar_hasta is not None and esperar_hasta > limite:
-            limite = esperar_hasta
+        if espera_turno is not None and espera_turno.hasta is None:
+            limite = fecha_siempre - timedelta(days=1)
+        elif turno is not None:
+            limite = turno.hasta
+        else:
+            limite = fecha_siempre - timedelta(days=1)
 
         ya_siempre = any(
             fila.origen == "siempre" and fila.fecha == fecha_siempre
@@ -227,6 +295,7 @@ def calcular_primera_fila(
     siguiente: Callable[[date], date],
     ciclo_de_siempre: Callable[[date], tuple[date, date]],
     hoy: date,
+    esperas: Sequence[EsperaTurno] = (),
 ) -> Inicio:
     """Recalcula la primera fila cuando no hay una base anterior."""
     if primera.origen == "persona":
@@ -246,7 +315,20 @@ def calcular_primera_fila(
                 lista_t,
                 key=lambda t: (abs((t.esperada - primera.fecha).days), t.esperada),
             )
-            candidatos.extend(_candidatos_de_arranque(arranque, turno, None, hoy))
+            espera_turno = _espera_de_turno(arranque, turno, esperas)
+            hasta_orig: date | None = None
+            if espera_turno is not None and espera_turno.hasta is not None:
+                hasta_orig = turno.hasta
+                turno = Turno(
+                    esperada=turno.esperada,
+                    desde=turno.desde,
+                    hasta=max(turno.hasta, espera_turno.hasta),
+                )
+            candidatos.extend(
+                _candidatos_de_arranque(
+                    arranque, turno, None, hoy, hasta_orig=hasta_orig
+                )
+            )
 
     if primera.fecha <= hoy and _es_fila_escrita_valida(primera, arranque):
         candidatos.append((primera.fecha, "cobro"))
@@ -272,9 +354,12 @@ def inicios_reactivacion(
     arranque: Arranque | None,
     siguiente: Callable[[date], date],
     hoy: date,
+    esperas: Sequence[EsperaTurno] = (),
 ) -> list[Inicio]:
     """Arma las filas al reactivar 'cobro': meses intermedios en 'siempre' y el actual."""
-    calculados = calcular_inicios(ultima_fecha, (), arranque, siguiente, hoy)
+    calculados = calcular_inicios(
+        ultima_fecha, (), arranque, siguiente, hoy, esperas=esperas
+    )
     if not calculados:
         return []
     nueva = calculados[-1]

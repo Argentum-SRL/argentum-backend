@@ -14,8 +14,11 @@ from app.schemas.cobros import (
     CobrosFormaRequest,
     CobrosJuntarRequest,
     CobrosResponse,
+    PreguntaOut,
+    RespuestaPreguntaIn,
+    RespuestaPreguntaOut,
 )
-from app.services import cobros_persona_service
+from app.services import cobros_persona_service, preguntas_cobro_service
 
 router = APIRouter(prefix="/cobros", tags=["cobros"])
 
@@ -35,6 +38,24 @@ def put_cobros_forma(
     current_user: Usuario = Depends(get_current_user),
 ):
     return cobros_persona_service.guardar_forma(db, current_user, body)
+
+
+@router.get("/pregunta", response_model=PreguntaOut | None)
+def get_pregunta_cobro(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    return preguntas_cobro_service.obtener_pregunta(db, current_user)
+
+
+@router.post("/pregunta/{pregunta_id}", response_model=RespuestaPreguntaOut)
+def post_responder_pregunta_cobro(
+    pregunta_id: UUID,
+    body: RespuestaPreguntaIn,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    return preguntas_cobro_service.responder(db, current_user, pregunta_id, body)
 
 
 @router.patch("/{cobro_id}", response_model=CobrosResponse)

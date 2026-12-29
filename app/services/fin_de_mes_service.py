@@ -369,7 +369,7 @@ def calcular_fin_de_mes(
 
     pendientes_ciclo = [p for p in pendientes if p.fecha <= fin_ciclo]
     cobros_en_ciclo = len(pendientes_ciclo)
-    cobro_estimado = cobros_en_ciclo == 1 and pendientes_ciclo[0].estimado
+    cobro_estimado = bool(pendientes_ciclo) and any(p.estimado for p in pendientes_ciclo)
     pendientes_hoy_o_antes = sum(
         (p.monto for p in pendientes_ciclo if p.fecha <= fecha_ref),
         Decimal("0"),
@@ -478,7 +478,10 @@ def calcular_fin_de_mes(
     ]
     if en_ciclo:
         if cobro_estimado:
-            supuestos.append("Tu próximo cobro es estimado: hay pocos anotados.")
+            if cobros_en_ciclo > 1:
+                supuestos.append("Alguno de tus cobros es estimado: hay pocos anotados.")
+            else:
+                supuestos.append("Tu próximo cobro es estimado: hay pocos anotados.")
         else:
             supuestos.append("Tu próximo cobro sale de tus últimos 3 cobros.")
 

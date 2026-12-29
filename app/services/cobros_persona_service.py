@@ -23,6 +23,7 @@ from app.services.cobros_persona_datos_service import (
     DatosIngresos,
     ahora_para_usuario,
     aprendidos_desde_datos,
+    aprendidos_dormidos,
     arranque_elegido,
     bloquear_usuario,
     cargar_filas_usuario,
@@ -543,12 +544,21 @@ def editar_cobro(
 ) -> CobrosResponse:
     """Edita un cobro (crea su fila si era aprendido) y devuelve el listado actualizado."""
     ref_hoy = hoy or hoy_argentina()
-    _, filas, _, repartos, sueltos_por_id = _preparar_escritura(db, usuario, ref_hoy)
+    datos_ing, filas, lista_ap, repartos, sueltos_por_id = _preparar_escritura(
+        db, usuario, ref_hoy
+    )
     modo_antes = usuario.mes_modo
     arrancaba_antes = arranque_elegido(filas)
 
     fila = next((f for f in filas if f.id == cobro_id), None)
     ap_origen = None if fila is not None else sueltos_por_id.get(cobro_id)
+    if fila is None and ap_origen is None:
+        # Un cobro que dejó de entrar ya no está en la lista, pero la pregunta de S4 puede terminarlo
+        sueltos_por_id = sueltos_por_id | {
+            id_de_aprendido(usuario.id, ap.clave): ap
+            for ap in aprendidos_dormidos(filas, repartos, lista_ap, datos_ing, ref_hoy)
+        }
+        ap_origen = sueltos_por_id.get(cobro_id)
     if fila is None and ap_origen is None:
         raise HTTPException(status_code=404, detail="Ese cobro ya no existe.")
 

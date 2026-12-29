@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import logging
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 from uuid import UUID
 
 from sqlalchemy import select
@@ -22,13 +22,13 @@ from app.services.cobros_aprender_service import (
     CobroAprendido,
     CobroSimple,
     ParFuente,
+    a_utc,
     aprender_cobros,
     aprendido_a_datos,
     datos_a_aprendido,
 )
 from app.services.cobros_dichos_service import (
     CobroConMeta,
-    a_utc,
     fila_a_dicho,
     id_texto,
 )
@@ -44,6 +44,8 @@ logger = logging.getLogger(__name__)
 
 TEMA_COBRO = "cobro"
 DIAS_HISTORIA_APRENDIDOS = 800
+# Lo más que el motor sigue esperando un cobro que dejó de entrar (S4: "Todavía no", "Este mes no")
+DIAS_DORMIDO = 200
 
 
 @dataclass
@@ -268,6 +270,39 @@ def aprendidos_desde_datos(
     if guardado_ok and commit:
         db.commit()
     return calculados
+
+
+def aprendidos_dormidos(
+    filas: Sequence[CobroPersona],
+    repartos: Mapping[str, Reparto],
+    lista_ap: Sequence[CobroAprendido],
+    datos_ing: DatosIngresos,
+    hoy: date,
+) -> list[CobroAprendido]:
+    """
+    Fuentes que no están en la lista y el motor puede seguir esperando: dejaron de entrar hace más de 50
+    días, o el último cobro entró tan corrido que ya no se les aprende la fecha. Se aprenden con lo
+    anterior, para poder preguntar por ellas. Solo lectura.
+    """
+    en_lista = {(f.moneda, id_texto(f.categoria_id), id_texto(f.subcategoria_id)) for f in filas}
+    en_lista |= {(ap.moneda, *ap.par) for ap in lista_ap}
+    for moneda, reparto in repartos.items():
+        en_lista |= {(moneda, *par) for par in reparto.par_por_id.values() if par is not None}
+    salida: list[CobroAprendido] = []
+    for moneda, por_par in datos_ing.por_moneda_par.items():
+        for par, cobros in por_par.items():
+            if not cobros or (moneda, *par) in en_lista:
+                continue
+            historia = sorted(cobros, key=lambda c: c[0])
+            if (hoy - historia[-1][0]).days > DIAS_DORMIDO:
+                continue
+            for sin_ultimos in range(min(3, len(historia))):
+                previa = historia[: len(historia) - sin_ultimos]
+                aprendidos = aprender_cobros({par: previa}, moneda, previa[-1][0])
+                if aprendidos:
+                    salida.extend(aprendidos)
+                    break
+    return salida
 
 
 def completar_nombres_catalogo(

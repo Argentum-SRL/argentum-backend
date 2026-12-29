@@ -95,6 +95,9 @@ class ConfiguracionNotificacion(Base):
     consejos_activo = Column(
         Boolean, default=True, server_default=text("true"), nullable=False
     )
+    preguntas_cobro_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
 
     # --- WHATSAPP: horario de envío ---
     whatsapp_hora_envio = Column(Integer, default=9, nullable=False)

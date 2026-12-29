@@ -1,6 +1,7 @@
 """Esquemas Pydantic de pedidos y respuestas para /cobros (paso S2)."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -20,6 +21,7 @@ EstadoCobro = Literal["activo", "terminado", "no_es_fijo"]
 OrigenCobro = Literal["persona", "app"]
 ModoMes = Literal["fijo", "cobro"]
 OpcionMes = Literal["cuando_cobro", "el_que_mas_paga", "siempre"]
+TipoPreguntaCobro = Literal["cobro", "cambio_monto", "cambio_fecha", "ofrecer_modo"]
 
 
 def _limpiar_nombre(valor: object) -> object:
@@ -135,6 +137,43 @@ class CobrosResponse(BaseModel):
     cobros: list[CobroOut]
     terminados: list[CobroOut]
     opciones: OpcionesCobros
+
+
+class PreguntaOut(BaseModel):
+    """Pregunta única sobre un cobro para mostrar al usuario."""
+
+    id: UUID
+    tipo: TipoPreguntaCobro
+    texto: str
+    detalle: str | None = None
+    botones: list[OpcionCobro]
+    varias: bool = False
+    opciones: list[OpcionCobro] = Field(default_factory=list)
+
+
+class RespuestaPreguntaIn(BaseModel):
+    """Respuesta del usuario a una pregunta de cobro."""
+
+    respuesta: str
+    marcados: list[str] = Field(default_factory=list)
+
+
+class AltaCobroOut(BaseModel):
+    """Datos precargados para abrir el alta de ingreso sin crear movimientos."""
+
+    categoria_id: UUID | None = None
+    subcategoria_id: UUID | None = None
+    moneda: MonedaCobro
+    billetera_id: UUID | None = None
+    fecha: date
+    nombre: str
+    ultima_vez: str | None = None
+
+
+class RespuestaPreguntaOut(BaseModel):
+    """Resultado de contestar una pregunta de cobro."""
+
+    alta: AltaCobroOut | None = None
 
 
 def opciones_cobros(reglas_nombre: dict[str, str]) -> OpcionesCobros:

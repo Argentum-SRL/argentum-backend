@@ -16,6 +16,7 @@ from app.services.cobros_aprender_service import (
     CobroAprendido,
     CobroSimple,
     ParFuente,
+    a_utc,
     aprender_cobros,
     son_parecidos,
 )
@@ -27,7 +28,6 @@ from app.services.cobros_dichos_service import (
     CobroConMeta,
     CobroDicho,
     SerieDicha,
-    a_utc,
     dia_de_orden_aprendido,
     dia_de_orden_dicho,
     dicho_desde_aprendido,
