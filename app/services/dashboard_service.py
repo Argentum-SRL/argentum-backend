@@ -264,12 +264,16 @@ def esperando_cobro(usuario: Usuario) -> bool:
 
 
 def fin_para_lo_que_viene(usuario: Usuario, hoy: date) -> date:
-    """Fin del ciclo para cuentas futuras: mientras espera el cobro, mira el mes que sigue."""
+    """Fin del ciclo para cuentas futuras: mientras espera el cobro, el del mes de siempre que ya empezó."""
     inicio, fin = get_ciclo_fechas(usuario, hoy)
-    hoy_real = hoy_argentina()
-    if esperando_cobro(usuario) and fin == hoy_real and inicio <= hoy <= fin:
-        return get_ciclo_fechas(usuario, fin + timedelta(days=1))[1]
-    return fin
+    if not (esperando_cobro(usuario) and fin == hoy_argentina() and inicio <= hoy <= fin):
+        return fin
+    # Se cuenta desde el día de siempre y no desde mañana: así no salta un mes por esperar mucho.
+    comienzo = siguiente_de_siempre(usuario, inicio + timedelta(days=MIN_DIAS_MES))
+    while True:
+        comienzo = siguiente_de_siempre(usuario, comienzo + timedelta(days=MIN_DIAS_MES))
+        if comienzo > hoy:
+            return comienzo - timedelta(days=1)
 
 
 def get_dashboard_resumen(

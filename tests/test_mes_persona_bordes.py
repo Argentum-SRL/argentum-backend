@@ -195,3 +195,17 @@ def test_un_cobro_viejo_cargado_tarde_no_mueve_meses_viejos(con_margen):
     assert (date(2026, 12, 5), "siempre") in antes
     con_margen.p.cobra((DIC, MILLON))
     assert con_margen.filas() == antes
+
+
+def test_esperando_mucho_no_suma_dos_cobros(db, monkeypatch):  # noqa: F811
+    """Cobra del 1 al 10 con el mes desde el 1: hasta el 17 falta un cobro, nunca dos."""
+    cobros = [(date(2026, m, 5), MILLON) for m in range(8, 12)]
+    rango = CobroDichoIn(forma="mes", desde_dia=1, hasta_dia=10, arranca_mes=True)
+    caso = Caso(db, monkeypatch, date(2026, 11, 20), cobros, [rango], siempre="1")
+    for dia in range(1, 18):
+        hoy = date(2026, 12, dia)
+        assert caso.dia(hoy) == (date(2026, 11, 5), hoy)
+        fin_de_mes = caso.p.fin_de_mes(hoy)
+        assert (fin_de_mes.fin_ciclo, fin_de_mes.ingreso_esperado) == (date(2026, 12, 31), MILLON)
+    assert caso.dia(date(2026, 12, 18)) == (date(2026, 12, 1), date(2026, 12, 31))
+    assert caso.p.esperado(date(2026, 12, 18)) == D("0")
