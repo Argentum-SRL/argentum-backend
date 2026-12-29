@@ -28,7 +28,7 @@ from app.services.cobros_esperados_service import (
 )
 from app.services.conciliacion_service import calcular_saldo_teorico
 from app.services.contrato_numero_service import ContratoNumero, cobertura_usuario
-from app.services.dashboard_service import get_ciclo_fechas
+from app.services.dashboard_service import fin_para_lo_que_viene, get_ciclo_fechas
 from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.frescura_service import Frescura, calcular_frescura
 from app.services.gasto_cotidiano_service import gasto_cotidiano
@@ -333,7 +333,8 @@ def calcular_fin_de_mes(
     fecha_ref = ref_final
 
     # 1. Fechas del ciclo actual
-    inicio_ciclo, fin_ciclo = get_ciclo_fechas(usuario, fecha_ref)
+    inicio_ciclo, _ = get_ciclo_fechas(usuario, fecha_ref)
+    fin_ciclo = fin_para_lo_que_viene(usuario, fecha_ref)
 
     # 2. Ingreso habitual y deducción del próximo cobro
     res_ingreso = obtener_ingreso_habitual(db, usuario, hoy=fecha_ref, moneda="ARS")

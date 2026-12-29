@@ -223,6 +223,12 @@ def actualizar_ciclo_financiero(
     else:
         usuario.ciclo_ajuste_direccion = datos.ciclo_ajuste_direccion
 
+    # Revisar comienzos de mes si sigue al cobro antes de reajustar presupuestos
+    from app.services.dashboard_service import sigue_al_cobro
+    if sigue_al_cobro(usuario):
+        from app.services import mes_persona_service
+        mes_persona_service.revisar(db, usuario, commit=False)
+
     # Reajustar períodos de presupuestos mensuales activos al nuevo ciclo financiero
     from app.services import presupuesto_service
     presupuesto_service.reajustar_periodos_por_cambio_de_ciclo(db, usuario, commit=False)
@@ -595,6 +601,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
         from app.models.deuda import Deuda, MovimientoDeuda
         from app.models.cobro_persona import CobroPersona
         from app.models.patron_persona import PatronPersona
+        from app.models.inicio_mes import InicioMes
 
         db.execute(
             update(CobroPersona)
@@ -626,6 +633,7 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             ConfiguracionNotificacion,
             CobroPersona,
             PatronPersona,
+            InicioMes,
             Transaccion,
             ImportacionResumen,
             TarjetaCredito,

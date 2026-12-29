@@ -185,6 +185,12 @@ class Usuario(Base):
         uselist=False,
         cascade="all, delete-orphan"
     )
+    inicios_mes = relationship(
+        "InicioMes",
+        viewonly=True,
+        order_by="InicioMes.fecha",
+        lazy="select",
+    )
 
     def __repr__(self) -> str:
         return (

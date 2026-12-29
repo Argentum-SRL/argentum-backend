@@ -55,6 +55,14 @@ def id_de_aprendido(usuario_id: UUID, clave: str) -> UUID:
     return uuid5(_NS_COBRO_APRENDIDO, f"{usuario_id}|{clave}")
 
 
+def _id_arranca_activo(filas: Sequence[CobroPersona]) -> UUID | None:
+    """Id de la fila activa que arranca el mes, o None si no hay."""
+    return next(
+        (f.id for f in filas if f.arranca_mes and f.estado == "activo"),
+        None,
+    )
+
+
 def aprendidos(
     db: Session,
     usuario: Usuario,
@@ -273,8 +281,15 @@ def resolver_principal(
     if ganador is None:
         return None
 
+    modo_antes = usuario.mes_modo
+    arrancaba_antes = _id_arranca_activo(filas)
     elegida = _aplicar_principal(db, usuario.id, ganador, filas)
     if elegida is not None:
+        from app.services import mes_persona_service
+
+        mes_persona_service.cambio_de_modo(
+            db, usuario, modo_antes, arrancaba_antes, hoy=ref_hoy, commit=False
+        )
         if commit:
             db.commit()
             db.refresh(elegida)
@@ -305,6 +320,8 @@ def _obtener_cobros_interno(
 
     cambio_estado = False
     elegida: CobroPersona | None = None
+    modo_antes_int: str | None = None
+    arrancaba_antes_int: UUID | None = None
     if necesita_revivir or ganador_prev is not None:
         if not ya_bloqueado:
             bloquear_usuario(db, usuario)
@@ -313,6 +330,8 @@ def _obtener_cobros_interno(
             completar_nombres_catalogo(db, filas, datos_ing)
             repartos = repartir_por_monedas(filas, datos_ing, ref_hoy)
 
+        modo_antes_int = usuario.mes_modo
+        arrancaba_antes_int = _id_arranca_activo(filas)
         cambio_estado = _revivir_terminados(db, filas, repartos)
         if cambio_estado:
             repartos = repartir_por_monedas(filas, datos_ing, ref_hoy)
@@ -339,6 +358,13 @@ def _obtener_cobros_interno(
                 )
                 agrupados = agrupar_partes(items)
 
+    if not ya_bloqueado and (cambio_estado or elegida is not None):
+        from app.services import mes_persona_service
+
+        mes_persona_service.cambio_de_modo(
+            db, usuario, modo_antes_int, arrancaba_antes_int, hoy=ref_hoy, commit=False
+        )
+
     if commit:
         db.commit()
     elif cambio_estado or elegida is not None:
@@ -359,9 +385,19 @@ def obtener_cobros(
 
 
 def _finalizar_respuesta(
-    db: Session, usuario: Usuario, ref_hoy: date, commit: bool
+    db: Session,
+    usuario: Usuario,
+    ref_hoy: date,
+    commit: bool,
+    modo_antes: str | None = None,
+    arrancaba_antes: UUID | None = None,
 ) -> CobrosResponse:
     resp = _obtener_cobros_interno(db, usuario, ref_hoy, commit=False, ya_bloqueado=True)
+    from app.services import mes_persona_service
+
+    mes_persona_service.cambio_de_modo(
+        db, usuario, modo_antes, arrancaba_antes, hoy=ref_hoy, commit=False
+    )
     if commit:
         db.commit()
     else:
@@ -443,7 +479,10 @@ def guardar_forma(
             )
 
     bloquear_usuario(db, usuario)
+    db.refresh(usuario, attribute_names=["mes_modo"])
     filas_previas = cargar_filas_usuario(db, usuario.id)
+    modo_antes = usuario.mes_modo
+    arrancaba_antes = _id_arranca_activo(filas_previas)
     ahora = ahora_para_usuario(filas_previas)
 
     activos_ids = [f.id for f in filas_previas if f.estado == "activo"]
@@ -496,7 +535,9 @@ def guardar_forma(
     usuario.mes_modo = nuevo_mes_modo
     db.flush()
     ref_hoy = hoy or hoy_argentina()
-    return _finalizar_respuesta(db, usuario, ref_hoy, commit)
+    return _finalizar_respuesta(
+        db, usuario, ref_hoy, commit, modo_antes=modo_antes, arrancaba_antes=arrancaba_antes
+    )
 
 
 def editar_cobro(
@@ -510,6 +551,8 @@ def editar_cobro(
     """Edita un cobro (crea su fila si era aprendido) y devuelve el listado actualizado."""
     ref_hoy = hoy or hoy_argentina()
     _, filas, _, repartos, sueltos_por_id = _preparar_escritura(db, usuario, ref_hoy)
+    modo_antes = usuario.mes_modo
+    arrancaba_antes = _id_arranca_activo(filas)
 
     fila = next((f for f in filas if f.id == cobro_id), None)
     ap_origen = None if fila is not None else sueltos_por_id.get(cobro_id)
@@ -669,7 +712,9 @@ def editar_cobro(
     if toco_cambiado_en:
         fila.actualizado_en = ahora
     db.flush()
-    return _finalizar_respuesta(db, usuario, ref_hoy, commit)
+    return _finalizar_respuesta(
+        db, usuario, ref_hoy, commit, modo_antes=modo_antes, arrancaba_antes=arrancaba_antes
+    )
 
 
 def juntar_cobros(
@@ -686,6 +731,8 @@ def juntar_cobros(
 
     ref_hoy = hoy or hoy_argentina()
     _, filas, _, _, sueltos_por_id = _preparar_escritura(db, usuario, ref_hoy)
+    modo_antes = usuario.mes_modo
+    arrancaba_antes = _id_arranca_activo(filas)
     filas_por_id = {f.id: f for f in filas}
 
     monedas: set[str] = set()
@@ -749,7 +796,9 @@ def juntar_cobros(
         principal.arranca_mes = True
         db.flush()
 
-    return _finalizar_respuesta(db, usuario, ref_hoy, commit)
+    return _finalizar_respuesta(
+        db, usuario, ref_hoy, commit, modo_antes=modo_antes, arrancaba_antes=arrancaba_antes
+    )
 
 
 def separar_cobro(
@@ -764,6 +813,8 @@ def separar_cobro(
     bloquear_usuario(db, usuario)
     db.refresh(usuario, attribute_names=["mes_modo"])
     filas = cargar_filas_usuario(db, usuario.id)
+    modo_antes = usuario.mes_modo
+    arrancaba_antes = _id_arranca_activo(filas)
     fila = next((f for f in filas if f.id == cobro_id), None)
 
     if fila is None:
@@ -791,4 +842,6 @@ def separar_cobro(
     if fila.junto_con_id is not None:
         fila.junto_con_id = None
     db.flush()
-    return _finalizar_respuesta(db, usuario, ref_hoy, commit)
+    return _finalizar_respuesta(
+        db, usuario, ref_hoy, commit, modo_antes=modo_antes, arrancaba_antes=arrancaba_antes
+    )

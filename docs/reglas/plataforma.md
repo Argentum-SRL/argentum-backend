@@ -15,6 +15,7 @@ Plan vigente (único): Project de Claude.ai, claude/PLAN_VIGENTE_12-11.md (versi
 ### Base de datos
 - Las migraciones se aplican a mano a producción antes del push; Railway corre "alembic upgrade head" al deployar.
 - `cobros_persona` y `patrones_persona` (S2, migración `b5d7f9a1c3e6`): `cobros_persona` guarda lo que la persona declaró o corrigió sobre sus cobros (con RLS y borrado en `eliminar_usuario`). `patrones_persona` guarda lo aprendido por tema y clave (con RLS y borrado en `eliminar_usuario`, escrito solo por `patrones_persona_service`): se puede borrar entera y se rehace sola desde los movimientos sin perder nada ni frenar el alta de ingresos.
+- `inicios_mes` (S3, migración `c6e8a0b2d4f7`): guarda cada comienzo de mes de quien elige que su mes arranque cuando cobra (`origen` `'cobro'`, `'siempre'` o `'persona'`, `transaccion_id` opcional, con RLS y borrado en `eliminar_usuario`).
 
 ### PC, copia local y producción (fase_v3_entorno_local)
 - **Modo PC (app/core/entorno.py)**: Fuera de Railway, Settings rechaza bases que no sean locales salvo ARGENTUM_PRODUCCION_CONFIRMADA=1; apaga envíos reales (WhatsApp, Resend, SMTP) y tareas automáticas (ENABLE_SCHEDULER=False); fija ES_MODO_PC=True.

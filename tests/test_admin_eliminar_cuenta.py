@@ -761,3 +761,99 @@ def test_admin_elimina_cuenta_con_cobros_y_patrones_sin_tocar_los_de_otro(
     assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
     assert _quedan_cobros(db_session, del_target) == (False, False, False)
     assert _quedan_cobros(db_session, del_admin) == (True, True, True)
+
+
+# ---------------------------------------------------------------------------
+# S3: inicios_mes (incluyendo vínculo opcional con una transacción)
+# ---------------------------------------------------------------------------
+
+def _inicios_mes_de(db_session, usuario_id) -> dict:
+    """Crea una billetera, un ingreso y dos filas en inicios_mes para la cuenta."""
+    from app.models.inicio_mes import InicioMes
+
+    cuenta = Billetera(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        nombre="Banco S3",
+        moneda=Moneda.ARS,
+        saldo_inicial=Decimal("0"),
+        saldo_actual=Decimal("0"),
+        tipo_cuenta=TipoCuenta.DIA_A_DIA,
+    )
+    db_session.add(cuenta)
+    db_session.flush()
+    tx = Transaccion(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        tipo=TipoTransaccion.INGRESO,
+        monto=Decimal("1000000"),
+        moneda=Moneda.ARS,
+        fecha=date(2026, 12, 4),
+        descripcion="Sueldo",
+        billetera_id=cuenta.id,
+        origen=OrigenTransaccion.MANUAL,
+        metodo_pago=MetodoPago.TRANSFERENCIA,
+    )
+    db_session.add(tx)
+    db_session.flush()
+    ini_cobro = InicioMes(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        fecha=date(2026, 12, 4),
+        origen="cobro",
+        transaccion_id=tx.id,
+    )
+    ini_siempre = InicioMes(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        fecha=date(2026, 11, 5),
+        origen="siempre",
+    )
+    db_session.add_all([ini_cobro, ini_siempre])
+    db_session.flush()
+    return {"cobro": ini_cobro.id, "siempre": ini_siempre.id}
+
+
+def _quedan_inicios(db_session, ids: dict) -> tuple[bool, bool]:
+    from app.models.inicio_mes import InicioMes
+
+    db_session.expire_all()
+    return (
+        db_session.scalar(select(InicioMes).where(InicioMes.id == ids["cobro"])) is not None,
+        db_session.scalar(select(InicioMes).where(InicioMes.id == ids["siempre"])) is not None,
+    )
+
+
+def test_admin_elimina_cuenta_con_inicios_mes_sin_tocar_los_de_otro(
+    db_session, client, monkeypatch
+):
+    admin = _admin("admin_inicios@argentum.app")
+    target = Usuario(
+        id=uuid4(),
+        email="inicios_s3@argentum.app",
+        nombre="Lucía",
+        apellido="Inicios",
+        password_hash=get_password_hash("UserPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, target])
+    db_session.flush()
+    del_target = _inicios_mes_de(db_session, target.id)
+    del_admin = _inicios_mes_de(db_session, admin.id)
+    db_session.commit()
+    target_id = target.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{target_id}",
+        json={"email_confirmacion": "inicios_s3@argentum.app", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 200, res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
+    assert _quedan_inicios(db_session, del_target) == (False, False)
+    assert _quedan_inicios(db_session, del_admin) == (True, True)

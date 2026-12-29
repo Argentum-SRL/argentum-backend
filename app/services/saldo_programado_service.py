@@ -13,7 +13,11 @@ from app.core.database import SessionLocal
 from app.core.job_lock import intentar_tomar_lock_job, liberar_lock_job
 from app.models.notificacion import TipoNotificacion, NivelNotificacion
 from app.models.transaccion import Transaccion, TipoTransaccion, OrigenTransaccion
-from app.services import apartado_proposito_service, cuotas_sin_tarjeta_service
+from app.services import (
+    apartado_proposito_service,
+    cuotas_sin_tarjeta_service,
+    mes_persona_service,
+)
 from app.services.definiciones_service import cond_sin_padre_cuotas
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services.notificacion_service import (
@@ -132,6 +136,15 @@ def _job_aplicar_movimientos_con_fecha_llegada(db: Optional[Session] = None) -> 
             )
             return 0
         lock_adquirido = True
+
+        # S3: revisa comienzos de mes y adelantos antes de debitar lo que vence hoy
+        try:
+            mes_persona_service.revisar_todos(db)
+        except Exception as exc:
+            logger.warning(
+                "No se pudo revisar inicios de mes en el job diario: %s",
+                type(exc).__name__,
+            )
 
         aplicados = aplicar_movimientos_con_fecha_llegada(db)
         # D-AP: cada día se vuelve a deducir para qué es cada apartado

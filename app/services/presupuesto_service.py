@@ -496,6 +496,11 @@ def asegurar_periodo(
     if periodo is not None:
         return periodo
 
+    from app.services.presupuesto_mes_service import acomodar_si_sigue_cobro
+    periodo = acomodar_si_sigue_cobro(db, presupuesto, hoy, usuario=usuario)
+    if periodo is not None:
+        return periodo
+
     debe_crear = crear_siempre or (
         presupuesto.estado == EstadoPresupuesto.ACTIVO
         and presupuesto.renovacion == RenovacionPresupuesto.AUTOMATICA
@@ -1211,6 +1216,10 @@ def reajustar_periodos_por_cambio_de_ciclo(
     """
     if hoy is None:
         hoy = hoy_argentina()
+
+    from app.services.presupuesto_mes_service import reajustar_si_tiene_filas
+    if reajustar_si_tiene_filas(db, usuario, hoy, commit=commit):
+        return
 
     from app.services.dashboard_service import get_ciclo_fechas
     ciclo_inicio, ciclo_fin = get_ciclo_fechas(usuario, hoy)

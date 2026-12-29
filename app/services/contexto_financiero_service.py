@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.usuario import Usuario, Moneda
 from app.models.billetera import Billetera, EstadoBilletera
-from app.services.dashboard_service import get_ciclo_fechas
+from app.services.dashboard_service import fin_para_lo_que_viene
 from app.services.definiciones_service import es_plata_para_gastar
 from app.services.pagos_proximos_service import calcular_disponible_libre
 from app.utils.fecha import hoy_argentina
@@ -23,7 +23,7 @@ def _calcular_saldo_disponible_sync(
         raise ValueError(f"Usuario {usuario_id} no encontrado")
 
     hoy = hoy_argentina()
-    _fecha_inicio_curr, fecha_fin_curr = get_ciclo_fechas(usuario, hoy)
+    fecha_fin_curr = fin_para_lo_que_viene(usuario, hoy)
 
     # Si se pasa wallets_override, sumar solo cuentas activas con plata para gastar
     if wallets_override is not None:

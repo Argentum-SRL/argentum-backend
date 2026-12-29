@@ -48,7 +48,7 @@ from app.services.cobros_reparto_service import (
     quitar_terminados_de_techo,
     resolver_reparto,
 )
-from app.services.dashboard_service import get_ciclo_fechas
+from app.services.dashboard_service import get_ciclo_de_siempre
 from app.services.definiciones_service import cond_plata_para_gastar, condicion_ingreso
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.ingreso_habitual_service import (
@@ -638,7 +638,7 @@ def inicios_de_ciclo(usuario: Usuario, desde: date, hasta: date) -> list[date]:
     inicios: list[date] = []
     fecha = desde
     while fecha <= hasta:
-        inicio, fin = get_ciclo_fechas(usuario, fecha)
+        inicio, fin = get_ciclo_de_siempre(usuario, fecha)
         if desde <= inicio <= hasta:
             inicios.append(inicio)
         fecha = fin + timedelta(days=1)

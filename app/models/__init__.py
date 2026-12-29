@@ -50,11 +50,13 @@ from app.models.meta_cuenta import MetaCuenta
 from app.models.deuda import Deuda, MovimientoDeuda
 from app.models.cobro_persona import CobroPersona
 from app.models.patron_persona import PatronPersona
+from app.models.inicio_mes import InicioMes
 
 __all__ = [
     "AccionAdmin",
     "CobroPersona",
     "PatronPersona",
+    "InicioMes",
     "Deuda",
     "MovimientoDeuda",
     "Contenedor",

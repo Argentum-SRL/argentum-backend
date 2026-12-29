@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 import calendar
 import logging
 from datetime import date, timedelta
@@ -11,7 +12,9 @@ from fastapi import HTTPException
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.exc import DetachedInstanceError
 
+from app.core.config import settings
 from app.utils.fecha import hoy_argentina
 from app.models.usuario import Usuario, CicloTipo, Moneda
 from app.models.billetera import Billetera, EstadoBilletera
@@ -123,7 +126,10 @@ def calcular_inicio_ciclo_para_mes_ancla(usuario: Usuario, anio: int, mes: int) 
         return date(anio, mes, 1)
 
 
-def get_ciclo_fechas(usuario: Usuario, hoy: date) -> tuple[date, date]:
+MIN_DIAS_MES = 16
+
+
+def get_ciclo_de_siempre(usuario: Usuario, hoy: date) -> tuple[date, date]:
     """
     Calcula fecha_inicio y fecha_fin del ciclo al que pertenece 'hoy'.
     Basado en el modelo conceptual de Mes Ancla para garantizar rangos válidos,
@@ -167,6 +173,103 @@ def get_ciclo_fechas(usuario: Usuario, hoy: date) -> tuple[date, date]:
     ini_bot = calcular_inicio_ciclo_para_mes_ancla(usuario, m_bot.year, m_bot.month)
     ini_bot_next = calcular_inicio_ciclo_para_mes_ancla(usuario, m_bot_next.year, m_bot_next.month)
     return ini_bot, ini_bot_next - timedelta(days=1)
+
+
+def siguiente_de_siempre(usuario: Usuario, desde: date) -> date:
+    """Devuelve el primer comienzo de siempre con fecha mayor o igual a `desde`."""
+    base = desde.replace(day=1)
+    sin_ciclo = not usuario.ciclo_tipo or not usuario.ciclo_valor
+    candidatas: list[date] = []
+    for delta in (-1, 0, 1, 2):
+        ancla = base + relativedelta(months=delta)
+        ini = (
+            date(ancla.year, ancla.month, 1)
+            if sin_ciclo
+            else calcular_inicio_ciclo_para_mes_ancla(usuario, ancla.year, ancla.month)
+        )
+        if ini >= desde:
+            candidatas.append(ini)
+    if candidatas:
+        return min(candidatas)
+    ancla = base + relativedelta(months=3)
+    return (
+        date(ancla.year, ancla.month, 1)
+        if sin_ciclo
+        else calcular_inicio_ciclo_para_mes_ancla(usuario, ancla.year, ancla.month)
+    )
+
+
+def sigue_al_cobro(usuario: Usuario) -> bool:
+    """True si la función está prendida y la persona eligió seguir al cobro."""
+    return bool(settings.MES_SIGUE_COBRO) and getattr(usuario, "mes_modo", "fijo") == "cobro"
+
+
+def _filas_de_mes(usuario: Usuario) -> tuple[date, ...]:
+    """Fechas ordenadas de inicios_mes de la persona (vacía si está apagado o sin filas)."""
+    if not settings.MES_SIGUE_COBRO:
+        return ()
+    try:
+        filas = getattr(usuario, "inicios_mes", None)
+    except DetachedInstanceError:
+        if getattr(usuario, "mes_modo", "fijo") == "cobro":
+            raise
+        return ()
+    if not filas:
+        return ()
+    return tuple(sorted(f.fecha for f in filas))
+
+
+def get_ciclo_fechas(usuario: Usuario, hoy: date) -> tuple[date, date]:
+    """Calcula fecha_inicio y fecha_fin del ciclo al que pertenece `hoy`."""
+    filas = _filas_de_mes(usuario)
+    if not filas:
+        return get_ciclo_de_siempre(usuario, hoy)
+
+    f0 = filas[0]
+    if hoy < f0:
+        ultimo_ini, _ = get_ciclo_de_siempre(usuario, f0 - timedelta(days=1))
+        if (f0 - ultimo_ini).days < MIN_DIAS_MES:
+            corte_ini, _ = get_ciclo_de_siempre(usuario, ultimo_ini - timedelta(days=1))
+        else:
+            corte_ini = ultimo_ini
+        if hoy >= corte_ini:
+            return corte_ini, f0 - timedelta(days=1)
+        return get_ciclo_de_siempre(usuario, hoy)
+
+    idx = bisect_right(filas, hoy) - 1
+    if idx < len(filas) - 1:
+        return filas[idx], filas[idx + 1] - timedelta(days=1)
+
+    inicio = filas[-1]
+    s = siguiente_de_siempre(usuario, inicio + timedelta(days=MIN_DIAS_MES))
+    if sigue_al_cobro(usuario):
+        hoy_real = hoy_argentina()
+        if s <= hoy_real:
+            s = hoy_real + timedelta(days=1)
+    while hoy >= s:
+        inicio = s
+        s = siguiente_de_siempre(usuario, inicio + timedelta(days=MIN_DIAS_MES))
+    return inicio, s - timedelta(days=1)
+
+
+def esperando_cobro(usuario: Usuario) -> bool:
+    """True si el mes sigue al cobro, hay filas y ya llegó el día de siempre sin cobro."""
+    if not sigue_al_cobro(usuario):
+        return False
+    filas = _filas_de_mes(usuario)
+    if not filas:
+        return False
+    s = siguiente_de_siempre(usuario, filas[-1] + timedelta(days=MIN_DIAS_MES))
+    return s <= hoy_argentina()
+
+
+def fin_para_lo_que_viene(usuario: Usuario, hoy: date) -> date:
+    """Fin del ciclo para cuentas futuras: mientras espera el cobro, mira el mes que sigue."""
+    inicio, fin = get_ciclo_fechas(usuario, hoy)
+    hoy_real = hoy_argentina()
+    if esperando_cobro(usuario) and fin == hoy_real and inicio <= hoy <= fin:
+        return get_ciclo_fechas(usuario, fin + timedelta(days=1))[1]
+    return fin
 
 
 def get_dashboard_resumen(
@@ -273,7 +376,7 @@ def get_dashboard_resumen(
 
 
     # --- Próximos Pagos y Disponible Libre (Ciclo actual canónico del usuario) ---
-    fecha_inicio_ciclo_act, fecha_fin_ciclo_act = get_ciclo_fechas(usuario, hoy)
+    fecha_fin_ciclo_act = fin_para_lo_que_viene(usuario, hoy)
 
     proximos_pagos_completos = pagos_proximos_service.listar_pagos_proximos(
         db=db,

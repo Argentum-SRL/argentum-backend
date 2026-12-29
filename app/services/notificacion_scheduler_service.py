@@ -706,8 +706,9 @@ def _job_resumen_cierre_ciclo(db_session_factory):
         lock_adquirido = True
         from app.models.transaccion import Transaccion
         from app.models.categoria import Categoria
-        from app.services.dashboard_service import get_ciclo_fechas
+        from app.services.dashboard_service import get_ciclo_fechas, sigue_al_cobro
         from app.services.definiciones_service import condicion_gasto, condicion_ingreso
+        from app.services.mes_persona_service import mes_cerrado_para_avisar
 
         hoy = hoy_argentina()
         ayer = hoy - timedelta(days=1)
@@ -728,19 +729,26 @@ def _job_resumen_cierre_ciclo(db_session_factory):
 
         for usuario in usuarios:
             try:
-                # Verificar si ayer fue el último día del ciclo del usuario
-                fecha_inicio, fecha_fin = get_ciclo_fechas(usuario, ayer)
-                if fecha_fin != ayer:
-                    continue
+                usa_cobro = sigue_al_cobro(usuario)
+                if usa_cobro:
+                    cerrado = mes_cerrado_para_avisar(db, usuario, hoy)
+                    if cerrado is None:
+                        continue
+                    fecha_inicio, fecha_fin = cerrado
+                else:
+                    # Verificar si ayer fue el último día del ciclo del usuario
+                    fecha_inicio, fecha_fin = get_ciclo_fechas(usuario, ayer)
+                    if fecha_fin != ayer:
+                        continue
 
-                # Verificar que no mandamos este resumen ya hoy
-                ya_enviado = db.query(Notificacion).filter(
-                    Notificacion.usuario_id == usuario.id,
-                    Notificacion.tipo == TipoNotificacion.RESUMEN_CICLO,
-                    Notificacion.created_at >= datetime.now(timezone.utc) - timedelta(hours=24),
-                ).first()
-                if ya_enviado:
-                    continue
+                    # Verificar que no mandamos este resumen ya hoy
+                    ya_enviado = db.query(Notificacion).filter(
+                        Notificacion.usuario_id == usuario.id,
+                        Notificacion.tipo == TipoNotificacion.RESUMEN_CICLO,
+                        Notificacion.created_at >= datetime.now(timezone.utc) - timedelta(hours=24),
+                    ).first()
+                    if ya_enviado:
+                        continue
 
                 # Calcular totales del ciclo cerrado separados por moneda
                 ingresos_ars = float(db.query(func.sum(Transaccion.monto)).filter(
@@ -819,6 +827,8 @@ def _job_resumen_cierre_ciclo(db_session_factory):
                     "balance": str_balance,
                     "top_categoria": cat_top.nombre if cat_top else "Varios",
                 }
+                if usa_cobro:
+                    datos_template["mes_inicio"] = fecha_inicio.isoformat()
 
                 from app.services.notificacion_service import obtener_configuracion, resolver_canales_notificacion
                 config = obtener_configuracion(db, usuario.id)
