@@ -245,3 +245,25 @@ def test_la_segunda_respuesta_a_la_misma_pregunta_no_cambia_nada(db, monkeypatch
         )
     assert _espera(db, monkeypatch, p, dia, 9) == [(date(2026, 12, 5), MILLON)]
     assert _pregunta(db, monkeypatch, p, date(2026, 12, 11)) is not None
+
+
+def test_cuales_te_entraron_con_tres_cobros(db, monkeypatch):  # noqa: F811
+    """Tres cobros de la misma semana: marca uno y los otros dos se siguen esperando."""
+    p = _persona(db, monkeypatch, dia=1, monto=D("300000"))
+    _cobros(db, monkeypatch, p, 3, "200000", sub="Bonos y extras")
+    _cobros(db, monkeypatch, p, 5, "400000", sub=CHANGAS)
+    dia = date(2026, 12, 7)
+    db.add(AjusteSaldo(
+        billetera_id=p.cuenta.id, monto=D("400000"), absorbido=D("0"),
+        saldo_anterior=D("0"), saldo_declarado=D("400000"), fecha=dia,
+    ))
+    db.commit()
+    pregunta = _pregunta(db, monkeypatch, p, dia)
+    assert [o.texto for o in pregunta.opciones] == [
+        "Sueldo, 1/12: $300.000", "Bonos y extras, 3/12: $200.000",
+        "Freelance y changas, 5/12: $400.000",
+    ]
+    _contesta(db, monkeypatch, p, dia, "marcados", [pregunta.opciones[2].valor])
+    assert _espera(db, monkeypatch, p, dia, 20) == [
+        (date(2026, 12, 1), D("300000")), (date(2026, 12, 3), D("200000")),
+    ]

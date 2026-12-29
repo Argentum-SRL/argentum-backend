@@ -811,16 +811,15 @@ def buscar_ofrecer_modo(
     return mayor, texto, detalle
 
 
-def motivo_sin_pendiente(ctx: ContextoPreguntas, clave: str) -> str:
-    """Por qué ya no se puede contestar: entró plata de esa fuente, o el cobro cambió."""
+def entro_plata_desde(ctx: ContextoPreguntas, clave: str) -> bool:
+    """True si desde la fecha de `clave` hay algún cobro anotado de esa fuente."""
     leida = leer_clave(clave)
     if leida is not None:
         moneda, par, fecha = leida
         desde = fecha - timedelta(days=_DIAS_AJUSTE_LISTA)
         cobros = ctx.datos_ing.por_moneda_par.get(moneda, {}).get(par, ())
-        if any(f >= desde for f, _ in cobros):
-            return "Ese cobro ya está anotado."
-    return "Esa pregunta ya no está."
+        return any(f >= desde for f, _ in cobros)
+    return False
 
 
 def pendiente_de_clave(

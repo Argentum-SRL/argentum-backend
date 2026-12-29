@@ -66,14 +66,14 @@ def texto_factura_vence(
 def _cola_vencidos(vencidos: Mapping[str, Monto] | None) -> str:
     """Agrega lo vencido al final de N6 si hay saldo atrasado de resúmenes anteriores."""
     if not vencidos:
-        return "."
+        return ""
     positivos = {
         m: v for m, v in vencidos.items() if v is not None and Decimal(str(v)) > 0
     }
     if not positivos:
-        return "."
+        return ""
     venc_fmt = formatear_montos(positivos, con_decimales=False)
-    return f" y te quedan {venc_fmt} vencidos." if venc_fmt else "."
+    return f" y te quedan {venc_fmt} vencidos" if venc_fmt else ""
 
 
 def texto_resumen_tarjeta_vence(
@@ -87,7 +87,7 @@ def texto_resumen_tarjeta_vence(
     return (
         f"El resumen de tu {tarjeta_nombre} "
         f"cierra el {fecha_dm(fecha_cierre)} "
-        f"y vence el {fecha_dm(fecha_vencimiento)}{cola}"
+        f"y vence el {fecha_dm(fecha_vencimiento)}{cola}."
     )
 
 
@@ -107,7 +107,7 @@ def texto_resumen_tarjeta_vence_hoy(
     """N6, el día del vencimiento (7.1 T5): con lo que hay que pagar."""
     monto_fmt = _monto_del_resumen(monto, moneda)
     cola = _cola_vencidos(vencidos)
-    return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}{cola}"
+    return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}{cola}."
 
 
 def texto_cuota_sin_tarjeta_vence(

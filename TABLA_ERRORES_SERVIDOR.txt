@@ -565,3 +565,15 @@ DÓNDE: app/services/cobros_persona_service.py:612
 VIEJO: (nuevo, 29/12/2026)
 NUEVO: Ese cobro no está junto con otro.
 DÓNDE: app/services/cobros_persona_service.py:678, app/services/cobros_persona_service.py:686
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Esa pregunta ya no está.
+DÓNDE: app/services/preguntas_cobro_service.py:410, app/services/preguntas_cobro_service.py:433, app/services/preguntas_cobro_service.py:495, app/services/preguntas_cobro_service.py:543, app/services/preguntas_cobro_service.py:569
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí una de las opciones.
+DÓNDE: app/services/preguntas_cobro_service.py:386, app/services/preguntas_cobro_service.py:456
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ese cobro ya está anotado.
+DÓNDE: app/services/preguntas_cobro_service.py:451, app/services/preguntas_cobro_service.py:494

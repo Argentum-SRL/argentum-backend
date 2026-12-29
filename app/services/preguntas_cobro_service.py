@@ -41,8 +41,8 @@ from app.services.preguntas_cobro_detectar_service import (
     candidato_lista_saldo,
     cargar_contexto,
     emparejar_item,
+    entro_plata_desde,
     esta_abierta,
-    motivo_sin_pendiente,
     pendiente_de_clave,
     pendientes_moneda,
 )
@@ -490,7 +490,9 @@ def responder(
     elif fila.tipo == "cobro":
         encontrado = pendiente_de_clave(db, usuario, ctx, fila.clave, ref_hoy)
         if encontrado is None:
-            raise HTTPException(status_code=409, detail=motivo_sin_pendiente(ctx, fila.clave))
+            if entro_plata_desde(ctx, fila.clave):
+                raise HTTPException(status_code=409, detail="Ese cobro ya está anotado.")
+            raise HTTPException(status_code=409, detail="Esa pregunta ya no está.")
         mon, pend, item, principal, partes = encontrado
 
         volver = (
