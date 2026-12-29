@@ -114,7 +114,12 @@ def post_ciclo_financiero(
         current_user.ciclo_ajuste_direccion = body.ciclo_ajuste_direccion
 
     if body.saltear:
-        current_user.mes_modo = "fijo"
+        cobros_persona_service.guardar_forma(
+            db,
+            current_user,
+            CobrosFormaRequest(cobros=[], mes="siempre"),
+            commit=False,
+        )
     elif body.cobros is not None:
         cobros_persona_service.guardar_forma(
             db,

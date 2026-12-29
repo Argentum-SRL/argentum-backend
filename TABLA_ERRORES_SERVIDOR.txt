@@ -529,3 +529,39 @@ DÓNDE: app/main.py (manejadores de errores)
 VIEJO: Error en la solicitud.
 NUEVO: No se pudo hacer el pedido. Probá de nuevo.
 DÓNDE: app/main.py (manejadores de errores)
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí qué día cobrás.
+DÓNDE: app/services/cobros_persona_service.py:78, app/services/cobros_persona_service.py:90, app/services/cobros_persona_service.py:94, app/services/cobros_persona_service.py:102, app/services/cobros_persona_service.py:111, app/services/cobros_persona_service.py:128, app/services/cobros_persona_service.py:132
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí desde qué día y hasta qué día.
+DÓNDE: app/services/cobros_persona_service.py:81, app/services/cobros_persona_service.py:114
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: El día tiene que ser del 1 al 31.
+DÓNDE: app/services/cobros_persona_service.py:86, app/services/cobros_persona_service.py:105, app/services/cobros_persona_service.py:119
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí con qué cobro arranca tu mes.
+DÓNDE: app/services/cobros_persona_service.py:369, app/services/cobros_persona_service.py:377
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Con ese cobro no puede arrancar tu mes. Elegí otro.
+DÓNDE: app/services/cobros_persona_service.py:383, app/services/cobros_persona_service.py:472, app/services/cobros_persona_service.py:483, app/services/cobros_persona_service.py:629
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ese cobro ya no existe.
+DÓNDE: app/services/cobros_persona_service.py:435, app/services/cobros_persona_service.py:608, app/services/cobros_persona_service.py:681
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí dos cobros para juntar.
+DÓNDE: app/services/cobros_persona_service.py:596
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Solo se pueden juntar cobros en la misma moneda.
+DÓNDE: app/services/cobros_persona_service.py:612
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ese cobro no está junto con otro.
+DÓNDE: app/services/cobros_persona_service.py:678, app/services/cobros_persona_service.py:686

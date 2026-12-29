@@ -83,7 +83,7 @@ class CicloFinancieroRequest(BaseModel):
             copia["ciclo_valor"] = "1"
             return copia
 
-        from app.services.cobros_dichos_service import dia_de_siempre
+        from app.services.cobros_textos_service import dia_de_siempre
 
         lista = cobros if isinstance(cobros, list) else []
         mes = copia.get("mes")

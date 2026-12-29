@@ -29,13 +29,13 @@ from app.services import (
     dias_habiles_service,
     transaccion_service,
 )
-from app.services.cobros_dichos_service import (
+from app.services.cobros_aprender_service import (
     CobroAprendido,
     aprendido_a_datos,
     datos_a_aprendido,
-    estimados_sin_decir,
-    texto_de_cobro,
 )
+from app.services.cobros_dichos_service import estimados_sin_decir
+from app.services.cobros_textos_service import texto_de_cobro
 from app.services.cobros_esperados_service import cobros_pendientes, techo_de_cobros
 from app.services.dashboard_service import get_date_by_rule
 from app.services.fin_de_mes_textos import textos_tarjeta

@@ -280,6 +280,51 @@ def test_alta_sin_ciclo_ni_cobros_sigue_siendo_422(api):
     assert resp.status_code == 422
 
 
+def test_alta_con_cobros_y_despues_saltear_borra_activos(api):
+    """Guardar cobros en el alta y luego tocar 'Ahora no' borra activos y deja ciclo día 1."""
+    client, estado, db = api
+    u = _nuevo_usuario(db, "saltear_despues@test.com", onboarding_completo=False)
+    estado["user"] = u
+
+    r1 = client.post(
+        "/onboarding/ciclo-financiero",
+        json={"cobros": [{"forma": "mes", "regla": "5"}], "mes": "cuando_cobro"},
+    )
+    assert r1.status_code == 200, r1.text
+    db.refresh(u)
+    assert u.mes_modo == "cobro"
+    assert u.ciclo_valor == "5"
+    assert (
+        len(
+            db.execute(
+                select(CobroPersona).where(
+                    CobroPersona.usuario_id == u.id, CobroPersona.estado == "activo"
+                )
+            )
+            .scalars()
+            .all()
+        )
+        == 1
+    )
+
+    r2 = client.post("/onboarding/ciclo-financiero", json={"saltear": True})
+    assert r2.status_code == 200, r2.text
+    db.refresh(u)
+    assert u.mes_modo == "fijo"
+    assert u.ciclo_tipo == CicloTipo.DIA_FIJO
+    assert u.ciclo_valor == "1"
+    activos = (
+        db.execute(
+            select(CobroPersona).where(
+                CobroPersona.usuario_id == u.id, CobroPersona.estado == "activo"
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert activos == []
+
+
 # ------------------------------------------------------------------------------
 # Errores exactos, aislamiento entre personas y cero montos fuera de monto_texto
 # ------------------------------------------------------------------------------

@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.models.ajuste_saldo import AjusteSaldo
 from app.models.billetera import Billetera
+from app.models.categoria import Categoria
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
@@ -40,8 +41,12 @@ from app.services.cobros_dichos_service import (
     estimados_sin_decir,
     pendientes_de_dichos,
     quitar_cobros_multiconjunto,
+    tiene_fecha,
+)
+from app.services.cobros_reparto_service import (
+    nivel_de_fuente,
     quitar_terminados_de_techo,
-    resolver_dichos_motor,
+    resolver_reparto,
 )
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import cond_plata_para_gastar, condicion_ingreso
@@ -777,9 +782,11 @@ def techo_de_cobros(
             Transaccion.monto,
             Transaccion.categoria_id,
             Transaccion.subcategoria_id,
+            Categoria.nombre,
             Subcategoria.nombre,
             Transaccion.fecha_creacion,
         )
+        .outerjoin(Categoria, Transaccion.categoria_id == Categoria.id)
         .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
         .filter(cond)
         .all()
@@ -787,7 +794,8 @@ def techo_de_cobros(
 
     cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
     cobros_meta_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal, Any]]] = {}
-    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre, fc in filas:
+    niveles: dict[tuple[str | None, str | None], int] = {}
+    for f_raw, m_raw, cat_id, subcat_id, cat_nombre, subcat_nombre, fc in filas:
         if (subcat_nombre or "").strip().lower() == "aguinaldo":
             continue
         fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
@@ -796,11 +804,14 @@ def techo_de_cobros(
         cobros_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
         if tiene_terminados:
             cobros_meta_por_par.setdefault(par, []).append((fecha_tx, monto_tx, fc))
+            if par not in niveles:
+                niveles[par] = nivel_de_fuente(cat_nombre, subcat_nombre)
 
     if tiene_terminados:
-        cobros_por_par = quitar_terminados_de_techo(
-            dichos, cobros_por_par, cobros_meta_por_par, moneda_str, hoy, hasta
+        reparto = resolver_reparto(
+            dichos, cobros_meta_por_par, niveles, moneda_str, hoy, hasta
         )
+        cobros_por_par = quitar_terminados_de_techo(dichos, cobros_por_par, reparto)
 
     return sum(
         (
@@ -879,9 +890,11 @@ def cobros_pendientes_y_tapados(
             Transaccion.monto,
             Transaccion.categoria_id,
             Transaccion.subcategoria_id,
+            Categoria.nombre,
             Subcategoria.nombre,
             Transaccion.fecha_creacion,
         )
+        .outerjoin(Categoria, Transaccion.categoria_id == Categoria.id)
         .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
         .filter(cond)
         .all()
@@ -890,11 +903,12 @@ def cobros_pendientes_y_tapados(
     desde_120 = hoy - timedelta(days=120)
     cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
     cobros_meta_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal, Any]]] = {}
+    niveles: dict[tuple[str | None, str | None], int] = {}
     pares_cobros_personas: set[tuple[str | None, str | None]] = set()
     otra_plata: list[tuple[date, Decimal]] = []
     fechas_aguinaldo: list[date] = []
 
-    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre, fc in filas:
+    for f_raw, m_raw, cat_id, subcat_id, cat_nombre, subcat_nombre, fc in filas:
         fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
         sub_norm = (subcat_nombre or "").strip().lower()
         if sub_norm == "aguinaldo":
@@ -906,6 +920,8 @@ def cobros_pendientes_y_tapados(
             pares_cobros_personas.add(par)
         if dichos:
             cobros_meta_por_par.setdefault(par, []).append((fecha_tx, monto_tx, fc))
+            if par not in niveles:
+                niveles[par] = nivel_de_fuente(cat_nombre, subcat_nombre)
         if fecha_tx >= desde_120:
             cobros_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
             if par not in fuentes_por_par:
@@ -939,16 +955,53 @@ def cobros_pendientes_y_tapados(
             )
             pendientes_por_par.append((par, pendientes_fuente))
     else:
-        res_d = resolver_dichos_motor(
-            dichos, cobros_por_par, cobros_meta_por_par, moneda_str, hoy, hasta
+        reparto = resolver_reparto(
+            dichos, cobros_meta_por_par, niveles, moneda_str, hoy, hasta
         )
-        pares_todo_terminado = res_d.pares_todo_terminado
-        pares_con_dichos = res_d.pares_con_dichos
-        otra_plata = quitar_cobros_multiconjunto(otra_plata, res_d.cobros_activos_dichos)
+        pares_con_dichos = set(reparto.pares_tocados)
+
+        activos_con_fecha_por_par: dict[tuple[str | None, str | None], list[Any]] = {}
+        activos_sin_fecha_dicha_por_par: dict[tuple[str | None, str | None], list[Any]] = {}
+        pares_con_terminado: set[tuple[str | None, str | None]] = set()
+        pares_con_activo: set[tuple[str | None, str | None]] = set()
+        cobros_activos_dichos: list[tuple[date, Decimal]] = []
+
+        for d in dichos:
+            par = reparto.par_por_id.get(d.id)
+            if par is None:
+                continue
+            est = reparto.estado_por_id.get(d.id, d.estado)
+            if est == "activo":
+                pares_con_activo.add(par)
+                if d.fecha_dicha and tiene_fecha(d):
+                    activos_con_fecha_por_par.setdefault(par, []).append(d)
+                    cobros_activos_dichos.extend(
+                        (f, m)
+                        for f, m, _ in reparto.propios_por_id.get(d.id, ())
+                        if f >= desde_120
+                    )
+                    hist = reparto.historia_por_id.get(d.id)
+                    if hist is not None:
+                        cobros_activos_dichos.extend(
+                            (f, m) for f, m, _ in hist.cobros if f >= desde_120
+                        )
+                elif not d.fecha_dicha:
+                    activos_sin_fecha_dicha_por_par.setdefault(par, []).append(d)
+            elif est == "terminado":
+                pares_con_terminado.add(par)
+
+        for par in pares_con_terminado:
+            if par in pares_con_activo:
+                continue
+            sob_120 = [c for c in reparto.sobrantes.get(par, ()) if c[0] >= desde_120]
+            if len(sob_120) < 2:
+                pares_todo_terminado.add(par)
+
+        otra_plata = quitar_cobros_multiconjunto(otra_plata, cobros_activos_dichos)
 
         pares_eval = list(fuentes_por_par.keys())
         if con_estimados:
-            for par in res_d.activos_con_fecha_por_par:
+            for par in activos_con_fecha_por_par:
                 if par not in fuentes_por_par:
                     pares_eval.append(par)
 
@@ -969,47 +1022,47 @@ def cobros_pendientes_y_tapados(
                 if len(lista) == 1 and lista[0].tipo == "variable"
                 else None
             )
-            activos_par = res_d.activos_con_fecha_por_par.get(par, [])
-            no_esp_cf = res_d.no_esperados_con_fecha_por_par.get(par, [])
-            no_esp_sf = res_d.cobros_no_esperados_sin_fecha_por_par.get(par, [])
-
-            if activos_par:
-                pends = pendientes_de_dichos(
-                    activos_par,
-                    res_d.propios_por_id,
-                    hoy,
-                    hasta,
-                    es_regular,
-                    monto_regular,
-                    tope,
-                    hay_otros_dichos_en_par=bool(no_esp_cf or no_esp_sf),
-                )
-                sobrantes_par = quitar_cobros_multiconjunto(
-                    res_d.sobrantes.get(par, []), no_esp_sf
-                )
-                if len({f for f, _ in sobrantes_par}) >= 3:
-                    pends.extend(
-                        pendientes_de_fuente(
-                            sobrantes_par, hoy, hasta, False, None, inicios
-                        )
-                    )
-                    pends.sort(key=lambda c: c.fecha)
-                pendientes_por_par.append((par, pends))
-            elif no_esp_cf or no_esp_sf:
-                base = res_d.sobrantes.get(par, []) if no_esp_cf else cobros_por_par.get(par, [])
-                restantes = quitar_cobros_multiconjunto(base, no_esp_sf)
-                pends = (
-                    pendientes_de_fuente(restantes, hoy, hasta, False, None, inicios)
-                    if restantes
-                    else []
-                )
-                pendientes_por_par.append((par, pends))
-            else:
+            if par not in reparto.pares_tocados:
                 cobros_fuente = cobros_por_par.get(par, [])
                 pendientes_fuente = pendientes_de_fuente(
                     cobros_fuente, hoy, hasta, es_regular, monto_regular, inicios, tope
                 )
                 pendientes_por_par.append((par, pendientes_fuente))
+                continue
+
+            activos_par = activos_con_fecha_por_par.get(par, [])
+            pends: list[CobroEsperado] = []
+            if activos_par:
+                pends.extend(
+                    pendientes_de_dichos(
+                        activos_par,
+                        reparto.propios_por_id,
+                        reparto.historia_por_id,
+                        cobros_por_par.get(par, []),
+                        hoy,
+                        hasta,
+                        es_regular,
+                        monto_regular,
+                        tope,
+                    )
+                )
+            para_fuente = [
+                (f, m) for f, m, _ in reparto.sobrantes.get(par, ()) if f >= desde_120
+            ]
+            for d_sf in activos_sin_fecha_dicha_por_par.get(par, ()):
+                para_fuente.extend(
+                    (f, m)
+                    for f, m, _ in reparto.propios_por_id.get(d_sf.id, ())
+                    if f >= desde_120
+                )
+            if para_fuente and (
+                not activos_par or len({f for f, _ in para_fuente}) >= 3
+            ):
+                pends.extend(
+                    pendientes_de_fuente(para_fuente, hoy, hasta, False, None, inicios)
+                )
+            pends.sort(key=lambda c: c.fecha)
+            pendientes_por_par.append((par, pends))
 
     if con_estimados:
         existentes = [c for _, lista in pendientes_por_par for c in lista]
