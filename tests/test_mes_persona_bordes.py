@@ -182,3 +182,16 @@ def test_dia_de_siempre_lejos_del_cobro(db, monkeypatch):  # noqa: F811
     assert caso.fechas() == [
         date(2026, 11, 20), date(2026, 12, 20), date(2027, 1, 20), date(2027, 2, 20)
     ]
+
+
+def test_un_cobro_viejo_cargado_tarde_no_mueve_meses_viejos(con_margen):
+    """Con enero y febrero ya empezados, cargar otro cobro de diciembre no cambia diciembre."""
+    con_margen.dia(date(2026, 12, 17))
+    assert con_margen.filas()[-1] == (NOV, "cobro")
+    con_margen.dia(date(2026, 12, 18))
+    con_margen.dia(date(2027, 1, 6), MILLON)
+    con_margen.dia(date(2027, 2, 5), MILLON)
+    antes = con_margen.filas()
+    assert (date(2026, 12, 5), "siempre") in antes
+    con_margen.p.cobra((DIC, MILLON))
+    assert con_margen.filas() == antes

@@ -384,3 +384,16 @@ def test_adelanto_cobro_en_fecha_sale_ese_mismo_dia(db, monkeypatch):  # noqa: F
     assert deuda.fecha_primer_vencimiento == date(2027, 1, 5)
     assert p.cuenta.saldo_actual < MILLON
     assert p.cuenta.saldo_actual > D("990000.00")
+
+
+def test_presupuesto_se_estira_con_la_revision_diaria_sola(db, monkeypatch):  # noqa: F811
+    """Esperando el cobro y sin gastos nuevos, el período abierto llega a hoy con el trabajo diario."""
+    p, _ = _persona_en_dic(db, monkeypatch)
+    presu = _crear_presupuesto(db, p, "Comida")
+    for dia in (6, 9, 15):
+        hoy = date(2027, 1, dia)
+        fijar_hoy(monkeypatch, hoy)
+        assert not mes_persona_service.revisar(db, p.u, hoy=hoy)
+        assert [(x.fecha_inicio, x.fecha_fin) for x in _periodos(db, presu.id)] == [
+            (date(2026, 12, 4), hoy)
+        ]
