@@ -123,6 +123,7 @@ def obtener_pregunta(
     usuario: Usuario,
     hoy: date | None = None,
     commit: bool = True,
+    solo_cobro: bool = False,
 ) -> PreguntaOut | None:
     """Devuelve la primera pregunta vigente sobre cobros, o None si no corresponde."""
     if not aviso_activo(db, usuario.id, TipoNotificacion.PREGUNTA_COBRO):
@@ -138,6 +139,8 @@ def obtener_pregunta(
     # 1a. Lista de cobros tras ajuste de saldo (E3)
     lista_saldo = candidato_lista_saldo(db, usuario, ctx, ref_hoy)
     if lista_saldo is not None:
+        if solo_cobro:
+            return None
         moneda, clave, grupos = lista_saldo
         fila = buscar_o_crear_pregunta(
             db, usuario.id, "cobro", clave, ahora, commit=commit
@@ -200,6 +203,9 @@ def obtener_pregunta(
             detalle=detalle,
             botones=_botones_cobro(cand_cobro.parcial, cand_cobro.principal.forma),
         )
+
+    if solo_cobro:
+        return None
 
     # 2. Cambio de monto (E4)
     cand_monto = buscar_cambio_monto(ctx, ref_hoy)

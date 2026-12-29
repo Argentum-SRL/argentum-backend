@@ -23,6 +23,7 @@ La suite consolidada (`scripts/regresion/suite_regresion_whatsapp.py`) valida de
 - **Puntos 16 y 17: Metas de ahorro y procesamiento por lotes** (21 escenarios: 6 en Punto 16 y 15 en Punto 17). Aportes a metas, metas completadas con felicitación, reversión de aportes deshechos, y procesamiento de lotes con frases introductorias compuestas y fechas previas.
 
 - **Punto 24: Deudas** (12 escenarios sin IA, `suite/catalogo_deudas.py`). Te prestaron, prestaste, devoluciones, préstamo con la cuota real, perdonar, dividir un gasto, borrar (manda a la web), ¿me falta plata?, ¿qué pasa si no pago?, plan para salir y cancelar un préstamo.
+- **Punto 25: Cobros** (10 escenarios sin IA, `suite/catalogo_cobros.py`). Cuándo cobra, configurar una o dos formas, atrasos sin crear movimientos, cobro o parte sin monto, adelanto/vale, fin o cambio de trabajo, arranque del mes y precio de trabajo.
 
 ---
 

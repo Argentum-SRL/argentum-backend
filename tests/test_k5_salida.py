@@ -143,6 +143,13 @@ def test_sb4_preguntas_si_no_reales():
         "¿La creo": "Mercado Pago no tiene cuenta en dólares. ¿La creo?",
         "¿La plata que ya ": "¿La plata que ya juntaste para Viaje está en Galicia · Ahorro?",
         "¿Lo divido": "Cena: $60.000.\n¿Lo divido con Juan y Ana: $20.000 cada uno?",
+        "¿Cobrás ": "Ahora tengo Sueldo: el 5 de cada mes.\n¿Cobrás entre el 1 y el 10?",
+        "¿Ya no cobrás ": "¿Ya no cobrás esto: Sueldo, el 5 de cada mes?",
+        "¿Ya cobraste?": (
+            "Listo, anoté $5.000 en Kiosco desde Galicia.\n"
+            "¿Ya cobraste? Si querés, contame: _cobré 850 mil ayer_."
+        ),
+        "¿Es un adelanto ": "¿Es un adelanto de sueldo de $50.000?",
     }
     assert set(ejemplos_por_comienzo.keys()) == set(SI_NO)
 

@@ -395,6 +395,52 @@ D24 Deudas por WhatsApp (7.1 T6, sin IA; {quién} dice "tu viejo" si la persona 
   Lo que falta en pesos de hoy, segunda línea de Por persona cuando cambió 5% o más (también _cuánto vale hoy lo que me debe Juan_): Por la inflación, equivale a unos {monto} de hoy.
   Errores de los servicios de deudas: el mismo texto de la web con "cuenta" en lugar de "billetera".
   Borrar o cambiar después de anotar una deuda: Las deudas no se borran por acá. Hacelo en miargentum.com  /  Las deudas no se cambian por acá. Hacelo en miargentum.com
+D25 Cobros por WhatsApp (sueldos S5, sin IA; {d/m} es día y mes sin ceros como 5/1; nunca se menciona cuánto suele cobrar):
+  ¿Cuándo cobro?:
+    Futuro: Tu próximo cobro es el {d/m}, en {n} días.  (mañana: Tu próximo cobro es mañana, el {d/m}.)
+    Rango del mes: Cobrás entre el {desde} y el {hasta}: calculo que el {d/m}.
+    Estimado: Tu próximo cobro sería cerca del {d/m}.
+    Hoy: Hoy te toca cobrar.
+    Atrasado: Tu cobro del {d/m} todavía no entró. + Cuando cobres, contame, así: _cobré 850 mil ayer_.
+    Segunda línea (si hay libre hasta ese día y no está atrasado): Hasta ese día te quedan {monto} libres. | Hasta ese día te faltan {monto}.
+    Falta una parte (en lugar de Atrasado): Del cobro del {d/m} todavía falta una parte. + Cuando te la paguen, contame, así: _cobré 400 mil ayer_.
+    Forma anotada y sin historia para calcular el día: Cobrás {frase}.  (sin fecha fija o por trabajo: Cobrás {frase}, así que no tengo una fecha.)  Con varios: Cobrás así: + "- {nombre}: {texto con minúscula}"
+    Sin datos: Todavía no sé cuándo cobrás. + Contame, por ejemplo: _cobro del 1 al 10_.
+  Configurar cómo cobra:
+    Ya está igual: Ya lo tengo así: cobrás {frase}.
+    Confirmar: ¿Cobrás {frase}?  (si cambia uno existente, antes: Ahora tengo {nombre}: {texto con minúscula}.  /  si es uno nuevo con nombre y ya hay otros, antes: Lo sumo como otro cobro: {nombre}.  /  si es en dólares: ¿Cobrás {frase} en dólares?)
+    Con varios activos: ¿Cuál cobrás {frase}? + lista numerada "1. {nombre}" ... + "{n}. Es otro cobro"
+    Guardado: Listo, guardé que cobrás {frase}.  No: Listo, lo dejo como estaba.
+  Varios trabajos:
+    Ya tiene 2 o más anotados: Ya tengo anotados estos: + "- {nombre}: {texto con minúscula}" + Para cambiar uno, contame, por ejemplo: _cobro los viernes_.
+    Pedir formas: Contame cómo cobrás el primero, así: _cobro del 1 al 10_.  /  El primero, {frase}. + Contame cómo cobrás el segundo, así: _cobro los viernes_.  /  El segundo, {frase}. + Contame cómo cobrás el tercero, así: _cobro el 15_.
+    No entendió (primera vez): No te entendí. Contame así: _cobro del 1 al 10_ o _cobro los viernes_.
+    Con cuál arranca: El {segundo | tercero}, {frase}. + ¿Con cuál arranca tu mes? + lista numerada + "{n}. Siempre el mismo día"  /  Elige uno que no puede arrancar: Con ese no se puede. Elegí del 1 al {n}.
+    Guardado: Listo, guardé tus {dos | tres} cobros. + {mes_texto del servicio}
+  Todavía no / este mes no:
+    Todavía no: Listo, no anoté nada. + Cuando cobres, contame, así: _cobré 850 mil ayer_.
+    Este mes no: Listo, no anoté nada.
+  Cobro sin monto / una parte:
+    Sin monto: ¿Cuánto cobraste?  /  Una parte o el resto, sin monto: ¿Cuánto te pagaron?  /  Cancelar o no sé: Listo, no lo anoto.
+  Adelanto / vale:
+    Sin monto: ¿De cuánto fue el adelanto? | ¿De cuánto fue el vale?  /  Cancelar: Listo, no lo anoto.
+    Duda: ¿Es un adelanto de sueldo de {monto}?
+  Dejó de cobrar / cambió de trabajo (nunca comenta sobre el trabajo):
+    Sin cobros anotados: No tengo anotado cómo cobrás.  (si cambió de trabajo, segunda línea: Contame, por ejemplo: _cobro del 1 al 10_.)
+    Uno o coincide con el nombre: ¿Ya no cobrás esto: {nombre}, {texto con minúscula}?
+    Varios: ¿Cuál no cobrás más? + lista numerada + "{n}. Ninguno"
+    Guardado: Listo, ya no lo espero.  (si cambió de trabajo, segunda línea: Contame cómo cobrás ahora, así: _cobro del 1 al 10_.)  No o Ninguno: Listo, lo dejo como estaba.
+  Cuándo arranca el mes:
+    Sin cobros que puedan arrancar: Para eso necesito saber qué día cobrás. + Contame, por ejemplo: _cobro del 1 al 10_.
+    Ya arranca cuando cobra: Tu mes ya arranca cuando cobrás.
+    Guardado al cobro: Listo, tu mes arranca cuando cobrás.
+    Con varios: ¿Con cuál arranca tu mes? + lista numerada + "{n}. Siempre el mismo día"
+    Siempre fijo: Listo, tu mes arranca siempre el {dia}. | Listo, tu mes arranca siempre el mismo día.
+  Precio de trabajo / pregunta con monto: ¿Anoto que cobraste {monto}?  No: Listo, no lo anoto.
+  Otra operación a medias sigue abierta (al final si no termina en pregunta): La pregunta de arriba sigue en pie.
+  Avisos al pie (uno solo por mensaje, nunca si la respuesta tiene "?"):
+    Arrancó el mes: Arrancó tu mes nuevo.
+    Cobro pendiente: ¿Ya cobraste? Si querés, contame: _cobré 850 mil ayer_.
 D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones (10 renglones, el tope de WhatsApp; desde T9 de 7.1 Gastos e ingresos van juntos y se suma Deudas y préstamos). Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json) o de las que el bot lee sin IA. Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 

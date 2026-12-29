@@ -62,6 +62,8 @@ def procesar_llamada_ia_y_normalizacion(ctx: ContextoMensaje) -> None:
     Ejecuta el procesamiento del modelo de IA sobre el mensaje y normaliza entidades.
     Actualiza resultado_ia, aviso_montos_faltantes, aviso_cambio_tema y confianza_ia_raw en ctx.
     """
+    if ctx.resultado_ia is not None:
+        return
 
     mensaje_texto = ctx.mensaje_texto
     usuario = ctx.usuario

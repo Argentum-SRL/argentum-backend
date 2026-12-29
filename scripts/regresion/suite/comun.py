@@ -659,6 +659,7 @@ def run_isolated(fn):
              patch("app.services.whatsapp_service._enviar_registrado", side_effect=_mock_envio), \
              patch("app.routers.whatsapp_ia._verificar_rate_limit_registrado", return_value=(True, None)), \
              patch("app.services.uso_ia_service.verificar_cupo_ia", return_value=(True, None)), \
+             patch("app.routers.whatsapp_ia.agregar_ya_cobraste", return_value=False), \
              patch("app.routers.whatsapp_ia.agregar_recordatorio_impago", return_value=False):
             res = fn(conn, BoundSession, respuestas)
 

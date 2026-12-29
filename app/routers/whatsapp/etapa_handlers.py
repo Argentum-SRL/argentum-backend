@@ -16,6 +16,7 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
 from app.routers.whatsapp import (
+    cobros_wpp,
     correccion_tarjeta_wpp,
     cuotas_sin_tarjeta_wpp,
     deudas_acciones_wpp,
@@ -151,27 +152,44 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         ctx.terminado = True
         return
 
-    # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c);
-    # respuesta a la pregunta de deudas: cuenta o Sí/No (7.1 T6) y las de T6b
-    if (
-        deudas_wpp.manejar_respuesta(ctx)
-        or deudas_acciones_wpp.manejar_respuesta(ctx)
-        or manejar_respuesta_alta_cuenta(ctx)
-        or manejar_respuesta_crearla(ctx)
-        or manejar_respuesta_renombrar(ctx)
-    ):
+    # 0.56 Respuesta a cobros (S5), deudas (7.1 T6/T6b) y cuentas nuevas (fase_vc4c)
+    texto_antes_cobros = ctx.mensaje_texto
+    if cobros_wpp.manejar_respuesta(ctx):
         ctx.terminado = True
         return
+    if ctx.resultado_ia is not None:
+        return
+    cambio_texto_cobros = ctx.mensaje_texto != texto_antes_cobros
+    mensaje_texto = ctx.mensaje_texto
 
-    # 0.57 Respuesta pendiente de apartado, plazo fijo o unir una meta (fase_vc4d)
-    if (
-        manejar_respuesta_apartado(ctx)
-        or manejar_respuesta_plazo_fijo(ctx)
-        or manejar_respuesta_vencido(ctx)
-        or manejar_respuesta_unir(ctx)
-    ):
-        ctx.terminado = True
-        return
+    if not cambio_texto_cobros:
+        if (
+            deudas_wpp.manejar_respuesta(ctx)
+            or deudas_acciones_wpp.manejar_respuesta(ctx)
+            or manejar_respuesta_alta_cuenta(ctx)
+            or manejar_respuesta_crearla(ctx)
+            or manejar_respuesta_renombrar(ctx)
+        ):
+            ctx.terminado = True
+            return
+
+        # 0.57 Respuesta pendiente de apartado, plazo fijo o unir una meta (fase_vc4d)
+        if (
+            manejar_respuesta_apartado(ctx)
+            or manejar_respuesta_plazo_fijo(ctx)
+            or manejar_respuesta_vencido(ctx)
+            or manejar_respuesta_unir(ctx)
+        ):
+            ctx.terminado = True
+            return
+
+        # 0.58 Pedidos de cobros por WhatsApp (S5)
+        if cobros_wpp.manejar_cobros(ctx):
+            ctx.terminado = True
+            return
+        if ctx.resultado_ia is not None:
+            return
+        mensaje_texto = ctx.mensaje_texto
 
     # 1. Chequeo determinístico de saludo rioplatense (Tarea 4)
     if manejar_saludo(mensaje_texto, usuario, db, from_number, wamid=wamid):
