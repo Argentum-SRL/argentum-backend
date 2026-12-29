@@ -147,6 +147,17 @@ def acomodar_periodos(db: Session, usuario: Usuario, hoy: date) -> None:
                         and nuevo_fin_2 >= p2.fecha_inicio
                     ):
                         p2.fecha_fin = nuevo_fin_2
+        elif (
+            g2
+            and m1_ini in filas_set
+            and presu.estado == EstadoPresupuesto.ACTIVO
+            and presu.renovacion == RenovacionPresupuesto.AUTOMATICA
+        ):
+            # Un período se partió en dos meses: se agrega el del medio para que nada quede afuera.
+            p2 = max(g2, key=lambda p: (p.fecha_fin, p.fecha_inicio))
+            if p2.fecha_inicio < m1_ini <= p2.fecha_fin:
+                p2.fecha_fin = m1_ini - timedelta(days=1)
+                _insertar_periodo_si_falta(db, presu, m1_ini, m0_ini - timedelta(days=1))
 
         db.flush()
         db.expire(presu, ["periodos"])

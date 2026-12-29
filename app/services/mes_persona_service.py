@@ -502,9 +502,6 @@ def _revisar_bloqueado(
         cola_actual = ()
     elif cambio_de_cobro:
         if len(filas) >= 2:
-            if filas[-2].origen == "siempre":
-                # El mes cerrado que arrancó con el día de siempre queda fijo: el cobro nuevo no lo mueve.
-                filas[-2].origen = "persona"
             cola_actual = filas[-1:]
             escritas = _filas_escritas_info(
                 db, usuario.id, cola_actual, fecha_ultima, ref_hoy
@@ -512,6 +509,10 @@ def _revisar_bloqueado(
             deseados = calcular_inicios(
                 filas[-2].fecha, escritas, arranque, siguiente, ref_hoy
             )
+            if filas[-2].origen == "siempre" or not deseados:
+                # El mes cerrado queda fijo: el cobro nuevo no lo mueve, tampoco si todavía no entró
+                # y ese mes vuelve a ser el último.
+                filas[-2].origen = "persona"
         else:
             cola_actual = filas
             base_act = ciclo_siempre(ref_hoy - timedelta(days=_DIAS_ACTIVACION))[0]

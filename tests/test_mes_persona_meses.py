@@ -28,6 +28,7 @@ from app.services import (
     mes_persona_service,
     perfil_financiero_service,
     permitirse_service,
+    presupuesto_mes_service,
     presupuesto_service,
 )
 from app.services.analisis_proyeccion_service import _armar_buckets_proyeccion
@@ -172,6 +173,65 @@ def test_el_mes_cerrado_de_siempre_no_se_mueve_al_cambiar(db, monkeypatch, como)
         assert caso.fechas()[:2] == [f for f, _ in cerrados], hoy
         hoy += UN_DIA
         caso.dia(hoy)
+
+
+def test_cambiar_antes_de_que_entre_el_cobro_nuevo_no_mueve_el_cerrado(db, monkeypatch):  # noqa: F811
+    """Cobra el 5 y el 12; el 8/12 pasa a arrancar el 12: noviembre sigue desde el 5 y diciembre, el 12."""
+    formas = [
+        CobroDichoIn(forma="mes", regla="5", arranca_mes=True, nombre="A"),
+        CobroDichoIn(forma="mes", regla="12", nombre="B"),
+    ]
+    cobros = [(date(2026, m, 5), MILLON) for m in range(7, 11)]
+    hoy = date(2026, 10, 6)
+    caso = Caso(db, monkeypatch, hoy, cobros, formas)
+    caso.p.cobra(*[(date(2026, m, 12), D("900000")) for m in (7, 8, 9)], sub="Bonos y extras")
+    presu = _crear_presupuesto(db, caso.p, "Comida")
+    while hoy < date(2027, 1, 13):
+        hoy += UN_DIA
+        if hoy.day == 5:
+            caso.dia(hoy, MILLON)
+        elif hoy.day == 12:
+            caso.dia(hoy, D("900000"), sub="Bonos y extras")
+        else:
+            caso.dia(hoy)
+        if hoy == date(2026, 12, 8):
+            b = next(
+                c for c in cobros_persona_service.obtener_cobros(db, caso.p.u, hoy=hoy).cobros
+                if c.nombre == "B"
+            )
+            cobros_persona_service.editar_cobro(
+                db, caso.p.u, b.id, CobroPatchRequest(arranca_mes=True), hoy=hoy
+            )
+        if hoy >= date(2026, 12, 8):
+            assert caso.fechas()[:2] == [date(2026, 10, 5), date(2026, 11, 5)], hoy
+            db.expire_all()
+            periodos = [(p.fecha_inicio, p.fecha_fin) for p in _periodos(db, presu.id)]
+            for (_, fin), (ini, _) in zip(periodos, periodos[1:]):
+                assert ini == fin + UN_DIA, hoy
+    assert caso.fechas()[2:] == [date(2026, 12, 12), date(2027, 1, 12)]
+
+
+def test_un_periodo_que_se_parte_en_dos_meses_no_deja_hueco(db, monkeypatch):  # noqa: F811
+    """Donde había un período ahora hay dos meses: el presupuesto suma el del medio."""
+    cobros = [(date(2026, m, 5), MILLON) for m in range(7, 11)]
+    hoy = date(2026, 10, 6)
+    caso = Caso(db, monkeypatch, hoy, cobros, [EL_5])
+    presu = _crear_presupuesto(db, caso.p, "Comida")
+    for mes in (11, 12):
+        hoy = date(2026, mes, 5)
+        caso.dia(hoy, MILLON)
+    octubre, noviembre, _ = _periodos(db, presu.id)
+    db.delete(noviembre)
+    octubre.fecha_fin = date(2026, 11, 20)
+    db.commit()
+
+    presupuesto_mes_service.acomodar_periodos(db, caso.p.u, hoy)
+    db.commit()
+    assert [(p.fecha_inicio, p.fecha_fin) for p in _periodos(db, presu.id)] == [
+        (date(2026, 10, 5), date(2026, 11, 4)),
+        (date(2026, 11, 5), date(2026, 12, 4)),
+        (date(2026, 12, 5), date(2027, 1, 4)),
+    ]
 
 
 # ------------------------------------------------------------------------------
