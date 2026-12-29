@@ -5,17 +5,18 @@ que terminó, igual en gastos, correcciones, varios movimientos juntos y pases e
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
 
+from app.models.billetera import Billetera
 from app.models.transaccion import Transaccion
 from app.routers.whatsapp import parsers
 from app.routers.whatsapp.transferencias_texto import extraer_fecha
 from app.services import ai_service
-from app.utils.fecha import fecha_dicha, fecha_sin_anio
+from app.utils.fecha import TZ_ARGENTINA, fecha_dicha, fecha_sin_anio
 from tests.reloj import fijar_hoy
 from tests.test_fallas_bot_m2d import (  # noqa: F401  (fixtures)
     _crear_usuario_completo,
@@ -149,9 +150,14 @@ def test_ajustar_anio_sin_decir(monkeypatch, hoy, mensaje, de_la_ia, esperada):
 
 
 # ---------------------------------------------------------------- conversación entera
-def _bot(db, monkeypatch, hoy: date):
+def _bot(db, monkeypatch, hoy: date, cuentas_desde: datetime | None = None):
+    """Bot con el día fijo. Las cuentas son de 90 días antes, no del día en que corre la prueba."""
     fijar_hoy(monkeypatch, hoy)
     usuario = _crear_usuario_completo(db)["usuario"]
+    desde = cuentas_desde or datetime.combine(hoy - timedelta(days=90), time(12), TZ_ARGENTINA)
+    for cuenta in db.execute(select(Billetera)).scalars():
+        cuenta.fecha_creacion = desde.astimezone(timezone.utc)  # como la guarda la app
+    db.commit()
     enviados = instalar_enviados(monkeypatch)
 
     def decir(texto: str, ia: dict | None = None) -> str:
@@ -303,6 +309,28 @@ def test_gasto_nuevo_de_diciembre(db, monkeypatch, de_la_ia):
     resp = decir("gasté 5000 en el kiosco el 28/12", _ia(de_la_ia))
     assert resp == "Listo, anoté $5.000 en Kiosco desde Galicia (28/12)."
     assert _unico(db).fecha == date(2026, 12, 28)
+
+
+@pytest.mark.parametrize(
+    "creada,gasto,avisa",
+    [
+        (datetime(2026, 12, 28, 23, 30, tzinfo=TZ_ARGENTINA), DIC_28, False),  # en UTC ya es 29
+        (datetime(2026, 12, 29, 9, 0, tzinfo=TZ_ARGENTINA), DIC_28, True),
+        (datetime(2026, 12, 31, 23, 30, tzinfo=TZ_ARGENTINA), date(2026, 12, 31), False),
+        (datetime(2027, 1, 1, 0, 30, tzinfo=TZ_ARGENTINA), date(2026, 12, 31), True),
+    ],
+)
+def test_aviso_de_saldo_solo_si_es_de_antes_de_cargar_la_cuenta(
+    db, monkeypatch, creada, gasto, avisa
+):
+    decir = _bot(db, monkeypatch, ENE_3, cuentas_desde=creada)
+    resp = decir(f"gasté 5000 en el kiosco el {gasto:%d/%m}", _ia(gasto.isoformat()))
+    esperada = f"Listo, anoté $5.000 en Kiosco desde Galicia ({gasto:%d/%m})."
+    if avisa:
+        esperada += (
+            f"\nOjo: es de antes del {creada:%d/%m}: cuenta en el mes, pero no cambia tu saldo."
+        )
+    assert resp == esperada
 
 
 def test_varios_gastos_juntos_de_los_dos_anios(db, monkeypatch):
