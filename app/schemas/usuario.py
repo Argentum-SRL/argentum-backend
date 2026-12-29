@@ -70,6 +70,7 @@ class UsuarioRead(UsuarioBase):
     id: UUID
     fecha_registro: datetime
     permiso_lectura_mensajes_en: datetime | None = None
+    mes_modo: str = "fijo"
 
     model_config = ConfigDict(from_attributes=True)
 

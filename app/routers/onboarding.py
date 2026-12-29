@@ -13,6 +13,8 @@ from app.schemas.onboarding import (
     MonedaRequest,
     OnboardingStepResponse
 )
+from app.schemas.cobros import CobrosFormaRequest
+from app.services import cobros_persona_service
 from app.services.onboarding_service import (
     get_estado_onboarding,
     validar_ciclo
@@ -110,6 +112,17 @@ def post_ciclo_financiero(
             current_user.ciclo_ajuste_direccion = body.ciclo_ajuste_direccion or CicloAjusteDireccion.ANTERIOR
     else:
         current_user.ciclo_ajuste_direccion = body.ciclo_ajuste_direccion
+
+    if body.saltear:
+        current_user.mes_modo = "fijo"
+    elif body.cobros is not None:
+        cobros_persona_service.guardar_forma(
+            db,
+            current_user,
+            CobrosFormaRequest(cobros=body.cobros, mes=body.mes),
+            commit=False,
+        )
+
     db.commit()
     db.refresh(current_user)
     

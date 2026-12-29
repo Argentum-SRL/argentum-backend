@@ -124,6 +124,8 @@ def _armar_filas_tarjeta(
 
     cobros_en_ciclo = int(getattr(r, "cobros_en_ciclo", 1))
     cobro_atrasado = bool(getattr(r, "cobro_atrasado", False))
+    cobro_estimado = bool(getattr(r, "cobro_estimado", False))
+    sufijo_est = " (estimado)" if cobro_estimado else ""
 
     notas_cuenta: List[str] = []
     if r.cobra_en_ciclo and r.proximo_ingreso and r.ingreso_esperado > Decimal("0"):
@@ -133,11 +135,11 @@ def _armar_filas_tarjeta(
             )
         elif cobro_atrasado:
             notas_cuenta.append(
-                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}, que todavía no entró: +{_m(r.ingreso_esperado)}."
+                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}, que todavía no entró: +{_m(r.ingreso_esperado)}{sufijo_est}."
             )
         else:
             notas_cuenta.append(
-                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}: +{_m(r.ingreso_esperado)}."
+                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}: +{_m(r.ingreso_esperado)}{sufijo_est}."
             )
     nota_techo = _nota_techo(r)
     if nota_techo is not None:

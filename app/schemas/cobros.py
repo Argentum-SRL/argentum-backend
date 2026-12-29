@@ -1,0 +1,173 @@
+"""Esquemas Pydantic de pedidos y respuestas para /cobros (paso S2)."""
+from __future__ import annotations
+
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator
+
+FormaCobro = Literal[
+    "mes",
+    "quincena",
+    "semana",
+    "cada_14",
+    "dia_o_trabajo",
+    "sin_fecha",
+]
+AjusteCobro = Literal["anterior", "posterior"]
+MonedaCobro = Literal["ARS", "USD"]
+EstadoCobro = Literal["activo", "terminado", "no_es_fijo"]
+OrigenCobro = Literal["persona", "app"]
+ModoMes = Literal["fijo", "cobro"]
+OpcionMes = Literal["cuando_cobro", "el_que_mas_paga", "siempre"]
+
+
+def _limpiar_nombre(valor: object) -> object:
+    if not isinstance(valor, str):
+        return valor
+    limpio = valor.strip()
+    return limpio if limpio else None
+
+
+class CobroDichoIn(BaseModel):
+    """Un cobro declarado por la persona en el alta o en PUT /cobros/forma."""
+
+    nombre: str | None = Field(default=None, max_length=40)
+    forma: FormaCobro
+    regla: str | None = None
+    ajuste: AjusteCobro | None = None
+    desde_dia: int | None = None
+    hasta_dia: int | None = None
+    dia_semana: int | None = None
+    moneda: MonedaCobro = "ARS"
+    arranca_mes: bool = False
+
+    @field_validator("nombre", mode="before")
+    @classmethod
+    def recortar_nombre(cls, v: object) -> object:
+        return _limpiar_nombre(v)
+
+
+class CobrosFormaRequest(BaseModel):
+    """Pedido de PUT /cobros/forma para reemplazar los cobros activos."""
+
+    cobros: list[CobroDichoIn] = Field(default_factory=list, max_length=10)
+    mes: OpcionMes | None = None
+
+
+class CobroPatchRequest(BaseModel):
+    """Pedido parcial de PATCH /cobros/{id}."""
+
+    nombre: str | None = Field(default=None, max_length=40)
+    forma: FormaCobro | None = None
+    regla: str | None = None
+    ajuste: AjusteCobro | None = None
+    desde_dia: int | None = None
+    hasta_dia: int | None = None
+    dia_semana: int | None = None
+    estado: EstadoCobro | None = None
+    arranca_mes: bool | None = None
+
+    @field_validator("nombre", mode="before")
+    @classmethod
+    def recortar_nombre(cls, v: object) -> object:
+        return _limpiar_nombre(v)
+
+
+class CobrosJuntarRequest(BaseModel):
+    """Pedido de POST /cobros/juntar con 2 a 10 ids."""
+
+    ids: list[UUID] = Field(default_factory=list)
+
+
+class OpcionCobro(BaseModel):
+    """Una opción seleccionable en pantalla."""
+
+    valor: str
+    texto: str
+
+
+class OpcionesCobros(BaseModel):
+    """Listas cerradas de opciones para configurar cobros."""
+
+    formas: list[OpcionCobro]
+    dias_habiles: list[OpcionCobro]
+    dias_semana: list[OpcionCobro]
+    ajustes: list[OpcionCobro]
+    mes: list[OpcionCobro]
+
+
+class ParteCobroOut(BaseModel):
+    """Cobro agrupado dentro de un cobro principal."""
+
+    id: UUID
+    nombre: str
+    texto: str
+
+
+class CobroOut(BaseModel):
+    """Un cobro visible en la pantalla (dicho o aprendido)."""
+
+    id: UUID
+    nombre: str
+    texto: str
+    detalle: str
+    origen: OrigenCobro
+    forma: FormaCobro
+    regla: str | None
+    ajuste: AjusteCobro | None
+    desde_dia: int | None
+    hasta_dia: int | None
+    dia_semana: int | None
+    moneda: MonedaCobro
+    arranca_mes: bool
+    puede_arrancar: bool
+    estado: EstadoCobro
+    monto_texto: str | None
+    partes: list[ParteCobroOut]
+
+
+class CobrosResponse(BaseModel):
+    """Respuesta completa de /cobros."""
+
+    mes_modo: ModoMes
+    mes_texto: str
+    cobros: list[CobroOut]
+    terminados: list[CobroOut]
+    opciones: OpcionesCobros
+
+
+def opciones_cobros(reglas_nombre: dict[str, str]) -> OpcionesCobros:
+    """Devuelve el catálogo fijo de opciones que muestra la pantalla de cobros."""
+    return OpcionesCobros(
+        formas=[
+            OpcionCobro(valor="mes", texto="Una vez por mes"),
+            OpcionCobro(valor="quincena", texto="Por quincena"),
+            OpcionCobro(valor="semana", texto="Por semana"),
+            OpcionCobro(valor="cada_14", texto="Cada 14 días"),
+            OpcionCobro(valor="dia_o_trabajo", texto="Por día o por trabajo"),
+            OpcionCobro(valor="sin_fecha", texto="Sin fecha fija"),
+        ],
+        dias_habiles=[
+            OpcionCobro(valor=clave, texto=texto)
+            for clave, texto in reglas_nombre.items()
+        ],
+        dias_semana=[
+            OpcionCobro(valor="0", texto="Lunes"),
+            OpcionCobro(valor="1", texto="Martes"),
+            OpcionCobro(valor="2", texto="Miércoles"),
+            OpcionCobro(valor="3", texto="Jueves"),
+            OpcionCobro(valor="4", texto="Viernes"),
+            OpcionCobro(valor="5", texto="Sábado"),
+            OpcionCobro(valor="6", texto="Domingo"),
+        ],
+        ajustes=[
+            OpcionCobro(valor="anterior", texto="El día hábil anterior"),
+            OpcionCobro(valor="posterior", texto="El día hábil siguiente"),
+        ],
+        mes=[
+            OpcionCobro(valor="cuando_cobro", texto="Cuando cobro"),
+            OpcionCobro(valor="el_que_mas_paga", texto="Con el que más me paga"),
+            OpcionCobro(valor="siempre", texto="Siempre el mismo día"),
+        ],
+    )

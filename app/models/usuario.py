@@ -4,7 +4,16 @@ from datetime import datetime, date, timezone
 from enum import Enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, Integer, String, JSON as sa_JSON
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Enum as SAEnum,
+    Integer,
+    String,
+    JSON as sa_JSON,
+)
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -70,6 +79,12 @@ class Sexo(str, Enum):
 
 class Usuario(Base):
     __tablename__ = "usuarios"
+    __table_args__ = (
+        CheckConstraint(
+            "mes_modo IN ('fijo', 'cobro')",
+            name="ck_usuarios_mes_modo",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     nombre: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -113,6 +128,9 @@ class Usuario(Base):
         ),
         nullable=True,
         default=None,
+    )
+    mes_modo: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="fijo", server_default="fijo"
     )
     onboarding_completo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     email_verificado: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

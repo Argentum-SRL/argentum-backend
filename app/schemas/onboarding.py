@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Any
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self
 from app.models.usuario import CicloTipo, CicloRegla, Moneda, Sexo, CicloAjusteDireccion
+from app.schemas.cobros import CobroDichoIn, OpcionMes
 
 class DatosActuales(BaseModel):
     nombre: str | None = None
@@ -60,6 +62,67 @@ class CicloFinancieroRequest(BaseModel):
     ciclo_tipo: CicloTipo
     ciclo_valor: str
     ciclo_ajuste_direccion: CicloAjusteDireccion | None = None
+    cobros: list[CobroDichoIn] | None = Field(default=None, max_length=10)
+    mes: OpcionMes | None = None
+    saltear: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def completar_ciclo_desde_cobros(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        if data.get("ciclo_tipo") is not None or data.get("ciclo_valor") is not None:
+            return data
+        saltear = bool(data.get("saltear", False))
+        cobros = data.get("cobros")
+        if not saltear and cobros is None:
+            return data
+        copia = dict(data)
+        if saltear:
+            copia["ciclo_tipo"] = CicloTipo.DIA_FIJO.value
+            copia["ciclo_valor"] = "1"
+            return copia
+
+        from app.services.cobros_dichos_service import dia_de_siempre
+
+        lista = cobros if isinstance(cobros, list) else []
+        mes = copia.get("mes")
+        elegido: Any = None
+        if mes == "cuando_cobro" and lista:
+            marcados = [
+                c
+                for c in lista
+                if (c.get("arranca_mes") if isinstance(c, dict) else getattr(c, "arranca_mes", False))
+            ]
+            if len(marcados) == 1:
+                elegido = marcados[0]
+            elif len(lista) == 1:
+                elegido = lista[0]
+        elif len(lista) == 1:
+            unico = lista[0]
+            forma_u = unico.get("forma") if isinstance(unico, dict) else getattr(unico, "forma", None)
+            if forma_u == "mes":
+                elegido = unico
+
+        tipo_c, valor_c, ajuste_c = "dia_fijo", "1", None
+        if elegido is not None:
+            try:
+                t_cand, v_cand, a_cand = dia_de_siempre(elegido)
+                if t_cand == "dia_fijo":
+                    dia_num = int(v_cand)
+                    if 1 <= dia_num <= 31:
+                        tipo_c, valor_c, ajuste_c = t_cand, str(dia_num), a_cand
+                elif t_cand == "regla" and v_cand in {e.value for e in CicloRegla}:
+                    tipo_c, valor_c, ajuste_c = t_cand, v_cand, a_cand
+            except (ValueError, TypeError):
+                # Se ignora: el servicio valida los días y devuelve 400 con texto claro.
+                pass
+
+        copia["ciclo_tipo"] = tipo_c
+        copia["ciclo_valor"] = valor_c
+        if copia.get("ciclo_ajuste_direccion") is None and ajuste_c is not None:
+            copia["ciclo_ajuste_direccion"] = ajuste_c
+        return copia
 
     @model_validator(mode="after")
     def validar_ciclo_polimorfico(self) -> Self:

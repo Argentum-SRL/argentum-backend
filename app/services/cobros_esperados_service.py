@@ -35,6 +35,14 @@ from app.services.cobros_aprendidos_service import (
     MES_RARO_BAJO,
     techo_de_fuente,
 )
+from app.services.cobros_dichos_service import (
+    cargar_dichos,
+    estimados_sin_decir,
+    pendientes_de_dichos,
+    quitar_cobros_multiconjunto,
+    quitar_terminados_de_techo,
+    resolver_dichos_motor,
+)
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import cond_plata_para_gastar, condicion_ingreso
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
@@ -60,6 +68,7 @@ class CobroEsperado:
     tolerancia: int = TOLERANCIA_COBRO_DIAS
     # Lo más tarde que entró después de `fecha` en los últimos turnos (lo usa el aviso "te faltan")
     atraso: int = 0
+    estimado: bool = False
 
 
 @dataclass(frozen=True)
@@ -752,6 +761,9 @@ def techo_de_cobros(
         return Decimal("0")
 
     moneda_str = moneda.value if hasattr(moneda, "value") else str(moneda).upper()
+    dichos = cargar_dichos(db, usuario.id, moneda_str)
+    tiene_terminados = any(d.estado == "terminado" for d in dichos)
+
     cond = condicion_ingreso(
         usuario_id=usuario.id,
         desde=hoy - timedelta(days=DIAS_VENTANA_TECHO),
@@ -766,6 +778,7 @@ def techo_de_cobros(
             Transaccion.categoria_id,
             Transaccion.subcategoria_id,
             Subcategoria.nombre,
+            Transaccion.fecha_creacion,
         )
         .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
         .filter(cond)
@@ -773,13 +786,21 @@ def techo_de_cobros(
     )
 
     cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
-    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre in filas:
+    cobros_meta_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal, Any]]] = {}
+    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre, fc in filas:
         if (subcat_nombre or "").strip().lower() == "aguinaldo":
             continue
         fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
         monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
         par = (_id_texto(cat_id), _id_texto(subcat_id))
         cobros_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
+        if tiene_terminados:
+            cobros_meta_por_par.setdefault(par, []).append((fecha_tx, monto_tx, fc))
+
+    if tiene_terminados:
+        cobros_por_par = quitar_terminados_de_techo(
+            dichos, cobros_por_par, cobros_meta_por_par, moneda_str, hoy, hasta
+        )
 
     return sum(
         (
@@ -807,9 +828,12 @@ def cobros_pendientes(
     hoy: date,
     hasta: date,
     moneda: Moneda | str = "ARS",
+    con_estimados: bool = False,
 ) -> list[CobroEsperado]:
     """Los cobros habituales en esa moneda que faltan entrar hasta `hasta`. Solo lectura."""
-    return cobros_pendientes_y_tapados(db, usuario, res_ingreso, hoy, hasta, moneda)[0]
+    return cobros_pendientes_y_tapados(
+        db, usuario, res_ingreso, hoy, hasta, moneda, con_estimados=con_estimados
+    )[0]
 
 
 def cobros_pendientes_y_tapados(
@@ -819,6 +843,7 @@ def cobros_pendientes_y_tapados(
     hoy: date,
     hasta: date,
     moneda: Moneda | str = "ARS",
+    con_estimados: bool = False,
 ) -> tuple[list[CobroEsperado], list[CobroEsperado]]:
     """
     Calcula todos los cobros habituales en la moneda indicada pendientes de entrar hasta `hasta`,
@@ -832,7 +857,13 @@ def cobros_pendientes_y_tapados(
         par = (_id_texto(f.categoria_id), _id_texto(f.subcategoria_id))
         fuentes_por_par.setdefault(par, []).append(f)
 
-    if not fuentes_por_par and not res_ingreso.tiene_aguinaldo:
+    dichos = cargar_dichos(db, usuario.id, moneda_str)
+    if (
+        not fuentes_por_par
+        and not res_ingreso.tiene_aguinaldo
+        and not dichos
+        and not con_estimados
+    ):
         return [], []
 
     cond = condicion_ingreso(
@@ -849,6 +880,7 @@ def cobros_pendientes_y_tapados(
             Transaccion.categoria_id,
             Transaccion.subcategoria_id,
             Subcategoria.nombre,
+            Transaccion.fecha_creacion,
         )
         .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
         .filter(cond)
@@ -857,40 +889,134 @@ def cobros_pendientes_y_tapados(
 
     desde_120 = hoy - timedelta(days=120)
     cobros_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal]]] = {}
+    cobros_meta_por_par: dict[tuple[str | None, str | None], list[tuple[date, Decimal, Any]]] = {}
+    pares_cobros_personas: set[tuple[str | None, str | None]] = set()
     otra_plata: list[tuple[date, Decimal]] = []
     fechas_aguinaldo: list[date] = []
 
-    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre in filas:
+    for f_raw, m_raw, cat_id, subcat_id, subcat_nombre, fc in filas:
         fecha_tx = date.fromisoformat(f_raw) if isinstance(f_raw, str) else f_raw
-        if (subcat_nombre or "").strip().lower() == "aguinaldo":
+        sub_norm = (subcat_nombre or "").strip().lower()
+        if sub_norm == "aguinaldo":
             fechas_aguinaldo.append(fecha_tx)
             continue
+        monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
+        par = (_id_texto(cat_id), _id_texto(subcat_id))
+        if sub_norm == "cobros de personas":
+            pares_cobros_personas.add(par)
+        if dichos:
+            cobros_meta_por_par.setdefault(par, []).append((fecha_tx, monto_tx, fc))
         if fecha_tx >= desde_120:
-            monto_tx = m_raw if isinstance(m_raw, Decimal) else Decimal(str(m_raw or 0))
-            par = (_id_texto(cat_id), _id_texto(subcat_id))
             cobros_por_par.setdefault(par, []).append((fecha_tx, monto_tx))
             if par not in fuentes_por_par:
                 otra_plata.append((fecha_tx, monto_tx))
 
     inicios = inicios_de_ciclo(usuario, hoy - timedelta(days=150), hasta)
     pendientes_por_par: list[tuple[tuple[str | None, str | None], list[CobroEsperado]]] = []
-    for par, lista in fuentes_por_par.items():
-        es_regular = (
-            len(lista) == 1
-            and not getattr(lista[0], "es_desdoblada", False)
-            and lista[0].tipo == "regular"
+    pares_todo_terminado: set[tuple[str | None, str | None]] = set()
+    pares_con_dichos: set[tuple[str | None, str | None]] = set()
+
+    if not dichos:
+        for par, lista in fuentes_por_par.items():
+            es_regular = (
+                len(lista) == 1
+                and not getattr(lista[0], "es_desdoblada", False)
+                and lista[0].tipo == "regular"
+            )
+            monto_regular = (
+                Decimal(str(lista[0].monto))
+                if (es_regular and lista[0].monto is not None)
+                else None
+            )
+            tope = (
+                Decimal(str(lista[0].monto))
+                if len(lista) == 1 and lista[0].tipo == "variable"
+                else None
+            )
+            cobros_fuente = cobros_por_par.get(par, [])
+            pendientes_fuente = pendientes_de_fuente(
+                cobros_fuente, hoy, hasta, es_regular, monto_regular, inicios, tope
+            )
+            pendientes_por_par.append((par, pendientes_fuente))
+    else:
+        res_d = resolver_dichos_motor(
+            dichos, cobros_por_par, cobros_meta_por_par, moneda_str, hoy, hasta
         )
-        monto_regular = (
-            Decimal(str(lista[0].monto))
-            if (es_regular and lista[0].monto is not None)
-            else None
+        pares_todo_terminado = res_d.pares_todo_terminado
+        pares_con_dichos = res_d.pares_con_dichos
+        otra_plata = quitar_cobros_multiconjunto(otra_plata, res_d.cobros_activos_dichos)
+
+        pares_eval = list(fuentes_por_par.keys())
+        if con_estimados:
+            for par in res_d.activos_con_fecha_por_par:
+                if par not in fuentes_por_par:
+                    pares_eval.append(par)
+
+        for par in pares_eval:
+            lista = fuentes_por_par.get(par, [])
+            es_regular = (
+                len(lista) == 1
+                and not getattr(lista[0], "es_desdoblada", False)
+                and lista[0].tipo == "regular"
+            )
+            monto_regular = (
+                Decimal(str(lista[0].monto))
+                if (es_regular and lista[0].monto is not None)
+                else None
+            )
+            tope = (
+                Decimal(str(lista[0].monto))
+                if len(lista) == 1 and lista[0].tipo == "variable"
+                else None
+            )
+            activos_par = res_d.activos_con_fecha_por_par.get(par, [])
+            no_esp_cf = res_d.no_esperados_con_fecha_por_par.get(par, [])
+            no_esp_sf = res_d.cobros_no_esperados_sin_fecha_por_par.get(par, [])
+
+            if activos_par:
+                pends = pendientes_de_dichos(
+                    activos_par,
+                    res_d.propios_por_id,
+                    hoy,
+                    hasta,
+                    es_regular,
+                    monto_regular,
+                    tope,
+                    hay_otros_dichos_en_par=bool(no_esp_cf or no_esp_sf),
+                )
+                sobrantes_par = quitar_cobros_multiconjunto(
+                    res_d.sobrantes.get(par, []), no_esp_sf
+                )
+                if len({f for f, _ in sobrantes_par}) >= 3:
+                    pends.extend(
+                        pendientes_de_fuente(
+                            sobrantes_par, hoy, hasta, False, None, inicios
+                        )
+                    )
+                    pends.sort(key=lambda c: c.fecha)
+                pendientes_por_par.append((par, pends))
+            elif no_esp_cf or no_esp_sf:
+                base = res_d.sobrantes.get(par, []) if no_esp_cf else cobros_por_par.get(par, [])
+                restantes = quitar_cobros_multiconjunto(base, no_esp_sf)
+                pends = (
+                    pendientes_de_fuente(restantes, hoy, hasta, False, None, inicios)
+                    if restantes
+                    else []
+                )
+                pendientes_por_par.append((par, pends))
+            else:
+                cobros_fuente = cobros_por_par.get(par, [])
+                pendientes_fuente = pendientes_de_fuente(
+                    cobros_fuente, hoy, hasta, es_regular, monto_regular, inicios, tope
+                )
+                pendientes_por_par.append((par, pendientes_fuente))
+
+    if con_estimados:
+        existentes = [c for _, lista in pendientes_por_par for c in lista]
+        excluidos = set(fuentes_por_par.keys()) | pares_con_dichos | pares_cobros_personas
+        pendientes_por_par.extend(
+            estimados_sin_decir(cobros_por_par, excluidos, existentes, hoy, hasta)
         )
-        tope = Decimal(str(lista[0].monto)) if len(lista) == 1 and lista[0].tipo == "variable" else None
-        cobros_fuente = cobros_por_par.get(par, [])
-        pendientes_fuente = pendientes_de_fuente(
-            cobros_fuente, hoy, hasta, es_regular, monto_regular, inicios, tope
-        )
-        pendientes_por_par.append((par, pendientes_fuente))
 
     de_fuentes = [c for _, lista in pendientes_por_par for c in lista]
     if moneda_str == "ARS":
@@ -921,7 +1047,13 @@ def cobros_pendientes_y_tapados(
             )
         ag = aguinaldo_pendiente(fechas_aguinaldo, monto_ag, hoy, hasta)
         # Puede llegar 4 días hábiles después de su fecha
-        if ag is not None and any(_da_aguinaldo(f) for f in res_ingreso.fuentes):
+        aguinaldo_ok = any(
+            _da_aguinaldo(f)
+            and (_id_texto(f.categoria_id), _id_texto(f.subcategoria_id))
+            not in pares_todo_terminado
+            for f in res_ingreso.fuentes
+        )
+        if ag is not None and aguinaldo_ok:
             pendientes.append(replace(ag, atraso=6))
 
     pendientes.sort(key=lambda c: c.fecha)

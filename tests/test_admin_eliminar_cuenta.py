@@ -663,3 +663,101 @@ def test_admin_elimina_cuenta_con_deudas_sin_tocar_las_de_otro(db_session, clien
     assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
     assert _quedan_deudas(db_session, del_target) == (False, False, False)
     assert _quedan_deudas(db_session, del_admin) == (True, True, True)
+
+
+# ---------------------------------------------------------------------------
+# S2: cobros_persona (incluidos dos cobros juntos) y patrones_persona
+# ---------------------------------------------------------------------------
+
+def _cobros_y_patrones(db_session, usuario_id) -> dict:
+    """Dos cobros juntos en cobros_persona y una fila en patrones_persona."""
+    from app.models.cobro_persona import CobroPersona
+    from app.models.patron_persona import PatronPersona
+
+    principal = CobroPersona(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        nombre="Banco",
+        forma="mes",
+        regla="5",
+        moneda="ARS",
+        arranca_mes=True,
+        estado="activo",
+        fecha_dicha=True,
+    )
+    db_session.add(principal)
+    db_session.flush()
+    parte = CobroPersona(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        nombre="En mano",
+        forma="mes",
+        regla="10",
+        moneda="ARS",
+        arranca_mes=False,
+        estado="activo",
+        fecha_dicha=True,
+        junto_con_id=principal.id,
+    )
+    patron = PatronPersona(
+        id=uuid4(),
+        usuario_id=usuario_id,
+        tema="cobro",
+        clave="ARS|||mes1",
+        datos={"moneda": "ARS", "forma": "mes", "huella": "abc", "dia": "2026-12-28"},
+        casos=3,
+        hasta_fecha=date(2026, 12, 5),
+    )
+    db_session.add_all([parte, patron])
+    db_session.flush()
+    return {"principal": principal.id, "parte": parte.id, "patron": patron.id}
+
+
+def _quedan_cobros(db_session, ids: dict) -> tuple[bool, bool, bool]:
+    from app.models.cobro_persona import CobroPersona
+    from app.models.patron_persona import PatronPersona
+
+    db_session.expire_all()
+    return (
+        db_session.scalar(select(CobroPersona).where(CobroPersona.id == ids["principal"]))
+        is not None,
+        db_session.scalar(select(CobroPersona).where(CobroPersona.id == ids["parte"]))
+        is not None,
+        db_session.scalar(select(PatronPersona).where(PatronPersona.id == ids["patron"]))
+        is not None,
+    )
+
+
+def test_admin_elimina_cuenta_con_cobros_y_patrones_sin_tocar_los_de_otro(
+    db_session, client, monkeypatch
+):
+    admin = _admin("admin_cobros@argentum.app")
+    target = Usuario(
+        id=uuid4(),
+        email="cobros_s2@argentum.app",
+        nombre="Lucía",
+        apellido="Cobros",
+        password_hash=get_password_hash("UserPass123!"),
+        password_configurada=True,
+        email_verificado=True,
+        auth_provider=AuthProvider.EMAIL,
+        estado=EstadoUsuario.ACTIVO,
+        rol=RolUsuario.USUARIO,
+    )
+    db_session.add_all([admin, target])
+    db_session.flush()
+    del_target = _cobros_y_patrones(db_session, target.id)
+    del_admin = _cobros_y_patrones(db_session, admin.id)
+    db_session.commit()
+    target_id = target.id
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, lambda: admin)
+    res = client.request(
+        "DELETE",
+        f"/v1/admin/usuarios/{target_id}",
+        json={"email_confirmacion": "cobros_s2@argentum.app", "password_actual": "AdminPass123!"},
+    )
+    assert res.status_code == 200, res.text
+    assert db_session.scalar(select(Usuario).where(Usuario.id == target_id)) is None
+    assert _quedan_cobros(db_session, del_target) == (False, False, False)
+    assert _quedan_cobros(db_session, del_admin) == (True, True, True)

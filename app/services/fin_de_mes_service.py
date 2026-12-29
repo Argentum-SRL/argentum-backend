@@ -121,6 +121,7 @@ class ResultadoFinDeMes:
     ingreso_sin_fecha: bool = False
     cobros_ars: tuple[tuple[date, Decimal], ...] = ()
     cobros_usd: tuple[tuple[date, Decimal], ...] = ()
+    cobro_estimado: bool = False
 
     @property
     def mostrar_tarjeta(self) -> bool:
@@ -337,14 +338,13 @@ def calcular_fin_de_mes(
     # 2. Ingreso habitual y deducción del próximo cobro
     res_ingreso = obtener_ingreso_habitual(db, usuario, hoy=fecha_ref, moneda="ARS")
 
-    ingreso_deducible = res_ingreso.monto is not None
+    hay_habitual = res_ingreso.monto is not None
 
     hasta = max(fin_ciclo, fecha_ref + timedelta(days=62))
-    pendientes, tapados = (
-        cobros_pendientes_y_tapados(db, usuario, res_ingreso, fecha_ref, hasta)
-        if ingreso_deducible
-        else ([], [])
+    pendientes, tapados = cobros_pendientes_y_tapados(
+        db, usuario, res_ingreso, fecha_ref, hasta, con_estimados=True
     )
+    ingreso_deducible = hay_habitual or bool(pendientes)
 
     proximo_ingreso = pendientes[0].fecha if pendientes else None
 
@@ -368,6 +368,7 @@ def calcular_fin_de_mes(
 
     pendientes_ciclo = [p for p in pendientes if p.fecha <= fin_ciclo]
     cobros_en_ciclo = len(pendientes_ciclo)
+    cobro_estimado = cobros_en_ciclo == 1 and pendientes_ciclo[0].estimado
     pendientes_hoy_o_antes = sum(
         (p.monto for p in pendientes_ciclo if p.fecha <= fecha_ref),
         Decimal("0"),
@@ -390,15 +391,20 @@ def calcular_fin_de_mes(
     cobros_usd: tuple[tuple[date, Decimal], ...] = ()
     if libre_usd < Decimal("0"):
         res_ingreso_usd = obtener_ingreso_habitual(db, usuario, hoy=fecha_ref, moneda="USD")
-        if res_ingreso_usd.monto is not None:
-            pendientes_usd = cobros_pendientes(
-                db, usuario, res_ingreso_usd, fecha_ref, fin_ciclo, moneda="USD"
-            )
-            cobros_usd = tuple(
-                (p.fecha + timedelta(days=p.atraso), p.monto)
-                for p in pendientes_usd
-                if fecha_ref <= p.fecha <= fin_ciclo
-            )
+        pendientes_usd = cobros_pendientes(
+            db,
+            usuario,
+            res_ingreso_usd,
+            fecha_ref,
+            fin_ciclo,
+            moneda="USD",
+            con_estimados=True,
+        )
+        cobros_usd = tuple(
+            (p.fecha + timedelta(days=p.atraso), p.monto)
+            for p in pendientes_usd
+            if fecha_ref <= p.fecha <= fin_ciclo
+        )
 
     # 5. Gasto del día a día de los ciclos anteriores (a precios de hoy) y del actual
     cotidiano = gasto_cotidiano(db, usuario, inicio_ciclo, fin_ciclo, fecha_ref)
@@ -413,10 +419,12 @@ def calcular_fin_de_mes(
     dias_transcurridos = max(1, min((fecha_ref - inicio_ciclo).days + 1, dias_totales))
     dias_restantes = max((fin_ciclo - fecha_ref).days, 0)
     ingreso_sin_fecha = (
-        not ingreso_deducible
+        not hay_habitual
         and not frescura.datos_viejos
-        and ingreso_posible > Decimal("0")
-        and len(sin_facturas) >= 3
+        and (
+            bool(pendientes)
+            or (ingreso_posible > Decimal("0") and len(sin_facturas) >= 3)
+        )
     )
     rango = rango_fin_de_mes(
         libre=libre_ars + ingreso_esperado,
@@ -468,7 +476,10 @@ def calcular_fin_de_mes(
         f"Descuenta lo que vence hasta el {fin_ciclo:%d/%m}.",
     ]
     if en_ciclo:
-        supuestos.append("Tu próximo cobro sale de tus últimos 3 cobros.")
+        if cobro_estimado:
+            supuestos.append("Tu próximo cobro es estimado: hay pocos anotados.")
+        else:
+            supuestos.append("Tu próximo cobro sale de tus últimos 3 cobros.")
 
     contrato = ContratoNumero(
         valor=libre_ars,
@@ -527,5 +538,6 @@ def calcular_fin_de_mes(
         ingreso_sin_fecha=ingreso_sin_fecha,
         cobros_ars=cobros_ars,
         cobros_usd=cobros_usd,
+        cobro_estimado=cobro_estimado,
     )
 
