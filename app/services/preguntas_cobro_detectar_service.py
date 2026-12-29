@@ -51,6 +51,7 @@ from app.services.cobros_persona_lista_service import (
     ItemArmado,
     agrupar_partes,
     armar_items,
+    campos_desde_aprendido,
     el_que_mas_paga,
 )
 from app.services.cobros_reparto_service import Reparto, es_posterior_al_cambio
@@ -204,7 +205,7 @@ def _par_de_item(it: ItemArmado, repartos: Mapping[str, Reparto]) -> ParFuente |
 
 
 def esta_abierta(fila: RespuestaCobro, hoy: date) -> bool:
-    """True si la fila no fue contestada o fue vuelta a abrir para hoy."""
+    """True si se puede contestar: sin respuesta, para volver a preguntar o ya vuelta a mostrar."""
     if fila.respuesta is None:
         return True
     if fila.volver_a_preguntar is not None and fila.volver_a_preguntar <= hoy:
@@ -213,7 +214,6 @@ def esta_abierta(fila: RespuestaCobro, hoy: date) -> bool:
         fila.volver_a_preguntar is None
         and fila.respondida_en is not None
         and a_utc(fila.preguntada_en) > a_utc(fila.respondida_en)
-        and dia_ar(fila.preguntada_en) == hoy
     ):
         return True
     return False
@@ -567,6 +567,15 @@ def buscar_cambio_monto(
         ):
             continue
 
+        # Dos cobros enteros pegados (uno tarde y el siguiente): tampoco es un aumento
+        enteros = sum(
+            1
+            for f, m in it.cobros
+            if 0 <= (f - f_ult).days <= ventana and son_parecidos(m, base)
+        )
+        if enteros > 1:
+            continue
+
         es_fecha_ag = (f_ult.month in (6, 12)) or (
             f_ult.month in (7, 1) and f_ult.day <= 10
         )
@@ -762,6 +771,31 @@ def buscar_cambio_fecha(
     return min(candidatos, key=lambda c: (c.fecha_tercero, c.clave))
 
 
+def _cobra_en_esas_fechas(it: ItemArmado, hoy: date) -> bool:
+    """
+    True si cobra una vez por mes en la fecha que se le nombra: en los últimos seis meses, 4 de cada 5
+    cobros cayeron ahí y entre uno y otro pasaron de 20 a 45 días.
+    """
+    if it.fila is not None and it.fila.fecha_dicha:
+        return True
+    if it.aprendido is None:
+        return False
+    forma, regla, ajuste, desde_d, hasta_d, dia_sem = campos_desde_aprendido(it.aprendido)
+    dicho = CobroPersona(
+        forma=forma, regla=regla, ajuste=ajuste, desde_dia=desde_d, hasta_dia=hasta_d,
+        dia_semana=dia_sem,
+    )
+    recientes = [(f, m) for f, m in it.cobros if hoy - timedelta(days=183) <= f <= hoy]
+    if not recientes:
+        return False
+    mitad = calcular_mediana([m for _, m in recientes]) / Decimal("2")
+    fechas = [f for f, m in recientes if m >= mitad]
+    afuera = sum(1 for f in fechas if _fuera_de_lo_dicho(dicho, f))
+    pasos = [(b - a).days for a, b in zip(fechas, fechas[1:])]
+    salteados = sum(1 for paso in pasos if not 20 <= paso <= 45)
+    return afuera * 5 <= len(fechas) and salteados * 5 <= len(pasos)
+
+
 def buscar_ofrecer_modo(
     db: Session,
     usuario: Usuario,
@@ -786,6 +820,9 @@ def buscar_ofrecer_modo(
 
     turnos = agrupar_cobros_en_turnos(mayor.cobros, 7, hoy)
     if len(turnos) < 3:
+        return None
+
+    if not _cobra_en_esas_fechas(mayor, hoy):
         return None
 
     primer_cobro = turnos[0][0]
