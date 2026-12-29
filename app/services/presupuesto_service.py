@@ -496,7 +496,9 @@ def asegurar_periodo(
     if periodo is not None:
         return periodo
 
-    from app.services.presupuesto_mes_service import acomodar_si_sigue_cobro
+    from app.services.presupuesto_mes_service import (
+        acomodar_si_sigue_cobro, cortar_estirado_si_esta_apagado,
+    )
     periodo = acomodar_si_sigue_cobro(db, presupuesto, hoy, usuario=usuario)
     if periodo is not None:
         return periodo
@@ -510,6 +512,8 @@ def asegurar_periodo(
 
     usr = usuario or getattr(presupuesto, "usuario", None) or db.get(Usuario, presupuesto.usuario_id)
     nueva_inicio, nueva_fin = calcular_fechas_periodo(presupuesto.periodo, hoy, usuario=usr)
+    if presupuesto.periodo == PeriodoPresupuestoTipo.MENSUAL:
+        cortar_estirado_si_esta_apagado(presupuesto, usr, nueva_inicio)
 
     dialect_name = db.bind.dialect.name if db.bind is not None else "postgresql"
     if dialect_name == "sqlite":

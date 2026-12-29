@@ -34,6 +34,7 @@ from app.services.cobros_persona_datos_service import (
     DatosIngresos,
     ahora_utc,
     aprendidos_desde_datos,
+    arranque_elegido,
     bloquear_usuario,
     cargar_filas_usuario,
     cargar_ingresos_800,
@@ -501,6 +502,9 @@ def _revisar_bloqueado(
         cola_actual = ()
     elif cambio_de_cobro:
         if len(filas) >= 2:
+            if filas[-2].origen == "siempre":
+                # El mes cerrado que arrancó con el día de siempre queda fijo: el cobro nuevo no lo mueve.
+                filas[-2].origen = "persona"
             cola_actual = filas[-1:]
             escritas = _filas_escritas_info(
                 db, usuario.id, cola_actual, fecha_ultima, ref_hoy
@@ -617,7 +621,7 @@ def cambio_de_modo(
     db: Session,
     usuario: Usuario,
     modo_antes: str | None,
-    arrancaba_antes: UUID | None,
+    arrancaba_antes: tuple | None,
     hoy: date | None = None,
     commit: bool = True,
 ) -> bool:
@@ -642,10 +646,7 @@ def cambio_de_modo(
 
     if modo_prev == "cobro" and modo_ahora == "cobro":
         filas_cobro = cargar_filas_usuario(db, usuario.id)
-        arrancaba_ahora = next(
-            (f.id for f in filas_cobro if f.arranca_mes and f.estado == "activo"),
-            None,
-        )
+        arrancaba_ahora = arranque_elegido(filas_cobro)
         return revisar(
             db,
             usuario,

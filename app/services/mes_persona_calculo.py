@@ -172,12 +172,10 @@ def calcular_inicios(
                 ultimo - timedelta(days=35),
                 fecha_siempre + timedelta(days=45),
             )
-            validos_t = [t for t in lista_t if t.hasta >= min_fecha]
+            # El primer cobro que toca después del último comienzo, esté donde esté el día de siempre.
+            validos_t = [t for t in lista_t if t.esperada >= min_fecha]
             if validos_t:
-                turno = min(
-                    validos_t,
-                    key=lambda t: (abs((t.esperada - fecha_siempre).days), t.esperada),
-                )
+                turno = min(validos_t, key=lambda t: t.esperada)
 
         candidatos: list[tuple[date, str]] = []
         if arranque is not None and turno is not None:
@@ -186,6 +184,12 @@ def calcular_inicios(
         siempre_sig = siguiente(fecha_siempre + timedelta(days=MIN_DIAS_MES))
         for fila in escritas:
             if not (min_fecha <= fila.fecha < siempre_sig and fila.fecha <= hoy):
+                continue
+            if any(
+                min_fecha <= otra.fecha <= fila.fecha - timedelta(days=MIN_DIAS_MES)
+                for otra in escritas
+            ):
+                # Hay otro comienzo guardado en el medio: no se saltea ese mes.
                 continue
             if _es_fila_escrita_valida(fila, arranque):
                 origen = "persona" if fila.origen == "persona" else "cobro"

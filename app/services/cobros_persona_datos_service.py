@@ -101,6 +101,18 @@ def cargar_filas_usuario(db: Session, usuario_id: UUID) -> list[CobroPersona]:
     )
 
 
+def arranque_elegido(filas: Sequence[CobroPersona]) -> tuple | None:
+    """Con cuál cobro arranca el mes y cuándo cae; None si no hay. Si cambia, cambió el arranque."""
+    return next(
+        (
+            (f.id, f.forma, f.regla, f.ajuste, f.desde_dia, f.hasta_dia, f.dia_semana, f.moneda)
+            for f in filas
+            if f.arranca_mes and f.estado == "activo"
+        ),
+        None,
+    )
+
+
 def cargar_ingresos_800(db: Session, usuario_id: UUID, hoy: date) -> DatosIngresos:
     """Lee en una consulta los ingresos de los últimos 800 días en las dos monedas."""
     cond = condicion_ingreso(

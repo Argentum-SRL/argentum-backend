@@ -21,7 +21,7 @@ from app.models.usuario import Usuario
 from app.services.analisis_resumen_service import obtener_resumen_analisis
 from app.services.contrato_numero_service import cobertura_usuario
 from app.services.cotizacion_reciente import cotizacion_oficial_reciente
-from app.services.dashboard_service import get_ciclo_fechas
+from app.services.dashboard_service import fin_para_lo_que_viene, get_ciclo_fechas
 from app.services.definiciones_service import (
     condicion_ingreso,
     es_billetera_de_inversion,
@@ -249,7 +249,8 @@ def _recolectar_cuotas(
         })
 
     ciclos_futuros: list[tuple[date, date]] = []
-    ini_c, fin_c = get_ciclo_fechas(usuario, hoy_ref)
+    ini_c, _ = get_ciclo_fechas(usuario, hoy_ref)
+    fin_c = fin_para_lo_que_viene(usuario, hoy_ref)
     ciclos_futuros.append((ini_c, fin_c))
     for _ in range(36):
         ini_c, fin_c = get_ciclo_fechas(usuario, fin_c + timedelta(days=1))

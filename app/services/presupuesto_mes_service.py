@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import settings
 from app.models.periodo_presupuesto import PeriodoPresupuesto
 from app.models.presupuesto import (
     EstadoPresupuesto,
@@ -178,6 +179,19 @@ def acomodar_si_sigue_cobro(
         (p for p in presupuesto.periodos if p.fecha_inicio <= hoy <= p.fecha_fin),
         None,
     )
+
+
+def cortar_estirado_si_esta_apagado(
+    presupuesto: Presupuesto,
+    usuario: Optional[Usuario],
+    nuevo_inicio: date,
+) -> None:
+    """Con la función apagada, corta el período que quedó estirado esperando el cobro: nada cuenta en dos."""
+    if settings.MES_SIGUE_COBRO or getattr(usuario, "mes_modo", "fijo") != "cobro":
+        return
+    for per in presupuesto.periodos:
+        if per.fecha_inicio < nuevo_inicio <= per.fecha_fin:
+            per.fecha_fin = nuevo_inicio - timedelta(days=1)
 
 
 def reajustar_si_tiene_filas(

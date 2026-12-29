@@ -219,6 +219,14 @@ def _filas_de_mes(usuario: Usuario) -> tuple[date, ...]:
     return tuple(sorted(f.fecha for f in filas))
 
 
+def _fin_mientras_espera(usuario: Usuario, comienzo: date, hoy_real: date) -> date:
+    """Fin del mes de siempre que ya empezó, contado desde `comienzo` (el día de siempre que ya llegó)."""
+    # Se cuenta desde el día de siempre y no desde mañana: así no salta un mes por esperar mucho.
+    while comienzo <= hoy_real:
+        comienzo = siguiente_de_siempre(usuario, comienzo + timedelta(days=MIN_DIAS_MES))
+    return comienzo - timedelta(days=1)
+
+
 def get_ciclo_fechas(usuario: Usuario, hoy: date) -> tuple[date, date]:
     """Calcula fecha_inicio y fecha_fin del ciclo al que pertenece `hoy`."""
     filas = _filas_de_mes(usuario)
@@ -245,7 +253,15 @@ def get_ciclo_fechas(usuario: Usuario, hoy: date) -> tuple[date, date]:
     if sigue_al_cobro(usuario):
         hoy_real = hoy_argentina()
         if s <= hoy_real:
-            s = hoy_real + timedelta(days=1)
+            # Esperando el cobro: el mes en curso llega a hoy y los que vienen arrancan
+            # después de lo que fin de mes ya cuenta, así nada entra en dos meses.
+            if hoy <= hoy_real:
+                return inicio, hoy_real
+            fin = _fin_mientras_espera(usuario, s, hoy_real)
+            if hoy <= fin:
+                return hoy_real + timedelta(days=1), fin
+            inicio = fin + timedelta(days=1)
+            s = siguiente_de_siempre(usuario, inicio + timedelta(days=MIN_DIAS_MES))
     while hoy >= s:
         inicio = s
         s = siguiente_de_siempre(usuario, inicio + timedelta(days=MIN_DIAS_MES))
@@ -266,14 +282,11 @@ def esperando_cobro(usuario: Usuario) -> bool:
 def fin_para_lo_que_viene(usuario: Usuario, hoy: date) -> date:
     """Fin del ciclo para cuentas futuras: mientras espera el cobro, el del mes de siempre que ya empezó."""
     inicio, fin = get_ciclo_fechas(usuario, hoy)
-    if not (esperando_cobro(usuario) and fin == hoy_argentina() and inicio <= hoy <= fin):
+    hoy_real = hoy_argentina()
+    if not (esperando_cobro(usuario) and fin == hoy_real and inicio <= hoy <= fin):
         return fin
-    # Se cuenta desde el día de siempre y no desde mañana: así no salta un mes por esperar mucho.
     comienzo = siguiente_de_siempre(usuario, inicio + timedelta(days=MIN_DIAS_MES))
-    while True:
-        comienzo = siguiente_de_siempre(usuario, comienzo + timedelta(days=MIN_DIAS_MES))
-        if comienzo > hoy:
-            return comienzo - timedelta(days=1)
+    return _fin_mientras_espera(usuario, comienzo, hoy_real)
 
 
 def get_dashboard_resumen(

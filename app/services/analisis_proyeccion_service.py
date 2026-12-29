@@ -15,7 +15,7 @@ from app.models.usuario import Usuario
 from app.services import cuotas_sin_tarjeta_service, dolar_service
 from app.services.analisis_ciclos_service import MESES_CORTOS
 from app.services.analisis_deudas import cuotas_de_deudas_proyeccion
-from app.services.dashboard_service import get_ciclo_fechas
+from app.services.dashboard_service import fin_para_lo_que_viene, get_ciclo_fechas
 from app.services.excel_estilos import mes_corto
 from app.services.perfil_financiero_textos import mes_de_ciclo, mes_txt
 from app.utils.cuotas import monto_efectivo_cuota
@@ -48,6 +48,8 @@ def _armar_buckets_proyeccion(
     cursor = ref_hoy
     for _ in range(horizonte):
         ini, fin = get_ciclo_fechas(usuario, cursor)
+        if cursor == ref_hoy:
+            fin = fin_para_lo_que_viene(usuario, ref_hoy)
         punto_medio = ini + (fin - ini) // 2
         mes_abrev = MESES_CORTOS.get(punto_medio.month, str(punto_medio.month))
         anio_corto = str(punto_medio.year)[-2:]
