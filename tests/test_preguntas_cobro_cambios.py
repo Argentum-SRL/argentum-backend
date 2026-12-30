@@ -23,7 +23,7 @@ from app.services import (
     dias_habiles_service,
     preguntas_cobro_service,
 )
-from app.services.dashboard_service import get_date_by_rule
+from app.services.dashboard_service import get_ciclo_fechas, get_date_by_rule
 from tests.personas_cobro import FERIADOS
 from tests.reloj import fijar_hoy
 from tests.test_cobros_esperados import Persona
@@ -259,7 +259,7 @@ def test_ofrecer_modo_condiciones_si_no_y_vencimiento_7_dias(db, monkeypatch):  
     assert preg is not None
     assert preg.tipo == "ofrecer_modo"
     assert preg.texto.endswith("¿Querés que tu mes arranque cuando cobrás?")
-    assert preg.detalle == "Este mes iría del 2/12 al 31/12."
+    assert preg.detalle == "Este mes iría del 2/12 al 30/12."
     assert problemas_texto_web(preg.texto) == []
     assert problemas_texto_web(preg.detalle) == []
 
@@ -284,6 +284,9 @@ def test_ofrecer_modo_condiciones_si_no_y_vencimiento_7_dias(db, monkeypatch):  
     assert p_si.u.mes_modo == "cobro"
     inicios = db.execute(select(InicioMes).where(InicioMes.usuario_id == p_si.u.id)).scalars().all()
     assert [(i.fecha, i.origen) for i in inicios] == [(date(2026, 12, 2), "cobro")]
+    # El mes que queda es el que decía la pregunta.
+    db.expire_all()
+    assert get_ciclo_fechas(p_si.u, hoy) == (date(2026, 12, 2), date(2026, 12, 30))
 
     # 4. Mostrada hace más de 7 días sin contestar: ya no se muestra
     p_exp = _persona_descalzada_fijo(db, monkeypatch)

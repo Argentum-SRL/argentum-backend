@@ -345,6 +345,11 @@ def armar_items(
             campos_f = campos_desde_aprendido(ap)
             texto = texto_de_aprendido(ap)
             origen, detalle = "app", "Según lo que anotaste."
+            if fila.fecha_dicha and ap.forma == "sin_fecha":
+                # Todavía no se aprendió el día: vale lo que dijo ("Por quincena").
+                campos_f = (fila.forma, None, None, None, None, None)
+                texto = texto_de_cobro(*campos_f)
+                origen, detalle = "persona", ""
             tipico = ap.tipico if ap.casos >= 2 else None
             cobros_ap = cobros_de_aprendido_en_par(
                 ap,

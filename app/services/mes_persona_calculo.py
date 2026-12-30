@@ -65,6 +65,9 @@ class Arranque:
     cobros: tuple[tuple[date, Decimal], ...]
     turnos: Callable[[date, date], list[Turno]]
     otros: Callable[[date, date], list[date]]
+    # Día del mes de ese cobro (tipo, valor, ajuste); None si todavía no se sabe.
+    dia: tuple[str, str, str | None] | None = None
+    dia_aprendido: bool = False
 
     def monto_en(self, fecha: date) -> Decimal:
         """Total cobrado ese día en los pares del arranque."""

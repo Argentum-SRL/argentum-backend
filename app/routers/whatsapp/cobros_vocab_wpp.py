@@ -559,6 +559,7 @@ def leer_forma(texto: str, suelta: bool = False) -> FormaLeida | None:
 
     if re.fullmatch(
         r"(?:no tengo (?:una )?(?:fecha fija|dia fijo)(?: de cobro| para cobrar)?|"
+        r"no tengo (?:un )?(?:sueldo|salario|ingreso) fijo|no tengo ingresos fijos|"
         r"(?:nunca|no) se cuando cobro|no cobro siempre el mismo dia)",
         s,
     ):

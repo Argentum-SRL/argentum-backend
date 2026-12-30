@@ -141,6 +141,13 @@ def _fechas_de_item_otro(it: ItemArmado, desde: date, hasta: date) -> list[date]
     return []
 
 
+def _dia_del_item(it: ItemArmado) -> tuple[str, str, str | None] | None:
+    """Día del mes que corresponde a la fecha que muestra el cobro, o None si no tiene."""
+    if it.regla or it.desde_dia is not None:
+        return dia_de_siempre(it)
+    return None
+
+
 def _construir_arranque(
     db: Session,
     usuario: Usuario,
@@ -305,6 +312,8 @@ def _construir_arranque(
         cobros=cobros_ord,
         turnos=turnos_fn,
         otros=_otros_fn,
+        dia=_dia_del_item(principal),
+        dia_aprendido=principal.aprendido is not None,
     )
 
 
@@ -523,17 +532,22 @@ def preview_mes(
     )
     if arranque is None:
         return None
-    siguiente = lambda d: siguiente_de_siempre(usuario, d)
+    # Al elegirlo se guarda el día del cobro: la vista previa cuenta con ese día.
+    ref: Any = usuario
+    if arranque.dia is not None:
+        tipo, valor, ajuste = _normalizar_ciclo(*arranque.dia)
+        ref = SimpleNamespace(
+            ciclo_tipo=tipo, ciclo_valor=valor, ciclo_ajuste_direccion=ajuste
+        )
+    siguiente = lambda d: siguiente_de_siempre(ref, d)
     base_act = get_ciclo_de_siempre(
-        usuario, ref_hoy - timedelta(days=_DIAS_ACTIVACION)
+        ref, ref_hoy - timedelta(days=_DIAS_ACTIVACION)
     )[0]
     calculados = calcular_inicios(base_act, (), arranque, siguiente, ref_hoy)
     if not calculados:
         return None
     comienzo = calculados[-1].fecha
-    fin = siguiente_de_siempre(
-        usuario, comienzo + timedelta(days=MIN_DIAS_MES)
-    ) - timedelta(days=1)
+    fin = siguiente(comienzo + timedelta(days=MIN_DIAS_MES)) - timedelta(days=1)
     if fin < ref_hoy:
         return comienzo, None
     return comienzo, fin
@@ -647,6 +661,21 @@ def _revisar_bloqueado(
     filas_despues = _cargar_inicios_usuario(db, usuario.id)
     fechas_cobro_despues = {f.fecha for f in filas_despues if f.origen == "cobro"}
     entro_el_cobro = estaba_esperando and bool(fechas_cobro_despues - fechas_cobro_antes)
+
+    if (
+        arranque is not None
+        and arranque.dia is not None
+        and arranque.dia_aprendido
+        and filas_despues[-1].origen == "cobro"
+        and filas_despues[-1].fecha not in fechas_cobro_antes
+        and _guardar_dia(usuario, arranque.dia)
+    ):
+        # La persona no dijo el día y la app lo aprendió. Se mira solo cuando un cobro arranca
+        # un mes nuevo: así el fin del mes en curso no se corre con cada cobro.
+        cambio_de_dia = True
+        if len(filas_despues) >= 2 and filas_despues[-2].origen == "siempre":
+            filas_despues[-2].origen = "persona"
+        db.flush()
 
     if _correr_adelantos_cb is not None:
         _correr_adelantos_cb(db, usuario, ref_hoy, entro_el_cobro)
@@ -775,10 +804,29 @@ def _dejar_como_estaba(db: Session, usuario: Usuario, dia_antes: str | None) -> 
     return True
 
 
+def _guardar_dia(usuario: Usuario, dia: tuple[str, str, str | None]) -> bool:
+    """Guarda `dia` como día de siempre; False si ya era ese. Conserva ciclo_anterior."""
+    antes = _normalizar_ciclo(
+        usuario.ciclo_tipo, usuario.ciclo_valor, usuario.ciclo_ajuste_direccion
+    )
+    nuevo = _normalizar_ciclo(*dia)
+    if nuevo == antes:
+        return False
+    tipo_antes, valor_antes, ajuste_antes = antes
+    # Guardar ciclo_anterior solo si está vacío y la persona ya tenía día configurado.
+    if not usuario.ciclo_anterior and tipo_antes is not None and valor_antes is not None:
+        usuario.ciclo_anterior = _serializar_ciclo(
+            tipo_antes, valor_antes, ajuste_antes
+        )
+    usuario.ciclo_tipo, usuario.ciclo_valor, usuario.ciclo_ajuste_direccion = nuevo
+    return True
+
+
 def _actualizar_dia_desde_cobro(
     db: Session,
     usuario: Usuario,
     fila_arranca: CobroPersona,
+    ref_hoy: date,
 ) -> tuple[bool, Callable[[date], date] | None]:
     """Guarda en la persona el día del cobro elegido si cambió; conserva ciclo_anterior."""
     tipo_antes, valor_antes, ajuste_antes = _normalizar_ciclo(
@@ -786,26 +834,16 @@ def _actualizar_dia_desde_cobro(
         usuario.ciclo_valor,
         usuario.ciclo_ajuste_direccion,
     )
-    tipo_txt, valor_txt, ajuste_txt = dia_de_siempre(fila_arranca)
-    nuevo_tipo, nuevo_valor, nuevo_ajuste = _normalizar_ciclo(
-        tipo_txt, valor_txt, ajuste_txt
-    )
-    if (nuevo_tipo, nuevo_valor, nuevo_ajuste) == (
-        tipo_antes,
-        valor_antes,
-        ajuste_antes,
-    ):
-        return False, None
-
-    # Guardar ciclo_anterior solo si está vacío y la persona ya tenía día configurado.
-    if not usuario.ciclo_anterior and tipo_antes is not None and valor_antes is not None:
-        usuario.ciclo_anterior = _serializar_ciclo(
-            tipo_antes, valor_antes, ajuste_antes
+    dia = dia_de_siempre(fila_arranca)
+    if not (fila_arranca.regla or fila_arranca.desde_dia is not None):
+        # No dijo el día: si la app ya lo sabe por lo que anotó, vale ese.
+        arranque = _construir_arranque(
+            db, usuario, ref_hoy, cargar_ingresos_800(db, usuario.id, ref_hoy)
         )
-
-    usuario.ciclo_tipo = nuevo_tipo
-    usuario.ciclo_valor = nuevo_valor
-    usuario.ciclo_ajuste_direccion = nuevo_ajuste
+        if arranque is not None and arranque.dia is not None:
+            dia = arranque.dia
+    if not _guardar_dia(usuario, dia):
+        return False, None
     db.flush()
 
     ref_viejo = SimpleNamespace(
@@ -846,7 +884,7 @@ def cambio_de_modo(
         sig_viejo: Callable[[date], date] | None = None
         if fila_arranca is not None:
             cambio_dia, sig_viejo = _actualizar_dia_desde_cobro(
-                db, usuario, fila_arranca
+                db, usuario, fila_arranca, ref_hoy
             )
         tiene_filas = bool(_cargar_inicios_usuario(db, usuario.id))
         return revisar(
@@ -872,7 +910,7 @@ def cambio_de_modo(
             )
             if fila_arranca is not None:
                 cambio_dia, _ = _actualizar_dia_desde_cobro(
-                    db, usuario, fila_arranca
+                    db, usuario, fila_arranca, ref_hoy
                 )
         return revisar(
             db,
