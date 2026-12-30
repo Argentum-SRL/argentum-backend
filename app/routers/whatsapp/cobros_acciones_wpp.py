@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from app.core.config import settings
 from app.models.usuario import CicloTipo
+from app.routers.whatsapp.cobros_vocab_wpp import concepto_con_articulo, nombra_otro_concepto
 from app.routers.whatsapp.cobros_flujos_wpp import (
     OPCIONES_MAXIMAS,
     TEXTO_CONTAME_COBRO,
@@ -21,7 +22,10 @@ from app.routers.whatsapp.cobros_flujos_wpp import (
     dm,
     estado_cobro,
     etiquetas_cobros,
+    frase_dia,
+    frase_dia_del_mes,
     guardar,
+    linea_mes_de_hoy,
     manejar_http,
 )
 from app.routers.whatsapp.cobros_texto_wpp import PedidoCobro, frase_forma
@@ -85,10 +89,56 @@ def _falta_una_parte(ctx: ContextoMensaje, hoy: date) -> bool:
     return bool(pends) and pends[0].parcial
 
 
-def responder_cuando(ctx: ContextoMensaje, hoy: date) -> bool:
+def _texto_forma(cobro: CobroOut) -> str:
+    frase = f"Cobrás {frase_forma(cobro)}"
+    if cobro.forma in ("sin_fecha", "dia_o_trabajo"):
+        return f"{frase}, así que no tengo una fecha."
+    return f"{frase}."
+
+
+def _responder_cuando_uno(
+    ctx: ContextoMensaje, hoy: date, concepto: str, activos: Sequence[CobroOut]
+) -> bool:
+    """Contesta por el cobro que nombró; False si alcanza con la respuesta de siempre."""
+    cobro = buscar_por_concepto(activos, concepto)
+    if cobro is None and concepto == "Sueldo":
+        trabajos = [c for c in activos if not nombra_otro_concepto(c.nombre)]
+        if len(trabajos) == 1:
+            cobro = trabajos[0]
+        elif trabajos or not activos:
+            return False
+    if cobro is None:
+        dicho = concepto_con_articulo(concepto)
+        texto = f"No tengo anotado cuándo cobrás {dicho}."
+        if concepto != "Aguinaldo":
+            texto += f"\nContame, por ejemplo: _cobro {dicho} el 10_."
+        guardar(ctx, texto, None, "consulta_cuando")
+        return True
+    if len(activos) == 1:
+        return False
+
+    habitual = obtener_ingreso_habitual(ctx.db, ctx.usuario, hoy=hoy, moneda=cobro.moneda)
+    pends = cobros_pendientes(
+        ctx.db, ctx.usuario, habitual, hoy, hoy + timedelta(days=62),
+        moneda=cobro.moneda, con_estimados=True,
+    )
+    pend = next((p for p in pends if p.cobro_id == str(cobro.id)), None)
+    if pend is None:
+        texto = _texto_forma(cobro)
+    elif pend.parcial and pend.fecha < hoy:
+        texto = f"Del cobro del {dm(pend.fecha)} todavía falta una parte.\n{TEXTO_CONTAME_PARTE}"
+    else:
+        texto = _linea_proximo(pend.fecha, hoy, pend.estimado, [cobro], cobro.moneda)
+    guardar(ctx, texto, None, "consulta_cuando")
+    return True
+
+
+def responder_cuando(ctx: ContextoMensaje, hoy: date, concepto: str | None = None) -> bool:
     """Contesta cuándo cobra y cuánto le queda libre hasta ese día."""
-    r = calcular_fin_de_mes(ctx.db, ctx.usuario, hoy=hoy)
     activos = cobros_persona_service.obtener_cobros(ctx.db, ctx.usuario, hoy=hoy).cobros
+    if concepto is not None and _responder_cuando_uno(ctx, hoy, concepto, activos):
+        return True
+    r = calcular_fin_de_mes(ctx.db, ctx.usuario, hoy=hoy)
 
     if r.proximo_ingreso is not None:
         prox = r.proximo_ingreso
@@ -119,10 +169,8 @@ def responder_cuando(ctx: ContextoMensaje, hoy: date) -> bool:
     if activos:
         if len(activos) > 1:
             texto = "Cobrás así:\n" + "\n".join(f"- {c.nombre}: {baja(c.texto)}" for c in activos)
-        elif activos[0].forma in ("sin_fecha", "dia_o_trabajo"):
-            texto = f"Cobrás {frase_forma(activos[0])}, así que no tengo una fecha."
         else:
-            texto = f"Cobrás {frase_forma(activos[0])}."
+            texto = _texto_forma(activos[0])
         guardar(ctx, texto, None, "consulta_cuando")
         return True
 
@@ -193,7 +241,7 @@ def ejecutar_termino(
 
 
 def iniciar_arranca_cobro(ctx: ContextoMensaje, hoy: date) -> bool:
-    """Configura que el mes arranque cuando cobra."""
+    """Pide el sí (o con cuál) para que el mes arranque cuando cobra. No cambia nada."""
     if not settings.MES_SIGUE_COBRO:
         return False
     resp = cobros_persona_service.obtener_cobros(ctx.db, ctx.usuario, hoy=hoy)
@@ -210,15 +258,11 @@ def iniciar_arranca_cobro(ctx: ContextoMensaje, hoy: date) -> bool:
         if resp.mes_modo == "cobro" and pueden[0].arranca_mes:
             guardar(ctx, "Tu mes ya arranca cuando cobrás.", None, "arranca_ya")
             return True
-        try:
-            cobros_persona_service.editar_cobro(
-                ctx.db, ctx.usuario, pueden[0].id,
-                CobroPatchRequest(arranca_mes=True), hoy=hoy,
-            )
-        except HTTPException as exc:
-            return manejar_http(ctx, exc)
-        emitir_evento_actualizacion(ctx.db, ctx.usuario.id, "usuario")
-        guardar(ctx, "Listo, tu mes arranca cuando cobrás.", None, "arranca_cobro")
+        guardar(
+            ctx,
+            f"{linea_mes_de_hoy(ctx.usuario, resp)}\n¿Querés que arranque cuando cobrás?",
+            estado_cobro("confirmar_arranca_cobro", cobro_id=str(pueden[0].id)),
+        )
         return True
 
     mostrados = pueden[:OPCIONES_MAXIMAS]
@@ -230,6 +274,37 @@ def iniciar_arranca_cobro(ctx: ContextoMensaje, hoy: date) -> bool:
         "con_cual_arranca", opciones=[str(c.id) for c in mostrados], etiquetas=etiquetas,
     )
     guardar(ctx, "\n".join(lineas), est)
+    return True
+
+
+def ejecutar_arranca_cobro(
+    ctx: ContextoMensaje, cobro_id: str, hoy: date, conv_id: Any = None
+) -> bool:
+    """Con el sí de la persona, el mes arranca con ese cobro."""
+    try:
+        cobros_persona_service.editar_cobro(
+            ctx.db, ctx.usuario, UUID(cobro_id), CobroPatchRequest(arranca_mes=True), hoy=hoy,
+        )
+    except HTTPException as exc:
+        return manejar_http(ctx, exc, conv_id=conv_id)
+    emitir_evento_actualizacion(ctx.db, ctx.usuario.id, "usuario")
+    guardar(ctx, "Listo, tu mes arranca cuando cobrás.", None, "arranca_cobro")
+    return True
+
+
+def iniciar_arranca_siempre(ctx: ContextoMensaje, dia: int | None, hoy: date) -> bool:
+    """Pide el sí para que el mes arranque siempre un día fijo. No cambia nada."""
+    resp = cobros_persona_service.obtener_cobros(ctx.db, ctx.usuario, hoy=hoy)
+    de_hoy = frase_dia_del_mes(ctx.usuario)
+    pedido = frase_dia(dia) if dia is not None else de_hoy
+    if resp.mes_modo != "cobro" and pedido == de_hoy:
+        guardar(ctx, f"Tu mes ya arranca siempre {pedido}.", None, "arranca_ya")
+        return True
+    guardar(
+        ctx,
+        f"{linea_mes_de_hoy(ctx.usuario, resp)}\n¿Querés que arranque siempre {pedido}?",
+        estado_cobro("confirmar_arranca_siempre", dia=dia),
+    )
     return True
 
 

@@ -392,6 +392,21 @@ def _validar_opcion(fila: RespuestaCobro, respuesta: str) -> None:
         raise HTTPException(status_code=400, detail="Elegí una de las opciones.")
 
 
+def nombre_de_pregunta(
+    db: Session, usuario: Usuario, pregunta_id: UUID, hoy: date | None = None
+) -> str | None:
+    """Nombre del cobro por el que pregunta esa fila, o None si ya no se espera. Solo lectura."""
+    ref_hoy = hoy or hoy_argentina()
+    fila = db.get(RespuestaCobro, pregunta_id)
+    if fila is None or fila.usuario_id != usuario.id or fila.tipo != "cobro":
+        return None
+    ctx = cargar_contexto(db, usuario, ref_hoy)
+    encontrado = (
+        pendiente_de_clave(db, usuario, ctx, fila.clave, ref_hoy) if ctx is not None else None
+    )
+    return encontrado[3].nombre if encontrado is not None else None
+
+
 def responder(
     db: Session,
     usuario: Usuario,

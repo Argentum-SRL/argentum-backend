@@ -150,6 +150,10 @@ def test_sb4_preguntas_si_no_reales():
             "¿Ya cobraste? Si querés, contame: _cobré 850 mil ayer_."
         ),
         "¿Es un adelanto ": "¿Es un adelanto de sueldo de $50.000?",
+        "¿Querés que arranque ": (
+            "Ahora tu mes arranca el 15 de cada mes.\n"
+            "¿Querés que arranque cuando cobrás?"
+        ),
     }
     assert set(ejemplos_por_comienzo.keys()) == set(SI_NO)
 

@@ -351,11 +351,15 @@ def test_termino_y_arranque_y_precio(db, bot, monkeypatch):
 
     monkeypatch.setattr(settings, "MES_SIGUE_COBRO", True)
     _enviar(TEL, "que mi mes arranque cuando cobro")
+    assert env[-1].endswith("\n¿Querés que arranque cuando cobrás?")
+    _enviar(TEL, "sí")
     assert env[-1] == "Listo, tu mes arranca cuando cobrás."
     _enviar(TEL, "que mi mes arranque cuando cobro")
     assert env[-1] == "Tu mes ya arranca cuando cobrás."
 
     _enviar(TEL, "que arranque siempre el 1")
+    assert env[-1].endswith("\n¿Querés que arranque siempre el 1 de cada mes?")
+    _enviar(TEL, "sí")
     assert env[-1] == "Listo, tu mes arranca siempre el 1."
     db.refresh(u)
     assert u.ciclo_tipo == CicloTipo.DIA_FIJO and u.ciclo_valor == "1"

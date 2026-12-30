@@ -7,7 +7,7 @@ su camino de siempre.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import re
 
@@ -17,6 +17,7 @@ from app.routers.whatsapp.cobros_vocab_wpp import (
     RX_DIA_TOK,
     FormaLeida,
     PedidoCobro,
+    concepto_en,
     dia_num,
     frase_forma,
     leer_dos_formas,
@@ -30,6 +31,9 @@ from app.routers.whatsapp.transferencias_texto import extraer_fecha
 __all__ = [
     "FormaLeida",
     "PedidoCobro",
+    "concepto_dicho",
+    "dia_dicho",
+    "es_monto_corto",
     "frase_forma",
     "leer_cobro",
     "leer_dos_formas",
@@ -74,10 +78,65 @@ _RX_AD_DEUDAS = (
 )
 
 
+def concepto_dicho(texto: str) -> str | None:
+    """El cobro que nombra el mensaje ("300 mil de aguinaldo" -> "Aguinaldo"), o None."""
+    return concepto_en(limpiar(texto, quitar_muletillas=False))
+
+
+_RX_DIA_DICHO = re.compile(
+    r"(?:(?:si|ya|dale|bueno|fue|fueron|me|lo|la|cobre|pagaron|depositaron|acreditaron|entro|cayo) )*"
+    rf"(?:el (?:dia )?|dia )(?P<d>{RX_DIA_TOK})(?: de este mes| este mes)?(?: (?:lo |me )?(?:cobre|pagaron|depositaron))?"
+)
+
+
+def dia_dicho(texto: str, hoy: date) -> tuple[bool, date | None]:
+    """
+    (True, fecha) si contesta solo un día: "el 5", "si, el 5", "cobré el 5", "el lunes 7". La fecha
+    va si ese día de este mes ya pasó, o si fue el mes pasado hace dos semanas o menos.
+    """
+    if not texto or len(texto.strip()) > LARGO_MAXIMO:
+        return False, None
+    s = limpiar(texto, quitar_muletillas=False)
+    fecha, sin_fecha = extraer_fecha(s, hoy)
+    if fecha is not None:
+        es_dia = re.fullmatch(r"(?:(?:si|ya) )?\d{1,2}", sin_fecha) is not None
+        return es_dia, (fecha if es_dia and fecha <= hoy else None)
+    m = _RX_DIA_DICHO.fullmatch(s)
+    dia = dia_num(m.group("d")) if m else None
+    if dia is None:
+        return False, None
+    if dia <= hoy.day:
+        return True, hoy.replace(day=dia)
+    ultimo_anterior = hoy.replace(day=1) - timedelta(days=1)
+    if dia <= ultimo_anterior.day and (hoy - ultimo_anterior.replace(day=dia)).days <= 14:
+        return True, ultimo_anterior.replace(day=dia)
+    return True, None
+
+
 def leer_monto_suelto(
     texto: str, hoy: date
 ) -> tuple[Decimal, str | None, date | None] | None:
-    """Lee un monto suelto con relleno opcional, fecha y cuenta al final."""
+    """
+    Lee un monto suelto con relleno opcional, fecha y cuenta al final. Un número de una o dos
+    cifras solo ("2", "el 10", "$10") es una opción o un día, nunca un monto.
+    """
+    if es_monto_corto(texto, hoy, cifras=2):
+        return None
+    return _leer_suelto(texto, hoy)
+
+
+def es_monto_corto(texto: str, hoy: date, cifras: int) -> bool:
+    """True si el monto suelto es un número de hasta `cifras` cifras, sin "mil" ni moneda."""
+    if _leer_suelto(texto, hoy) is None:
+        return False
+    dicho = _extraer_texto_monto(texto, hoy) or ""
+    signo = r"\$?\s*" if cifras <= 2 else ""
+    return re.fullmatch(rf"{signo}\d{{1,{cifras}}}(?:[.,]\d{{1,2}})?", dicho) is not None
+
+
+def _leer_suelto(
+    texto: str, hoy: date
+) -> tuple[Decimal, str | None, date | None] | None:
     if not texto or len(texto.strip()) > LARGO_MAXIMO:
         return None
     s = limpiar(texto, quitar_muletillas=False)
@@ -136,6 +195,10 @@ def leer_respuesta_ya_cobraste(texto: str, hoy: date) -> PedidoCobro | None:
     s = limpiar(texto, quitar_muletillas=False)
     if not s:
         return None
+
+    es_dia, fecha_dia = dia_dicho(texto, hoy)
+    if es_dia:
+        return PedidoCobro(accion="si", fecha=fecha_dia)
 
     if re.match(
         r"^(?:ya )?(?:cobre|me pagaron|me depositaron|me acreditaron)\b", s
@@ -196,13 +259,24 @@ def leer_respuesta_ya_cobraste(texto: str, hoy: date) -> PedidoCobro | None:
             sin_f_si,
         )
     ):
-        return PedidoCobro(accion="si", fecha=fecha_si)
+        # "el 10/12" cuando todavía no llegó: no sirve como fecha del cobro
+        pasada = fecha_si if fecha_si is None or fecha_si <= hoy else None
+        return PedidoCobro(accion="si", fecha=pasada)
+
+    concepto = concepto_dicho(texto)
+    if es_monto_corto(texto, hoy, cifras=3):
+        # "2" solo no contesta el aviso; "900" o "fueron 10" sí, pero falta saber cuánto
+        if re.fullmatch(r"\$?\d{1,2}", s):
+            return None
+        _v, _m, fecha_c = _leer_suelto(texto, hoy)
+        return PedidoCobro(accion="si", concepto=concepto, fecha=fecha_c)
 
     suelto = leer_monto_suelto(texto, hoy)
     if suelto is not None:
         val, mon, fecha_m = suelto
         return PedidoCobro(
             accion="si",
+            concepto=concepto,
             monto=val,
             moneda=mon,
             fecha=fecha_m,
@@ -212,6 +286,14 @@ def leer_respuesta_ya_cobraste(texto: str, hoy: date) -> PedidoCobro | None:
 
 
 def _leer_cuando(limpio: str, tiene_pregunta: bool) -> PedidoCobro | None:
+    if not _es_cuando(limpio, tiene_pregunta):
+        # "¿todavía no me pagaron?" es una pregunta: se contesta, no se guarda nada
+        if not tiene_pregunta or _leer_todavia_no(limpio) is None:
+            return None
+    return PedidoCobro(accion="cuando", concepto=concepto_en(limpio))
+
+
+def _es_cuando(limpio: str, tiene_pregunta: bool) -> bool:
     s = re.sub(
         r"^(?:sabes|me decis|decime|me podes decir|podes decirme|cual es|cuando es) (?!mi cobro)",
         "",
@@ -222,7 +304,7 @@ def _leer_cuando(limpio: str, tiene_pregunta: bool) -> PedidoCobro | None:
         rf"(?:para )?cuando (?:cobro|cobre|voy a cobrar|vuelvo a cobrar|me pagan|me depositan|"
         rf"me acreditan|me van a pagar|me pagarian|cobraria|cobramos|pagan|depositan|"
         rf"me toca cobrar|me toca el cobro|me cae|me entra)"
-        rf"(?: (?:el |la |mi )?(?:proxim[oa] )?{RX_CONCEPTO})?|"
+        rf"(?: (?:el |la |los |mis? )?(?:proxim[oa] )?{RX_CONCEPTO})?|"
         r"en cuantos dias (?:cobro|me pagan|me depositan)|"
         r"(?:(?:que |mi |la )?(?:dia|fecha) de cobro|(?:mi |el )?proximo cobro|que fecha cobro)|"
         rf"cuando (?:me )?(?:entra|cae|llega|viene) (?:el |la |mi ){RX_CONCEPTO}|"
@@ -236,16 +318,14 @@ def _leer_cuando(limpio: str, tiene_pregunta: bool) -> PedidoCobro | None:
         r"cuanto (?:me )?queda (?:hasta que cobre|hasta cobrar|para cobrar|para que cobre|hasta el cobro)",
         s,
     ):
-        return PedidoCobro(accion="cuando")
+        return True
 
-    if tiene_pregunta and re.fullmatch(
+    return tiene_pregunta and re.fullmatch(
         rf"(?:ya )?(?:cobre|me pagaron|me depositaron|me acreditaron)"
         rf"(?: (?:el |la |mi ){RX_CONCEPTO})?|"
         rf"(?:ya )?(?:me )?(?:entro|cayo) (?:el |la |mi ){RX_CONCEPTO}",
         s,
-    ):
-        return PedidoCobro(accion="cuando")
-    return None
+    ) is not None
 
 
 def _leer_varios(limpio: str) -> PedidoCobro | None:
@@ -313,11 +393,11 @@ def _leer_todavia_no(limpio: str) -> PedidoCobro | None:
 
     if re.fullmatch(
         rf"(?:(?:todavia|aun|hoy) )?no (?:cobre|me pagaron|me depositaron|me acreditaron)(?: todavia| aun)?"
-        rf"(?: (?:el |la |mi |este ){RX_CONCEPTO})?(?: todavia| aun| nada)?|"
+        rf"(?: (?:el |la |los |mis? |este ){RX_CONCEPTO})?(?: todavia| aun| nada)?|"
         r"(?:todavia|aun) no cobro|no cobro (?:todavia|aun)|sigo sin cobrar|"
         rf"(?:(?:todavia|aun) )?no (?:me )?(?:entro|cayo|llego) (?:el |la |mi ){RX_CONCEPTO}"
         r"(?: todavia| aun)?|"
-        rf"me deben (?:(?:el |la |mi )?{RX_CONCEPTO}|(?:dos|2|tres|3) (?:quincenas|meses)|un mes)|"
+        rf"me deben (?:(?:el |la |los |mis? )?{RX_CONCEPTO}|(?:dos|2|tres|3) (?:quincenas|meses)|un mes)|"
         r"se (?:atrasaron|retrasaron|demoraron|atraso|retraso|demoro)"
         r"(?: con (?:el pago|el sueldo|la quincena|el cobro)|"
         r" (?:el sueldo|la quincena|el pago|el cobro))?|"
@@ -326,7 +406,7 @@ def _leer_todavia_no(limpio: str) -> PedidoCobro | None:
         r"otro dia|despues)",
         limpio,
     ):
-        return PedidoCobro(accion="todavia_no")
+        return PedidoCobro(accion="todavia_no", concepto=concepto_en(limpio))
     return None
 
 
@@ -511,7 +591,7 @@ def leer_cobro(texto: str, hoy: date) -> PedidoCobro | None:
         lambda: _leer_varios(s),
         lambda: _leer_termino(s),
         lambda: _leer_todavia_no(s),
-        lambda: _leer_arranque(s),
+        lambda: None if tiene_pregunta else _leer_arranque(s),
         lambda: _leer_precio(s, tiene_pregunta),
         lambda: _leer_adelanto(s, hoy),
         lambda: _leer_parte(s, hoy),

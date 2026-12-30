@@ -21,7 +21,7 @@ from app.models.billetera import Billetera
 from app.models.categoria import Categoria
 from app.models.conversacion_wpp import ConversacionWpp, TipoMensajeWpp
 from app.models.subcategoria import Subcategoria
-from app.models.usuario import Moneda
+from app.models.usuario import Moneda, Usuario
 from app.routers.whatsapp.cobros_avisos_wpp import INTENT_COBRO
 from app.routers.whatsapp.cobros_texto_wpp import (
     FormaLeida,
@@ -29,6 +29,7 @@ from app.routers.whatsapp.cobros_texto_wpp import (
     frase_forma,
     lugar_dicho,
 )
+from app.routers.whatsapp.cobros_vocab_wpp import nombra_concepto, nombra_otro_concepto
 from app.routers.whatsapp.contexto import ContextoMensaje
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.db_lookups import PLAZO_EXPIRACION_ESTADO_MINUTOS
@@ -46,6 +47,7 @@ from app.services import (
     whatsapp_service,
 )
 from app.services.cobros_persona_lista_service import puede_arrancar
+from app.services.dashboard_service import sigue_al_cobro
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.texto import normalizar_texto
 
@@ -162,7 +164,33 @@ def etiquetas_cobros(cobros: Sequence[CobroOut]) -> list[str]:
 
 def buscar_por_concepto(activos: Sequence[CobroOut], concepto: str) -> CobroOut | None:
     cl = clave_nombre(concepto)
-    return next((c for c in activos if clave_nombre(c.nombre) == cl), None)
+    exacto = next((c for c in activos if clave_nombre(c.nombre) == cl), None)
+    return exacto or next((c for c in activos if nombra_concepto(c.nombre, concepto)), None)
+
+
+def frase_dia_del_mes(usuario: Usuario) -> str:
+    """El día fijo en que arranca su mes: "el 15 de cada mes", "el último día hábil"."""
+    if not usuario.ciclo_tipo or not usuario.ciclo_valor:
+        return frase_dia(1)
+    ajuste = usuario.ciclo_ajuste_direccion
+    return frase_forma(FormaLeida(
+        forma="mes", regla=str(usuario.ciclo_valor), ajuste=ajuste.value if ajuste else None
+    ))
+
+
+def frase_dia(dia: int) -> str:
+    return f"el {dia} de cada mes"
+
+
+def linea_mes_de_hoy(usuario: Usuario, resp: CobrosResponse) -> str:
+    """Cuándo arranca el mes hoy, para mostrarlo antes de pedir el sí."""
+    if resp.mes_modo != "cobro":
+        cuando = frase_dia_del_mes(usuario)
+    elif any(c.arranca_mes for c in resp.cobros):
+        cuando = "cuando cobrás"
+    else:
+        cuando = "con el cobro que más te paga"
+    return f"Ahora tu mes arranca {cuando}."
 
 
 def _mes_conservado(resp: CobrosResponse) -> str:
@@ -274,6 +302,9 @@ def proponer_forma(
         return True
 
     texto = f"¿Cobrás {frase}?"
+    if objetivo is None and not sumar and not puede_arrancar(forma.forma) and sigue_al_cobro(ctx.usuario):
+        # Con el sí de esta pregunta el mes deja de arrancar al cobrar: se avisa antes
+        texto = f"Con eso tu mes va a arrancar siempre {frase_dia_del_mes(ctx.usuario)}.\n{texto}"
     if objetivo is not None:
         texto = f"Ahora tengo {objetivo.nombre}: {baja(objetivo.texto)}.\n{texto}"
     elif sumar and forma.nombre:
@@ -371,6 +402,24 @@ def iniciar_forma(ctx: ContextoMensaje, forma: FormaLeida, hoy: date) -> bool:
     return True
 
 
+def guardar_varios_fijo(
+    ctx: ContextoMensaje, formas: list[FormaLeida], hoy: date, conv_id: Any = None
+) -> bool:
+    """Guarda dos o tres cobros con el mes arrancando siempre el mismo día."""
+    try:
+        resp = cobros_persona_service.guardar_forma(
+            ctx.db, ctx.usuario,
+            CobrosFormaRequest(cobros=[forma_a_dicho_in(f) for f in formas], mes="siempre"),
+            hoy=hoy,
+        )
+    except HTTPException as exc:
+        return manejar_http(ctx, exc, conv_id=conv_id)
+    emitir_evento_actualizacion(ctx.db, ctx.usuario.id, "usuario")
+    pal = "dos" if len(formas) == 2 else "tres"
+    guardar(ctx, f"Listo, guardé tus {pal} cobros.\n{resp.mes_texto}", None, "varios_guardados")
+    return True
+
+
 def finalizar_varios(
     ctx: ContextoMensaje,
     formas: list[FormaLeida],
@@ -384,18 +433,15 @@ def finalizar_varios(
         if settings.MES_SIGUE_COBRO and puede_arrancar(f.forma)
     ]
     if not candidatos:
-        try:
-            resp = cobros_persona_service.guardar_forma(
-                ctx.db, ctx.usuario,
-                CobrosFormaRequest(cobros=[forma_a_dicho_in(f) for f in formas], mes="siempre"),
-                hoy=hoy,
-            )
-        except HTTPException as exc:
-            return manejar_http(ctx, exc, conv_id=conv_id)
-        emitir_evento_actualizacion(ctx.db, ctx.usuario.id, "usuario")
-        pal = "dos" if len(formas) == 2 else "tres"
-        guardar(ctx, f"Listo, guardé tus {pal} cobros.\n{resp.mes_texto}", None, "varios_guardados")
-        return True
+        if sigue_al_cobro(ctx.usuario):
+            hoy_tiene = cobros_persona_service.obtener_cobros(ctx.db, ctx.usuario, hoy=hoy)
+            lineas_mes = [prefijo] if prefijo else []
+            lineas_mes.append(linea_mes_de_hoy(ctx.usuario, hoy_tiene))
+            lineas_mes.append(f"¿Querés que arranque siempre {frase_dia_del_mes(ctx.usuario)}?")
+            est_mes = estado_cobro("confirmar_varios", formas=[forma_a_dict(f) for f in formas])
+            guardar(ctx, "\n".join(lineas_mes), est_mes)
+            return True
+        return guardar_varios_fijo(ctx, formas, hoy, conv_id=conv_id)
 
     nombres = [clave_nombre(f.nombre) for _, f in candidatos if f.nombre]
     etiquetas = [
@@ -451,7 +497,9 @@ def responder_no_cobro(
     hoy: date,
     preg_id: UUID | None = None,
     conv_id: Any = None,
+    concepto: str | None = None,
 ) -> bool:
+    """Guarda que ese cobro no entró; si nombró otro ("me deben el alquiler"), no contesta nada."""
     try:
         objetivo_id = preg_id
         if objetivo_id is None:
@@ -459,6 +507,10 @@ def responder_no_cobro(
                 ctx.db, ctx.usuario, hoy=hoy, solo_cobro=True
             )
             objetivo_id = preg.id if preg is not None else None
+        if objetivo_id is not None and concepto is not None and not espera_ese_cobro(
+            ctx, objetivo_id, concepto, hoy
+        ):
+            objetivo_id = None
         if objetivo_id is not None:
             preguntas_cobro_service.responder(
                 ctx.db, ctx.usuario, objetivo_id,
@@ -480,12 +532,16 @@ def responder_no_cobro(
 
 
 def _concepto_compatible(concepto: str | None, nombre_alta: str | None) -> bool:
-    if concepto == "Aguinaldo":
-        return False
-    nom = normalizar_texto(nombre_alta or "")
+    """True si lo que nombró puede ser el cobro que se espera. "Sueldo" vale para cualquier trabajo."""
     if concepto is None or concepto == "Sueldo":
-        return not any(p in nom for p in ("jubilacion", "pension", "asignacion", "alquiler"))
-    return normalizar_texto(concepto) in nom
+        return not nombra_otro_concepto(nombre_alta)
+    return nombra_concepto(nombre_alta, concepto)
+
+
+def espera_ese_cobro(ctx: ContextoMensaje, preg_id: UUID, concepto: str, hoy: date) -> bool:
+    """True si la pregunta es por el cobro que nombró la persona."""
+    nombre = preguntas_cobro_service.nombre_de_pregunta(ctx.db, ctx.usuario, preg_id, hoy=hoy)
+    return nombre is not None and _concepto_compatible(concepto, nombre)
 
 
 def _categoria_de_alta(db: Session, cat_id: UUID | None, sub_id: UUID | None) -> str:
@@ -507,6 +563,7 @@ def registrar_cobro(
     hoy: date,
     preg_id: UUID | None = None,
     texto_monto: str | None = None,
+    contesta_el_aviso: bool = False,
 ) -> bool:
     """Precarga ctx.resultado_ia con el alta si sirve; si no, arma frase y sigue por la IA."""
     alta = None
@@ -530,7 +587,11 @@ def registrar_cobro(
     sirve = (
         alta is not None
         and (moneda is None or moneda == alta.moneda)
-        and _concepto_compatible(concepto, alta.nombre)
+        # "300 mil" a secas contesta por el cobro del aviso, sea un sueldo o un alquiler
+        and (
+            (contesta_el_aviso and concepto is None)
+            or _concepto_compatible(concepto, alta.nombre)
+        )
     )
     if sirve and alta is not None:
         entidades: dict[str, Any] = {

@@ -155,11 +155,13 @@ _CASOS: tuple[tuple[str, tuple[str, ...], str, Optional[Callable]], ...] = (
         "mes arranca cuando cobro, siempre el 1 y precio de trabajo",
         (
             "cobro el 5", "sí",
-            "que mi mes arranque cuando cobro",
-            "que arranque siempre el 1",
+            "que mi mes arranque cuando cobro", "sí",
+            "que arranque siempre el 1", "sí",
             "cobro 500 por el corte", "no",
         ),
-        "Listo, tu mes arranca cuando cobrás. | Listo, tu mes arranca siempre el 1. | "
+        "¿Querés que arranque cuando cobrás? | Listo, tu mes arranca cuando cobrás. | "
+        "Ahora tu mes arranca cuando cobrás. / ¿Querés que arranque siempre el 1 de cada mes? | "
+        "Listo, tu mes arranca siempre el 1. | "
         "¿Anoto que cobraste $500? | Listo, no lo anoto.",
         None,
     ),

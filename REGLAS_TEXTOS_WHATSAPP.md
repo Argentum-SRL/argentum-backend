@@ -406,9 +406,10 @@ D25 Cobros por WhatsApp (sueldos S5, sin IA; {d/m} es día y mes sin ceros como 
     Falta una parte (en lugar de Atrasado): Del cobro del {d/m} todavía falta una parte. + Cuando te la paguen, contame, así: _cobré 400 mil ayer_.
     Forma anotada y sin historia para calcular el día: Cobrás {frase}.  (sin fecha fija o por trabajo: Cobrás {frase}, así que no tengo una fecha.)  Con varios: Cobrás así: + "- {nombre}: {texto con minúscula}"
     Sin datos: Todavía no sé cuándo cobrás. + Contame, por ejemplo: _cobro del 1 al 10_.
+    Pregunta por un cobro que no tiene anotado: No tengo anotado cuándo cobrás {el alquiler}. + Contame, por ejemplo: _cobro {el alquiler} el 10_.  (el aguinaldo va sin la segunda línea)
   Configurar cómo cobra:
     Ya está igual: Ya lo tengo así: cobrás {frase}.
-    Confirmar: ¿Cobrás {frase}?  (si cambia uno existente, antes: Ahora tengo {nombre}: {texto con minúscula}.  /  si es uno nuevo con nombre y ya hay otros, antes: Lo sumo como otro cobro: {nombre}.  /  si es en dólares: ¿Cobrás {frase} en dólares?)
+    Confirmar: ¿Cobrás {frase}?  (si cambia uno existente, antes: Ahora tengo {nombre}: {texto con minúscula}.  /  si es uno nuevo con nombre y ya hay otros, antes: Lo sumo como otro cobro: {nombre}.  /  si es en dólares: ¿Cobrás {frase} en dólares?  /  si el mes arrancaba al cobrar y con ese cobro no puede, antes: Con eso tu mes va a arrancar siempre {día del mes}.)
     Con varios activos: ¿Cuál cobrás {frase}? + lista numerada "1. {nombre}" ... + "{n}. Es otro cobro"
     Guardado: Listo, guardé que cobrás {frase}.  No: Listo, lo dejo como estaba.
   Varios trabajos:
@@ -421,7 +422,7 @@ D25 Cobros por WhatsApp (sueldos S5, sin IA; {d/m} es día y mes sin ceros como 
     Todavía no: Listo, no anoté nada. + Cuando cobres, contame, así: _cobré 850 mil ayer_.
     Este mes no: Listo, no anoté nada.
   Cobro sin monto / una parte:
-    Sin monto: ¿Cuánto cobraste?  /  Una parte o el resto, sin monto: ¿Cuánto te pagaron?  /  Cancelar o no sé: Listo, no lo anoto.
+    Sin monto, o contestó un día o un número de una a tres cifras al aviso: ¿Cuánto cobraste?  (contestó un día en lugar del monto: se pregunta una vez más; la segunda: Listo, no lo anoto.)  /  Una parte o el resto, sin monto: ¿Cuánto te pagaron?  /  Cancelar o no sé: Listo, no lo anoto.
   Adelanto / vale:
     Sin monto: ¿De cuánto fue el adelanto? | ¿De cuánto fue el vale?  /  Cancelar: Listo, no lo anoto.
     Duda: ¿Es un adelanto de sueldo de {monto}?
@@ -430,7 +431,9 @@ D25 Cobros por WhatsApp (sueldos S5, sin IA; {d/m} es día y mes sin ceros como 
     Uno o coincide con el nombre: ¿Ya no cobrás esto: {nombre}, {texto con minúscula}?
     Varios: ¿Cuál no cobrás más? + lista numerada + "{n}. Ninguno"
     Guardado: Listo, ya no lo espero.  (si cambió de trabajo, segunda línea: Contame cómo cobrás ahora, así: _cobro del 1 al 10_.)  No o Ninguno: Listo, lo dejo como estaba.
-  Cuándo arranca el mes:
+  Cuándo arranca el mes (nunca cambia sin un sí o sin elegir en la lista; {día del mes} es "el 15 de cada mes" o "el último día hábil"):
+    Pedir el sí: Ahora tu mes arranca {día del mes | cuando cobrás | con el cobro que más te paga}. + ¿Querés que arranque cuando cobrás? | ¿Querés que arranque siempre {día del mes}?  No: Listo, lo dejo como estaba.
+    Ya arranca siempre ese día: Tu mes ya arranca siempre {día del mes}.
     Sin cobros que puedan arrancar: Para eso necesito saber qué día cobrás. + Contame, por ejemplo: _cobro del 1 al 10_.
     Ya arranca cuando cobra: Tu mes ya arranca cuando cobrás.
     Guardado al cobro: Listo, tu mes arranca cuando cobrás.

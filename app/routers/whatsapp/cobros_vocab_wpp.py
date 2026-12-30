@@ -306,6 +306,44 @@ def limpiar(texto: str, quitar_muletillas: bool = True) -> str:
     return s
 
 
+# "quincena", "semana" o "mes" no dicen de qué cobro habla
+_ARTICULOS: dict[str, str] = {
+    "Jubilación": "la", "Pensión": "la", "Asignación": "la", "Beca": "la", "Honorarios": "los",
+}
+_OTROS_CONCEPTOS: tuple[str, ...] = tuple(
+    sorted({n for n in _CONCEPTOS.values() if n and n != "Sueldo"})
+)
+
+
+def concepto_con_articulo(concepto: str) -> str:
+    """'Alquiler' -> 'el alquiler'; 'Honorarios' -> 'los honorarios'."""
+    return f"{_ARTICULOS.get(concepto, 'el')} {concepto.lower()}"
+
+
+def nombra_concepto(nombre: str | None, concepto: str) -> bool:
+    """True si el nombre de un cobro habla de ese concepto ("Alquileres", "Jubilación o pensión")."""
+    raiz = _sin_tildes(concepto).lower()
+    palabras = re.findall(r"[a-z]+", _sin_tildes(nombre or "").lower())
+    formas = {raiz, "jubi"} if concepto == "Jubilación" else {raiz}
+    if concepto == "Asignación":
+        formas.add("auh")
+    return any(p == f or (f != "jubi" and p in (f + "s", f + "es")) for p in palabras for f in formas)
+
+
+def nombra_otro_concepto(nombre: str | None) -> bool:
+    """True si ese cobro es uno que no es un sueldo: jubilación, alquiler, beca."""
+    return any(nombra_concepto(nombre, c) for c in _OTROS_CONCEPTOS)
+
+
+def concepto_en(limpio: str) -> str | None:
+    """El cobro que nombra un texto ya limpio, o None."""
+    for m in re.finditer(rf"\b{RX_CONCEPTO}\b", limpio):
+        nombre = nombre_concepto(m.group(0))
+        if nombre is not None:
+            return nombre
+    return None
+
+
 def nombre_concepto(raw: str | None) -> str | None:
     if not raw:
         return None
@@ -557,16 +595,21 @@ def leer_forma(texto: str, suelta: bool = False) -> FormaLeida | None:
             resto = m_v.group("resto")
 
     if resto is not None:
-        if re.search(r"\bdolares\b", resto):
+        resto, hay_signo = re.subn(r"(?:us\$|u\$s|u\$d)\s*", "", resto)
+        resto = re.sub(r"\b(?:usd|dolar|verdes)\b", "dolares", resto)
+        if hay_signo or re.search(r"\bdolares\b", resto):
             moneda = "USD"
-            resto = re.sub(r"^en dolares | en dolares$", "", resto)
+            resto = re.sub(r"\ben dolares\b", "", resto)
+            resto = " ".join(re.sub(r"^dolares | dolares$", "", resto.strip()).split())
+            # "el 5 1000": el monto dicho al final tampoco cambia la fecha
+            resto = re.sub(r"(?<=\d) \d{3,}$", "", resto)
         # "más o menos el 5", "alrededor del 5", "tipo 5"
         resto = re.sub(
             r"^(?:mas o menos |aprox(?:imadamente)? |casi siempre |tipo )(?:el )?(?=\d)", "el ", resto
         )
         resto = re.sub(r"^(?:mas o menos |aprox(?:imadamente)? |casi siempre |tipo )", "", resto)
         resto = re.sub(r"^(?:alrededor|cerca) del ", "el ", resto)
-        m_c = re.match(rf"^(?:el |la |mi )(?P<conc>{RX_CONCEPTO}) (?P<mas>.+)$", resto)
+        m_c = re.match(rf"^(?:el |la |los |mis? )(?P<conc>{RX_CONCEPTO}) (?P<mas>.+)$", resto)
         if m_c and m_c.group("conc") != "quincena":
             conc_raw = conc_raw or m_c.group("conc")
             resto = m_c.group("mas")
