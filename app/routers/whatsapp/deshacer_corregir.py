@@ -10,7 +10,12 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.jerga import multiplicador_de, sufijo_multiplicador_rx
+from app.core.jerga import (
+    monedas_dolares_rx,
+    monedas_pesos_rx,
+    multiplicador_de,
+    sufijo_multiplicador_rx,
+)
 from app.models.billetera import Billetera
 from app.models.categoria import Categoria
 from app.models.conversacion_wpp import ConversacionWpp
@@ -21,7 +26,16 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
 from app.models.transferencia_interna import TransferenciaInterna
 from app.models.usuario import Moneda, Usuario
+from app.routers.whatsapp.correccion_compra_wpp import (
+    AVISO_CUOTAS,
+    AVISO_CUOTAS_SIN_ANOTAR,
+    aplicar_en_la_compra,
+    aviso_no_se_puede,
+    con_que_se_pago,
+    mismas_cuotas,
+)
 from app.routers.whatsapp.cuentas_wpp import nombre_busqueda, nombre_wpp
+from app.routers.whatsapp.cuotas_texto_wpp import cuotas_dichas
 from app.routers.whatsapp.constantes import PREFIJOS_CORRECCION, logger
 from app.routers.whatsapp.db_lookups import (
     PLAZO_DESHACER_CORREGIR_MINUTOS,
@@ -34,11 +48,12 @@ from app.routers.whatsapp.detectors import (
     _es_pedido_deshacer,
     _es_saludo,
 )
+from app.core.catalogo_suscripciones import identificar_servicio_en_texto
 from app.core.reglas_texto_wpp import fecha_corta_wpp, nombre_tarjeta_wpp
 from app.routers.whatsapp.parsers import (
     _parsear_fecha_texto,
     _parsear_monto_argentino,
-    _resolver_y_validar_fecha,
+    resolver_fecha_correccion,
 )
 from app.routers.whatsapp.resolvers_cascada import (
     ALIAS_BILLETERAS,
@@ -56,11 +71,9 @@ from app.services.definiciones_service import (
     es_espejo,
     naturaleza,
 )
+from app.services.compra_pagada_service import borrar_compra
 from app.services.evento_service import emitir_evento_actualizacion
-from app.services.transaccion_service import (
-    actualizar_transaccion,
-    eliminar_transaccion,
-)
+from app.services.transaccion_service import actualizar_transaccion
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
 from app.utils.texto import normalizar_texto
@@ -204,9 +217,13 @@ def _confirmar_propuesta_deshacer(
             sust_l = "ingreso" if cant_eliminados == 1 else "ingresos"
         else:
             sust_l = "movimientos"
+        tx_ids_lote = [t.id for t in txs]
+        primer_tx = txs[0]
         try:
-            for t in txs:
-                eliminar_transaccion(db, usuario.id, t.id, commit=False)
+            quedo_de_mas = False
+            for t_id in tx_ids_lote:
+                if borrar_compra(db, usuario.id, t_id):
+                    quedo_de_mas = True
             conv_undo.accion_ejecutada = f"deshecho:lote:{','.join(str(x) for x in lote_uuids)}"
             emitir_evento_actualizacion(db, usuario.id, "transacciones")
             emitir_evento_actualizacion(db, usuario.id, "billeteras")
@@ -215,7 +232,10 @@ def _confirmar_propuesta_deshacer(
             db.rollback()
             logger.error(f"Error al borrar lote de transacciones: {e}")
             return None, "Hubo un problema y no borré nada. Probá de nuevo en un rato.", False
-        return txs[0], f"Listo, borré los {cant_eliminados} {sust_l}.", False
+        msg_lote = f"Listo, borré los {cant_eliminados} {sust_l}."
+        if quedo_de_mas:
+            msg_lote += "\nQuedó de más en el pago del resumen: corregilo en miargentum.com"
+        return primer_tx, msg_lote, False
 
     tr_ids = entidades.get("transferencia_ids")
     if tr_ids:
@@ -355,7 +375,7 @@ def _confirmar_propuesta_deshacer(
                 return None, "Hubo un problema y no borré nada. Probá de nuevo en un rato.", False
 
     try:
-        eliminar_transaccion(db, usuario.id, tx.id, commit=False)
+        quedo_de_mas = borrar_compra(db, usuario.id, tx_id)
         conv_undo.accion_ejecutada = f"deshecho:{tx_id}"
         emitir_evento_actualizacion(db, usuario.id, "transacciones")
         emitir_evento_actualizacion(db, usuario.id, "billeteras")
@@ -365,7 +385,10 @@ def _confirmar_propuesta_deshacer(
         logger.error(f"Error al borrar transacción {tx_id}: {e}")
         return None, "Hubo un problema y no borré nada. Probá de nuevo en un rato.", False
 
-    return tx, "Listo, lo borré.", False
+    msg_borrado = "Listo, lo borré."
+    if quedo_de_mas:
+        msg_borrado += "\nQuedó de más en el pago del resumen: corregilo en miargentum.com"
+    return tx, msg_borrado, False
 
 
 def _confirmar_propuesta_corregir(
@@ -419,6 +442,20 @@ def _confirmar_propuesta_corregir(
         db.commit()
         return None, "No hay nada para cambiar.", False
 
+    aviso_compra = aviso_no_se_puede(db, tx, cambios)
+    if aviso_compra:
+        conv_corr.accion_ejecutada = "sin_efecto"
+        db.commit()
+        return None, aviso_compra, False
+
+    try:
+        cambios = aplicar_en_la_compra(db, tx, cambios)
+    except HTTPException as e:
+        db.rollback()
+        conv_corr.accion_ejecutada = "error"
+        db.commit()
+        return None, str(e.detail or "No pude cambiar eso."), False
+
     kwargs_update = {}
     if "monto" in cambios and cambios["monto"] is not None:
         kwargs_update["monto"] = Decimal(str(cambios["monto"]))
@@ -454,17 +491,119 @@ def _confirmar_propuesta_corregir(
     db.commit()
 
     db.refresh(tx)
-    b_res = db.get(Billetera, tx.billetera_id) if tx.billetera_id else None
-    b_nom = nombre_wpp(b_res) if b_res else "tu cuenta"
     c_res = db.get(Categoria, tx.categoria_id) if tx.categoria_id else None
     s_res = db.get(Subcategoria, tx.subcategoria_id) if tx.subcategoria_id else None
     cat_disp = s_res.nombre if s_res else (c_res.nombre if c_res else "Otros")
     m_fmt = formatear_monto(float(tx.monto), tx.moneda, con_decimales=False)
     f_corta = fecha_corta_wpp(tx.fecha, hoy_argentina())
     f_disp = f" ({f_corta})" if f_corta else ""
-    prep = "en" if tx.tipo == TipoTransaccion.INGRESO else "desde"
-    return tx, f"Listo, quedó {m_fmt} en {cat_disp} {prep} {b_nom}{f_disp}.", False
+    return tx, f"Listo, quedó {m_fmt} en {cat_disp} {con_que_se_pago(db, tx)}{f_disp}.", False
 
+
+
+_RX_MES = (
+    r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)"
+)
+_RX_FECHA_ESCRITA = (
+    r"(?:\b(?:el|del)\s+\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?"
+    r"|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?"
+    rf"|\b(?:(?:el|del)\s+)?\d{{1,2}}\s+de\s+{_RX_MES}(?:\s+del?\s+\d{{4}})?)\b"
+    r"(?:\s+del?\s+(?:este\s+ano|ano\s+pasado)\b)?"
+)
+# Lo único que puede acompañar a la fecha cuando la frase entera es una corrección
+_RX_PALABRAS_CORRECCION = (
+    r"\b(?:me\s+equivoque|en\s+realidad|perdon|corregi(?:lo)?|cambia(?:lo)?|"
+    r"(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo)|no|eso|es|eran?|fue|sino)\b"
+)
+# Además, lo que se dice de más al corregir la fecha del último movimiento
+_RX_RELLENO_FECHA = (
+    r"\b(?:uh|ah|ay|che|ojo|disculpa|ups|mal|bien|creo|que|me|se|lo|la|las|los|el|del|de|un|una|y|a|al|en|con|desde|"
+    r"ese|esa|este|esta|esto|gasto|ingreso|cobro|compra|pago|movimiento|dia|fecha|pesos|dolares|"
+    r"manana|tarde|noche|pasado|pasada|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b"
+)
+# "Sí, pero fue ayer", "dale, pero la compra fue ayer": acepta y corrige la fecha
+_RX_ACEPTA = (
+    r"si+|sip|sisi|dale|ok|oka|okey|okay|va|bien|joya|listo|bueno|buenisimo|perfecto|genial|barbaro|claro|"
+    r"correcto|exacto|aja|obvio|impecable|excelente|(?:es)?ta\s+bien|de\s+una|anotal[oa]s?|pero|ojo|igual|esa|"
+    r"epa|ay|uf|posta|aunque|es\s+que"
+)
+# "No, el alfajor fue el 26/12", "perdón era el 26/12 eh": corrige aunque diga algo de más...
+_RX_EMPIEZA_CORRIGIENDO = (
+    rf"^(?:(?:uy|uh|ah|che|epa)\s*,?\s+)?(?:{_RX_ACEPTA}|"
+    r"no|nop|nono|na|perdon|perdona|disculpa|fue|fueron|era|eran|eso|"
+    r"me\s+(?:equivoque|confundi)|en\s+realidad)\b"
+)
+_RX_NO_PUEDO = r"^no\s*,?\s+(?:falta|puedo|tengo|hay|voy|llego|quiero|me|se|anotaste|cobre)\b(?!.*\b(?:fue|era)\b)"
+# ... salvo que nombre otra cosa con fecha propia
+_RX_TIENE_SU_FECHA = (
+    r"\b(?:luz|gas|agua|internet|wifi|cable|telefono|alquiler|expensas?|facturas?|boletas?|resumen|cierre|tarjeta|"
+    r"visa|amex|master(?:card)?|cabal|cuotas?|prestamo|credito|seguro|suscripcion|abono|patente|impuestos?|"
+    r"monotributo|abl|arba|afip|arca|aysa|edenor|edesur|metrogas|colegio|matricula|prepaga|obra\s+social|"
+    r"aguinaldo|sueldo|cumple(?:anos)?|turno|cita|reunion|feriado|vto|vencimiento|plazo\s+fijo)\b"
+)
+_RX_FECHA_DICHA = rf"(?:{_RX_FECHA_ESCRITA}|\b(?:ayer|anteayer|hoy)\b)"
+_RX_PREGUNTA = r"^¿?\s*(?:cuant[oa]s?|cuando|cual(?:es)?)\b"
+
+
+def _solo_corrige_fecha(norm: str, con_monto: bool, con_cuenta: bool) -> bool:
+    """
+    True si la frase entera es la corrección ("no, fue el 15/9", "eran 3000 y fue el 15/9").
+    "La luz era de 25000 y vence el 10/1" o "¿cuánto era el saldo el 15/9?" no lo son: con una
+    fecha que no se puede usar, esos mensajes siguen su camino sin el aviso.
+    """
+    if "?" in norm or not re.search(
+        r"\b(?:eran?|fue)\b|\b(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo)\s+es\b", norm
+    ):
+        return False
+    resto, hay_fecha = re.subn(_RX_FECHA_ESCRITA, " ", norm, count=1)
+    if not hay_fecha:
+        return False
+    if con_monto:
+        monedas = rf"(?:{monedas_pesos_rx()}|{monedas_dolares_rx()})"
+        resto = re.sub(
+            rf"(?:\bde\s+)?\$?\d[\d.,]*(?:\s*{sufijo_multiplicador_rx()}\b)?(?:\s*{monedas}\b)?",
+            " ", resto,
+        )
+    if con_cuenta:
+        resto = re.sub(
+            r"\b(?:con|en|desde)\s+(?!realidad\b)[a-z0-9]+(?:\s+[a-z0-9]+){0,2}?(?=\s+(?:es|era|fue)\b|\s*[,.;]|\s*$)",
+            " ", resto,
+        )
+    return not re.search(r"\w", re.sub(_RX_PALABRAS_CORRECCION, " ", resto))
+
+
+def _sin_fecha_negada(norm: str) -> str:
+    """ "no era el 28/12, era el 27/12" y "era el 27/12, no el 28/12" hablan del 27/12."""
+    if len(re.findall(_RX_FECHA_DICHA, norm)) < 2:
+        return norm
+    return re.sub(rf"\bno\s+(?:(?:es|era|fue)\s+)?(?:de\s+)?{_RX_FECHA_DICHA}", " no era ", norm)
+
+
+def _habla_del_ultimo(norm: str, tx: Transaccion, nombres: list[str], db: Session) -> bool:
+    """
+    False si la fecha es de otra cosa ("el resumen era el 28/12", "netflix es el 15/12"): además
+    de la corrección, solo puede nombrar lo que ya se anotó o lo que se está cambiando. Si empieza
+    corrigiendo ("no boludo, fue el 26/12") alcanza con que no nombre algo con su propia fecha:
+    siempre se pregunta antes de cambiar.
+    """
+    categoria = db.get(Categoria, tx.categoria_id) if getattr(tx, "categoria_id", None) else None
+    subcategoria = db.get(Subcategoria, tx.subcategoria_id) if getattr(tx, "subcategoria_id", None) else None
+    propias = " ".join([
+        *nombres, getattr(tx, "descripcion", None) or "",
+        categoria.nombre if categoria else "", subcategoria.nombre if subcategoria else "",
+    ])
+    monedas = rf"(?:{monedas_pesos_rx()}|{monedas_dolares_rx()})"
+    resto = re.sub(_RX_FECHA_DICHA, " ", norm)
+    resto = re.sub(rf"\$?\d[\d.,]*(?:\s*{sufijo_multiplicador_rx()}\b)?(?:\s*{monedas}\b)?", " ", resto)
+    resto = re.sub(_RX_RELLENO_FECHA, " ", re.sub(_RX_PALABRAS_CORRECCION, " ", resto))
+    if set(re.findall(r"[a-z]+", resto)) <= set(re.findall(r"[a-z]+", normalizar_texto(propias))):
+        return True
+    return bool(
+        re.search(_RX_EMPIEZA_CORRIGIENDO, norm.strip())
+        and not re.search(_RX_NO_PUEDO, norm.strip())
+        and not re.search(_RX_TIENE_SU_FECHA, resto)
+        and not identificar_servicio_en_texto(resto)
+    )
 
 
 def _detectar_correccion_ultimo_movimiento(
@@ -489,6 +628,10 @@ def _detectar_correccion_ultimo_movimiento(
     if re.search(verbos_op_nueva, norm):
         return False, {}, None
 
+    # "La luz era de 25000 y vence el 28/12" cuenta algo nuevo, no corrige lo anterior
+    if re.search(r"\bvenc(?:e|en|ia|ian|io|imiento)\b", norm):
+        return False, {}, None
+
     # Regla A: Señales explícitas de corrección requeridas
     # 1. Empieza con "no" (seguido de coma, espacio o fin de mensaje)
     # 2. Contiene "me equivoqué", "corregí", "corregilo", "cambialo", "cambiá", "en realidad" o "eso era"
@@ -510,6 +653,8 @@ def _detectar_correccion_ultimo_movimiento(
             norm,
         )
         or re.search(r"^(?:es|era|fue)\s+(?:de|del|el)\s+", norm)
+        or re.search(rf"^(?:(?:la\s+)?fecha\s+)?(?:era|fue|es)\s+{_RX_FECHA_DICHA}", norm)
+        or re.search(rf"{_RX_EMPIEZA_CORRIGIENDO}.*\b(?:era|fue)\s+{_RX_FECHA_DICHA}", norm)
     )
 
     es_senial_explicita = (
@@ -525,6 +670,19 @@ def _detectar_correccion_ultimo_movimiento(
         # Una fecha sola o mensaje sin señal explícita nunca es corrección
         return False, {}, None
 
+    # "Eran 6 cuotas": las cuotas nunca son el monto. Se sigue solo si ya estaba en esas cuotas
+    cuotas = cuotas_dichas(norm)
+    if cuotas:
+        if not mismas_cuotas(db, tx_actual, cuotas.cantidad):
+            return True, {}, AVISO_CUOTAS if getattr(tx_actual, "id", None) else AVISO_CUOTAS_SIN_ANOTAR
+        mensaje = norm = cuotas.resto
+        if cuotas.monto_cuota:
+            mensaje = norm = f"eran {cuotas.monto_cuota * cuotas.cantidad} {norm}"
+
+    # "Era 28/12" es una fecha: los números de las fechas nunca son el monto
+    dice_fecha = _sin_fecha_negada(norm)
+    norm = re.sub(_RX_FECHA_ESCRITA, " ", norm)
+
     # Descartar si tiene dos o más montos salvo estructuras "X no Y" o "no era X, eran Y"
     suf_base_rx = sufijo_multiplicador_rx()
     suf_rx = rf"(?:\s*{suf_base_rx}\b)?"
@@ -536,10 +694,9 @@ def _detectar_correccion_ultimo_movimiento(
     es_correccion_dos_montos = bool(
         re.search(pat_dos, norm) or re.search(pat_no_era, norm)
     )
-    norm_sin_fechas = re.sub(r"\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b", "", norm)
     montos_detectados = re.findall(
         rf"\$?\s*[0-9]+(?:[.,][0-9]+)?(?:\s*{suf_base_rx})?\b",
-        norm_sin_fechas,
+        re.sub(r"\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b", "", norm),
     )
     # Filtrar solo montos numéricos significativos
     montos_reales = [m for m in montos_detectados if _parsear_monto_argentino(m) is not None]
@@ -547,7 +704,7 @@ def _detectar_correccion_ultimo_movimiento(
         return False, {}, None
 
     cambios: dict = {}
-    texto_restante = mensaje.strip()
+    texto_restante = re.sub(_RX_FECHA_ESCRITA, " ", mensaje, flags=re.IGNORECASE).strip()
     monto_nuevo_raw = None
 
     # 1. Detectar monto: "no era 10, eran 15", "eran 3.000 no 30.000", "no, 5000", "eran 3000"
@@ -673,35 +830,12 @@ def _detectar_correccion_ultimo_movimiento(
             cambios["billetera_id"] = str(b_encontrada.id)
             cambios["billetera_nombre"] = nombre_wpp(b_encontrada)
 
-    # 3. Detectar fecha con resolvedor completo: "ese ingreso es del 27/09", "el 18 de septiembre", "fue ayer", etc.
-    candidato_fecha_str = None
-    m_op_fecha = re.search(
-        r"(?:(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo|último)\s+)?(?:es|era|fue)\s+(?:de|del|el)\s+([^\.,;]+)",
-        norm,
-    )
-    if m_op_fecha:
-        candidato_fecha_str = m_op_fecha.group(1).strip()
-    elif tiene_senial_fecha_rel:
-        m_rel = re.search(r"\b(?:fue|era)\s+(ayer|anteayer|hoy)\b", norm)
-        if m_rel:
-            candidato_fecha_str = m_rel.group(1).strip()
-    else:
-        m_fecha_gen = re.search(r"\b(ayer|anteayer|hoy|(?:el\s+|del\s+)?\d+\s+de\s+[a-z]+(?:\s+de\s+\d+)?|(?:el\s+|del\s+)?\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b", norm)
-        if m_fecha_gen and (tiene_no_inicial or tiene_frase_explicita):
-            candidato_fecha_str = m_fecha_gen.group(1).strip()
-
-    if candidato_fecha_str:
-        f_obj = _parsear_fecha_texto(candidato_fecha_str)
-        if f_obj:
-            f_val, _ = _resolver_y_validar_fecha(f_obj)
-            if f_val != tx_actual.fecha:
-                cambios["fecha"] = f_val.isoformat()
-
-    # 4. Detectar categoría: "eso era supermercado", "era supermercado", "era en supermercado"
+    # 3. Detectar categoría: "eso era supermercado", "era supermercado", "era en supermercado"
     m_cat = re.search(r"(?:eso\s+era|era|en\s+realidad\s+era)\s+(?:en\s+)?([a-zA-ZáéíóúÁÉÍÓÚñÑ\s]+)", texto_restante, flags=re.IGNORECASE)
     cat_texto = None
     if m_cat:
-        cat_texto = m_cat.group(1).strip()
+        # "era supermercado y fue el 20/12": la categoría es solo supermercado
+        cat_texto = re.split(r"\s+(?:y|el|del|fue)\b", m_cat.group(1), flags=re.IGNORECASE)[0].strip()
     elif not cambios and norm.startswith("eso era "):
         cat_texto = norm.replace("eso era ", "").strip()
     elif not cambios and norm.startswith("era "):
@@ -720,6 +854,47 @@ def _detectar_correccion_ultimo_movimiento(
                 cat_db = db.get(Categoria, c_id)
                 sub_db = db.get(Subcategoria, s_id) if s_id else None
                 cambios["categoria_nombre"] = sub_db.nombre if sub_db else (cat_db.nombre if cat_db else "Otros")
+
+    # 4. Detectar fecha con resolvedor completo: "ese ingreso es del 27/09", "el 18 de septiembre", "fue ayer", etc.
+    candidato_fecha_str = None
+    m_op_fecha = re.search(
+        r"(?:(?:ese|el)\s+(?:gasto|ingreso|movimiento|ultimo|último)\s+)?(?:es|era|fue)\s+(?:de|del|el)\s+([^\.,;]+)",
+        dice_fecha,
+    )
+    if m_op_fecha:
+        candidato_fecha_str = m_op_fecha.group(1).strip()
+    elif tiene_senial_fecha_rel:
+        m_rel = re.search(r"\b(?:fue|era)\s+(ayer|anteayer|hoy)\b", dice_fecha)
+        if m_rel:
+            candidato_fecha_str = m_rel.group(1).strip()
+    else:
+        m_fecha_gen = re.search(r"\b(ayer|anteayer|hoy|(?:el\s+|del\s+)?\d+\s+de\s+[a-z]+(?:\s+de\s+\d+)?|(?:el\s+|del\s+)?\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b", dice_fecha)
+        if m_fecha_gen and (tiene_no_inicial or tiene_frase_explicita or tiene_senial_fecha_op):
+            candidato_fecha_str = m_fecha_gen.group(1).strip()
+
+    # "no, eran 12.10": es el monto con centavos, no el 12 de octubre
+    if "monto" in cambios and re.fullmatch(r"\d{1,2}\.\d{1,2}", candidato_fecha_str or ""):
+        candidato_fecha_str = None
+
+    # "¿cuánto era el gasto del 20/12?" pregunta, no corrige
+    if re.search(_RX_PREGUNTA, dice_fecha):
+        candidato_fecha_str = None
+
+    if candidato_fecha_str:
+        f_obj = _parsear_fecha_texto(candidato_fecha_str)
+        if f_obj:
+            f_val, aviso_fecha = resolver_fecha_correccion(f_obj)
+            if aviso_fecha and _solo_corrige_fecha(
+                dice_fecha, "monto" in cambios, b_encontrada is not None
+            ):
+                return True, {}, aviso_fecha
+            if f_val and f_val != tx_actual.fecha and _habla_del_ultimo(
+                dice_fecha, tx_actual, [
+                    nombre_wpp(b_encontrada) if b_encontrada else "", m_bill.group(0) if m_bill else "",
+                    cat_texto if "categoria_id" in cambios else "",
+                ], db,
+            ):
+                cambios["fecha"] = f_val.isoformat()
 
     if cambios:
         return True, cambios, None
@@ -911,5 +1086,5 @@ def _construir_propuesta_corregir(
     if len(pares_cambio) == 1:
         viejo, nuevo = pares_cambio[0]
         return f"¿Lo cambio de {viejo} a {nuevo}?"
-    prep = "en" if tx_actual.tipo == TipoTransaccion.INGRESO else "desde"
-    return f"¿Lo dejo en {m_nuevo_fmt} en {cat_nueva_disp} {prep} {b_nueva_nom}{f_nueva_disp}?"
+    con_que = con_que_se_pago(db, tx_actual, b_nueva_nom)
+    return f"¿Lo dejo en {m_nuevo_fmt} en {cat_nueva_disp} {con_que}{f_nueva_disp}?"

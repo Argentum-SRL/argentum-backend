@@ -121,7 +121,7 @@ def test_ip2_caro_edita_cena_un_medio_y_dos_medios_tolerante(sdb, monkeypatch):
     )
     verificar_ambos(sdb, esc)
 
-    # Caso B: dos medios (Banco 6000 + Visa 3000) -> Ana pasa a falta_pago + N21, Caro recibe 200.
+    # Caso B: dos medios (Banco 6000 + Visa 3000) -> Ana pasa a falta_pago + N22, Caro recibe 200.
     g2 = post_gasto(
         api, gid,
         {
@@ -169,7 +169,7 @@ def test_ip3_pases_desde_y_hacia_caro_avisado_confirmar_rechazar(sdb, monkeypatc
         },
     )
 
-    # Caro carga que le pasó 3000 a Ana -> avisado; Ana recibe N22 y confirma con Banco.
+    # Caro carga que le pasó 3000 a Ana -> avisado; Ana recibe N23 y confirma con Banco.
     rp1 = cli.post(
         f"/division/invitado/grupos/{gid}/pases",
         json={"de_id": pids["Caro"], "a_id": pids["Ana"], "monto": "3000"},
@@ -207,7 +207,7 @@ def test_ip3_pases_desde_y_hacia_caro_avisado_confirmar_rechazar(sdb, monkeypatc
     assert rc2.status_code == 200 and rc2.json()["estado"] == "confirmado"
     verificar_ambos(sdb, esc)
 
-    # Caro también puede rechazar y volver a confirmar (y Beto recibe N23 al rechazar).
+    # Caro también puede rechazar y volver a confirmar (y Beto recibe N24 al rechazar).
     rr2 = cli.post(f"/division/invitado/grupos/{gid}/pases/{p2_id}/rechazar")
     assert rr2.status_code == 200 and rr2.json()["estado"] == "rechazado"
     assert any("Caro dijo que no le llegó tu pase" in m for m in _notifs(sdb, esc["beto"].id))
@@ -231,7 +231,7 @@ def test_ip4_y_ip5_objetar_resolver_y_aprueba_dueno(sdb, monkeypatch):
     ).json()
     nums_antes = _nums_ab(sdb, esc)
 
-    # IP4: Caro objeta Cena -> fuera de cuentas de todos; Ana recibe N24.
+    # IP4: Caro objeta Cena -> fuera de cuentas de todos; Ana recibe N25.
     ro = cli.post(
         f"/division/invitado/grupos/{gid}/gastos/{cena['id']}/objetar",
         json={"version": 1, "motivo": "Era otro monto"},

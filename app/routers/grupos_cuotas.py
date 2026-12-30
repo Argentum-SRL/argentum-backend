@@ -19,10 +19,14 @@ from app.schemas.grupos_cuotas import (
     SimularCuotasResponse,
     TotalesGruposCuotasResponse,
 )
-from app.services import calendario_tarjeta_service, cuotas_sin_tarjeta_service
+from app.services import (
+    calendario_tarjeta_service,
+    cuotas_sin_tarjeta_service,
+    gasto_en_pesos_service,
+)
+from app.services.espejos_reintegro_service import precargar_espejos_reintegro
 from app.services.transaccion_service import (
     _hoy_argentina,
-    precargar_espejos_reintegro,
 )
 from app.utils import fecha as fecha_utils
 from app.services.cuotas_service import (
@@ -64,6 +68,8 @@ def mapear_grupo_resumen(
     total_pagado = sum(monto_efectivo_cuota(c) for c in pagadas)
     total_pendiente = sum(monto_efectivo_cuota(c) for c in pendientes)
     
+    pagado_en_pesos, pesos_estimados = gasto_en_pesos_service.pagado_en_pesos(pagadas)
+
     tarjeta_nombre = grupo.tarjeta.nombre if grupo.tarjeta else None
 
     categoria_id = None
@@ -141,7 +147,10 @@ def mapear_grupo_resumen(
         "vencimiento_adelanto": vencimiento_adelanto,
         "total_pagado": total_pagado,
         "total_pendiente": total_pendiente,
+        "pagado_en_pesos": pagado_en_pesos,
+        "pesos_estimados": pesos_estimados,
         "moneda": grupo.moneda.value,
+        "tarjeta_id": grupo.tarjeta_id,
         "tarjeta_nombre": tarjeta_nombre,
         "sin_tarjeta": grupo.tarjeta_id is None,
         "billetera_nombre": cuotas_sin_tarjeta_service.nombre_cuenta(grupo),
@@ -156,6 +165,8 @@ def mapear_grupo_resumen(
         "estado": grupo.estado.value if hasattr(grupo.estado, "value") else str(grupo.estado),
         "categoria_id": categoria_id,
         "subcategoria_id": subcategoria_id,
+        "presupuesto_id": grupo.transaccion_padre.presupuesto_id if grupo.transaccion_padre else None,
+        "excluir_presupuestos": bool(grupo.transaccion_padre and grupo.transaccion_padre.excluir_presupuestos),
         "suscripcion_id": suscripcion_id,
         "reintegro": grupo.transaccion_padre.reintegro if grupo.transaccion_padre else None,
         "precio_contado": grupo.precio_contado,

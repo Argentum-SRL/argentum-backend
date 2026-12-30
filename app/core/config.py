@@ -92,6 +92,8 @@ class Settings(BaseSettings):
     ES_MODO_PC: bool = True
     INICIALIZAR_BASE_AL_ARRANCAR: bool = True
     # Si es False, el arranque no corre init_full_db ni precarga feriados (lo usan las pruebas)
+    MES_SIGUE_COBRO: bool = True
+    # Vuelta atrás por variable en Railway: en false todos usan el día de siempre y no se borra ninguna fila.
 
     @model_validator(mode="after")
     def validate_modo_pc(self):

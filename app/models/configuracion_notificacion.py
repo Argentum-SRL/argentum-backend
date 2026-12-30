@@ -95,6 +95,9 @@ class ConfiguracionNotificacion(Base):
     consejos_activo = Column(
         Boolean, default=True, server_default=text("true"), nullable=False
     )
+    preguntas_cobro_activo = Column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
 
     # --- GRUPOS PARA DIVIDIR GASTOS (7.14 D3): además, cada grupo tiene su propia opción ---
     grupos_activo = Column(

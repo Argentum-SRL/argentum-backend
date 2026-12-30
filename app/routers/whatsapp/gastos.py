@@ -125,9 +125,25 @@ def _rango_periodo(clave: str, hoy: date, ciclo: tuple[date, date] | None = None
     return ciclo
 
 
+def _texto_comprado(comprado: dict, en_que: str) -> str:
+    """D13: no hay gastos del período, pero sí compras que cuentan más adelante."""
+    montos = [
+        formatear_monto(comprado[clave], moneda, con_decimales=False)
+        for clave, moneda in (("ars", Moneda.ARS), ("usd", Moneda.USD))
+        if comprado[clave] > 0
+    ]
+    medio = " con tarjeta" if comprado["con_tarjeta"] else " para pagar después"
+    fechas = comprado["fechas"]
+    if len(fechas) == 1:
+        cuando = f"el {fechas[0].strftime('%d/%m')}"
+    else:
+        cuando = "cuando vence cada resumen" if comprado["con_tarjeta"] else "cuando vence cada pago"
+    return f"anotaste {' y '.join(montos)}{en_que}{medio}.\nCuenta como gasto {cuando}."
+
+
 def _formatear_respuesta_gastos(
     etiqueta, concepto_txt, por_descripcion, ars_total, ars_cant, usd_total, usd_cant, top,
-    desde: date | None = None, hasta: date | None = None,
+    desde: date | None = None, hasta: date | None = None, comprado: dict | None = None,
 ) -> str:
     etiqueta_salida = etiqueta
     if desde and etiqueta == "Este mes":
@@ -146,6 +162,10 @@ def _formatear_respuesta_gastos(
         sust = 'gasto' if usd_cant == 1 else 'gastos'
         partes.append(f"{usd_fmt} en {usd_cant} {sust}")
     if not partes:
+        if comprado and comprado["fechas"]:
+            prep = "de" if por_descripcion else "en"
+            en_que = f" {prep} {concepto_txt}" if concepto_txt else ""
+            return f"{etiqueta_salida} {_texto_comprado(comprado, en_que)}"
         if concepto_txt and por_descripcion:
             return f"{etiqueta_salida} no encontré gastos de {concepto_txt}."
         if concepto_txt:
@@ -187,11 +207,17 @@ def manejar_consulta_gastos(mensaje_texto: str, usuario: Usuario, db: Session, f
             categoria_id=categoria_id, subcategoria_id=subcategoria_id, texto_descripcion=texto_desc,
             top_n=0 if concepto else 3,
         )
+        comprado = None
+        if res["ars"]["cantidad"] == 0 and res["usd"]["cantidad"] == 0:
+            comprado = gastos_consulta_service.comprado_que_cuenta_despues(
+                db, usuario.id, desde, hasta,
+                categoria_id=categoria_id, subcategoria_id=subcategoria_id, texto_descripcion=texto_desc,
+            )
         msg = _formatear_respuesta_gastos(
             ETIQUETAS_PERIODO[clave], concepto_txt, por_descripcion,
             float(res["ars"]["total"]), res["ars"]["cantidad"], float(res["usd"]["total"]), res["usd"]["cantidad"],
             res["top_categorias_ars"],
-            desde=desde, hasta=hasta,
+            desde=desde, hasta=hasta, comprado=comprado,
         )
     except Exception:
         logger.exception("Error al consultar gastos para WhatsApp")

@@ -366,7 +366,7 @@ def armar_datos_excel(db: Session, usuario: Usuario, alcance: str, hoy: date) ->
                             lineas_desc.append(f"{c_nom} > {pc.subcategoria.nombre}")
                         else:
                             lineas_desc.append(c_nom)
-                    incluye_str = ", ".join(lineas_desc)
+                    incluye_str = ", ".join(lineas_desc) if lineas_desc else "Asignación manual"
 
                     if per.fecha_inicio == inicio and per.fecha_fin == fin:
                         periodo_str = "Todo el ciclo"

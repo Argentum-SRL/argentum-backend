@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.usuario import Usuario
 from app.services import ajuste_saldo_service
-from app.services.dashboard_service import get_ciclo_fechas
+from app.services.dashboard_service import fin_para_lo_que_viene, get_ciclo_fechas
 from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.frescura_service import Frescura
 
@@ -85,7 +85,8 @@ def contrato_disponible_libre(
     Genera el contrato de número para el Disponible libre en 'ars' y 'usd'.
     Reutiliza el diccionario de disponible ya calculado sin recalcular ni consultar próximos pagos.
     """
-    base_desde, base_hasta = get_ciclo_fechas(usuario, hoy)
+    base_desde, _ = get_ciclo_fechas(usuario, hoy)
+    base_hasta = fin_para_lo_que_viene(usuario, hoy)
     cobertura = cobertura_usuario(db, usuario.id, hoy)
     supuestos = (
         "Suma solo la plata para gastar: cuentas del día a día y apartados de los que salen gastos.",

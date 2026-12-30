@@ -6,19 +6,16 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import select, desc, or_, delete, not_, and_, func, cast, String
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy.orm.attributes import set_committed_value
 from dateutil.relativedelta import relativedelta
 
 from app.models.transaccion import Transaccion, TipoTransaccion, OrigenTransaccion, EstadoVerificacionTransaccion, MetodoPago
 from app.models.usuario import Moneda
 from app.models.billetera import Billetera
-from app.models.deuda import ROL_PRESTADO
-from app.models.division import AnotacionDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.cuota import Cuota
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.saldo_arrastrado import SaldoArrastradoTarjeta, PagoSaldoArrastrado, EstadoSaldoArrastrado
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate
+from app.schemas.transaccion import CAMPOS_PAGO_RESUMEN, TransaccionCreate, TransaccionUpdate
 from app.services.resumen_tarjeta_service import (
     _tabla_saldo_arrastrado_existe,
     filtrar_por_resumen_hasta,
@@ -26,20 +23,16 @@ from app.services.resumen_tarjeta_service import (
 from app.services import calendario_tarjeta_service, cuotas_service, presupuesto_service
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.services.transaccion_de_grupo import (
-    TEXTO_DEUDA_EDITAR,
     TEXTO_DEUDA_ELIMINAR,
     TEXTO_REINTEGRO_DE_GRUPO,
-    _anotacion_de_grupo,
-    _compra_corregible,
     _compra_de_grupo_de,
-    _frenar_reintegro_de_grupo,
     _seguir_la_fecha_de_la_compra,
-    corregir_monto_con_tarjeta,
+    controlar_edicion,
     frenar_si_es_de_grupo,
-    prestados_ya_pagados,
-    registrar_cuotas_pagadas,
     reintegro_repartido,
+    soltar_si_es_compra_de_grupo,
 )
+from app.services.espejos_reintegro_service import precargar_espejos_reintegro
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
 from app.utils.fecha import hoy_argentina
 
@@ -47,62 +40,6 @@ from app.utils.tasas import tna_a_mensual
 from app.utils.cuotas import calcular_plan_cuotas
 
 logger = logging.getLogger(__name__)
-
-CAMPOS_DE_PLATA = (
-    "monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion",
-)
-
-
-def quitar_fila_marcada(db: Session, tx: Transaccion) -> None:
-    """Elimina una fila que creó un grupo, devolviendo saldo y presupuesto si corresponde."""
-    if tx.rol_deuda is None:
-        presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=True, commit=False)
-    if tx.saldo_aplicado:
-        bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
-        cuenta = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
-        if cuenta is not None:
-            monto = Decimal(str(tx.monto))
-            impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
-            aplicar_impacto_saldo(cuenta, -impacto, tx.fecha)
-    padre = db.get(Transaccion, tx.reintegro_de_id) if tx.reintegro_de_id is not None else None
-    if padre is not None and tx in padre.__dict__.get("espejos_reintegro", ()):
-        padre.espejos_reintegro.remove(tx)
-    db.delete(tx)
-    db.flush()
-
-
-def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
-    """
-    Antes de eliminar la compra de un grupo ya borrado: sus partes de otros y lo que sobró de su
-    reintegro se van con ella y lo prestado queda como un movimiento más de la deuda (sin marca, a
-    la vista), salvo el de las cuotas ya pagadas, que se va porque esa plata ya salió. Si además
-    otro me cubrió, "Pagó otro" y "Te cubrieron" siguen marcados: se van juntos con la deuda.
-    """
-    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
-    filas = db.execute(
-        select(Transaccion).where(
-            Transaccion.anotacion_division_id == compra.anotacion_division_id,
-            Transaccion.id != compra.id,
-        )
-    ).scalars().all()
-    dp = anot.datos_pago or {} if anot is not None else {}
-    de_mas, desc_mas = dp.get("reintegro_de_mas", []), dp.get("descuento_de_mas", [])
-    ya_pagados = prestados_ya_pagados(db, compra, anot, list(filas))
-    for fila in filas:
-        if fila.reintegro_de_id == compra.id or str(fila.id) in de_mas or fila.id in ya_pagados:
-            quitar_fila_marcada(db, fila)
-        elif fila.rol_deuda == ROL_PRESTADO or str(fila.id) in desc_mas:
-            fila.anotacion_division_id = None
-    if anot is not None and anot.congelada and anot.transaccion_creada:
-        # Si vuelvo al grupo y la compra se rehace, lo que ya pagué no se pide de nuevo.
-        registrar_cuotas_pagadas(db, anot, compra)
-    compra.anotacion_division_id = None
-    if anot is not None:
-        anot.transaccion_id = None
-        anot.transaccion_creada = False
-    db.flush()
-    from app.services import reintegro_service
-    reintegro_service.reajustar_otras_compras(db, anot)
 
 # Helper de normalización a nivel módulo para búsqueda insensible a mayúsculas/acentos y escape de LIKE
 _normalizar_texto_busqueda = lambda texto: (
@@ -112,38 +49,6 @@ _normalizar_texto_busqueda = lambda texto: (
     .replace("%", "\\%")
     .replace("_", "\\_")
 )
-
-
-def precargar_espejos_reintegro(
-    db: Session,
-    usuario_id: UUID,
-    transacciones: list[Transaccion],
-    todos_usuario: bool = False,
-) -> None:
-    """Precarga espejos_reintegro en 1 consulta para evitar lazy-load N+1."""
-    if not transacciones:
-        return
-    if todos_usuario:
-        filtro = Transaccion.reintegro_de_id.is_not(None)
-    else:
-        filtro = Transaccion.reintegro_de_id.in_([t.id for t in transacciones])
-    espejos_rows = db.execute(
-        select(Transaccion).where(
-            Transaccion.usuario_id == usuario_id,
-            filtro,
-        )
-    ).scalars().all()
-    espejos_map: dict[UUID, list[Transaccion]] = {}
-    for esp in espejos_rows:
-        set_committed_value(esp, "espejos_reintegro", [])
-        if esp.reintegro_de_id is not None:
-            espejos_map.setdefault(esp.reintegro_de_id, []).append(esp)
-    for tx_item in transacciones:
-        set_committed_value(
-            tx_item,
-            "espejos_reintegro",
-            espejos_map.get(tx_item.id, []),
-        )
 
 
 def obtener_transacciones(
@@ -241,6 +146,30 @@ def _hoy_argentina() -> date:
     return hoy_argentina()
 
 
+def _avisar_presupuesto(db: Session, transaccion: Transaccion) -> None:
+    """Registra el aviso de presupuesto; si es padre de cuotas, sobre cada hija ya vencida."""
+    db.flush()
+    if transaccion.es_padre_cuotas:
+        hoy = _hoy_argentina()
+        hijas = db.execute(
+            select(Transaccion)
+            .join(Cuota, Cuota.transaccion_id == Transaccion.id)
+            .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+            .where(
+                GrupoCuotas.transaccion_padre_id == transaccion.id,
+                Transaccion.fecha <= hoy,
+            )
+        ).scalars().all()
+        for tx_hija in hijas:
+            presupuesto_service.registrar_impacto_presupuesto(
+                db, tx_hija, revertir=False, commit=False
+            )
+        return
+    presupuesto_service.registrar_impacto_presupuesto(
+        db, transaccion, revertir=False, commit=False
+    )
+
+
 def _afecta_saldo(transaccion) -> bool:
     """True si la transacción debe/debió impactar el saldo de la billetera."""
     return (
@@ -316,6 +245,37 @@ def deducir_metodo_pago(
     if getattr(billetera, "es_efectivo", False):
         return MetodoPago.EFECTIVO
     return MetodoPago.DEBITO
+
+
+def _validar_y_normalizar_presupuesto(
+    db: Session,
+    usuario_id: UUID,
+    tipo: TipoTransaccion,
+    presupuesto_id: Optional[UUID],
+    excluir_presupuestos: bool,
+) -> tuple[Optional[UUID], bool]:
+    """
+    Normaliza y valida la asignación manual / exclusión de presupuestos en una transacción:
+    - Solo los egresos pueden asignarse o excluirse de presupuestos.
+    - excluir_presupuestos=True y presupuesto_id son mutuamente excluyentes.
+    - Si se indica presupuesto_id, debe existir, pertenecer al usuario y no estar eliminado.
+    """
+    if tipo != TipoTransaccion.EGRESO:
+        return None, False
+    if excluir_presupuestos:
+        return None, True
+    if presupuesto_id is not None:
+        from app.models.presupuesto import Presupuesto
+        presu = db.execute(
+            select(Presupuesto.id).where(
+                Presupuesto.id == presupuesto_id,
+                Presupuesto.usuario_id == usuario_id,
+                Presupuesto.eliminado_en.is_(None),
+            )
+        ).scalar_one_or_none()
+        if presu is None:
+            raise HTTPException(status_code=404, detail="No se encontró ese presupuesto.")
+    return presupuesto_id, False
 
 
 def _validar_tarjeta(db: Session, tarjeta_id: UUID, usuario_id: UUID) -> TarjetaCredito:
@@ -407,7 +367,16 @@ def crear_transaccion(
         ).scalar_one_or_none()
         if not subcategoria:
             raise HTTPException(status_code=400, detail="La subcategoría no pertenece a la categoría seleccionada.")
-    
+
+    # 3b. Validar y normalizar asignación/exclusión de presupuesto
+    data.presupuesto_id, data.excluir_presupuestos = _validar_y_normalizar_presupuesto(
+        db,
+        usuario_id,
+        data.tipo,
+        getattr(data, "presupuesto_id", None),
+        bool(getattr(data, "excluir_presupuestos", False)),
+    )
+
     # 4. Manejo de Cuotas
     # DECISIÓN DE PRODUCTO: Todo consumo con tarjeta de crédito genera siempre un grupo de cuotas,
     # aunque sea de un solo pago. Se unifica el modelo de datos.
@@ -500,7 +469,7 @@ def crear_transaccion(
         db.flush()
 
         # Generar cuotas usando el nuevo servicio
-        cuotas_service.crear_cuotas(
+        cuotas_creadas = cuotas_service.crear_cuotas(
             db=db,
             transaccion_padre=nueva_transaccion,
             grupo=grupo,
@@ -514,8 +483,13 @@ def crear_transaccion(
         # Actualizar la transaccion padre con el link al grupo (opcional pero util)
         nueva_transaccion.grupo_cuotas_id = grupo.id
 
-        # Aviso de presupuesto también para compras con crédito o en cuotas (fase_ea_presupuestos, decisión 3)
-        presupuesto_service.registrar_impacto_presupuesto(db, nueva_transaccion, revertir=False, commit=False)
+        # Aviso de presupuesto sobre las cuotas hijas que ya vencieron o vencen hoy
+        for c_creada in cuotas_creadas:
+            tx_hija = db.get(Transaccion, c_creada.transaccion_id)
+            if tx_hija is not None:
+                presupuesto_service.registrar_impacto_presupuesto(
+                    db, tx_hija, revertir=False, commit=False
+                )
 
         # Marcar factura específica si vino en cuotas
         if factura_a_marcar:
@@ -630,27 +604,19 @@ def actualizar_transaccion(
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
 ) -> Transaccion:
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
-    datos_grupo = data.model_dump(exclude_unset=True)
-    cambian = {
-        c: datos_grupo[c] for c in CAMPOS_DE_PLATA
-        if c in datos_grupo and str(datos_grupo[c]) != str(getattr(transaccion, c, None))
-        and datos_grupo[c] != getattr(transaccion, c, None)
-    }
-    corrige_compra = bool(cambian) and _compra_corregible(db, transaccion, cambian)
-    if cambian and not corrige_compra:
-        frenar_si_es_de_grupo(db, transaccion, eliminar=False)
-        _frenar_reintegro_de_grupo(db, transaccion)
-    if corrige_compra and transaccion.tarjeta_id is not None:
-        corregir_monto_con_tarjeta(db, transaccion, Decimal(str(cambian["monto"])))
-        data = TransaccionUpdate(**{c: v for c, v in datos_grupo.items() if c != "monto"})
-    if transaccion.movimiento_deuda_id is not None:
-        datos_deuda = data.model_dump(exclude_unset=True)
-        if any(
-            c in datos_deuda and str(datos_deuda[c]) != str(getattr(transaccion, c, None))
-            and datos_deuda[c] != getattr(transaccion, c, None)
-            for c in ("monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion")
-        ):
-            raise HTTPException(status_code=400, detail=TEXTO_DEUDA_EDITAR)
+    data, cambian, corrige_compra = controlar_edicion(db, transaccion, data)
+
+    es_pago = transaccion.pago_resumen_vencimiento is not None
+    estados_confirmados = (EstadoVerificacionTransaccion.CONFIRMADA, None)
+    if data.monto_total_pago is not None and not es_pago:
+        raise HTTPException(status_code=400, detail="Ese movimiento no es un pago de tarjeta.")
+    edicion = None
+    if es_pago:
+        if transaccion.estado_verificacion in estados_confirmados:
+            from app.services import pago_resumen_editar_service
+            edicion = pago_resumen_editar_service.preparar_edicion(db, transaccion, data)
+        elif data.monto_total_pago is not None:
+            data.monto = data.monto_total_pago
     
     # D6: si la compra tiene espejo reintegro y cambia billetera_id, tarjeta_id, metodo_pago o moneda:
     # 400 "Primero quitá el reintegro para cambiar el medio de pago o la billetera."
@@ -679,7 +645,11 @@ def actualizar_transaccion(
     from app.services.plazo_fijo_service import controlar_plazo_fijo
     controlar_plazo_fijo(billetera)
     
-    _validar_moneda_coincide(data.moneda if data.moneda is not None else transaccion.moneda, billetera)
+    # Igual que al crear: una compra con tarjeta puede ser en dólares con la cuenta en pesos
+    tarjeta_final = data.tarjeta_id if "tarjeta_id" in data.model_fields_set else transaccion.tarjeta_id
+    metodo_final = data.metodo_pago if data.metodo_pago is not None else transaccion.metodo_pago
+    if tarjeta_final is None or metodo_final != MetodoPago.CREDITO:
+        _validar_moneda_coincide(data.moneda if data.moneda is not None else transaccion.moneda, billetera)
 
     # Validar tarjeta si se actualiza tarjeta_id
     if data.tarjeta_id is not None:
@@ -716,12 +686,46 @@ def actualizar_transaccion(
             )
 
     tipo_final = data.tipo if data.tipo is not None else transaccion.tipo
+    datos_enviados = data.model_dump(exclude_unset=True)
+    cambia_presupuesto_cfg = (
+        "presupuesto_id" in datos_enviados
+        or "excluir_presupuestos" in datos_enviados
+        or data.tipo is not None
+    )
+    if cambia_presupuesto_cfg:
+        presu_cand = (
+            datos_enviados["presupuesto_id"]
+            if "presupuesto_id" in datos_enviados
+            else transaccion.presupuesto_id
+        )
+        excluir_cand = (
+            bool(datos_enviados["excluir_presupuestos"])
+            if "excluir_presupuestos" in datos_enviados
+            else bool(transaccion.excluir_presupuestos)
+        )
+        # Si se pasa explícitamente un presupuesto_id no nulo sin marcar excluir, limpiamos excluir
+        if "presupuesto_id" in datos_enviados and datos_enviados["presupuesto_id"] is not None and "excluir_presupuestos" not in datos_enviados:
+            excluir_cand = False
+        presu_norm, excluir_norm = _validar_y_normalizar_presupuesto(
+            db, usuario_id, tipo_final, presu_cand, excluir_cand
+        )
+    else:
+        presu_norm = transaccion.presupuesto_id
+        excluir_norm = bool(transaccion.excluir_presupuestos)
+
     if tipo_final == TipoTransaccion.INGRESO:
         metodo_final = data.metodo_pago if data.metodo_pago is not None else transaccion.metodo_pago
         if metodo_final in (MetodoPago.DEBITO, MetodoPago.CREDITO):
             b_id = data.billetera_id or transaccion.billetera_id
             b_obj = db.get(Billetera, b_id) if b_id else None
             data.metodo_pago = MetodoPago.EFECTIVO if (b_obj and getattr(b_obj, "es_efectivo", False)) else MetodoPago.TRANSFERENCIA
+
+    compra = cuotas_service.compra_de(db, transaccion)
+    categoria_antes = (compra.categoria_id, compra.subcategoria_id) if compra is not None else None
+    monto_viejo = transaccion.monto
+    moneda_vieja = transaccion.moneda
+    fecha_vieja = transaccion.fecha
+    estado_viejo = transaccion.estado_verificacion
 
     impacto_saldo_cambia = any([
         data.monto is not None,
@@ -731,12 +735,16 @@ def actualizar_transaccion(
         data.estado_verificacion is not None,
         data.metodo_pago is not None and data.metodo_pago != transaccion.metodo_pago
     ])
+    bloqueadas: dict[UUID, Billetera] = {}
     
     if impacto_saldo_cambia:
-        # Bloquear juntas la billetera vieja y la nueva antes de revertir
+        # Bloquear juntas la billetera vieja, la nueva y las de diferencias antes de revertir
         b_ids = [transaccion.billetera_id]
         if data.billetera_id is not None:
             b_ids.append(data.billetera_id)
+        if edicion is not None:
+            b_ids.extend(d.billetera_id for d in edicion.diferencias)
+            b_ids.extend(p.billetera_id for p in edicion.percepciones)
         bloqueadas = bloquear_billeteras(db, b_ids, usuario_id)
 
         # Revertir impacto anterior si existia
@@ -750,9 +758,12 @@ def actualizar_transaccion(
                 except Exception as e:
                     logger.error(f"Inconsistencia al revertir saldo de billetera vieja {billetera_vieja.id} para tx {transaccion.id}: {e}")
 
-        update_data = data.model_dump(exclude_unset=True)
+        update_data = data.model_dump(exclude_unset=True, exclude=CAMPOS_PAGO_RESUMEN)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
+        # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
+        if es_pago and "tarjeta_id" in update_data and update_data["tarjeta_id"] is None:
+            update_data.pop("tarjeta_id")
         for key, value in update_data.items():
             setattr(transaccion, key, value)
 
@@ -793,33 +804,55 @@ def actualizar_transaccion(
         # Actualizar estado de saldo_aplicado con los datos nuevos tras aplicar cambios de saldo
         transaccion.saldo_aplicado = not _queda_pendiente_por_fecha(transaccion)
     else:
-        update_data = data.model_dump(exclude_unset=True)
+        if edicion is not None and edicion.diferencias:
+            b_ids = [transaccion.billetera_id, *(d.billetera_id for d in edicion.diferencias)]
+            bloqueadas = bloquear_billeteras(db, b_ids, usuario_id)
+        update_data = data.model_dump(exclude_unset=True, exclude=CAMPOS_PAGO_RESUMEN)
         if "descripcion" in update_data and update_data["descripcion"] is None:
             update_data["descripcion"] = ""
+        # La web manda tarjeta_id nulo cuando no es crédito: un pago del resumen la conserva
+        if es_pago and "tarjeta_id" in update_data and update_data["tarjeta_id"] is None:
+            update_data.pop("tarjeta_id")
         for key, value in update_data.items():
             setattr(transaccion, key, value)
+
+    # Si se editó un pago confirmado del resumen, mantener la deuda, las fechas y su diferencia alineadas
+    if (
+        es_pago
+        and estado_viejo in estados_confirmados
+        and transaccion.estado_verificacion in estados_confirmados
+    ):
+        from app.services import pago_resumen_editar_service
+        try:
+            pago_resumen_editar_service.alinear_pago_editado(
+                db, usuario_id, transaccion, edicion, data, bloqueadas,
+                monto_viejo, moneda_vieja, fecha_vieja,
+            )
+        except HTTPException:
+            if commit:
+                db.rollback()
+            raise
             
+    if cambia_presupuesto_cfg:
+        transaccion.presupuesto_id = presu_norm
+        transaccion.excluir_presupuestos = excluir_norm
+        for esp in cuotas_service.espejos_que_siguen(db, transaccion):
+            esp.presupuesto_id = presu_norm
+            esp.excluir_presupuestos = excluir_norm
+
+    campos_cuota = set(update_data.keys()) & {"descripcion", "categoria_id", "subcategoria_id"}
+    if cambia_presupuesto_cfg:
+        campos_cuota.add("presupuesto_id")
+    if campos_cuota and (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
+        cuotas_service.igualar_compra_y_cuotas(db, transaccion, campos_cuota)
+    if compra is not None:
+        cuotas_service.llevar_categoria_a_reintegros(db, compra, categoria_antes)
+
     # Impacto en presupuestos (Aplicar con datos nuevos)
-    presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
+    _avisar_presupuesto(db, transaccion)
 
     if corrige_compra and "fecha" in cambian:
         _seguir_la_fecha_de_la_compra(db, transaccion, _hoy_argentina())
-
-    # División de gastos (7.14 D2): si cambia categoría o subcategoría, sus espejos "parte" marcados la siguen.
-    if "categoria_id" in update_data or "subcategoria_id" in update_data:
-        espejos_grupo = db.execute(
-            select(Transaccion).where(
-                Transaccion.reintegro_de_id == transaccion.id,
-                Transaccion.tipo_espejo == "parte",
-                Transaccion.anotacion_division_id.is_not(None),
-            )
-        ).scalars().all()
-        for esp in espejos_grupo:
-            if esp.tipo == TipoTransaccion.EGRESO:
-                presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=True, commit=False)
-            esp.categoria_id, esp.subcategoria_id = transaccion.categoria_id, transaccion.subcategoria_id
-            if esp.tipo == TipoTransaccion.EGRESO:
-                presupuesto_service.registrar_impacto_presupuesto(db, esp, revertir=False, commit=False)
 
     if commit:
         db.commit()
@@ -830,6 +863,43 @@ def actualizar_transaccion(
     return transaccion
 
 
+def quitar_espejos_de_compra(
+    db: Session, usuario_id: UUID, compra: Transaccion, sin_mover_plata: bool = False
+) -> None:
+    """
+    D6: si la compra se borra o se cancela entera, se borran sus espejos reintegro y los
+    espejos parte vuelven a ser un ingreso. Nunca hace commit.
+    sin_mover_plata (cancelar): el reintegro que ya entró a una cuenta también queda como ingreso.
+    """
+    from app.services import que_es_plata_service
+    espejos_ids = db.execute(
+        select(Transaccion.id).where(
+            Transaccion.reintegro_de_id == compra.id,
+            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+        )
+    ).scalars().all()
+    for esp_id in espejos_ids:
+        espejo = db.get(Transaccion, esp_id)
+        if espejo is None:
+            continue
+        if sin_mover_plata and _afecta_saldo(espejo) and espejo.saldo_aplicado:
+            que_es_plata_service.revertir_parte(db, espejo)
+            espejo.subcategoria_id = None  # Lo devolvió un comercio o un banco, no una persona
+            continue
+        eliminar_transaccion(db, usuario_id, esp_id, commit=False, desde_reintegro=True)
+
+    espejos_parte = db.execute(
+        select(Transaccion).where(
+            Transaccion.reintegro_de_id == compra.id,
+            Transaccion.tipo_espejo == "parte",
+        )
+    ).scalars().all()
+    for esp_parte in espejos_parte:
+        que_es_plata_service.revertir_parte(db, esp_parte)
+    if hasattr(compra, "espejos_reintegro"):
+        compra.espejos_reintegro.clear()
+
+
 def eliminar_transaccion(
     db: Session,
     usuario_id: UUID,
@@ -837,7 +907,7 @@ def eliminar_transaccion(
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
     desde_reintegro: bool = False,  # lo pasa reintegro_service, que ya hizo su control
 ):
-    from app.services import factura_service
+    from app.services import factura_service, pago_resumen_compra_service
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
     frenar_si_es_de_grupo(db, transaccion, eliminar=True)
     compra_de_grupo = None if desde_reintegro else _compra_de_grupo_de(db, transaccion)
@@ -852,17 +922,20 @@ def eliminar_transaccion(
         if commit:
             db.commit()
         return resultado
-    if _anotacion_de_grupo(db, transaccion) is not None:
-        # Compra de un grupo borrado (una cuota lleva a su compra entera, como siempre).
-        if transaccion.es_cuota_hija:
-            transaccion = db.execute(
-                select(Transaccion)
-                .join(GrupoCuotas, GrupoCuotas.transaccion_padre_id == Transaccion.id)
-                .where(GrupoCuotas.id == transaccion.grupo_cuotas_id)
-            ).scalar_one()
-        _soltar_compra_de_grupo(db, transaccion)
+    transaccion = soltar_si_es_compra_de_grupo(db, transaccion)
     if transaccion.movimiento_deuda_id is not None:
         raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
+
+    # Si llega una cuota hija con grupo y compra (padre), seguimos con el padre desde el
+    # principio para borrar o devolver también los reintegros de la compra.
+    if transaccion.es_cuota_hija and transaccion.grupo_cuotas_id is not None:
+        grupo_hija = db.get(GrupoCuotas, transaccion.grupo_cuotas_id)
+        if grupo_hija is not None and grupo_hija.transaccion_padre_id is not None:
+            padre = db.get(Transaccion, grupo_hija.transaccion_padre_id)
+            if padre is not None and padre.usuario_id == usuario_id:
+                transaccion = padre
+                if transaccion.movimiento_deuda_id is not None:
+                    raise HTTPException(status_code=400, detail=TEXTO_DEUDA_ELIMINAR)
     
     # Bloquear al principio la billetera de la transacción y las de sus percepciones (pago_origen_id)
     percepciones_billeteras = db.execute(
@@ -871,28 +944,12 @@ def eliminar_transaccion(
     billeteras_a_bloquear = [transaccion.billetera_id] + list(percepciones_billeteras)
     bloquear_billeteras(db, billeteras_a_bloquear, usuario_id)
 
-    # D6: Si se borra la compra, antes se borran sus espejos reintegro, y los espejos parte revierten a ingreso.
-    espejos_ids = db.execute(
-        select(Transaccion.id).where(
-            Transaccion.reintegro_de_id == transaccion.id,
-            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
-        )
-    ).scalars().all()
-    for esp_id in espejos_ids:
-        if db.get(Transaccion, esp_id) is not None:
-            eliminar_transaccion(db, usuario_id, esp_id, commit=False, desde_reintegro=True)
+    # Si un pago del resumen ya incluía la compra, se deshace ahora y se vuelve a aplicar sin ella
+    pagos_sueltos = []
+    if transaccion.es_padre_cuotas and transaccion.reintegro_de_id is None:
+        pagos_sueltos = pago_resumen_compra_service.soltar_pagos_de_compra(db, transaccion)
 
-    from app.services import que_es_plata_service
-    espejos_parte = db.execute(
-        select(Transaccion).where(
-            Transaccion.reintegro_de_id == transaccion.id,
-            Transaccion.tipo_espejo == "parte",
-        )
-    ).scalars().all()
-    for esp_parte in espejos_parte:
-        que_es_plata_service.revertir_parte(db, esp_parte)
-    if hasattr(transaccion, "espejos_reintegro"):
-        transaccion.espejos_reintegro.clear()
+    quitar_espejos_de_compra(db, usuario_id, transaccion)
 
     # Manejo de cascada para cuotas
     if transaccion.es_padre_cuotas or transaccion.es_cuota_hija:
@@ -903,6 +960,11 @@ def eliminar_transaccion(
             grupo = db.get(GrupoCuotas, transaccion.grupo_cuotas_id)
         
         if grupo:
+            # Si el grupo es un reintegro con tarjeta, recordar si ya entró en un resumen pagado
+            if transaccion.reintegro_de_id is not None and transaccion.tipo_espejo != "parte":
+                from app.services import reintegro_service
+                reintegro_service.recordar_resumen_pagado(db, transaccion)
+
             # 2. Revertir saldo: solo las hijas que movieron el saldo (_afecta_saldo y saldo_aplicado)
             cuotas = db.execute(
                 select(Cuota).options(joinedload(Cuota.transaccion)).where(Cuota.grupo_id == grupo.id)
@@ -920,6 +982,9 @@ def eliminar_transaccion(
                             logger.critical(f"Error crítico de inconsistencia de moneda al eliminar cuota hija {tx_hija.id}: {e}")
             
             # 3. Romper dependencias circulares antes de borrar
+            pagos_reintegro: set[UUID] = set()
+            if transaccion.reintegro_de_id is not None:
+                pagos_reintegro = {c.transaccion_pago_id for c in cuotas if c.pagada and c.transaccion_pago_id}
             id_hijas = [c.transaccion_id for c in cuotas]
             id_padre = grupo.transaccion_padre_id
             
@@ -950,7 +1015,11 @@ def eliminar_transaccion(
             if id_hijas:
                 db.execute(delete(Transaccion).where(Transaccion.id.in_(id_hijas)))
             db.execute(delete(Transaccion).where(Transaccion.id == id_padre))
-            
+            pago_resumen_compra_service.reaplicar_pagos_sueltos(db, pagos_sueltos)
+            if pagos_reintegro:
+                from app.services import fecha_pago_tarjeta_service
+                fecha_pago_tarjeta_service.fechar_lo_pagado(db, pagos_reintegro)
+
             if commit:
                 db.commit()
             else:
@@ -1002,44 +1071,26 @@ def eliminar_transaccion(
                 raise
 
     # Reversión de pago de resumen de tarjeta (Etapa 3A y 3B):
-    if _tabla_saldo_arrastrado_existe(db):
-        # 1. Si esta transacción redujo un saldo arrastrado, se devuelve el saldo a su monto anterior
-        #    y si estaba saldado, vuelve a estado activo (Tarea 5.4)
-        reducciones_saldo = (
-            db.query(PagoSaldoArrastrado)
-            .filter(PagoSaldoArrastrado.transaccion_pago_id == transaccion.id)
-            .all()
-        )
-        for red in reducciones_saldo:
-            saldo = db.get(SaldoArrastradoTarjeta, red.saldo_arrastrado_id)
-            if saldo:
-                saldo.monto_restante += red.monto_aplicado
-                if saldo.monto_restante > Decimal("0") and saldo.estado == EstadoSaldoArrastrado.SALDADO:
-                    saldo.estado = EstadoSaldoArrastrado.ACTIVO
-            db.delete(red)
-
-        # 2. Si se elimina el pago que generó un saldo arrastrado, ese saldo desaparece (Tarea 5.3)
-        saldos_originados = (
-            db.query(SaldoArrastradoTarjeta)
-            .filter(SaldoArrastradoTarjeta.transaccion_origen_id == transaccion.id)
-            .all()
-        )
-        for s_orig in saldos_originados:
-            db.delete(s_orig)
+    from app.services import deuda_apartada_service, fecha_pago_tarjeta_service, pago_resumen_service
+    es_pago_resumen = transaccion.pago_resumen_vencimiento is not None
+    tarjeta_id_pago = pago_resumen_service.tarjeta_del_pago(db, transaccion) if es_pago_resumen else None
+    sin_tocar = (
+        pago_resumen_service.devoluciones_a_favor(db, tarjeta_id_pago)
+        if es_pago_resumen
+        else None
+    )
+    apartada = deuda_apartada_service.deuda_apartada(db, tarjeta_id_pago) if es_pago_resumen else None
+    pagos_a_reaplicar = pago_resumen_service.deshacer_pago_resumen(db, transaccion)
 
     # 3. Revertir ÚNICAMENTE las cuotas saldadas por esta transacción (Etapa 3A)
-    cuotas_revertir = (
-        db.query(Cuota)
-        .options(joinedload(Cuota.transaccion))
-        .filter(Cuota.transaccion_pago_id == transaccion.id)
-        .all()
-    )
-    for c in cuotas_revertir:
-        c.pagada = False
-        c.transaccion_pago_id = None
-        tx_hija = getattr(c, "transaccion", None)
-        if tx_hija is not None and isinstance(c.fecha_vencimiento, date) and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento:
-            tx_hija.fecha = c.fecha_vencimiento
+    pago_resumen_service._reabrir_cuotas(db, {transaccion.id})
+    if apartada is not None:
+        sin_tocar = (sin_tocar or set()) | deuda_apartada_service.sigue_apartada(db, apartada)
+
+    # Si se elimina un pago de resumen, las compras que lo recordaban por su reintegro lo olvidan
+    if es_pago_resumen:
+        from app.services import reintegro_service
+        reintegro_service.olvidar_pago_borrado(db, transaccion.id)
 
     # 4. Reversión de percepción impositiva vinculada a este pago (Etapa 3C - Tarea 4.2 y 4.3)
     percepciones_vinculadas = (
@@ -1055,6 +1106,13 @@ def eliminar_transaccion(
                 aplicar_impacto_saldo(b_p, -impacto_p, p.fecha)
         presupuesto_service.registrar_impacto_presupuesto(db, p, revertir=True, commit=False)
         db.delete(p)
+
+    if pagos_a_reaplicar:
+        db.flush()
+        pago_resumen_service.reaplicar_pagos(
+            db, pagos_a_reaplicar, tarjeta_id_pago, sin_tocar=sin_tocar
+        )
+        fecha_pago_tarjeta_service.avisar_compras_adelantadas(db, {p.id for p in pagos_a_reaplicar})
 
     # Transaccion normal
     if _afecta_saldo(transaccion) and transaccion.saldo_aplicado:
@@ -1164,15 +1222,6 @@ def confirmar_transaccion_ia(
         for c in cuotas_a_pagar:
             c.pagada = True
             c.transaccion_pago_id = transaccion.id
-            tx_hija = getattr(c, "transaccion", None)
-            fecha_hija = getattr(tx_hija, "fecha", None)
-            if isinstance(fecha_hija, date) and isinstance(transaccion.fecha, date) and fecha_hija > transaccion.fecha:
-                tx_hija.fecha = transaccion.fecha
-                cant_cuotas = c.grupo.cantidad_cuotas if c.grupo else 1
-                if isinstance(cant_cuotas, int) and cant_cuotas > 1:
-                    presupuesto_service.registrar_impacto_presupuesto(
-                        db, tx_hija, revertir=False, commit=False
-                    )
 
         # 2. Cancelar cualquier saldo arrastrado activo para esta tarjeta hasta este vencimiento (Tarea 6.2)
         if _tabla_saldo_arrastrado_existe(db):
@@ -1195,9 +1244,12 @@ def confirmar_transaccion_ia(
                         transaccion_pago_id=transaccion.id,
                         monto_aplicado=monto_ap
                     ))
+        from app.services import fecha_pago_tarjeta_service
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, {transaccion.id})
+        fecha_pago_tarjeta_service.avisar_compras_adelantadas(db, {transaccion.id})
             
     # Impacto en presupuestos
-    presupuesto_service.registrar_impacto_presupuesto(db, transaccion, revertir=False, commit=False)
+    _avisar_presupuesto(db, transaccion)
 
     if commit:
         db.commit()
@@ -1217,7 +1269,7 @@ def obtener_pendientes_ia(db: Session, usuario_id: UUID, skip: int = 0, limit: i
                 OrigenTransaccion.IA_WPP,
                 OrigenTransaccion.IA_PDF,
             ]),
-            Transaccion.es_padre_cuotas == False,
+            Transaccion.es_cuota_hija == False,
         )
         .options(joinedload(Transaccion.subcategoria))
         .order_by(desc(Transaccion.fecha), desc(Transaccion.fecha_creacion))

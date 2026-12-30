@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Union
+from typing import Mapping, Union
 from app.models.usuario import Moneda
 
 
@@ -39,3 +39,18 @@ def formatear_monto(
             num_str = f"{abs_val:,.0f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
     return f"{signo}{simbolo}{num_str}"
+
+
+def formatear_montos(
+    montos: Mapping[str, Union[Decimal, float, int, None]],
+    con_decimales: bool | None = None,
+) -> str:
+    """
+    Pesos y dólares juntos en una frase, cada uno por su lado: "$50.000 y US$200".
+    montos va por moneda ("ARS", "USD"); la que no tiene nada no se nombra.
+    """
+    return " y ".join(
+        formatear_monto(montos[moneda], moneda, con_decimales)
+        for moneda in ("ARS", "USD")
+        if montos.get(moneda)
+    )

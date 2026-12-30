@@ -58,6 +58,8 @@ class UsuarioAdminResponse(UsuarioAdminListResponse):
     ultimo_uso_whatsapp: datetime | None = None
     tiene_contrasena: bool = False
     costo_mes: CostoUsuarioMesSchema | None = None
+    mes_texto: str = ""
+    cobros_texto: list[str] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 

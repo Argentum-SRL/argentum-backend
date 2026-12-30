@@ -48,12 +48,28 @@ class ReintegroRead(BaseModel):
     estado: Literal["pendiente", "recibido"]
     monto: DecimalJSON
     fecha_recibido: date | None = None
+    destino: Literal["resumen", "cuenta"] | None = None
+    billetera_id: UUID | None = None
+    moneda: Moneda | None = None
+    monto_pesos: DecimalJSON | None = None
 
 
 class ReintegroPayload(BaseModel):
-    monto: DecimalJSON
+    monto: DecimalJSON | None = None  # no hace falta si volvió en pesos (monto_pesos)
     recibido: bool
     fecha_recibido: date | None = None
+    resumen: Literal["pagado", "siguiente"] | None = None
+    destino: Literal["resumen", "cuenta"] | None = None
+    billetera_id: UUID | None = None
+    monto_pesos: DecimalJSON | None = None
+
+
+class ReintegroResumenRead(BaseModel):
+    donde: Literal["pagado", "siguiente"] | None = None
+    vencimiento_pagado: date | None = None
+    vencimiento_siguiente: date | None = None
+    destino: Literal["resumen", "cuenta"] | None = None
+    billetera_id: UUID | None = None
 
 
 class TransaccionBase(BaseModel):
@@ -84,6 +100,8 @@ class TransaccionBase(BaseModel):
     movimiento_meta_id: UUID | None = None
     reintegro_esperado: DecimalJSON | None = None
     reintegro_de_id: UUID | None = None
+    presupuesto_id: UUID | None = None
+    excluir_presupuestos: bool = False
 
 
 class TransaccionCreate(TransaccionBase):
@@ -103,6 +121,15 @@ class TransaccionCreate(TransaccionBase):
         return self
 
 
+CAMPOS_PAGO_RESUMEN = {
+    "monto_total_pago",
+    "monto_original",
+    "diferencia_tipo",
+    "diferencia_categoria_id",
+    "diferencia_subcategoria_id",
+}
+
+
 class TransaccionUpdate(BaseModel):
     tipo: TipoTransaccion | None = None
     monto: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
@@ -120,6 +147,15 @@ class TransaccionUpdate(BaseModel):
     pago_origen_id: UUID | None = None
     suscripcion_id: UUID | None = None
     movimiento_meta_id: UUID | None = None
+    presupuesto_id: UUID | None = None
+    excluir_presupuestos: bool | None = None
+    # Dólares pagados cuando un pago del resumen en dólares se hizo en pesos
+    monto_original: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
+    # Lo que se pagó en total, con la diferencia
+    monto_total_pago: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None
 
     @field_validator("descripcion")
     @classmethod
@@ -167,6 +203,45 @@ class GastoParaVincular(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PagoResumenRead(BaseModel):
+    monto_total: DecimalJSON
+    moneda: Moneda
+    diferencia_monto: DecimalJSON
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None
+
+
 class QueEsEstaPlataPayload(BaseModel):
     opcion: Literal["me_pagaron", "parte_de_gasto", "paso_por_mi_cuenta"]
     gasto_id: UUID | None = None
+
+
+class PagoQueSobra(BaseModel):
+    pago_id: UUID
+    fecha: date
+    vencimiento: date
+    tarjeta_nombre: str
+    moneda: Moneda
+    monto_total: DecimalJSON
+    monto_necesario: DecimalJSON
+    en_pesos: DecimalJSON | None = None
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None
+
+
+class PagosQueSobran(BaseModel):
+    pagos: list[PagoQueSobra]
+
+
+class PagoReal(BaseModel):
+    pago_id: UUID
+    monto_total: DecimalJSON = Field(ge=0, max_digits=15, decimal_places=2)
+
+
+class EliminarCompraPayload(BaseModel):
+    pagos: list[PagoReal] = Field(default_factory=list)
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] | None = None
+    diferencia_categoria_id: UUID | None = None
+    diferencia_subcategoria_id: UUID | None = None

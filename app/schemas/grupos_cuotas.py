@@ -17,7 +17,11 @@ class GrupoCuotasResumen(BaseModel):
     vencimiento_adelanto: date | None = None
     total_pagado: DecimalJSON
     total_pendiente: DecimalJSON
+    # Compra en dólares pagada con pesos: lo que salió hasta ahora y si algo de eso es estimado
+    pagado_en_pesos: DecimalJSON | None = None
+    pesos_estimados: bool = False
     moneda: str
+    tarjeta_id: UUID | None = None
     tarjeta_nombre: str | None = None
     # VG: compra en cuotas sin tarjeta (Mercado Crédito y parecidos) y la cuenta de la que salen
     sin_tarjeta: bool = False
@@ -33,6 +37,9 @@ class GrupoCuotasResumen(BaseModel):
     estado: str = "activo"
     categoria_id: UUID | None = None
     subcategoria_id: UUID | None = None
+    # Presupuesto elegido a mano para la compra, o si queda afuera de todos
+    presupuesto_id: UUID | None = None
+    excluir_presupuestos: bool = False
     suscripcion_id: UUID | None = None
     reintegro: ReintegroRead | None = None
     precio_contado: DecimalJSON | None = None
@@ -51,6 +58,9 @@ class GrupoCuotasUpdate(BaseModel):
     fecha_referencia: date | None = None
     # VD: compra sin tarjeta; día en que sale la próxima cuota (las siguientes, una por mes)
     proxima_cuota: date | None = None
+    # 8.21: van siempre juntos; sin mandarlos, el presupuesto no cambia
+    presupuesto_id: UUID | None = None
+    excluir_presupuestos: bool = False
 
     @field_validator("descripcion")
     @classmethod

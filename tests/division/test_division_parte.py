@@ -261,7 +261,7 @@ def test_pa5_guardas_categoria_que_es_plata_cobros_y_whatsapp(sdb, monkeypatch):
         transaccion_service.actualizar_transaccion(
             sdb, esc["ana"].id, ing.id, TransaccionUpdate(monto=D("12000")), commit=False
         )
-    assert exc_de.value.detail == transaccion_service.TEXTO_DEUDA_EDITAR
+    assert exc_de.value.detail == transaccion_de_grupo.TEXTO_DEUDA_EDITAR
     with pytest.raises(HTTPException) as exc_dl:
         transaccion_service.eliminar_transaccion(sdb, esc["ana"].id, ing.id, commit=False)
     assert exc_dl.value.detail == transaccion_service.TEXTO_DEUDA_ELIMINAR

@@ -314,5 +314,5 @@ def test_pagar_resumen_tarjeta_pesificando_personalizado(db: Session, usuario_te
         cotizacion_personalizada=Decimal("1450.10"),
     )
 
-    assert tx_pago.monto == Decimal("14863.53")
+    assert tx_pago.monto == Decimal("19322.59")  # con la percepción adentro
     assert getattr(tx_pago, "monto_percepcion") == Decimal("4459.06")

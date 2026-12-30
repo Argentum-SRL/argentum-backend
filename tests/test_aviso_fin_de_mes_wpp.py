@@ -37,9 +37,12 @@ class DummyResultadoFinDeMes:
     fin_ciclo: date
     libre_ars: Decimal
     libre_usd: Decimal
+    hoy: date = date(2026, 11, 5)
     datos_viejos: bool = False
-    compromisos_ars: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("1000"), "fecha": date(2026, 11, 20)}])
-    compromisos_usd: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("100"), "fecha": date(2026, 11, 20)}])
+    compromisos_ars: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("1000"), "fecha_cobro": "2026-11-20"}])
+    compromisos_usd: list = field(default_factory=lambda: [{"tipo": "suscripcion", "monto": Decimal("100"), "fecha_cobro": "2026-11-20"}])
+    cobros_ars: tuple = ()
+    cobros_usd: tuple = ()
 
 
 # ==============================================================================
@@ -233,7 +236,7 @@ def test_caso_a_p_con_aviso_pendiente(db: Session, monkeypatch):
 
     assert mock_enviar.call_count == 1
     texto_saliente = mock_enviar.call_args[1].get("texto")
-    assert texto_saliente == "Listo.\nOjo: con lo que tenés hoy te faltan $50.000 para cubrir lo que vence hasta el 30/11."
+    assert texto_saliente == "Listo.\nOjo: el 20/11 te faltarían $50.000 para cubrir lo que vence."
 
     db.refresh(notif)
     assert notif.enviada_whatsapp is True
@@ -494,7 +497,7 @@ def test_caso_i_m_dos_pendientes_ciclo(db: Session, monkeypatch):
 
     assert mock_enviar.call_count == 1
     texto_1 = mock_enviar.call_args[1].get("texto")
-    assert texto_1 == "Msg 1.\nOjo: con lo que tenés hoy te faltan $40.000 para cubrir lo que vence hasta el 30/11."
+    assert texto_1 == "Msg 1.\nOjo: el 20/11 te faltarían $40.000 para cubrir lo que vence."
     db.refresh(n_ars)
     db.refresh(n_usd)
     assert n_ars.enviada_whatsapp is True
@@ -509,7 +512,7 @@ def test_caso_i_m_dos_pendientes_ciclo(db: Session, monkeypatch):
 
     assert mock_enviar.call_count == 1
     texto_2 = mock_enviar.call_args[1].get("texto")
-    assert texto_2 == "Msg 2.\nOjo: en dólares te faltan US$500 para cubrir lo que vence hasta el 30/11."
+    assert texto_2 == "Msg 2.\nOjo: el 20/11 te faltarían US$500 para cubrir lo que vence en dólares."
     db.refresh(n_usd)
     assert n_usd.enviada_whatsapp is True
 
@@ -667,7 +670,7 @@ def test_caso_n_billetera_sin_saldo_cargado(db: Session, monkeypatch):
         libre_ars=Decimal("-50000"),
         libre_usd=Decimal("0"),
         datos_viejos=False,
-        compromisos_ars=[{"tipo": "suscripcion", "monto": Decimal("1000"), "fecha": date(2026, 11, 20)}],
+        compromisos_ars=[{"tipo": "suscripcion", "monto": Decimal("1000"), "fecha_cobro": "2026-11-20"}],
     )
 
     monkeypatch.setattr(

@@ -8,6 +8,13 @@ from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificac
 from app.models.grupo_cuotas import GrupoCuotas
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
 from app.services import presupuesto_service
+from app.services.cuotas_de_grupo import (
+    corregir_monto_de_grupo_borrado,
+    es_grupo_de_division,
+    frenar_cuotas_de_grupo,
+    realinear_pares,
+    recordar_prepago,
+)
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_billetera_sin_saldo
@@ -17,155 +24,6 @@ from app.utils.formato import formatear_monto
 from app.core.constants import IVA_INTERESES
 
 logger = logging.getLogger(__name__)
-
-_TEXTO_GRUPO_EDITAR = (
-    "Este movimiento es de un grupo. El monto y la fecha se cambian en el grupo."
-)
-_TEXTO_GRUPO_ELIMINAR = "Este movimiento es de un grupo. Se elimina desde el grupo."
-
-
-def _es_grupo_de_division(db: Session, grupo: GrupoCuotas) -> bool:
-    """True si la compra padre de este grupo de cuotas está marcada por un grupo de división."""
-    from sqlalchemy import select
-
-    if grupo.transaccion_padre_id is None:
-        return False
-    anot_id = db.execute(
-        select(Transaccion.anotacion_division_id).where(
-            Transaccion.id == grupo.transaccion_padre_id
-        )
-    ).scalar_one_or_none()
-    return anot_id is not None
-
-
-def _frenar_si_es_de_grupo(db: Session, grupo: GrupoCuotas, eliminar: bool) -> None:
-    """Las cuotas de una compra de un grupo no se cambian sueltas, tampoco si el grupo se borró."""
-    from fastapi import HTTPException
-    if not _es_grupo_de_division(db, grupo):
-        return
-    from app.models.division import AnotacionDivision
-    from app.services.transaccion_de_grupo import de_grupo_borrado, frenar_compra_suelta
-
-    compra = db.get(Transaccion, grupo.transaccion_padre_id)
-    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
-    if anot is not None and de_grupo_borrado(db, anot):
-        frenar_compra_suelta(db, anot)
-    if eliminar:
-        raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_ELIMINAR)
-    raise HTTPException(status_code=400, detail=_TEXTO_GRUPO_EDITAR)
-
-
-def _corregir_monto_de_grupo_borrado(db: Session, grupo: GrupoCuotas, data: GrupoCuotasUpdate) -> bool:
-    """El total de una compra con tarjeta de un grupo borrado se corrige igual que en Movimientos."""
-    otros = (data.tarjeta_id, data.billetera_id, data.fecha_referencia)
-    if data.monto_total_nuevo is None or any(v is not None for v in otros):
-        return False
-    if not _es_grupo_de_division(db, grupo):
-        return False
-    from app.services.transaccion_de_grupo import _compra_corregible, corregir_monto_con_tarjeta
-
-    compra = db.get(Transaccion, grupo.transaccion_padre_id)
-    if not _compra_corregible(db, compra, {"monto": data.monto_total_nuevo}):
-        return False
-    corregir_monto_con_tarjeta(db, compra, data.monto_total_nuevo)
-    return True
-
-
-def _recordar_prepago(db: Session, compra: Transaccion, prepago: Transaccion) -> None:
-    """
-    Guarda en la anotación qué movimiento prepagó una compra creada por un grupo: mientras exista,
-    esa compra no se vuelve a crear (contaría dos veces).
-    """
-    from app.models.division import AnotacionDivision
-
-    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
-    if anot is not None and anot.transaccion_creada:
-        anot.datos_pago = {**(anot.datos_pago or {}), "prepago_id": str(prepago.id)}
-
-
-def realinear_pares(db: Session, compra: Transaccion | None) -> None:
-    """
-    Acomoda las fechas de los pares (espejo + prestado) de una compra en cuotas marcada al
-    adelantar o prepagar: cada par toma la fecha de su cuota y, en el prepago, los de cuotas
-    prepagadas pasan a hoy moviendo saldo (neto cero) y guardando esa fecha en datos_pago.
-    """
-    if (
-        compra is None
-        or compra.anotacion_division_id is None
-        or compra.grupo_cuotas_id is None
-    ):
-        return
-
-    from sqlalchemy import select
-    from app.models.deuda import ROL_PRESTADO
-    from app.models.division import AnotacionDivision
-    from app.models.grupo_cuotas import EstadoGrupoCuotas
-    from app.services.transaccion_de_grupo import mover_fila_de_par
-
-    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
-    grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)
-    if anot is None or grupo is None:
-        return
-
-    cuotas = list(
-        db.scalars(
-            select(Cuota).where(Cuota.grupo_id == grupo.id).order_by(Cuota.numero_cuota)
-        ).all()
-    )
-    espejos = list(
-        db.scalars(
-            select(Transaccion)
-            .where(
-                Transaccion.anotacion_division_id == anot.id,
-                Transaccion.reintegro_de_id == compra.id,
-                Transaccion.tipo_espejo == "parte",
-            )
-            .order_by(Transaccion.fecha_creacion, Transaccion.id)
-        ).all()
-    )
-    descuento_mas = set((anot.datos_pago or {}).get("descuento_de_mas") or ())
-    prestados = [
-        p
-        for p in db.scalars(
-            select(Transaccion)
-            .where(
-                Transaccion.anotacion_division_id == anot.id,
-                Transaccion.rol_deuda == ROL_PRESTADO,
-            )
-            .order_by(Transaccion.fecha_creacion, Transaccion.id)
-        ).all()
-        if str(p.id) not in descuento_mas
-    ]
-    if not cuotas or len(espejos) != len(cuotas) or len(prestados) != len(cuotas):
-        return
-
-    hoy = hoy_argentina()
-    datos_pago = dict(anot.datos_pago or {})
-    fechas_prepago = dict(datos_pago.get("fechas_prepago") or {})
-    es_prepago = grupo.estado == EstadoGrupoCuotas.COMPLETADO
-
-    for cuota, espejo, prestado in zip(cuotas, espejos, prestados):
-        tx_hija = cuota.transaccion
-        fue_prepagada = es_prepago and (
-            (tx_hija is not None and "(Prepagada)" in (tx_hija.descripcion or ""))
-            or cuota.fecha_vencimiento > hoy
-        )
-        clave = str(cuota.numero_cuota)
-        if fue_prepagada:
-            nueva_fecha = hoy
-            fechas_prepago[clave] = hoy.isoformat()
-        elif clave in fechas_prepago:
-            nueva_fecha = date.fromisoformat(fechas_prepago[clave])
-        else:
-            nueva_fecha = cuota.fecha_vencimiento
-        mover_fila_de_par(db, espejo, nueva_fecha, hoy, es_gasto=True)
-        mover_fila_de_par(db, prestado, nueva_fecha, hoy, es_gasto=False)
-
-    if fechas_prepago:
-        datos_pago["fechas_prepago"] = fechas_prepago
-        anot.datos_pago = datos_pago
-    db.flush()
-
 
 from app.utils.tasas import tna_a_mensual
 
@@ -347,7 +205,9 @@ def crear_cuotas(
             suscripcion_id=transaccion_padre.suscripcion_id,
             grupo_cuotas_id=grupo.id,
             origen=transaccion_padre.origen,
-            estado_verificacion=estado_hija
+            estado_verificacion=estado_hija,
+            presupuesto_id=getattr(transaccion_padre, "presupuesto_id", None),
+            excluir_presupuestos=bool(getattr(transaccion_padre, "excluir_presupuestos", False)),
         )
         db.add(hija)
         db.flush()
@@ -367,6 +227,8 @@ def crear_cuotas(
             cst.preparar_cuota(hija, cuota_reg, billetera_cst)
         db.add(cuota_reg)
         cuotas.append(cuota_reg)
+    # La sesión no hace autoflush: sin esto grupo.cuotas se lee sin la última cuota
+    db.flush()
 
     if grupo and cuotas and desde_cuota == 1:
         grupo.primer_vencimiento = cuotas[0].fecha_vencimiento
@@ -415,7 +277,7 @@ def cancelar_grupo(
     if not grupo:
         raise HTTPException(status_code=404, detail="No se encontró esa compra en cuotas.")
 
-    _frenar_si_es_de_grupo(db, grupo, eliminar=True)
+    frenar_cuotas_de_grupo(db, grupo, eliminar=True)
 
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
@@ -433,6 +295,10 @@ def cancelar_grupo(
         )
 
     # 3. Obtener todas las cuotas del grupo con pagada == False (cuotas pendientes)
+    pagado = sum(
+        (monto_efectivo_cuota(c) for c in grupo.cuotas if c.pagada),
+        Decimal("0"),
+    )
     cuotas_pendientes = db.execute(
         select(Cuota).where(Cuota.grupo_id == grupo.id, Cuota.pagada == False)
     ).scalars().all()
@@ -450,6 +316,23 @@ def cancelar_grupo(
         cuota.pagada = True
         cuota.monto_proyectado = Decimal("0.00")
         cuota.monto_real = Decimal("0.00")
+
+    # Si no se pagó ninguna, la compra no existió: se van sus reintegros. Cancelar no mueve plata:
+    # el reintegro que ya entró a una cuenta y lo que otro pagó como su parte quedan como ingreso.
+    if grupo.transaccion_padre is not None:
+        if len(cuotas_pendientes) == len(grupo.cuotas):
+            from app.services.transaccion_service import quitar_espejos_de_compra
+            from app.services.reintegro_service import _archivar_notificacion_reintegro
+            from app.services import pago_resumen_compra_service
+            # Un reintegro pudo entrar en un resumen pagado antes que la primera cuota
+            pagos_sueltos = pago_resumen_compra_service.soltar_pagos_de_compra(db, grupo.transaccion_padre)
+            quitar_espejos_de_compra(db, usuario_id, grupo.transaccion_padre, sin_mover_plata=True)
+            pago_resumen_compra_service.reaplicar_pagos_sueltos(db, pagos_sueltos)
+            grupo.transaccion_padre.reintegro_esperado = None
+            _archivar_notificacion_reintegro(db, usuario_id, grupo.transaccion_padre.id)
+        else:
+            from app.services.reintegro_service import limitar_reintegro_a_lo_pagado
+            limitar_reintegro_a_lo_pagado(db, grupo.transaccion_padre, pagado)
 
     # 5. Marcar grupo.estado = EstadoGrupoCuotas.CANCELADO
     grupo.estado = EstadoGrupoCuotas.CANCELADO
@@ -536,7 +419,10 @@ def prepagar_grupo(
         es_cuota_hija=False,
         es_padre_cuotas=False,
         origen=OrigenTransaccion.MANUAL,
-        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA
+        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
+        # El presupuesto elegido para la compra (o quedar afuera de todos) sigue valiendo
+        presupuesto_id=(grupo.transaccion_padre.presupuesto_id if grupo.transaccion_padre else None),
+        excluir_presupuestos=bool(grupo.transaccion_padre and grupo.transaccion_padre.excluir_presupuestos),
     )
 
     # Debitar billetera mediante la puerta única
@@ -591,9 +477,9 @@ def prepagar_grupo(
     db.add(nueva_transaccion)
     db.flush()
 
-    if _es_grupo_de_division(db, grupo):
+    if es_grupo_de_division(db, grupo):
         realinear_pares(db, grupo.transaccion_padre)
-        _recordar_prepago(db, grupo.transaccion_padre, nueva_transaccion)
+        recordar_prepago(db, grupo.transaccion_padre, nueva_transaccion)
 
     # 11. db.commit() o flush
     if commit:
@@ -679,7 +565,14 @@ def eliminar_cuota_individual(
     if not grupo:
         raise HTTPException(status_code=404, detail="No se encontró esa compra en cuotas.")
 
-    _frenar_si_es_de_grupo(db, grupo, eliminar=True)
+    frenar_cuotas_de_grupo(db, grupo, eliminar=True)
+
+    if grupo.cantidad_cuotas == 1:
+        from app.services import transaccion_service
+        transaccion_service.eliminar_transaccion(
+            db, usuario_id, grupo.transaccion_padre_id, commit=commit
+        )
+        return
 
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
@@ -710,6 +603,216 @@ def eliminar_cuota_individual(
         db.flush()
 
 
+def _descripcion_hija(
+    desc_base: str,
+    numero_cuota: int,
+    cantidad_cuotas: int,
+    desc_actual: str | None = None,
+) -> str:
+    """Arma la descripción de una cuota hija conservando su sufijo (Cuota n/N)."""
+    limpia = (desc_base or "").strip()
+    if not limpia:
+        return f"Cuota {numero_cuota}/{cantidad_cuotas}"
+    if desc_actual and " (Cuota" in desc_actual:
+        parts = desc_actual.split(" (Cuota")
+        return f"{limpia} (Cuota{parts[-1]}"
+    return f"{limpia} (Cuota {numero_cuota}/{cantidad_cuotas})"
+
+
+def limpiar_desc_un_pago(texto: str | None) -> str:
+    """Quita el sufijo '(Cuota 1/1)' o el texto literal 'Cuota 1/1' de una descripción."""
+    limpia = (texto or "").strip()
+    if limpia.lower() == "cuota 1/1":
+        return ""
+    if limpia.lower().endswith(" (cuota 1/1)"):
+        limpia = limpia[: -len(" (cuota 1/1)")].strip()
+    elif limpia.lower().endswith("(cuota 1/1)"):
+        limpia = limpia[: -len("(cuota 1/1)")].strip()
+    if limpia.lower() == "cuota 1/1":
+        return ""
+    return limpia
+
+
+def compra_de(db: Session, transaccion: Transaccion) -> Transaccion | None:
+    """
+    La compra a la que se le edita algo: ella misma, o el padre si es la cuota de una compra en un pago.
+    None si es una cuota suelta de varias: ahí cambia solo esa cuota.
+    """
+    if not transaccion.es_cuota_hija:
+        return transaccion
+    grupo = db.get(GrupoCuotas, transaccion.grupo_cuotas_id) if transaccion.grupo_cuotas_id else None
+    if grupo is None or grupo.cantidad_cuotas != 1:
+        return None
+    return db.get(Transaccion, grupo.transaccion_padre_id)
+
+
+def espejos_que_siguen(db: Session, compra: Transaccion) -> list[Transaccion]:
+    """
+    Los reintegros y partes devueltas que cambian de categoría o presupuesto con la compra. En varias
+    cuotas, las pagas quedan donde estaban; lo que se devolvió junto con ellas (su cuota ya paga o,
+    si entró a una cuenta, su fecha ya pasada) también: si no, el lugar nuevo resta más de lo que suma.
+    """
+    from sqlalchemy import select
+
+    espejos = db.execute(
+        select(Transaccion).where(Transaccion.reintegro_de_id == compra.id)
+    ).scalars().all()
+    grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id) if compra.grupo_cuotas_id else None
+    if not espejos or grupo is None or grupo.cantidad_cuotas == 1 or not any(c.pagada for c in grupo.cuotas):
+        return list(espejos)
+    pagos = dict(db.execute(
+        select(Cuota.grupo_id, Cuota.pagada).where(
+            Cuota.grupo_id.in_([e.grupo_cuotas_id for e in espejos if e.grupo_cuotas_id])
+        )
+    ).all())
+    hoy = hoy_argentina()
+    return [e for e in espejos if not pagos.get(e.grupo_cuotas_id, e.grupo_cuotas_id is None and e.fecha <= hoy)]
+
+
+def llevar_categoria_a_reintegros(db: Session, compra: Transaccion, antes: tuple) -> None:
+    """
+    El reintegro y la parte que devolvió otro van en la categoría de la compra: si cambia, la siguen.
+    antes: (categoria_id, subcategoria_id) de la compra antes del cambio. El que tiene otra categoría
+    fue cambiado a mano y no se toca. De un ingreso siguen solo sus partes de un grupo. No mueve
+    plata y nunca hace commit.
+    """
+    if antes == (compra.categoria_id, compra.subcategoria_id):
+        return
+    for espejo in espejos_que_siguen(db, compra):
+        if compra.tipo != TipoTransaccion.EGRESO and espejo.anotacion_division_id is None:
+            continue
+        if (espejo.categoria_id, espejo.subcategoria_id) == antes:
+            espejo.categoria_id = compra.categoria_id
+            espejo.subcategoria_id = compra.subcategoria_id
+    db.flush()
+
+
+def igualar_compra_y_cuotas(
+    db: Session,
+    transaccion: Transaccion,
+    campos: set[str],
+) -> None:
+    """
+    Mantiene sincronizados padre, grupo e hijas al editar descripción, categoría/subcategoría o el
+    presupuesto elegido (presupuesto_id y excluir_presupuestos van siempre juntos).
+    Hace db.flush() y nunca commit.
+    """
+    campos_validos = campos & {"descripcion", "categoria_id", "subcategoria_id", "presupuesto_id"}
+    if not campos_validos:
+        return
+    if not (transaccion.es_padre_cuotas or transaccion.es_cuota_hija):
+        return
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+
+    grupo = None
+    if transaccion.grupo_cuotas_id is not None:
+        grupo = db.get(GrupoCuotas, transaccion.grupo_cuotas_id)
+    if grupo is None and transaccion.es_padre_cuotas:
+        grupo = db.execute(
+            select(GrupoCuotas).where(
+                GrupoCuotas.transaccion_padre_id == transaccion.id
+            )
+        ).scalar_one_or_none()
+    if grupo is None:
+        return
+
+    cuotas = db.execute(
+        select(Cuota)
+        .options(joinedload(Cuota.transaccion))
+        .where(Cuota.grupo_id == grupo.id)
+    ).scalars().all()
+    padre = db.get(Transaccion, grupo.transaccion_padre_id)
+
+    if grupo.cantidad_cuotas == 1:
+        # Compra en un pago: padre, hija y grupo quedan iguales, esté pagada o no.
+        if "descripcion" in campos_validos:
+            texto = limpiar_desc_un_pago(transaccion.descripcion)
+            grupo.descripcion = texto
+            if padre is not None:
+                padre.descripcion = texto
+            desc_hija = _descripcion_hija(texto, 1, 1)
+            for c in cuotas:
+                if c.transaccion is not None:
+                    c.transaccion.descripcion = desc_hija
+            if transaccion.es_cuota_hija:
+                transaccion.descripcion = desc_hija
+
+        if "categoria_id" in campos_validos:
+            if padre is not None:
+                padre.categoria_id = transaccion.categoria_id
+            for c in cuotas:
+                if c.transaccion is not None:
+                    c.transaccion.categoria_id = transaccion.categoria_id
+
+        if "subcategoria_id" in campos_validos:
+            if padre is not None:
+                padre.subcategoria_id = transaccion.subcategoria_id
+            for c in cuotas:
+                if c.transaccion is not None:
+                    c.transaccion.subcategoria_id = transaccion.subcategoria_id
+
+        if "presupuesto_id" in campos_validos:
+            # También sus reintegros: restan en el mismo presupuesto que la compra.
+            espejos = db.execute(
+                select(Transaccion).where(Transaccion.reintegro_de_id == grupo.transaccion_padre_id)
+            ).scalars().all()
+            for tx in (padre, *(c.transaccion for c in cuotas), *espejos):
+                if tx is not None:
+                    tx.presupuesto_id = transaccion.presupuesto_id
+                    tx.excluir_presupuestos = transaccion.excluir_presupuestos
+
+        db.flush()
+        return
+
+    # Compra en varias cuotas: solo si se editó el padre; si se editó una hija, cambia solo ella.
+    if not transaccion.es_padre_cuotas:
+        return
+
+    if "descripcion" in campos_validos:
+        desc_clean = (transaccion.descripcion or "").strip()
+        grupo.descripcion = desc_clean
+        transaccion.descripcion = desc_clean
+        for c in cuotas:
+            if c.transaccion is not None:
+                c.transaccion.descripcion = _descripcion_hija(
+                    desc_clean,
+                    c.numero_cuota,
+                    grupo.cantidad_cuotas,
+                    c.transaccion.descripcion,
+                )
+
+    if "categoria_id" in campos_validos or "subcategoria_id" in campos_validos:
+        for c in cuotas:
+            if not c.pagada and c.transaccion is not None:
+                if "categoria_id" in campos_validos:
+                    c.transaccion.categoria_id = transaccion.categoria_id
+                if "subcategoria_id" in campos_validos:
+                    c.transaccion.subcategoria_id = transaccion.subcategoria_id
+
+    if "presupuesto_id" in campos_validos:
+        for c in cuotas:
+            if not c.pagada and c.transaccion is not None:
+                c.transaccion.presupuesto_id = transaccion.presupuesto_id
+                c.transaccion.excluir_presupuestos = transaccion.excluir_presupuestos
+
+    db.flush()
+
+
+def _cambiar_presupuesto(db: Session, compra: Transaccion, data: GrupoCuotasUpdate) -> None:
+    """El presupuesto elegido para la compra, con las mismas reglas que al editar el movimiento."""
+    from app.services.transaccion_service import _validar_y_normalizar_presupuesto
+
+    compra.presupuesto_id, compra.excluir_presupuestos = _validar_y_normalizar_presupuesto(
+        db, compra.usuario_id, compra.tipo, data.presupuesto_id, data.excluir_presupuestos
+    )
+    for espejo in espejos_que_siguen(db, compra):
+        espejo.presupuesto_id = compra.presupuesto_id
+        espejo.excluir_presupuestos = compra.excluir_presupuestos
+    igualar_compra_y_cuotas(db, compra, {"presupuesto_id"})
+
+
 def actualizar_grupo(
     db: Session,
     grupo: GrupoCuotas,
@@ -724,7 +827,7 @@ def actualizar_grupo(
     hoy = hoy_argentina()
     usuario_id = grupo.usuario_id
 
-    if _corregir_monto_de_grupo_borrado(db, grupo, data):
+    if corregir_monto_de_grupo_borrado(db, grupo, data):
         data = data.model_copy(update={"monto_total_nuevo": None})
 
     if (
@@ -733,7 +836,7 @@ def actualizar_grupo(
         or data.billetera_id is not None
         or data.fecha_referencia is not None
     ):
-        _frenar_si_es_de_grupo(db, grupo, eliminar=False)
+        frenar_cuotas_de_grupo(db, grupo, eliminar=False)
 
     # Marcar pagadas las cuotas cuya hija ya movió el saldo
     _marcar_pagadas_las_aplicadas(db, grupo)
@@ -810,7 +913,15 @@ def actualizar_grupo(
                     detail="El monto nuevo tiene que ser más que lo que ya pagaste."
                 )
 
-        fecha_ref = data.fecha_referencia or hoy
+        # Sin fecha nueva, el día de la compra no cambia. Con cuotas ya pagas, las que faltan
+        # siguen desde el próximo vencimiento.
+        padre = grupo.transaccion_padre
+        if data.fecha_referencia is not None:
+            fecha_ref = data.fecha_referencia
+        elif tarjeta is not None and n_pagadas == 0 and padre is not None:
+            fecha_ref = padre.fecha
+        else:
+            fecha_ref = hoy
 
         # Calcular fecha del próximo vencimiento
         if tarjeta is not None:
@@ -846,8 +957,6 @@ def actualizar_grupo(
 
             if data.fecha_referencia is not None:
                 grupo.transaccion_padre.fecha = data.fecha_referencia
-            else:
-                grupo.transaccion_padre.fecha = fecha_ref
         db.flush()
 
         # Regenerar cuotas desde n_pagadas + 1 hasta cantidad_cuotas
@@ -875,42 +984,28 @@ def actualizar_grupo(
         for c in grupo.cuotas:
             tx_hija = c.transaccion
             if tx_hija:
-                if desc_clean:
-                    if " (Cuota" in tx_hija.descripcion:
-                        parts = tx_hija.descripcion.split(" (Cuota")
-                        suffix = f" (Cuota{parts[-1]}"
-                        tx_hija.descripcion = f"{desc_clean}{suffix}"
-                    else:
-                        tx_hija.descripcion = f"{desc_clean} (Cuota {c.numero_cuota}/{grupo.cantidad_cuotas})"
-                else:
-                    tx_hija.descripcion = f"Cuota {c.numero_cuota}/{grupo.cantidad_cuotas}"
+                tx_hija.descripcion = _descripcion_hija(
+                    desc_clean,
+                    c.numero_cuota,
+                    grupo.cantidad_cuotas,
+                    tx_hija.descripcion,
+                )
 
     if data.categoria_id is not None:
         if grupo.transaccion_padre:
-            grupo.transaccion_padre.categoria_id = data.categoria_id
-            grupo.transaccion_padre.subcategoria_id = data.subcategoria_id
-            if grupo.transaccion_padre.anotacion_division_id is not None:
-                espejos_grupo = db.execute(
-                    select(Transaccion).where(
-                        Transaccion.reintegro_de_id == grupo.transaccion_padre.id,
-                        Transaccion.tipo_espejo == "parte",
-                        Transaccion.anotacion_division_id.is_not(None),
-                    )
-                ).scalars().all()
-                for esp in espejos_grupo:
-                    presupuesto_service.registrar_impacto_presupuesto(
-                        db, esp, revertir=True, commit=False
-                    )
-                    esp.categoria_id = data.categoria_id
-                    esp.subcategoria_id = data.subcategoria_id
-                    presupuesto_service.registrar_impacto_presupuesto(
-                        db, esp, revertir=False, commit=False
-                    )
+            compra = grupo.transaccion_padre
+            antes = (compra.categoria_id, compra.subcategoria_id)
+            compra.categoria_id = data.categoria_id
+            compra.subcategoria_id = data.subcategoria_id
+            llevar_categoria_a_reintegros(db, compra, antes)
 
         for c in grupo.cuotas:
-            if not c.pagada and c.transaccion:
+            if (grupo.cantidad_cuotas == 1 or not c.pagada) and c.transaccion:
                 c.transaccion.categoria_id = data.categoria_id
                 c.transaccion.subcategoria_id = data.subcategoria_id
+
+    if grupo.transaccion_padre and {"presupuesto_id", "excluir_presupuestos"} & data.model_fields_set:
+        _cambiar_presupuesto(db, grupo.transaccion_padre, data)
 
     if "precio_contado" in data.model_fields_set:
         grupo.precio_contado = data.precio_contado
@@ -1041,7 +1136,7 @@ def adelantar_grupo(
             tx_hija.fecha = vencimiento_destino
 
     db.flush()
-    if _es_grupo_de_division(db, grupo):
+    if es_grupo_de_division(db, grupo):
         realinear_pares(db, grupo.transaccion_padre)
 
     if commit:

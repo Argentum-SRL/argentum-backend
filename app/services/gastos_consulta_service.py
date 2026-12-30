@@ -14,24 +14,15 @@ from app.models.transaccion import (
 from app.models.usuario import Moneda
 
 
-from app.services.definiciones_service import condicion_gasto
+from app.services.definiciones_service import cond_comprado_en_periodo, condicion_gasto
 
 
 def _condicion_gasto(usuario_id, desde, hasta):
     return condicion_gasto(usuario_id=usuario_id, desde=desde, hasta=hasta)
 
 
-def calcular_gastos_periodo(
-    db: Session,
-    usuario_id: UUID,
-    desde: date,
-    hasta: date,
-    categoria_id=None,
-    subcategoria_id=None,
-    texto_descripcion: str | None = None,
-    top_n: int = 3,
-) -> dict:
-    cond = _condicion_gasto(usuario_id, desde, hasta)
+def _filtros_concepto(usuario_id, categoria_id, subcategoria_id, texto_descripcion) -> list:
+    """Condiciones de "¿cuánto gasté en X?": por rubro o por la descripción."""
     extras = []
     if subcategoria_id is not None:
         extras.append(Transaccion.subcategoria_id == subcategoria_id)
@@ -60,6 +51,49 @@ def calcular_gastos_periodo(
                 Transaccion.reintegro_de_id.in_(subq_espejos),
             )
         )
+    return extras
+
+
+def comprado_que_cuenta_despues(
+    db: Session,
+    usuario_id: UUID,
+    desde: date,
+    hasta: date,
+    categoria_id=None,
+    subcategoria_id=None,
+    texto_descripcion: str | None = None,
+) -> dict:
+    """
+    Lo comprado en el período que cuenta como gasto más adelante (cuando vence el resumen):
+    total por moneda, las fechas en que cuenta y si todo fue con tarjeta. Solo lectura.
+    """
+    filas = db.execute(
+        select(Transaccion.moneda, Transaccion.monto, Transaccion.fecha, Transaccion.tarjeta_id)
+        .where(
+            cond_comprado_en_periodo(usuario_id, desde, hasta),
+            *_filtros_concepto(usuario_id, categoria_id, subcategoria_id, texto_descripcion),
+        )
+    ).all()
+    res = {"ars": Decimal("0"), "usd": Decimal("0")}
+    for moneda, monto, _, _ in filas:
+        res["usd" if moneda == Moneda.USD else "ars"] += Decimal(str(monto))
+    res["fechas"] = sorted({f for _, _, f, _ in filas})
+    res["con_tarjeta"] = all(t is not None for _, _, _, t in filas)
+    return res
+
+
+def calcular_gastos_periodo(
+    db: Session,
+    usuario_id: UUID,
+    desde: date,
+    hasta: date,
+    categoria_id=None,
+    subcategoria_id=None,
+    texto_descripcion: str | None = None,
+    top_n: int = 3,
+) -> dict:
+    cond = _condicion_gasto(usuario_id, desde, hasta)
+    extras = _filtros_concepto(usuario_id, categoria_id, subcategoria_id, texto_descripcion)
     filas = db.execute(
         select(
             Transaccion.moneda,

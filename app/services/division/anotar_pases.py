@@ -50,7 +50,7 @@ from app.services.division.anotar_parte import anotar_parte_pase, validar_para_p
 from app.services.division.anotar_perdon import sincronizar_perdon
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
-from app.services.transaccion_service import quitar_fila_marcada
+from app.services.transaccion_de_grupo import quitar_fila_marcada
 from app.utils.fecha import hoy_argentina
 
 SIN_CAMBIO = object()

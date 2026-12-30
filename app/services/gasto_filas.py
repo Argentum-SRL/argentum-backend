@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models.categoria import Categoria
+from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
 from app.models.tools import IPCCache
 from app.models.transaccion import Transaccion
@@ -79,15 +80,21 @@ def filas_gasto(
         hoy=hoy,
     )
     txs_query = (
-        db.query(Transaccion, Categoria.nombre, Subcategoria.nombre)
+        db.query(
+            Transaccion,
+            Categoria.nombre,
+            Subcategoria.nombre,
+            GrupoCuotas.cantidad_cuotas,
+        )
         .outerjoin(Categoria, Transaccion.categoria_id == Categoria.id)
         .outerjoin(Subcategoria, Transaccion.subcategoria_id == Subcategoria.id)
+        .outerjoin(GrupoCuotas, Transaccion.grupo_cuotas_id == GrupoCuotas.id)
         .filter(cond_g)
         .all()
     )
 
     filas: list[FilaGasto] = []
-    for tx, cat_nombre, subcat_nombre in txs_query:
+    for tx, cat_nombre, subcat_nombre, cant_cuotas in txs_query:
         moneda_tx = (
             tx.moneda.value
             if hasattr(tx.moneda, "value")
@@ -101,7 +108,9 @@ def filas_gasto(
                 categoria=cat_nombre,
                 subcategoria=subcat_nombre,
                 es_espejo=es_espejo(tx),
-                es_cuota=(naturaleza(tx) is Naturaleza.CUOTA_HIJA),
+                es_cuota=(
+                    naturaleza(tx) is Naturaleza.CUOTA_HIJA and (cant_cuotas or 0) > 1
+                ),
             )
         )
 

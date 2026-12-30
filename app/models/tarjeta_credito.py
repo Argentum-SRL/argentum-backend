@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from app.models.billetera import Billetera
     from app.models.fecha_resumen_tarjeta import FechaResumenTarjeta
 
-from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Integer, Index
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Integer, Index, text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -39,6 +39,14 @@ class TarjetaCredito(Base):
         Index("ix_tarjetas_credito_usuario_id", "usuario_id"),
         Index("ix_tarjetas_credito_billetera_id", "billetera_id"),
         Index("ix_tarjetas_credito_estado", "estado"),
+        CheckConstraint(
+            "debito_automatico_monto IN ('total', 'minimo')",
+            name="ck_tarjetas_credito_debito_automatico_monto",
+        ),
+        CheckConstraint(
+            "debito_automatico_dolares IN ('pesos', 'dolares', 'no')",
+            name="ck_tarjetas_credito_debito_automatico_dolares",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -86,12 +94,41 @@ class TarjetaCredito(Base):
         default=Decimal("30.00"),
         server_default="30.00",
     )
+    debito_automatico: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    debito_automatico_monto: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="total", server_default="total"
+    )
+    debito_automatico_billetera_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "billeteras.id",
+            ondelete="SET NULL",
+            name="fk_tarjetas_credito_debito_automatico_billetera_id",
+        ),
+        nullable=True,
+    )
+    debito_automatico_dolares: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="pesos", server_default="pesos"
+    )
+    debito_automatico_billetera_usd_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "billeteras.id",
+            ondelete="SET NULL",
+            name="fk_tarjetas_credito_debito_automatico_billetera_usd_id",
+        ),
+        nullable=True,
+    )
+    debito_automatico_ultimo: Mapped[date | None] = mapped_column(Date, nullable=True)
+    debito_automatico_desde: Mapped[date | None] = mapped_column(Date, nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
 
     usuario: Mapped["Usuario"] = relationship("Usuario")
-    billetera: Mapped["Billetera"] = relationship("Billetera")
+    billetera: Mapped["Billetera"] = relationship("Billetera", foreign_keys=[billetera_id])
     fechas_resumen: Mapped[list["FechaResumenTarjeta"]] = relationship(
         "FechaResumenTarjeta", back_populates="tarjeta", cascade="all, delete-orphan"
     )

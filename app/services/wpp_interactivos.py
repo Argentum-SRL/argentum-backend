@@ -57,6 +57,11 @@ SI_NO: tuple[str, ...] = (
     "¿La creo",
     "¿La plata que ya ",
     "¿Lo divido",
+    "¿Cobrás ",
+    "¿Ya no cobrás ",
+    "¿Ya cobraste?",
+    "¿Es un adelanto ",
+    "¿Querés que arranque ",
 )
 
 # Preguntas de sí o no cuyo comienzo es un nombre variable (D18 ambigüedad).

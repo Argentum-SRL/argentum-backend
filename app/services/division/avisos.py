@@ -3,7 +3,7 @@ Avisos de la campanita y eventos de actualización para grupos compartidos (7.14
 
 Solo campanita (canal_whatsapp=False y canal_email=False siempre), todo con commit=False.
 Nunca avisa a quien hizo la acción; avisa solo a participantes activos con cuenta (y a quien
-acaban de sacar en N27). Los eventos en tiempo real salen incluso con avisos en 'nunca'.
+acaban de sacar en N28). Los eventos en tiempo real salen incluso con avisos en 'nunca'.
 Un aviso que falla nunca frena la acción de la otra persona.
 """
 from __future__ import annotations
@@ -98,7 +98,7 @@ def _extraer_ids_foto(datos: Optional[dict[str, Any]]) -> set[UUID]:
 def _tocados_evento(
     db: Session, evento: EventoDivision, ctx: dict[str, Any]
 ) -> set[UUID]:
-    """Participantes tocados por el evento (para filtrar avisos='mios' en N28)."""
+    """Participantes tocados por el evento (para filtrar avisos='mios' en N29)."""
     tocados: set[UUID] = set(ctx.get("tocados") or ())
     tocados.update(_extraer_ids_foto(evento.antes))
     tocados.update(_extraer_ids_foto(evento.despues))
@@ -141,7 +141,7 @@ def _monto_moneda_pase(evento: EventoDivision, ctx: dict[str, Any]) -> tuple[Dec
 def _sumar_novedad(
     db: Session, grupo: GrupoDivision, evento: EventoDivision, p: ParticipanteDivision
 ) -> None:
-    """Crea o incrementa en 1 el aviso agrupado N28 sin leer de ese grupo para esa persona."""
+    """Crea o incrementa en 1 el aviso agrupado N29 sin leer de ese grupo para esa persona."""
     if not aviso_activo(db, p.usuario_id, TipoNotificacion.GRUPO_DIVISION):
         return
     prefijo = f"GRUPO_DIVISION_NOV_{grupo.id}_"
@@ -236,7 +236,7 @@ def _avisar_interno(
         commit=False,
     )
 
-    # N21: quien quedó en falta_pago por un cambio hecho por otro.
+    # N22: quien quedó en falta_pago por un cambio hecho por otro.
     desc_g = _desc_gasto(evento, ctx)
     for pf in ctx.get("pasaron_falta") or ():
         dest = activos_por_id.get(pf.id)
@@ -249,7 +249,7 @@ def _avisar_interno(
             )
             ya_avisados.add(dest.id)
 
-    # N22: quien recibe un pase avisado.
+    # N23: quien recibe un pase avisado.
     pase = ctx.get("pase")
     if (
         evento.tipo in ("pase_cargado", "pase_restaurado")
@@ -267,7 +267,7 @@ def _avisar_interno(
             )
             ya_avisados.add(dest.id)
 
-    # N23: quien pagó un pase rechazado.
+    # N24: quien pagó un pase rechazado.
     if evento.tipo == "pase_rechazado" and pase is not None:
         dest = activos_por_id.get(pase.de_id)
         if dest is not None and dest.avisos != AVISOS_NUNCA:
@@ -280,7 +280,7 @@ def _avisar_interno(
             )
             ya_avisados.add(dest.id)
 
-    # N24: quien cargó el gasto y dueño, por una duda.
+    # N25: quien cargó el gasto y dueño, por una duda.
     gasto = ctx.get("gasto")
     if evento.tipo == "gasto_en_duda":
         objetivos: list[ParticipanteDivision] = []
@@ -298,7 +298,7 @@ def _avisar_interno(
                 )
                 ya_avisados.add(dest.id)
 
-    # N25: al dueño, por un gasto pendiente.
+    # N26: al dueño, por un gasto pendiente.
     eventos_pend = (
         "gasto_cargado", "gasto_cambiado", "gasto_resuelto",
         "gasto_restaurado", "reintegro_repartido", "reintegro_quitado",
@@ -312,7 +312,7 @@ def _avisar_interno(
             )
             ya_avisados.add(dueno.id)
 
-    # N26: al dueño, cuando alguien entra por link.
+    # N27: al dueño, cuando alguien entra por link.
     if evento.tipo == "persona_entro" or (
         evento.tipo == "persona_vuelta" and ctx.get("por_link")
     ):
@@ -325,7 +325,7 @@ def _avisar_interno(
             )
             ya_avisados.add(dueno.id)
 
-    # N27: a quien sacaron (incluso aunque ya quedó inactivo).
+    # N28: a quien sacaron (incluso aunque ya quedó inactivo).
     if evento.tipo == "persona_sacada" and evento.entidad_id is not None:
         sacada = next(
             (p for p in con_cuenta if p.id == evento.entidad_id and p.id != quien_id), None
@@ -341,7 +341,7 @@ def _avisar_interno(
                 )
                 ya_avisados.add(sacada.id)
 
-    # N29: a quien le pasaron el grupo.
+    # N30: a quien le pasaron el grupo.
     if evento.tipo == "grupo_pasado":
         destino_id = ctx.get("destino_id")
         dest = activos_por_id.get(destino_id) if destino_id is not None else dueno
@@ -354,7 +354,7 @@ def _avisar_interno(
             )
             ya_avisados.add(dest.id)
 
-    # N30: a todos los demás activos con cuenta cuando se borra el grupo.
+    # N31: a todos los demás activos con cuenta cuando se borra el grupo.
     if evento.tipo == "grupo_borrado":
         for dest in activos:
             if dest.avisos != AVISOS_NUNCA:
@@ -367,7 +367,7 @@ def _avisar_interno(
                 ya_avisados.add(dest.id)
         return
 
-    # N28: lo demás, agrupado en un solo aviso sin leer por grupo y persona.
+    # N29: lo demás, agrupado en un solo aviso sin leer por grupo y persona.
     tocados = _tocados_evento(db, evento, ctx)
     for dest in activos:
         if dest.id in ya_avisados or dest.avisos == AVISOS_NUNCA:

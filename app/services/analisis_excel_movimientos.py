@@ -83,6 +83,9 @@ def _cargar_movimientos_ventana(
         )
 
         for m in resp.items:
+            # La planilla suma todas sus filas: la compra con tarjeta entra cuando cuenta
+            if m.cuenta_el is not None:
+                continue
             if filtrar_ids:
                 tx_id_str = str(m.transaccion.id) if m.transaccion else m.id
                 if tx_id_str not in ids_validos and m.id not in ids_validos:

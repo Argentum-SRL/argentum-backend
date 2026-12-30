@@ -63,9 +63,17 @@ from app.models.division import (
     PaseDivision,
     SesionInvitadoDivision,
 )
+from app.models.cobro_persona import CobroPersona
+from app.models.patron_persona import PatronPersona
+from app.models.inicio_mes import InicioMes
+from app.models.respuesta_cobro import RespuestaCobro
 
 __all__ = [
     "AccionAdmin",
+    "CobroPersona",
+    "PatronPersona",
+    "InicioMes",
+    "RespuestaCobro",
     "Deuda",
     "MovimientoDeuda",
     "AnotacionDivision",

@@ -48,6 +48,12 @@ class TarjetaCreditoUpdate(BaseModel):
     moneda: Moneda | None = None
     percepcion_moneda_extranjera: DecimalJSON | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
     color: str | None = Field(None, max_length=7)
+    debito_automatico: bool | None = None
+    debito_automatico_monto: Literal["total", "minimo"] | None = None
+    debito_automatico_billetera_id: UUID | None = None
+    debito_automatico_dolares: Literal["pesos", "dolares", "no"] | None = None
+    debito_automatico_billetera_usd_id: UUID | None = None
+    debito_automatico_vencidos: Literal["cobrados", "pendientes"] | None = None
 
     @field_validator("nombre")
     @classmethod
@@ -149,6 +155,8 @@ class ResumenTarjeta(BaseModel):
     cuotas_resumen_siguiente: list[CuotaResumen]
     resumenes_futuros: list[ResumenFuturo]
     resumenes_anteriores: list[ResumenAnterior] = []
+    # Hay deuda ya vencida de antes de prender el débito automático que se paga a mano.
+    vencido_a_mano: bool = False
 
 
 class CuotaPendienteOtraMoneda(BaseModel):
@@ -219,6 +227,12 @@ class TarjetaCreditoResponse(TarjetaCreditoBase):
     proximo_vencimiento: date | None = None
     texto_fechas: str | None = None
     resumen_impago: ResumenImpagoResponse | None = None
+    paga_dolares_con: Literal["pesos", "dolares"] | None = None
+    debito_automatico: bool = False
+    debito_automatico_monto: Literal["total", "minimo"] = "total"
+    debito_automatico_billetera_id: UUID | None = None
+    debito_automatico_dolares: Literal["pesos", "dolares", "no"] = "pesos"
+    debito_automatico_billetera_usd_id: UUID | None = None
 
     class Config:
         from_attributes = True
@@ -240,6 +254,7 @@ class PagarTarjetaBody(BaseModel):
     cotizacion_personalizada: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=4)
     monto_pesos_personalizado: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
     monto_percepcion_personalizado: DecimalJSON | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    total_pesos: DecimalJSON | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
     diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] = "cargos_banco"
     diferencia_categoria_id: UUID | None = None
     diferencia_subcategoria_id: UUID | None = None
@@ -291,3 +306,19 @@ class ResumenDeCompraResponse(BaseModel):
     fecha_cierre: date
     fecha_vencimiento: date
 
+
+class DeudaPendienteTarjeta(BaseModel):
+    ars: DecimalJSON
+    usd: DecimalJSON
+    suscripciones: list[str] = []
+
+
+class UltimoReintegroTarjeta(BaseModel):
+    destino: Literal["resumen", "cuenta"]
+    billetera_id: UUID | None = None
+
+
+class VencidoSinPagarRead(BaseModel):
+    vencimiento: date
+    moneda: Moneda
+    monto: DecimalJSON

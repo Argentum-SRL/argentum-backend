@@ -46,6 +46,7 @@ from app.services.definiciones_service import (
     ContextoDefiniciones,
     condicion_gasto,
     es_cuota_o_espejo_de_varias_cuotas,
+    ids_con_su_cuota,
 )
 from app.services.deudas import resumen_deudas
 from app.services.suscripcion_service import calcular_costo_mensual
@@ -169,11 +170,13 @@ def obtener_precio_vigente_memoria(
     fecha_referencia: date,
     moneda_str: str,
 ) -> Optional[Any]:
-    """Obtiene el último precio vigente (vigente_desde <= fecha_referencia) para una suscripción y moneda."""
+    """
+    El último precio vigente (vigente_desde <= fecha_referencia) de una suscripción, si es en esa moneda.
+    Vale un solo precio: la que pasó de dólares a pesos ya no cuenta en dólares, y al revés.
+    """
     precios = [
         h for h in historial_subs
         if getattr(h, "suscripcion_id", None) == suscripcion_id
-        and normalizar_moneda(getattr(h, "moneda", "")) == moneda_str
         and getattr(h, "vigente_desde", date.max) <= fecha_referencia
     ]
     if not precios:
@@ -185,7 +188,8 @@ def obtener_precio_vigente_memoria(
         ),
         reverse=True,
     )
-    return precios[0]
+    vigente = precios[0]
+    return vigente if normalizar_moneda(getattr(vigente, "moneda", "")) == moneda_str else None
 
 
 def calcular_compromisos_memoria(
@@ -547,6 +551,7 @@ def gastos_variables_por_ciclo(
     for s in streams_c:
         if normalizar_moneda(getattr(s, "moneda", "")) == normalizar_moneda(moneda):
             tx_ids_streams_c.update(getattr(s, "transacciones_ids", []))
+    tx_ids_streams_c = ids_con_su_cuota(db, usuario.id, tx_ids_streams_c)
 
     start_range = ciclos_cerrados[-1][0]
     end_range = ciclos_cerrados[0][1]
@@ -647,6 +652,7 @@ def calcular_gasto_variable_tipico(
     for s in streams_c:
         if normalizar_moneda(getattr(s, "moneda", "")) == normalizar_moneda(moneda):
             tx_ids_streams_c.update(getattr(s, "transacciones_ids", []))
+    tx_ids_streams_c = ids_con_su_cuota(db, usuario.id, tx_ids_streams_c)
 
     suma_variables = Decimal("0")
     for t in txs_gastos:

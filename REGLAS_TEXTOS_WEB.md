@@ -52,6 +52,8 @@ N4 Meta cumplida:
 N5 Factura: a 3 días: La factura de {descripcion} de {monto exacto} vence el {fecha}.   El día: La factura de {descripcion} de {monto exacto} vence hoy.
 N6 Resumen de tarjeta por vencer: El resumen de tu {tarjeta} cierra el {fecha cierre} y vence el {fecha vencimiento}.
    El día (7.1 T5): El resumen de tu {tarjeta} vence hoy: {monto}.
+   Con consumos en las dos monedas, {monto} dice las dos, primero los pesos: $50.000 y US$200. Solo en dólares: US$200. Nunca se suman. Vale también para N16.
+   Si además queda saldo vencido de resúmenes anteriores (8.26 e), termina con " y te quedan {montos} vencidos." en vez de ".".
 N7 Cuota sin tarjeta por vencer: La cuota {n} de {total} de {descripcion} vence el {fecha}: {monto exacto}.
    Desde V6, si la compra es sin tarjeta (Mercado Crédito y parecidos): La cuota {n} de {total} de {descripcion} sale de {cuenta} el {fecha}: {monto exacto}. (deep_link /app/transacciones?tab=cuotas)
    El día (7.1 T5): "hoy" en vez de "el {fecha}".
@@ -83,8 +85,12 @@ N15 Reintegro pendiente: ¿Te llegó el reintegro de {monto} de {descripcion}?  
 N16 Resumen sin pagar:
   El resumen de tu {tarjeta} venció el {fecha}: {monto}.
   ¿Ya lo pagaste?
+  Si ya se pagó una de las dos monedas, {monto} es solo lo de la otra.
 N17 Cobros de suscripción que faltaban: Se anotaron {n} cobros de {nombre} que faltaban.   Con 1: Se anotó 1 cobro de {nombre} que faltaba.
-N18 Aviso de fin de mes (PROYECCION_NEGATIVA): queda igual (texto_aviso_fin_de_mes, compartido con WhatsApp).
+N18 Aviso de fin de mes (PROYECCION_NEGATIVA, texto_aviso_fin_de_mes, compartido con WhatsApp; desde el 28/12/2026):
+  Pesos: Ojo: el {fecha} te faltarían {monto} para cubrir lo que vence.
+  Dólares: Ojo: el {fecha} te faltarían {monto} para cubrir lo que vence en dólares.
+  {fecha} es el día del peor faltante (d/mm); 90 caracteres como máximo.
 N19 Aviso del mes de una cuenta (AVISO_CUENTA, V6, decisiones 16A, 1A y 2A; como mucho uno por mes, el de más plata; deep_link /app/billeteras/{id de la cuenta}):
   No rinde: {monto} de {cuenta} no rinden nada.
   Tope: {monto} de {cuenta} están por encima del tope y no rinden.
@@ -104,17 +110,24 @@ N20 Recordatorio de una deuda o un cobro (CUOTA_VENCE, 7.1 T5; los días antes q
   Lo que una persona quedó en devolverte: {nombre} quedó en devolverte {cuándo}: {monto}.
   A la otra persona nunca se le escribe.
 
-N21 a N30 Avisos de grupos compartidos de división de gastos (GRUPO_DIVISION, 7.14 D3 parte 2; solo campanita: nunca WhatsApp ni email; deep_link /grupos/{grupo_id}; si el texto pasa de 90 caracteres se recorta el nombre del gasto y después el del grupo con "…"):
-  N21 Falta elegir pago por cambio de otro: Cambió {gasto} en {grupo}. Elegí de nuevo con qué pagaste.
-  N22 Pase avisado a quien recibe: {persona} anotó que te pasó {monto} en {grupo}. ¿Te llegó?
-  N23 Pase rechazado a quien pagó: {persona} dijo que no le llegó tu pase de {monto} en {grupo}.
-  N24 Gasto en duda a quien lo cargó y al dueño: {persona} dijo que {gasto} no fue así en {grupo}.
-  N25 Gasto pendiente al dueño: {persona} cargó {gasto} en {grupo}. Falta que lo apruebes.
-  N26 Alguien se sumó al dueño: {persona} se sumó a {grupo}.
-  N27 A quien sacaron: Ya no estás en {grupo}. Lo que tenías anotado en tus cuentas queda igual.
-  N28 Novedades agrupadas sin leer (cambia de número en el mismo aviso): Hay 1 novedad en {grupo}.  /  Hay {n} novedades en {grupo}.
-  N29 A quien le pasaron el grupo: {persona} te pasó el grupo {grupo}. Ahora lo manejás vos.
-  N30 Al borrar el grupo a los demás con cuenta: {persona} borró {grupo}. Lo que tenías anotado en tus cuentas queda igual.
+N21 Débito automático de la tarjeta (CUOTA_VENCE, 28/12/2026; el día del vencimiento, si la persona lo prendió; deep_link a la billetera de la tarjeta; {monto} en la moneda en que salió la plata; con dos cuentas, "{cuenta} y {cuenta}"):
+  Se anotó el pago de tu {tarjeta}: {monto}.
+  Salió de {cuenta}. Si no fue así, borralo.
+  Pago mínimo: Se anotó el pago mínimo de tu {tarjeta}: {monto} (estimado).
+  Dólares pagados con pesos: Se anotó el pago de tu {tarjeta}: {monto} (estimado).
+  En los dos estimados, segundo renglón: Salió de {cuenta}. Si te cobraron otro monto, corregilo.
+
+N22 a N31 Avisos de grupos compartidos de división de gastos (GRUPO_DIVISION, 7.14 D3 parte 2; solo campanita: nunca WhatsApp ni email; deep_link /grupos/{grupo_id}; si el texto pasa de 90 caracteres se recorta el nombre del gasto y después el del grupo con "…"):
+  N22 Falta elegir pago por cambio de otro: Cambió {gasto} en {grupo}. Elegí de nuevo con qué pagaste.
+  N23 Pase avisado a quien recibe: {persona} anotó que te pasó {monto} en {grupo}. ¿Te llegó?
+  N24 Pase rechazado a quien pagó: {persona} dijo que no le llegó tu pase de {monto} en {grupo}.
+  N25 Gasto en duda a quien lo cargó y al dueño: {persona} dijo que {gasto} no fue así en {grupo}.
+  N26 Gasto pendiente al dueño: {persona} cargó {gasto} en {grupo}. Falta que lo apruebes.
+  N27 Alguien se sumó al dueño: {persona} se sumó a {grupo}.
+  N28 A quien sacaron: Ya no estás en {grupo}. Lo que tenías anotado en tus cuentas queda igual.
+  N29 Novedades agrupadas sin leer (cambia de número en el mismo aviso): Hay 1 novedad en {grupo}.  /  Hay {n} novedades en {grupo}.
+  N30 A quien le pasaron el grupo: {persona} te pasó el grupo {grupo}. Ahora lo manejás vos.
+  N31 Al borrar el grupo a los demás con cuenta: {persona} borró {grupo}. Lo que tenías anotado en tus cuentas queda igual.
 
 Los datos de las plantillas de Meta (datos_template) no cambian: las plantillas viven en Meta.
 
@@ -126,6 +139,24 @@ E. CARTELITOS
 3. Cartelito de un aviso que llega: muestra solo el título (primer renglón) del aviso.
 4. Cartelito con botón (action): el botón dice la acción con una palabra ("Deshacer").
 5. Errores del servidor (backend): todo texto que el servidor manda como error a la web cumple estas reglas: el detail de HTTPException, el message de un error con el formato del proyecto ({"error": {"message": ...}}), los mensajes de los manejadores de errores de app/main.py, las constantes que se usan como detail y los mensajes de las excepciones que un router devuelve con str(e). Los textos de cada error están en TABLA_ERRORES_SERVIDOR.txt del backend.
+6. Compra con tarjeta en un pago, en la lista de Transacciones y en Inicio (src/utils/cuentaTarjeta.ts): "Cuenta el {d/mm}" mientras no suma y "Compra del {d/mm}" cuando ya cuenta. Es una etiqueta corta al lado de la categoría: sin punto final. Si se compró en dólares y se pagó con pesos, el monto va en pesos y la etiqueta suma los dólares: "Compra del {d/mm} · {dólares}", o solo los dólares en una cuota. En el detalle de la compra: "Pagado con pesos: {pesos}", con "(estimado)" si no se cargó cuánto salió.
+7. Tarjeta ¿Cómo llegás a fin de mes? (fin_de_mes_textos): cuando suele entrar algo más sin fecha fija (diferencia de $1.000 o más entre lo posible y lo esperado), la nota que explica el extremo alto dice: Suele entrarte algo más, hasta {monto redondeado al mil}. No lo cuento como seguro. Cuando hay cobros pendientes en el mes y alguno es estimado, la nota "Suma tu cobro habitual del ..." o "Suma los {n} cobros habituales que te faltan: ..." termina con "+{monto} (estimado)." (ej. "+$1.000.000 (estimado)." o "+$2.500.000 (estimado).") y el supuesto pasa a "Tu próximo cobro es estimado: hay pocos anotados." (con uno) o "Alguno de tus cobros es estimado: hay pocos anotados." (con más de uno). En la tarjeta de la web siempre se dice "mes" y nunca "ciclo": "Último día de tu mes", "Esperando tu cobro" (mientras espera el cobro), "Es con lo que llegarías al {dd/mm}, cuando termina tu mes.", "Es con lo que llegarías al {dd/mm} sin contar tu cobro del {dd/mm}, que todavía no entró." (mientras espera el cobro que arranca el mes y ya no lo suma), "Sin cambios en tu mes.", "{+/-monto} en tu mes (empezaste con {monto}).", "Como hoy termina tu mes, ya no resta gastos estimados.", "Todavía no registraste gastos cotidianos este mes.", "Llevás {monto} en gastos cotidianos este mes.". En linea_cobro: "Hasta tu próximo cobro (el {dd/mm}) te quedan {monto}." o, si el cobro se dijo entre dos días, "Hasta tu próximo cobro (entre el {desde} y el {hasta}) te quedan {monto}." (si es negativo: "te faltan {monto}."; si sale igual al libre de hoy, sin fecha o atrasado: null; no se repite en las notas de respaldo). Cuando el próximo cobro cae fuera del mes y se dijo entre dos días, la nota de respaldo dice "Tu próximo cobro suele llegar entre el {desde} y el {hasta}.".
+   En las demás pantallas también se dice "mes" ("Este mes", "Mes anterior", "Balance del mes", "Sin movimientos en este mes", "Resumen de fin de mes") y nunca "ciclo". En Presupuestos, que pueden ser semanales o quincenales, se dice "período" ("Gastado en este período", "Empezar otro período", "Períodos anteriores"). Análisis, sus informes, el PDF y el Excel se cambian en un paso propio.
+8. Cobros (cobros_dichos_service, cobros_persona_service, preguntas_cobro_service, analisis_comparativa_service y /cobros):
+   - Fechas y formas: "El 5 de cada mes", "El 5 o el día hábil anterior", "El 5 o el día hábil siguiente", "Último día hábil", "Primer día hábil", "2.º día hábil" (hasta "10.º día hábil"), "Último viernes", "Entre el 1 y el 10", "El 5 y el 20", "Por quincena", "Todos los viernes" (sábados y domingos en plural), "Por semana", "Cada 14 días, los viernes", "Cada 14 días", "Por día o por trabajo", "Sin fecha fija", "Una vez por mes".
+   - Detalle y monto: "Según lo que anotaste." en los aprendidos por la app; "Suele ser unos {monto redondeado}." (único lugar donde aparece un monto).
+   - Modo del mes: "Tu mes arranca siempre el mismo día." (fijo); "Tu mes arranca cuando cobrás." (cobro elegido activo); "Tu mes va a arrancar con el cobro que más te pague, cuando haya dos meses anotados." (cobro sin elegir); "Elegí con qué cobro arranca tu mes." (elegido pero terminado).
+   - Elegir cuándo arranca (pantalla "Cuándo arranca tu mes"): "Cuando cobro {nombre}", "Con el que más me paga" (solo si ya está elegido y falta saber cuál es), "Siempre el mismo día"; si el día es una regla, debajo "¿Qué día?" con la de hoy ("Último día hábil", "El 5 o el día hábil anterior") y "Otro día".
+   - Vista previa (/cobros/vista-previa) y aviso al dejar de arrancar: "Tu mes iría del {d} de {mes} al próximo cobro." (cuando cobro); "Tu mes iría del {d1} al {d2} de {mes}." o "Tu mes iría del {d1} de {mes1} al {d2} de {mes2}." (siempre o null); "Tu mes va a arrancar con el cobro que más te pague, cuando haya dos meses anotados." (el que más paga); "Con eso tu mes va a arrancar siempre el 1 de cada mes." (aviso_deja_de_arrancar).
+   - Comparativa de dos meses (duracion_texto): "{Mes A} duró {dA} días y {mes B}, {dB}." (dos meses cerrados con 4 días o más de diferencia); "Este mes ya lleva {dA} días y {mes B} duró {dB}." (mes actual con 4 días o más sobre el total del otro).
+   - Ficha de admin (solo lectura, sin montos): "{Nombre}: {texto de cobro}" (y " (según lo que anotó)" al final si es aprendido).
+   - Preguntas sobre cobros (S4, textos_avisos_web, tope 90 caracteres recortando el nombre con "…"):
+     * Cobro pendiente: "¿Ya cobraste?" / "{Nombre}, esperado el {d/mm}."; si ya entró una parte: "¿Ya cobraste lo que faltaba?" / "{Nombre}: faltan {monto}.". Botones: "Sí, anotarlo", "Una parte", "Todavía no", "Este mes no cobro" ("Este mes no hay más" si ya entró una parte; "Esta semana ..." si cobra por semana, "Esta quincena ..." por quincena o cada 14 días), "Ya no lo cobro". Alta: "La última vez: {monto}.".
+     * Varios pendientes tras actualizar saldo: "¿Cuáles te entraron?" / "Marcá los que ya cobraste.". Opciones: "{Nombre}, {d/mm}: {monto}". Botones: "Listo", "Ninguno".
+     * Cambio de monto: "¿Es lo que vas a cobrar ahora o hubo algo extra?" / "{Nombre} del {d/mm}: {monto}.". Botones: "Es lo nuevo", "Hubo algo extra", "No sé".
+     * Cambio de fecha: "Estás cobrando {texto de cobro}. ¿Lo cambio?". Botones: "Sí", "No", "No me lo preguntes más".
+     * Ofrecer el modo: "Cobrás {texto de cobro}. ¿Querés que tu mes arranque cuando cobrás?" / "Este mes iría del {d/mm} al {d/mm}." o "Este mes iría del {d/mm} hasta que cobres.". Botones: "Sí", "Dejarlo como está".
+   - Errores: "Elegí desde qué día y hasta qué día.", "El día tiene que ser del 1 al 31.", "Elegí qué día cobrás.", "Elegí con qué cobro arranca tu mes.", "Con ese cobro no puede arrancar tu mes. Elegí otro.", "Ya tenés 10 cobros. Sacá uno para agregar otro.", "Elegí dos cobros para juntar.", "Solo se pueden juntar cobros en la misma moneda.", "Ese cobro no está junto con otro.", "Ese cobro ya no existe.", "Esa pregunta ya no está.", "Elegí una de las opciones.", "Ese cobro ya está anotado.".
 
 
 F. CÓMO SE GUARDA Y SE MUESTRA UN AVISO

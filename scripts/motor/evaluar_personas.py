@@ -35,7 +35,7 @@ ESPERADOS_INGRESO_9_1: dict[str, dict[str, Any]] = {
     "P02": {"tipo": "regular", "moneda": "ARS", "monto": Decimal("3800000.00"), "aguinaldo": True},
     "P03": {"tipo": "variable", "moneda": "ARS", "monto": Decimal("1116120.85"), "aguinaldo": False},
     "P04": {"tipo": "regular", "moneda": "USD", "monto": Decimal("1500.00"), "aguinaldo": False, "ars_sin_datos": True},
-    "P05": {"tipo": "intermitente", "moneda": "ARS", "monto": Decimal("744322.44"), "aguinaldo": False},
+    "P05": {"tipo": "intermitente", "moneda": "ARS", "monto": Decimal("814843.25"), "aguinaldo": False},
     "P06": {"tipo": "regular", "moneda": "ARS", "monto": Decimal("650000.00"), "aguinaldo": False},
     "P07": {"tipo": "regular", "moneda": "ARS", "monto": Decimal("3270750.00"), "aguinaldo": False},
     "P08": {"tipo": "regular", "moneda": "ARS", "monto": Decimal("476286.00"), "aguinaldo": False},

@@ -1,5 +1,6 @@
 import logging
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func
 import structlog
@@ -70,8 +71,9 @@ def _job_notificaciones_cuotas(db_session_factory):
         lock_adquirido = True
         from app.models.cuota import Cuota
         from app.models.grupo_cuotas import GrupoCuotas
-        from app.models.tarjeta_credito import TarjetaCredito, EstadoTarjeta
+        from app.models.tarjeta_credito import TarjetaCredito
         from app.services.resumen_tarjeta_service import calcular_resumen_actual
+        from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 
         configs = db.query(
             ConfiguracionNotificacion.usuario_id,
@@ -94,7 +96,7 @@ def _job_notificaciones_cuotas(db_session_factory):
             # ─────────────────────────────────────────────────────────────────
             tarjetas = db.query(TarjetaCredito).filter(
                 TarjetaCredito.usuario_id == usuario_id,
-                TarjetaCredito.estado == EstadoTarjeta.ACTIVA
+                cond_tarjeta_que_cuenta(),
             ).all()
 
             for tarjeta in tarjetas:
@@ -108,20 +110,44 @@ def _job_notificaciones_cuotas(db_session_factory):
                 if fecha_vencimiento_resumen not in fechas:
                     continue
 
-                total_resumen = resumen.total_comprometido_resumen_actual
-
-                if not total_resumen or float(total_resumen) <= 0:
+                # Pesos y dólares por separado: puede haber consumos en una moneda o en las dos
+                montos_resumen = {
+                    moneda: total
+                    for moneda, total in (
+                        ("ARS", resumen.total_actual_ars),
+                        ("USD", resumen.total_actual_usd),
+                    )
+                    if total and total > 0
+                }
+                if not montos_resumen:
                     continue
+
+                vencidos_resumen: dict[str, Decimal] = {}
+                for mon, bloque in (getattr(resumen, "totales_por_moneda", None) or {}).items():
+                    suma_venc = sum(
+                        (
+                            item.monto_restante
+                            for item in getattr(bloque, "items_saldo_arrastrado", ())
+                            if item.fecha_vencimiento_origen < hoy
+                            and item.monto_restante > Decimal("0")
+                        ),
+                        Decimal("0"),
+                    )
+                    if suma_venc > Decimal("0"):
+                        vencidos_resumen[mon] = suma_venc
 
                 if fecha_vencimiento_resumen == hoy:
                     mensaje = texto_resumen_tarjeta_vence_hoy(
-                        nombre_tarjeta_wpp(tarjeta), total_resumen, tarjeta.moneda
+                        nombre_tarjeta_wpp(tarjeta),
+                        montos_resumen,
+                        vencidos=vencidos_resumen or None,
                     )
                 else:
                     mensaje = texto_resumen_tarjeta_vence(
                         nombre_tarjeta_wpp(tarjeta),
                         resumen.fecha_cierre_proximo,
                         fecha_vencimiento_resumen,
+                        vencidos=vencidos_resumen or None,
                     )
 
                 grupo_override = f"RESUMEN_TARJETA_{tarjeta.id}_{hoy.strftime('%Y%m%d')}"
@@ -145,8 +171,7 @@ def _job_notificaciones_cuotas(db_session_factory):
                         "recordatorio": {
                             "tipo": "resumen_tarjeta",
                             "nombre": nombre_tarjeta_wpp(tarjeta),
-                            "monto": str(total_resumen),
-                            "moneda": getattr(tarjeta.moneda, "value", str(tarjeta.moneda)),
+                            "montos": {moneda: str(total) for moneda, total in montos_resumen.items()},
                             "fecha": fecha_vencimiento_resumen.isoformat(),
                         },
                     },
@@ -699,8 +724,9 @@ def _job_resumen_cierre_ciclo(db_session_factory):
         lock_adquirido = True
         from app.models.transaccion import Transaccion
         from app.models.categoria import Categoria
-        from app.services.dashboard_service import get_ciclo_fechas
+        from app.services.dashboard_service import get_ciclo_fechas, sigue_al_cobro
         from app.services.definiciones_service import condicion_gasto, condicion_ingreso
+        from app.services.mes_persona_service import mes_cerrado_para_avisar
 
         hoy = hoy_argentina()
         ayer = hoy - timedelta(days=1)
@@ -721,19 +747,26 @@ def _job_resumen_cierre_ciclo(db_session_factory):
 
         for usuario in usuarios:
             try:
-                # Verificar si ayer fue el último día del ciclo del usuario
-                fecha_inicio, fecha_fin = get_ciclo_fechas(usuario, ayer)
-                if fecha_fin != ayer:
-                    continue
+                usa_cobro = sigue_al_cobro(usuario)
+                if usa_cobro:
+                    cerrado = mes_cerrado_para_avisar(db, usuario, hoy)
+                    if cerrado is None:
+                        continue
+                    fecha_inicio, fecha_fin = cerrado
+                else:
+                    # Verificar si ayer fue el último día del ciclo del usuario
+                    fecha_inicio, fecha_fin = get_ciclo_fechas(usuario, ayer)
+                    if fecha_fin != ayer:
+                        continue
 
-                # Verificar que no mandamos este resumen ya hoy
-                ya_enviado = db.query(Notificacion).filter(
-                    Notificacion.usuario_id == usuario.id,
-                    Notificacion.tipo == TipoNotificacion.RESUMEN_CICLO,
-                    Notificacion.created_at >= datetime.now(timezone.utc) - timedelta(hours=24),
-                ).first()
-                if ya_enviado:
-                    continue
+                    # Verificar que no mandamos este resumen ya hoy
+                    ya_enviado = db.query(Notificacion).filter(
+                        Notificacion.usuario_id == usuario.id,
+                        Notificacion.tipo == TipoNotificacion.RESUMEN_CICLO,
+                        Notificacion.created_at >= datetime.now(timezone.utc) - timedelta(hours=24),
+                    ).first()
+                    if ya_enviado:
+                        continue
 
                 # Calcular totales del ciclo cerrado separados por moneda
                 ingresos_ars = float(db.query(func.sum(Transaccion.monto)).filter(
@@ -812,6 +845,8 @@ def _job_resumen_cierre_ciclo(db_session_factory):
                     "balance": str_balance,
                     "top_categoria": cat_top.nombre if cat_top else "Varios",
                 }
+                if usa_cobro:
+                    datos_template["mes_inicio"] = fecha_inicio.isoformat()
 
                 from app.services.notificacion_service import obtener_configuracion, resolver_canales_notificacion
                 config = obtener_configuracion(db, usuario.id)
@@ -836,7 +871,7 @@ def _job_resumen_cierre_ciclo(db_session_factory):
 
         logger.info("Job resumen_cierre_ciclo completado")
         if fallados > 0:
-            raise RuntimeError(f"Resumen de ciclo: {fallados} de {total_usuarios} con error")
+            raise RuntimeError(f"Resumen de fin de mes: {fallados} de {total_usuarios} con error")
 
     except Exception:
         logger.exception("Error en _job_resumen_cierre_ciclo")

@@ -1,5 +1,6 @@
 import re
 import hashlib
+from collections import Counter
 from decimal import Decimal
 from datetime import date
 from dateutil.relativedelta import relativedelta
@@ -23,7 +24,7 @@ from app.models.importacion import (
     CorreccionImportacion,
     TipoCorreccion
 )
-from app.services import cuotas_service
+from app.services import cuotas_service, gasto_en_pesos_service
 from app.services.importacion.schemas import TransaccionCruda
 
 
@@ -102,6 +103,37 @@ def calcular_import_hash(
     
     # Generar el hash SHA-256
     return hashlib.sha256(cadena_base.encode("utf-8")).hexdigest()
+
+
+def codigos_libres(
+    db: Session, usuario_id: any, tarjeta_id: any, del_resumen: list[TransaccionCruda]
+) -> dict[str, list[str]]:
+    """
+    Para cada compra del resumen completo, los códigos que todavía no están guardados. Si hay
+    dos compras iguales y una ya está, queda uno: entra la que falta, sin importar cuál se marcó.
+    """
+    vistos: Counter = Counter()
+    libres: dict[str, list[str]] = {}
+    for t in del_resumen:
+        base = calcular_import_hash(
+            usuario_id, tarjeta_id, t.fecha, t.monto, t.descripcion, t.cuota_actual
+        )
+        codigo = hash_de_repetida(base, vistos)
+        libres.setdefault(base, [])
+        if not existe_transaccion_duplicada(db, usuario_id, codigo):
+            libres[base].append(codigo)
+    return libres
+
+
+def hash_de_repetida(hash_val: str, vistos: Counter) -> str:
+    """
+    Dos compras iguales el mismo día en un resumen son dos compras: la segunda lleva su propio
+    código. Volver a importar el mismo resumen da los mismos códigos, así que no se duplica.
+    """
+    vistos[hash_val] += 1
+    if vistos[hash_val] == 1:
+        return hash_val
+    return hashlib.sha256(f"{hash_val}|{vistos[hash_val]}".encode("utf-8")).hexdigest()
 
 
 def existe_transaccion_duplicada(db: Session, usuario_id: any, import_hash: str) -> bool:
@@ -318,6 +350,15 @@ def importar_transacciones_resumen(
     
     try:
         # Abrimos un bloque de savepoint anidado para poder hacer rollback total del lote de inserciones
+        # El resumen completo manda; si se pidió algo que no está ahí, vale lo pedido
+        del_resumen = [
+            TransaccionCruda.model_validate(t)
+            for t in (getattr(importacion, "transacciones_parseadas", None) or [])
+        ]
+        libres = {
+            **codigos_libres(db, u_id, t_id, transacciones_crudas),
+            **codigos_libres(db, u_id, t_id, del_resumen),
+        }
         with db.begin_nested():
             for cruda in transacciones_crudas:
                 # Calcular primer vencimiento si es tarjeta de crédito
@@ -337,11 +378,12 @@ def importar_transacciones_resumen(
                     descripcion=cruda.descripcion,
                     cuota_numero=cruda.cuota_actual
                 )
-                
-                # 2. Verificar duplicado en la base de datos
-                if existe_transaccion_duplicada(db, u_id, hash_val):
+
+                # 2. Si no queda ningún código libre, esa compra ya estaba guardada
+                if not libres[hash_val]:
                     duplicadas_count += 1
                     continue
+                hash_val = libres[hash_val].pop(0)
                 
                 # 3. Determinar billetera según la moneda de la transacción
                 if cruda.moneda == "USD":
@@ -570,6 +612,8 @@ def importar_transacciones_resumen(
                                 cuota.pagada = True
                                 tx_hija = cuota.transaccion
                                 if tx_hija:
+                                    # Si se había pagado con pesos, vuelve a dólares para tomar el monto del resumen
+                                    gasto_en_pesos_service.volver_a_la_deuda(cuota)
                                     tx_hija.monto = monto_round
                                     if cruda.categoria_id:
                                         tx_hija.categoria_id = cruda.categoria_id
@@ -578,6 +622,11 @@ def importar_transacciones_resumen(
                                     tx_hija.import_hash = hash_val
                                     tx_hija.importacion_id = imp_id
                                     tx_hija.titular_pdf = cruda.titular_seccion
+                                if cuota.transaccion_pago_id is not None:
+                                    db.flush()
+                                    gasto_en_pesos_service.pasar_a_pesos_lo_pagado(
+                                        db, {cuota.transaccion_pago_id}
+                                    )
                                 cuota_encontrada = True
                                 break
                         

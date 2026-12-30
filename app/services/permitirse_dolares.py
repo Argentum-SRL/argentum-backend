@@ -14,22 +14,30 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.grupo_cuotas import GrupoCuotas
-from app.models.transaccion import MetodoPago, Transaccion
+from app.models.historial_suscripcion import HistorialSuscripcion
+from app.models.suscripcion import EstadoSuscripcion, Suscripcion
+from app.models.transaccion import Transaccion
 from app.models.usuario import Moneda, Usuario
+from app.services.cobro_suscripcion_service import _resolver_monto_y_conversion
+from app.services.compromisos_service import obtener_precio_vigente_memoria
+from app.services.cotizacion_reciente import TEXTO_SIN_DOLAR, CotizacionNoDisponibleError
 from app.services.dashboard_service import get_ciclo_fechas
 from app.services.definiciones_service import (
     condicion_gasto,
     condicion_ingreso,
-    cond_sin_espejo_de_cuotas,
     es_cuota_o_espejo_de_varias_cuotas,
 )
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.services.fin_de_mes_service import rango_fin_de_mes
+from app.services.gasto_cotidiano_service import gasto_cotidiano
+from app.services.gasto_filas import indices_ipc
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+from app.services.suscripcion_service import calcular_costo_mensual
+from app.utils.finanzas import deflactar_monto
 
 CENTAVO = Decimal("0.01")
 
@@ -39,6 +47,40 @@ class DatosDolares:
     """Lo que el motor necesita saber de los dólares de la persona."""
     usa: bool
     ingreso_usd: Decimal | None
+
+
+def suscripciones_en_dolares(
+    db: Session, usuario: Usuario, venta: Decimal | None, hoy: date
+) -> Decimal:
+    """
+    Lo que pagan por mes, en pesos, las suscripciones con precio en dólares. Si se cobran en una
+    cuenta en pesos valen lo mismo que al cobrarlas (cobro_suscripcion_service); si se cobran en
+    dólares o con tarjeta (entran al resumen en dólares), el dólar oficial, como las cuotas en dólares.
+    """
+    activas = {
+        s.id: s for s in db.execute(
+            select(Suscripcion)
+            .where(Suscripcion.usuario_id == usuario.id, Suscripcion.estado == EstadoSuscripcion.ACTIVA)
+        ).scalars()
+    }
+    historial = db.execute(
+        select(HistorialSuscripcion).where(HistorialSuscripcion.suscripcion_id.in_(activas))
+    ).scalars().all() if activas else []
+    total = Decimal("0.00")
+    for sid, suscripcion in activas.items():
+        precio = obtener_precio_vigente_memoria(sid, historial, hoy, "USD")
+        if precio is None:
+            continue
+        cuenta = suscripcion.billetera if suscripcion.tarjeta_id is None else None
+        mensual = calcular_costo_mensual(suscripcion.frecuencia, precio.monto)
+        en_pesos = (
+            _resolver_monto_y_conversion(db, mensual, Moneda.USD, Moneda.ARS, hoy)
+            if cuenta is not None and cuenta.moneda == Moneda.ARS else None
+        )
+        if en_pesos is None and venta is None:
+            raise CotizacionNoDisponibleError(TEXTO_SIN_DOLAR)
+        total += en_pesos[0] if en_pesos else (mensual * venta).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+    return total
 
 
 def _ciclos_cerrados_recientes(
@@ -118,10 +160,12 @@ def movimientos_dolares_en_pesos(
     hoy: date,
     compra_hoy: Decimal,
     ids_excluidos: set[UUID] | None = None,
+    ipc: dict[str, Decimal] | None = None,
 ) -> list[tuple[Decimal, Decimal, int]]:
     """
     Para cada ciclo, (ingresos, gastos variables, cantidad de movimientos) en dólares,
-    pasados a pesos con el dólar oficial compra del día de cada movimiento.
+    pasados a pesos con el dólar oficial compra del día de cada movimiento y llevados a
+    precios de hoy con el índice IPC (sin índice quedan como están).
     El gasto variable sigue el criterio de gastos_variables_por_ciclo: sin cuotas de compras
     de 2 o más cuotas, sin suscripciones y sin los fijos que se le pasan en ids_excluidos.
     """
@@ -158,9 +202,11 @@ def movimientos_dolares_en_pesos(
 
     fechas = {t.fecha for t in ingresos} | {t.fecha for t in gastos_variables}
     compra = _compra_por_fechas(db, fechas, compra_hoy) if fechas else {}
+    ipc_map = indices_ipc(db) if ipc is None else ipc
 
     def en_pesos(t: Any) -> Decimal:
-        return Decimal(str(t.monto)) * compra[t.fecha]
+        pesos = Decimal(str(t.monto)) * compra[t.fecha]
+        return deflactar_monto(pesos, t.fecha, hoy, ipc_map, Moneda.ARS).monto
 
     salida: list[tuple[Decimal, Decimal, int]] = []
     for inicio, fin in ciclos:
@@ -186,47 +232,11 @@ def finales_de_quien_cobra_en_dolares(
     Finales de fin de mes en pesos para quien cobra en dólares y no tiene ingreso en pesos.
     calcular_fin_de_mes los deja vacíos (estado "sin_ingreso") porque solo mira el ingreso
     en pesos; acá se arman con la misma cuenta (rango_fin_de_mes) y el mismo gasto por ciclo
-    (pesos, sin crédito, sin suscripciones y sin cuotas). Quien llama les suma los dólares.
+    (gasto_cotidiano_service, a precios de hoy). Quien llama les suma los dólares.
     """
-    primera = db.execute(
-        select(func.min(Transaccion.fecha)).where(Transaccion.usuario_id == usuario.id)
-    ).scalar()
-    if primera is None:
+    ciclos = list(gasto_cotidiano(db, usuario, fdm.inicio_ciclo, fdm.fin_ciclo, hoy).sin_facturas)
+    if not ciclos:
         return ()
-
-    ciclos_fechas: list[tuple[date, date]] = []
-    fin_k = fdm.inicio_ciclo - timedelta(days=1)
-    for _ in range(12):
-        inicio_k, fin_k_calc = get_ciclo_fechas(usuario, fin_k)
-        if inicio_k < primera:
-            break
-        ciclos_fechas.append((inicio_k, fin_k_calc))
-        fin_k = inicio_k - timedelta(days=1)
-    if not ciclos_fechas:
-        return ()
-
-    cond = condicion_gasto(
-        usuario.id, ciclos_fechas[-1][0], ciclos_fechas[0][1], moneda="ARS", hoy=hoy
-    )
-    filas = db.execute(
-        select(Transaccion.fecha, func.sum(Transaccion.monto))
-        .where(
-            cond,
-            or_(Transaccion.metodo_pago.is_(None), Transaccion.metodo_pago != MetodoPago.CREDITO),
-            Transaccion.suscripcion_id.is_(None),
-            Transaccion.es_cuota_hija.is_(False),
-            cond_sin_espejo_de_cuotas(),
-        )
-        .group_by(Transaccion.fecha)
-    ).all()
-
-    ciclos: list[tuple[Decimal, int]] = []
-    for inicio_k, fin_k_calc in ciclos_fechas:
-        gasto_k = sum(
-            (Decimal(str(m)) for f, m in filas if inicio_k <= f <= fin_k_calc and m is not None),
-            Decimal("0"),
-        )
-        ciclos.append((gasto_k, (fin_k_calc - inicio_k).days + 1))
 
     rango = rango_fin_de_mes(
         libre=fdm.libre_ars,

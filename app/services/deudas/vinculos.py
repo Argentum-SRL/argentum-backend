@@ -37,7 +37,7 @@ from app.services.deudas import errores
 from app.services.plazo_fijo_service import es_plazo_fijo
 from app.services.presupuesto_service import registrar_impacto_presupuesto
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
-from app.services.transaccion_service import quitar_fila_marcada
+from app.services.transaccion_de_grupo import quitar_fila_marcada
 
 CERO = Decimal("0.00")
 _ROLES_QUE_ENTRAN = (ROL_PEDIDO, ROL_COBRADO)

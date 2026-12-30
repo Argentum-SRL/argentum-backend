@@ -81,7 +81,7 @@ def test_ie1_entrar_reutilizar_nombre_en_uso_liberar_salir_y_mejora(sdb, monkeyp
     assert rv_m.status_code == 200
     assert rv_m.json() == {"nombre_grupo": "Viaje", "rol": "mira", "personas_libres": []}
 
-    # Caro entra con su nombre -> ve la Cena, evento persona_entro y N26 a Ana.
+    # Caro entra con su nombre -> ve la Cena, evento persona_entro y N27 a Ana.
     r1 = entrar_invitado(cli1, tok_c, participante_id=pids["Caro"])
     assert r1.status_code == 200, r1.text
     assert r1.json()["mi_participante_id"] == pids["Caro"]
@@ -130,7 +130,7 @@ def test_ie1_entrar_reutilizar_nombre_en_uso_liberar_salir_y_mejora(sdb, monkeyp
     rv_libre = cli2.post("/division/invitado/link/ver", json={"token": tok_c}).json()
     assert rv_libre["personas_libres"] == [{"id": pids["Caro"], "nombre": "Caro"}]
 
-    # Mejora de sesión: entra con link de mirar (sin evento persona_entro ni N26) y luego link de cargar.
+    # Mejora de sesión: entra con link de mirar (sin evento persona_entro ni N27) y luego link de cargar.
     evs_antes = api.get(f"/division/grupos/{gid}/historial").json()["total"]
     cli3 = cliente_invitado()
     assert entrar_invitado(cli3, tok_m).status_code == 200

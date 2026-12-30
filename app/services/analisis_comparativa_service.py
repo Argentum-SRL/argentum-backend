@@ -363,6 +363,47 @@ def _resumen_ciclo_publico(
     return dato
 
 
+def _duracion_texto(
+    ciclo_a: Dict[str, Any],
+    ciclo_b: Dict[str, Any],
+    ref_hoy: date,
+) -> Optional[str]:
+    """Aclara cuando los dos meses comparados tienen 4 días o más de diferencia."""
+    es_a = bool(ciclo_a.get("es_actual"))
+    es_b = bool(ciclo_b.get("es_actual"))
+    nom_a = mes_txt(
+        mes_de_ciclo(ciclo_a["fecha_inicio"], ciclo_a["fecha_fin"]),
+        ref_hoy,
+    )
+    nom_b = mes_txt(
+        mes_de_ciclo(ciclo_b["fecha_inicio"], ciclo_b["fecha_fin"]),
+        ref_hoy,
+    )
+    if nom_a == nom_b:
+        nom_a = ciclo_a["rango_texto"]
+        nom_b = ciclo_b["rango_texto"]
+
+    if not es_a and not es_b:
+        dias_a = int(ciclo_a["dias_totales"])
+        dias_b = int(ciclo_b["dias_totales"])
+        if abs(dias_a - dias_b) >= 4:
+            primero = nom_a[0].upper() + nom_a[1:] if nom_a else nom_a
+            return f"{primero} duró {dias_a} días y {nom_b}, {dias_b}."
+        return None
+
+    if es_a != es_b:
+        actual = ciclo_a if es_a else ciclo_b
+        otro = ciclo_b if es_a else ciclo_a
+        nom_otro = nom_b if es_a else nom_a
+        lleva = int(actual["dias_transcurridos"])
+        total_otro = int(otro["dias_totales"])
+        if lleva - total_otro >= 4:
+            return f"Este mes ya lleva {lleva} días y {nom_otro} duró {total_otro}."
+        return None
+
+    return None
+
+
 def _armar_resumen_comparativa(
     gasto_a: Decimal,
     gasto_b: Decimal,
@@ -479,6 +520,7 @@ def obtener_comparativa_ciclos(
         "moneda_visual": moneda_visual,
         "pesos_de_hoy": pesos_info,
         "inflacion": inflacion,
+        "duracion_texto": _duracion_texto(ciclo_a, ciclo_b, ref_hoy),
         "ciclo_anio_pasado": ciclo_anio_pasado,
         "ciclos_disponibles": [
             _resumen_ciclo_publico(c, ref_hoy, con_actual=True)

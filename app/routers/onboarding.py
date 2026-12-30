@@ -13,6 +13,8 @@ from app.schemas.onboarding import (
     MonedaRequest,
     OnboardingStepResponse
 )
+from app.schemas.cobros import CobrosFormaRequest
+from app.services import cobros_persona_service
 from app.services.onboarding_service import (
     get_estado_onboarding,
     validar_ciclo
@@ -110,6 +112,22 @@ def post_ciclo_financiero(
             current_user.ciclo_ajuste_direccion = body.ciclo_ajuste_direccion or CicloAjusteDireccion.ANTERIOR
     else:
         current_user.ciclo_ajuste_direccion = body.ciclo_ajuste_direccion
+
+    if body.saltear:
+        cobros_persona_service.guardar_forma(
+            db,
+            current_user,
+            CobrosFormaRequest(cobros=[], mes="siempre"),
+            commit=False,
+        )
+    elif body.cobros is not None:
+        cobros_persona_service.guardar_forma(
+            db,
+            current_user,
+            CobrosFormaRequest(cobros=body.cobros, mes=body.mes),
+            commit=False,
+        )
+
     db.commit()
     db.refresh(current_user)
     
@@ -130,7 +148,7 @@ def post_moneda(
 
     # Validar paso anterior
     if not current_user.ciclo_tipo or not current_user.ciclo_valor:
-        raise HTTPException(status_code=400, detail="Primero configurá tu ciclo financiero.")
+        raise HTTPException(status_code=400, detail="Primero contanos cómo cobrás.")
 
 
     if (body.moneda_principal == "USD" or body.moneda_secundaria_activa) and not body.tipo_dolar:

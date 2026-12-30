@@ -1,5 +1,5 @@
 """
-7.14 D3 (parte 2) — Avisos de la campanita N21-N30 (AV1-AV3), recorte <=90, reglas web,
+7.14 D3 (parte 2) — Avisos de la campanita N22-N31 (AV1-AV3), recorte <=90, reglas web,
 eventos de actualización en tiempo real y tolerancia a fallos.
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ def _unir_caro(api, sdb, monkeypatch, gid: str, caro_pid: str):
 
 
 def test_textos_n21_a_n30_exactos_reglas_y_recorte_90():
-    """Todos los textos N21-N30 exactos, pasan problemas_texto_web y recortan gasto luego grupo <=90."""
+    """Todos los textos N22-N31 exactos, pasan problemas_texto_web y recortan gasto luego grupo <=90."""
     textos = [
         (texto_division_falta_pago("Cena", "Viaje"), "Cambió Cena en Viaje. Elegí de nuevo con qué pagaste."),
         (texto_division_pase_avisado("Beto", 3000, "ARS", "Viaje"), "Beto anotó que te pasó $3.000 en Viaje. ¿Te llegó?"),
@@ -95,12 +95,12 @@ def test_textos_n21_a_n30_exactos_reglas_y_recorte_90():
 
 
 def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb, monkeypatch):
-    """AV1 y AV3: N21-N30 exactos, a quién llegan y a quién no (todos/mios/nunca), sin wpp ni email."""
+    """AV1 y AV3: N22-N31 exactos, a quién llegan y a quién no (todos/mios/nunca), sin wpp ni email."""
     esc = armar_escenario_compartido(sdb, monkeypatch)
     api, gid, pids = esc["api"], esc["gid"], esc["pids"]
     ana, beto = esc["ana"], esc["beto"]
 
-    # N26: Caro entra con cuenta -> Ana (dueña) recibe N26; Caro (actor) no; Beto recibe N28.
+    # N27: Caro entra con cuenta -> Ana (dueña) recibe N27; Caro (actor) no; Beto recibe N29.
     caro_d = _unir_caro(api, sdb, monkeypatch, gid, pids["Caro"])
     caro = caro_d["usuario"]
     assert [n.mensaje for n in _notifs(sdb, ana.id)] == ["Caro se sumó a Viaje."]
@@ -111,7 +111,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     assert _notifs(sdb, ana.id)[0].entidad_id == UUID(gid)
     _limpiar_notifs(sdb)
 
-    # N21: Ana carga Cena con dos medios; Beto cambia total -> Ana pasa a falta_pago y recibe N21.
+    # N22: Ana carga Cena con dos medios; Beto cambia total -> Ana pasa a falta_pago y recibe N22.
     usar_usuario(monkeypatch, ana)
     cena = post_gasto(
         api, gid,
@@ -140,7 +140,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     assert [n.mensaje for n in _notifs(sdb, caro.id)] == ["Hay 1 novedad en Viaje."]
     _limpiar_notifs(sdb)
 
-    # N22 y N23: Beto avisa pase a Ana -> Ana recibe N22; Ana rechaza -> Beto recibe N23.
+    # N23 y N24: Beto avisa pase a Ana -> Ana recibe N23; Ana rechaza -> Beto recibe N24.
     pase = api.post(
         f"/division/grupos/{gid}/pases",
         json={"de_id": pids["Beto"], "a_id": pids["Ana"], "monto": "3000"},
@@ -159,7 +159,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     assert _notifs(sdb, ana.id) == []
     _limpiar_notifs(sdb)
 
-    # N24: Beto carga Nafta, Caro objeta -> Beto (cargó) y Ana (dueña) reciben N24; Caro no.
+    # N25: Beto carga Nafta, Caro objeta -> Beto (cargó) y Ana (dueña) reciben N25; Caro no.
     usar_usuario(monkeypatch, beto)
     nafta = post_gasto(
         api, gid,
@@ -179,7 +179,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     assert _notifs(sdb, caro.id) == []
     _limpiar_notifs(sdb)
 
-    # N25: aprueba_dueno prendido; Beto carga Peaje -> Ana (dueña) recibe N25.
+    # N26: aprueba_dueno prendido; Beto carga Peaje -> Ana (dueña) recibe N26.
     usar_usuario(monkeypatch, ana)
     ver = api.get(f"/division/grupos/{gid}").json()["version"]
     assert api.patch(
@@ -197,7 +197,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     assert _notifs(sdb, beto.id) == []
     _limpiar_notifs(sdb)
 
-    # N27: Ana saca a Caro -> Caro recibe N27 aunque quedó inactiva; luego inactiva no recibe más.
+    # N28: Ana saca a Caro -> Caro recibe N28 aunque quedó inactiva; luego inactiva no recibe más.
     usar_usuario(monkeypatch, ana)
     ver = api.get(f"/division/grupos/{gid}").json()["version"]
     assert api.delete(f"/division/grupos/{gid}/personas/{pids['Caro']}?version={ver}").status_code == 200
@@ -213,7 +213,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     assert _notifs(sdb, caro.id) == []
     _limpiar_notifs(sdb)
 
-    # Con avisos='nunca', Beto no recibe avisos propios ni N28, pero sí eventos de actualización.
+    # Con avisos='nunca', Beto no recibe avisos propios ni N29, pero sí eventos de actualización.
     usar_usuario(monkeypatch, beto)
     assert api.patch(f"/division/grupos/{gid}/yo", json={"avisos": "nunca"}).status_code == 200
     _limpiar_notifs(sdb)
@@ -230,12 +230,12 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     )
     assert {"division", "transacciones", "billeteras"} <= set(evs_rt)
 
-    # Volver avisos de Beto a 'mios' para probar N29 y N30 (son propios -> llegan en 'mios').
+    # Volver avisos de Beto a 'mios' para probar N30 y N31 (son propios -> llegan en 'mios').
     usar_usuario(monkeypatch, beto)
     assert api.patch(f"/division/grupos/{gid}/yo", json={"avisos": "mios"}).status_code == 200
     _limpiar_notifs(sdb)
 
-    # N29: Ana pasa el grupo a Beto -> Beto recibe N29.
+    # N30: Ana pasa el grupo a Beto -> Beto recibe N30.
     usar_usuario(monkeypatch, ana)
     ver = api.get(f"/division/grupos/{gid}").json()["version"]
     assert api.post(
@@ -246,7 +246,7 @@ def test_av1_y_av3_cada_aviso_n21_a_n30_destinatarios_preferencias_y_canales(sdb
     ]
     _limpiar_notifs(sdb)
 
-    # N30: Beto (nuevo dueño) borra el grupo -> Ana recibe N30; Caro (inactiva) no.
+    # N31: Beto (nuevo dueño) borra el grupo -> Ana recibe N31; Caro (inactiva) no.
     usar_usuario(monkeypatch, beto)
     ver = api.get(f"/division/grupos/{gid}").json()["version"]
     assert api.delete(f"/division/grupos/{gid}?version={ver}").status_code == 204
@@ -349,7 +349,7 @@ def test_av2_novedades_agrupadas_leer_mios_y_fallo_aislado(sdb, monkeypatch):
 
 
 def test_av4_interruptor_general_apaga_todos_los_grupos_menos_el_tiempo_real(sdb, monkeypatch):
-    """AV4: grupos_activo apagado: Ana no recibe N26 ni N28, sí los eventos; Beto recibe igual."""
+    """AV4: grupos_activo apagado: Ana no recibe N27 ni N29, sí los eventos; Beto recibe igual."""
     esc = armar_escenario_compartido(sdb, monkeypatch)
     api, gid, pids = esc["api"], esc["gid"], esc["pids"]
     ana, beto = esc["ana"], esc["beto"]

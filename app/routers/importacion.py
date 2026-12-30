@@ -1,3 +1,4 @@
+from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, status
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -14,7 +15,8 @@ from app.services.importacion.persistencia_service import (
     importar_transacciones_resumen,
     registrar_correccion,
     existe_transaccion_duplicada,
-    calcular_import_hash
+    calcular_import_hash,
+    hash_de_repetida
 )
 from app.services.importacion.schemas import TransaccionCruda
 from app.schemas.importacion import (
@@ -167,6 +169,7 @@ def preview_importacion(
         db.refresh(importacion)
     
     transacciones_preview = []
+    vistos: Counter = Counter()
     if importacion.transacciones_parseadas:
         for t_dict in importacion.transacciones_parseadas:
             t_obj = TransaccionCruda.model_validate(t_dict)
@@ -180,6 +183,7 @@ def preview_importacion(
                 descripcion=t_obj.descripcion,
                 cuota_numero=t_obj.cuota_actual
             )
+            hash_val = hash_de_repetida(hash_val, vistos)
             
             posible_duplicado = existe_transaccion_duplicada(db, current_user.id, hash_val)
             

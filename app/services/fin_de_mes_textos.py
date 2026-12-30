@@ -51,6 +51,16 @@ def texto_rango(bajo: Optional[Decimal], alto: Optional[Decimal]) -> str:
     return f"Entre {_m(bajo)} y {_m(alto)}"
 
 
+def _nota_techo(r: Any) -> Optional[str]:
+    """Aclaración del extremo alto cuando suele entrar algo más sin fecha fija (>= $1.000)."""
+    ingreso_posible = Decimal(str(getattr(r, "ingreso_posible", Decimal("0")) or Decimal("0")))
+    ingreso_esperado = Decimal(str(getattr(r, "ingreso_esperado", Decimal("0")) or Decimal("0")))
+    diferencia = ingreso_posible - ingreso_esperado
+    if diferencia < Decimal("1000"):
+        return None
+    return f"Suele entrarte algo más, hasta {_m_aprox(diferencia)}. No lo cuento como seguro."
+
+
 def _armar_progreso_ciclo(r: Any) -> Dict[str, Any]:
     """Calcula el avance temporal del ciclo actual para la barra de progreso."""
     dias_totales = max(
@@ -73,8 +83,10 @@ def _armar_progreso_ciclo(r: Any) -> Dict[str, Any]:
             Decimal("1"), rounding=ROUND_HALF_UP
         )
     )
-    if dias_restantes == 0:
-        etiqueta_der = "Último día del ciclo"
+    if getattr(r, "esperando_cobro", False):
+        etiqueta_der = "Esperando tu cobro"
+    elif dias_restantes == 0:
+        etiqueta_der = "Último día de tu mes"
     elif dias_restantes == 1:
         etiqueta_der = "Falta 1 día"
     else:
@@ -90,7 +102,6 @@ def _armar_progreso_ciclo(r: Any) -> Dict[str, Any]:
 def _armar_filas_tarjeta(
     r: Any,
     linea_riesgo: Optional[str],
-    linea_cobro: Optional[str],
     linea_cobertura_val: Optional[str],
 ) -> List[Dict[str, Any]]:
     """Arma las filas explicativas de la tarjeta ¿Cómo llegás a fin de mes?."""
@@ -112,13 +123,30 @@ def _armar_filas_tarjeta(
     else:
         texto_cuenta = f"Partís de {_m(r.libre_ars)} libres hoy, sin pagos pendientes antes del cierre."
 
+    cobros_en_ciclo = int(getattr(r, "cobros_en_ciclo", 1))
+    cobro_atrasado = bool(getattr(r, "cobro_atrasado", False))
+    cobro_estimado = bool(getattr(r, "cobro_estimado", False))
+    sufijo_est = " (estimado)" if cobro_estimado else ""
+
     notas_cuenta: List[str] = []
     if r.cobra_en_ciclo and r.proximo_ingreso and r.ingreso_esperado > Decimal("0"):
-        notas_cuenta.append(
-            f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}: +{_m(r.ingreso_esperado)}."
-        )
+        if cobros_en_ciclo > 1:
+            notas_cuenta.append(
+                f"Suma los {cobros_en_ciclo} cobros habituales que te faltan: +{_m(r.ingreso_esperado)}{sufijo_est}."
+            )
+        elif cobro_atrasado:
+            notas_cuenta.append(
+                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}, que todavía no entró: +{_m(r.ingreso_esperado)}{sufijo_est}."
+            )
+        else:
+            notas_cuenta.append(
+                f"Suma tu cobro habitual del {r.proximo_ingreso:%d/%m}: +{_m(r.ingreso_esperado)}{sufijo_est}."
+            )
+    nota_techo = _nota_techo(r)
+    if nota_techo is not None:
+        notas_cuenta.append(nota_techo)
     if dias_restantes == 0:
-        notas_cuenta.append("Como hoy cierra tu ciclo, ya no resta gastos estimados.")
+        notas_cuenta.append("Como hoy termina tu mes, ya no resta gastos estimados.")
     elif gasto_bajo is not None and gasto_alto is not None:
         tramo = "el día que falta" if dias_restantes == 1 else f"los {dias_restantes} días que faltan"
         if gasto_bajo == gasto_alto:
@@ -141,38 +169,39 @@ def _armar_filas_tarjeta(
     ritmo_habitual = getattr(r, "ritmo_diario_habitual", None)
     gasto_actual = Decimal(str(getattr(r, "gasto_cotidiano_actual", Decimal("0")) or Decimal("0")))
     notas_ritmo: List[str] = []
+    de_hoy = ", a precios de hoy" if getattr(r, "a_precios_de_hoy", False) else ""
 
     if ritmo_habitual is not None and ritmo_habitual > Decimal("0"):
         actual = Decimal(str(ritmo_actual or Decimal("0")))
         if actual <= Decimal("0"):
             estado_ritmo = "bien"
-            texto_ritmo = "Todavía no registraste gastos cotidianos en este ciclo."
+            texto_ritmo = "Todavía no registraste gastos cotidianos este mes."
             notas_ritmo.append(
-                f"En tus últimos {r.ciclos} meses gastaste unos {_m_aprox(ritmo_habitual)} por día."
+                f"En tus últimos {r.ciclos} meses gastaste unos {_m_aprox(ritmo_habitual)} por día{de_hoy}."
             )
         elif actual <= ritmo_habitual * Decimal("1.10"):
             estado_ritmo = "bien"
             texto_ritmo = f"Venís gastando unos {_m_aprox(actual)} por día en gastos cotidianos."
             if actual < ritmo_habitual * Decimal("0.90"):
                 notas_ritmo.append(
-                    f"En tus últimos {r.ciclos} meses fue de unos {_m_aprox(ritmo_habitual)} por día: venís por debajo."
+                    f"En tus últimos {r.ciclos} meses fue de unos {_m_aprox(ritmo_habitual)} por día{de_hoy}: venís por debajo."
                 )
             else:
                 notas_ritmo.append(
-                    f"En tus últimos {r.ciclos} meses fue de unos {_m_aprox(ritmo_habitual)} por día: venís parejo."
+                    f"En tus últimos {r.ciclos} meses fue de unos {_m_aprox(ritmo_habitual)} por día{de_hoy}: venís parejo."
                 )
         else:
             estado_ritmo = "atencion"
             texto_ritmo = f"Venís gastando unos {_m_aprox(actual)} por día en gastos cotidianos."
             notas_ritmo.append(
-                f"En tus últimos {r.ciclos} meses fue de unos {_m_aprox(ritmo_habitual)} por día: venís más arriba."
+                f"En tus últimos {r.ciclos} meses fue de unos {_m_aprox(ritmo_habitual)} por día{de_hoy}: venís más arriba."
             )
 
         if r.factor_cobertura > Decimal("1"):
             notas_ritmo.append("Si faltan gastos por cargar, tu ritmo real puede ser un poco mayor.")
     else:
         estado_ritmo = "neutral"
-        texto_ritmo = f"Llevás {_m(gasto_actual)} en gastos cotidianos en este ciclo."
+        texto_ritmo = f"Llevás {_m(gasto_actual)} en gastos cotidianos este mes."
 
     fila_ritmo = {
         "id": "ritmo",
@@ -194,12 +223,16 @@ def _armar_filas_tarjeta(
         estado_respaldo = "bien"
         texto_respaldo = f"Con este margen, te habría alcanzado en tus últimos {r.ciclos} meses."
 
-    if linea_cobro is not None:
-        notas_respaldo.append(linea_cobro)
-    elif r.proximo_ingreso is not None and not r.cobra_en_ciclo:
-        notas_respaldo.append(
-            f"Tu próximo cobro habitual suele llegar alrededor del {r.proximo_ingreso:%d/%m}."
-        )
+    if r.proximo_ingreso is not None and not r.cobra_en_ciclo:
+        rango_dias = getattr(r, "proximo_cobro_rango", None)
+        if rango_dias is not None:
+            notas_respaldo.append(
+                f"Tu próximo cobro suele llegar entre el {rango_dias[0]} y el {rango_dias[1]}."
+            )
+        else:
+            notas_respaldo.append(
+                f"Tu próximo cobro habitual suele llegar alrededor del {r.proximo_ingreso:%d/%m}."
+            )
     if linea_cobertura_val is not None:
         notas_respaldo.append(linea_cobertura_val)
 
@@ -225,18 +258,58 @@ def textos_tarjeta(r: Any) -> Optional[Dict[str, Any]]:
     fin_ciclo = r.fin_ciclo
     proximo_ingreso = r.proximo_ingreso
 
+    cobros_en_ciclo = int(getattr(r, "cobros_en_ciclo", 1))
+    cobro_atrasado = bool(getattr(r, "cobro_atrasado", False))
+
     if r.cobra_en_ciclo and proximo_ingreso:
-        subtitulo = f"Es con lo que llegarías al {fin_ciclo:%d/%m}, contando tu cobro del {proximo_ingreso:%d/%m}."
+        if cobros_en_ciclo > 1:
+            subtitulo = (
+                f"Es con lo que llegarías al {fin_ciclo:%d/%m}, "
+                f"contando los {cobros_en_ciclo} cobros que te faltan."
+            )
+        elif cobro_atrasado:
+            subtitulo = (
+                f"Es con lo que llegarías al {fin_ciclo:%d/%m}, "
+                f"contando tu cobro del {proximo_ingreso:%d/%m}, que todavía no entró."
+            )
+        else:
+            subtitulo = (
+                f"Es con lo que llegarías al {fin_ciclo:%d/%m}, "
+                f"contando tu cobro del {proximo_ingreso:%d/%m}."
+            )
+    elif getattr(r, "cobro_sin_sumar", None):
+        subtitulo = (
+            f"Es con lo que llegarías al {fin_ciclo:%d/%m} "
+            f"sin contar tu cobro del {r.cobro_sin_sumar:%d/%m}, que todavía no entró."
+        )
     else:
-        subtitulo = f"Es con lo que llegarías al {fin_ciclo:%d/%m}, cuando termina tu ciclo."
+        subtitulo = f"Es con lo que llegarías al {fin_ciclo:%d/%m}, cuando termina tu mes."
 
     linea_riesgo = None
     if r.veces is not None and r.veces >= 1:
         linea_riesgo = f"En {r.veces} de tus últimos {r.ciclos} meses no te alcanzó."
 
     linea_cobro = None
-    if r.cobra_en_ciclo and proximo_ingreso and r.libre_hasta_cobro is not None:
-        linea_cobro = f"Hasta tu cobro del {proximo_ingreso:%d/%m} te quedan {_m(r.libre_hasta_cobro)} libres."
+    if (
+        r.cobra_en_ciclo
+        and proximo_ingreso
+        and not cobro_atrasado
+        and r.libre_hasta_cobro is not None
+        and _m(r.libre_hasta_cobro) != _m(r.libre_ars)
+    ):
+        rango_dias = getattr(r, "proximo_cobro_rango", None)
+        if rango_dias is not None:
+            cuando = f"entre el {rango_dias[0]} y el {rango_dias[1]}"
+        else:
+            cuando = f"el {proximo_ingreso:%d/%m}"
+        if r.libre_hasta_cobro < Decimal("0") and _m(abs(r.libre_hasta_cobro)) != "$0":
+            linea_cobro = (
+                f"Hasta tu próximo cobro ({cuando}) te faltan {_m(abs(r.libre_hasta_cobro))}."
+            )
+        else:
+            linea_cobro = (
+                f"Hasta tu próximo cobro ({cuando}) te quedan {_m(r.libre_hasta_cobro)}."
+            )
 
     linea_cobertura_val = linea_cobertura(r.factor_cobertura)
 
@@ -248,15 +321,15 @@ def textos_tarjeta(r: Any) -> Optional[Dict[str, Any]]:
         "linea_cobro": linea_cobro,
         "linea_cobertura": linea_cobertura_val,
         "progreso_ciclo": _armar_progreso_ciclo(r),
-        "filas": _armar_filas_tarjeta(r, linea_riesgo, linea_cobro, linea_cobertura_val),
+        "filas": _armar_filas_tarjeta(r, linea_riesgo, linea_cobertura_val),
     }
 
 
 def linea_saldo(r: Any) -> str:
-    """Genera la línea resumen de variación de saldo en el ciclo sin repetir el saldo actual."""
+    """Genera la línea resumen de variación de saldo en el mes sin repetir el saldo actual."""
     if _m(abs(r.movimiento)) == "$0":
-        return "Sin cambios en el ciclo."
-    return f"{signo(r.movimiento)} en el ciclo (empezaste con {_m(r.saldo_inicio)})."
+        return "Sin cambios en tu mes."
+    return f"{signo(r.movimiento)} en tu mes (empezaste con {_m(r.saldo_inicio)})."
 
 
 def mensaje_wpp(r: Any) -> str:
@@ -278,8 +351,18 @@ def mensaje_wpp(r: Any) -> str:
         if r.veces is not None and r.veces >= 1:
             lineas.append(f"En {r.veces} de tus últimos {r.ciclos} meses no te alcanzó.")
 
-        if r.cobra_en_ciclo and r.proximo_ingreso and r.libre_hasta_cobro is not None:
-            lineas.append(f"Hasta tu cobro del {r.proximo_ingreso:%d/%m} te quedan {_m(r.libre_hasta_cobro)} libres.")
+        cobro_atrasado = bool(getattr(r, "cobro_atrasado", False))
+        if r.cobra_en_ciclo and r.proximo_ingreso:
+            if cobro_atrasado:
+                lineas.append(f"Cuento tu cobro del {r.proximo_ingreso:%d/%m}, que todavía no entró.")
+            elif r.libre_hasta_cobro is not None:
+                lineas.append(
+                    f"Hasta tu cobro del {r.proximo_ingreso:%d/%m} te quedan {_m(r.libre_hasta_cobro)} libres."
+                )
+
+        nota_techo = _nota_techo(r)
+        if nota_techo is not None:
+            lineas.append(nota_techo)
 
         cob_txt = linea_cobertura(r.factor_cobertura)
         if cob_txt is not None:

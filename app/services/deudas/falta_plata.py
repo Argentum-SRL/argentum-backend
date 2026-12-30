@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.deuda import TipoDeuda
-from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.tasa_entidad import TasaEntidad
 from app.models.usuario import Moneda, Usuario
 from app.services.compromisos_service import calcular_compromisos_mensuales
@@ -40,6 +40,7 @@ from app.services.deudas.calculo import IVA_INTERES, plan_adelanto, plan_prestam
 from app.services.deudas.descubierto import NO, NO_SE, puede_tener_descubierto
 from app.services.deudas.tasas import tasa_estimada
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 from app.services.tasas_service import (
     DIAS_VIGENCIA_PF,
     FUENTE_PF_ARGENTINADATOS,
@@ -191,7 +192,7 @@ def me_falta_plata(
         raise errores.ErrorDeuda(errores.MONTO_CERO)
     if plazo not in PLAZOS:
         raise errores.ErrorDeuda(errores.PLAZO_FUERA)
-    cobro = proximo_cobro(usuario, hoy)
+    cobro = proximo_cobro(db, usuario, hoy)
     dias = max((cobro - hoy).days, 1) if plazo == 0 else plazo * 30
     tna = tasa_estimada(db, TipoDeuda.PRESTAMO, hoy)
     ingreso = obtener_ingreso_habitual(db, usuario, hoy=hoy, moneda=Moneda.ARS).monto
@@ -211,7 +212,7 @@ def me_falta_plata(
     ]
     con_tarjeta = db.execute(
         select(func.count(TarjetaCredito.id)).where(
-            TarjetaCredito.usuario_id == usuario.id, TarjetaCredito.estado == EstadoTarjeta.ACTIVA
+            TarjetaCredito.usuario_id == usuario.id, cond_tarjeta_que_cuenta()
         )
     ).scalar_one()
     if con_tarjeta:

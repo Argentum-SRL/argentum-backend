@@ -22,6 +22,7 @@ from app.routers.whatsapp.detectors import _es_pedido_deshacer
 from app.routers.whatsapp.marcas import ajustar_categoria_marcas
 from app.routers.whatsapp.parsers import (
     _nombre_corto_categoria,
+    ajustar_anio_sin_decir,
     montos_de_dinero_en_texto,
     parsear_monto_marca,
     propagar_fechas_lote,
@@ -61,6 +62,8 @@ def procesar_llamada_ia_y_normalizacion(ctx: ContextoMensaje) -> None:
     Ejecuta el procesamiento del modelo de IA sobre el mensaje y normaliza entidades.
     Actualiza resultado_ia, aviso_montos_faltantes, aviso_cambio_tema y confianza_ia_raw en ctx.
     """
+    if ctx.resultado_ia is not None:
+        return
 
     mensaje_texto = ctx.mensaje_texto
     usuario = ctx.usuario
@@ -181,6 +184,7 @@ def procesar_llamada_ia_y_normalizacion(ctx: ContextoMensaje) -> None:
 
     # Ajuste determinístico de categorías según marcas comerciales y propagación de fechas
     if isinstance(resultado_ia.get("entidades"), dict):
+        ajustar_anio_sin_decir(resultado_ia["entidades"], mensaje_texto)
         aplicar_marcas_y_memoria(db, usuario.id, resultado_ia["entidades"])
         aplicar_rescate_si_corresponde(resultado_ia, mensaje_texto)
 

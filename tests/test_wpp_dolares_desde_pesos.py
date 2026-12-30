@@ -238,6 +238,7 @@ def test_cuenta_sugerir_pesos(db: Session, client: TestClient, datos_base):
         "percepcion": 30,
         "monto_pesos": 26000.0,
         "cotizacion_tarjeta": 1300.0,
+        "origen": "dia",
     }
     assert resp.json() == esperado_api
     assert resp.json() == {
@@ -245,6 +246,7 @@ def test_cuenta_sugerir_pesos(db: Session, client: TestClient, datos_base):
         "percepcion": res["percepcion"],
         "monto_pesos": float(res["monto_pesos"]),
         "cotizacion_tarjeta": float(res["cotizacion_tarjeta"]),
+        "origen": "dia",
     }
 
 

@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import Date, String, and_, cast, func, or_, select
+from sqlalchemy import Date, String, and_, cast, func, not_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,7 @@ from app.models.transaccion import (
     Transaccion,
 )
 from app.models.transferencia_interna import TransferenciaInterna
+from app.models.usuario import Moneda
 from app.schemas.movimiento import (
     MovimientoItem,
     MovimientosResponse,
@@ -55,21 +56,27 @@ from app.services.definiciones_service import (
     Naturaleza,
     cargar_contexto,
     con_perdones,
+    cond_compra_en_espera,
+    cond_estado_de_la_compra,
     es_espejo,
     es_parte_de_ingreso,
+    estado_de_la_compra,
     etiqueta_movimiento,
+    fecha_compra_un_pago,
     naturaleza,
     visible_en_historial,
 )
+from app.services.pesificacion_service import TIPO_ESTIMADO
 from app.services.saldo_billetera_service import (
     fecha_punto_partida,
     movimiento_anterior_al_saldo,
 )
+from app.services.espejos_reintegro_service import precargar_espejos_reintegro
 from app.services.transaccion_service import (
     _normalizar_texto_busqueda,
-    precargar_espejos_reintegro,
 )
 from app.utils.fecha import hoy_argentina
+from app.utils.formato import formatear_monto
 
 # Constantes de etiquetas para movimientos no transaccionales
 ETIQUETA_TRANSFERENCIA = ("Transferencia", "nada", "Entre tus cuentas: no es gasto ni ingreso")
@@ -139,25 +146,44 @@ def listar_movimientos(
     # Billetera específica si estamos en modo billetera
     billetera_actual: Optional[Billetera] = billeteras_map.get(billetera_id) if billetera_id else None
 
-    # Mapeo de padres de cuotas para títulos de cuotas hijas
-    padres_rows = db.execute(
-        select(Transaccion.grupo_cuotas_id, Transaccion.descripcion).where(
+    # Mapeo de padres de cuotas para títulos y reintegros de cuotas hijas
+    padres_tx = db.execute(
+        select(Transaccion).where(
             Transaccion.usuario_id == usuario_id,
             Transaccion.es_padre_cuotas.is_(True),
         )
-    ).all()
+    ).scalars().all()
     padres_desc_map: Dict[UUID, str] = {
-        r[0]: r[1] for r in padres_rows if r[0] is not None
+        p.grupo_cuotas_id: p.descripcion
+        for p in padres_tx
+        if p.grupo_cuotas_id is not None
     }
 
-    # Mapeo de número de cuota y cantidad total
+    fechas_compra: Dict[UUID, date] = {
+        p.grupo_cuotas_id: p.fecha
+        for p in padres_tx
+        if p.grupo_cuotas_id is not None
+    }
+
+    # Mapeo de número de cuota, cantidad total y cuotas en dólares con tarjeta
     cuotas_info_rows = db.execute(
-        select(Cuota.transaccion_id, Cuota.numero_cuota, GrupoCuotas.cantidad_cuotas)
+        select(
+            Cuota.transaccion_id,
+            Cuota.numero_cuota,
+            GrupoCuotas.cantidad_cuotas,
+            GrupoCuotas.moneda,
+            GrupoCuotas.tarjeta_id,
+        )
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
         .where(GrupoCuotas.usuario_id == usuario_id)
     ).all()
     cuotas_info_map: Dict[UUID, tuple[int, int]] = {
         r[0]: (r[1], r[2]) for r in cuotas_info_rows
+    }
+    cuotas_grupo_usd_tarjeta: set[UUID] = {
+        r[0]
+        for r in cuotas_info_rows
+        if r[4] is not None and r[3] == Moneda.USD
     }
 
     # Mapeo de metas para nombres de metas
@@ -249,10 +275,21 @@ def listar_movimientos(
         if billetera_ids:
             tx_conds.append(Transaccion.billetera_id.in_(billetera_ids))
 
+    en_rango = []
     if fecha_desde is not None:
-        tx_conds.append(Transaccion.fecha >= fecha_desde)
+        en_rango.append(Transaccion.fecha >= fecha_desde)
     if fecha_hasta is not None:
-        tx_conds.append(Transaccion.fecha <= fecha_hasta)
+        en_rango.append(Transaccion.fecha <= fecha_hasta)
+    if en_rango and modo == "general":
+        # La compra con tarjeta en un pago que todavía no cuenta se busca por el día de la compra
+        tx_conds.append(
+            or_(
+                and_(*en_rango, not_(cond_compra_en_espera(usuario_id, ref_hoy))),
+                cond_compra_en_espera(usuario_id, ref_hoy, fecha_desde, fecha_hasta),
+            )
+        )
+    elif en_rango:
+        tx_conds.extend(en_rango)
     if tipo is not None:
         t_val = tipo.value if hasattr(tipo, "value") else str(tipo)
         tx_conds.append(Transaccion.tipo == t_val)
@@ -267,7 +304,7 @@ def listar_movimientos(
         tx_conds.append(Transaccion.moneda == m_val)
     if estado_verificacion is not None:
         e_val = estado_verificacion.value if hasattr(estado_verificacion, "value") else str(estado_verificacion)
-        tx_conds.append(Transaccion.estado_verificacion == e_val)
+        tx_conds.append(cond_estado_de_la_compra(usuario_id, e_val))
 
     if busqueda_activa and busqueda:
         term = _normalizar_texto_busqueda(busqueda.strip())
@@ -308,8 +345,13 @@ def listar_movimientos(
     )
     tx_list = db.execute(stmt_tx).scalars().all()
     precargar_espejos_reintegro(
-        db, usuario_id, list(tx_list), todos_usuario=True
+        db, usuario_id, list(tx_list) + list(padres_tx), todos_usuario=True
     )
+    padres_reintegro_map: Dict[UUID, dict] = {
+        p.grupo_cuotas_id: p.reintegro
+        for p in padres_tx
+        if p.grupo_cuotas_id is not None and p.reintegro is not None
+    }
 
     if modo == "general":
         # 7.1 T4b: el cierre de un perdón no se ve (lo perdonado sí)
@@ -320,21 +362,62 @@ def listar_movimientos(
 
         etiqueta, cuenta_como, aclaracion = etiqueta_movimiento(tx, ctx)
 
+        es_espejo_tx = es_espejo(tx)
+
+        # Compra con tarjeta en un pago: hasta que cuenta se ve el día de la compra, sin sumar
+        # ("Cuenta el 10/01"); cuando cuenta se ve ese día ("Compra del 24/12"). Siempre una fila.
+        fecha_mov = tx.fecha
+        cuenta_el = None
+        fecha_compra = None
+        dia_compra = fecha_compra_un_pago(tx, ctx, fechas_compra) if modo == "general" else None
+        if dia_compra is not None and dia_compra <= ref_hoy and dia_compra != tx.fecha:
+            fecha_compra = dia_compra
+            if tx.fecha > ref_hoy:
+                fecha_mov = dia_compra
+                cuenta_el = tx.fecha
+                if etiqueta == "Programado":
+                    etiqueta = "Compra con tarjeta" if tx.tipo == TipoTransaccion.EGRESO else "Devolución"
+                if etiqueta != "Por confirmar":
+                    aclaracion = f"Cuenta el {tx.fecha.day}/{tx.fecha:%m}"
+
+        monto_dolares = None
+        if (
+            naturaleza(tx) is Naturaleza.CUOTA_HIJA
+            and tx.id in cuotas_grupo_usd_tarjeta
+            and tx.moneda == Moneda.ARS
+            and tx.moneda_original == Moneda.USD
+            and tx.monto_original is not None
+        ):
+            monto_dolares = abs(Decimal(str(tx.monto_original)))
+            usd_fmt = formatear_monto(monto_dolares, Moneda.USD)
+            nota_pesos = f"{usd_fmt} pagados con pesos"
+            if tx.tipo_dolar_usado == TIPO_ESTIMADO:
+                nota_pesos += " (estimado)"
+            aclaracion = f"{aclaracion} · {nota_pesos}" if aclaracion else nota_pesos
+
         # Descripción y cuota texto
         cuota_texto = None
         descripcion = tx.descripcion or "Transacción"
-        if naturaleza(tx) is Naturaleza.CUOTA_HIJA:
-            c_info = cuotas_info_map.get(tx.id)
-            if c_info:
-                n, m = c_info
-                cuota_texto = f"{n}/{m}"
+        c_info_tx = cuotas_info_map.get(tx.id) if naturaleza(tx) is Naturaleza.CUOTA_HIJA else None
+        if naturaleza(tx) is Naturaleza.CUOTA_HIJA and not es_espejo_tx:
+            if c_info_tx:
+                n, m = c_info_tx
                 p_desc = padres_desc_map.get(tx.grupo_cuotas_id) if tx.grupo_cuotas_id else None
-                base_desc = p_desc or tx.descripcion or "Compra"
-                descripcion = f"{base_desc} {cuota_texto}"
+                if m <= 1:
+                    cuota_texto = None
+                    if p_desc and p_desc.strip():
+                        descripcion = p_desc.strip()
+                    elif descripcion.strip().lower() == "cuota 1/1":
+                        sub_nom = tx.subcategoria.nombre if tx.subcategoria else None
+                        cat_nom = tx.categoria.nombre if tx.categoria else None
+                        descripcion = sub_nom or cat_nom or "Compra"
+                else:
+                    cuota_texto = f"{n}/{m}"
+                    base_desc = p_desc or tx.descripcion or "Compra"
+                    descripcion = f"{base_desc} {cuota_texto}"
             else:
                 cuota_texto = None
 
-        es_espejo_tx = es_espejo(tx)
         monto_dec = abs(Decimal(str(tx.monto)))
         moneda_str = tx.moneda.value if hasattr(tx.moneda, "value") else str(tx.moneda)
         tipo_str = tx.tipo.value if hasattr(tx.tipo, "value") else str(tx.tipo)
@@ -348,24 +431,37 @@ def listar_movimientos(
         b_nom = nombres_visibles[b_obj.id] if b_obj else None
 
         # Evaluación de impacto en saldo
-        est_val = (
-            tx.estado_verificacion.value
-            if hasattr(tx.estado_verificacion, "value")
-            else (str(tx.estado_verificacion) if tx.estado_verificacion is not None else None)
-        )
+        if modo == "general":
+            est_val = estado_de_la_compra(tx, ctx)
+        else:
+            est_val = (
+                tx.estado_verificacion.value
+                if hasattr(tx.estado_verificacion, "value")
+                else (str(tx.estado_verificacion) if tx.estado_verificacion is not None else None)
+            )
         aplicado = (est_val != "pendiente") and (tx.fecha <= ref_hoy)
         es_credito = (tx.metodo_pago == MetodoPago.CREDITO or str(tx.metodo_pago).lower() == "credito")
         ant = movimiento_anterior_al_saldo(b_obj, tx.fecha, tx.metodo_pago) if b_obj else False
         cuenta_en_saldo = aplicado and not es_credito and not ant
 
         reintegro_info = None
-        if not es_espejo_tx and getattr(tx, "reintegro", None):
-            reintegro_info = tx.reintegro
+        if not es_espejo_tx:
+            if getattr(tx, "reintegro", None):
+                reintegro_info = tx.reintegro
+            elif (
+                c_info_tx is not None
+                and c_info_tx[1] <= 1
+                and tx.grupo_cuotas_id is not None
+            ):
+                reintegro_info = padres_reintegro_map.get(tx.grupo_cuotas_id)
 
         raw_movimientos.append({
             "id": f"transaccion:{tx.id}",
             "clase": "transaccion",
-            "fecha": tx.fecha,
+            "fecha": fecha_mov,
+            "monto_dolares": monto_dolares,
+            "cuenta_el": cuenta_el,
+            "fecha_compra": fecha_compra,
             "fecha_creacion": tx.fecha_creacion,
             "descripcion": descripcion,
             "monto": monto_dec,
@@ -915,6 +1011,9 @@ def listar_movimientos(
             moneda_destino=m_item["moneda_destino"],
             transaccion=tx_read,
             reintegro=m_item.get("reintegro"),
+            monto_dolares=m_item.get("monto_dolares"),
+            cuenta_el=m_item.get("cuenta_el"),
+            fecha_compra=m_item.get("fecha_compra"),
             titulo=m_item.get("titulo", m_item["descripcion"]),
             iconos=m_item.get("iconos", []),
         )

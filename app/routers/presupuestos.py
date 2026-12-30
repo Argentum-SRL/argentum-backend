@@ -20,7 +20,9 @@ from app.schemas.presupuesto import (
     SugerenciaRubro,
     SugerenciaRubroResponse,
 )
+from app.schemas.transaccion import TransaccionRead
 from app.services import presupuesto_service, presupuesto_sugerencias
+from app.services.cuotas_service import limpiar_desc_un_pago
 from app.services.presupuesto_sugerencias_reglas import linea_ritmo
 from app.services.consejos_reglas import m
 from app.services.uso_service import registrar_evento
@@ -247,6 +249,22 @@ def eliminar_presupuesto(
 ):
     presupuesto_service.eliminar_presupuesto(db, usuario.id, id)
     return {"detail": "Presupuesto eliminado."}
+
+@router.get("/{id}/transacciones", response_model=List[TransaccionRead])
+def obtener_transacciones_presupuesto(
+    id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    txs = presupuesto_service.listar_transacciones_presupuesto(db, usuario.id, id)
+    # Una compra en un pago no es una cuota: se ve con su nombre, sin "(Cuota 1/1)"
+    return [
+        TransaccionRead.model_validate(t).model_copy(
+            update={"descripcion": limpiar_desc_un_pago(t.descripcion)}
+        )
+        for t in txs
+    ]
+
 
 @router.get("/{id}/historial", response_model=List[PeriodoPresupuestoResponse])
 def obtener_historial(

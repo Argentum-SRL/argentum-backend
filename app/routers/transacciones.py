@@ -11,9 +11,26 @@ from app.core.database import get_db
 from app.models.usuario import Usuario, Moneda
 from app.core.constants import MAX_MONTO_INTEGRIDAD
 from app.models.transaccion import TipoTransaccion
-from app.schemas.transaccion import TransaccionCreate, TransaccionUpdate, TransaccionRead, ReintegroPayload, GastoParaVincular, QueEsEstaPlataPayload
-from app.services import transaccion_service, dolar_service, idempotencia_service, que_es_plata_service
-from app.utils.fecha import hoy_argentina
+from app.schemas.transaccion import (
+    EliminarCompraPayload,
+    GastoParaVincular,
+    PagoResumenRead,
+    PagosQueSobran,
+    QueEsEstaPlataPayload,
+    ReintegroPayload,
+    ReintegroResumenRead,
+    TransaccionCreate,
+    TransaccionRead,
+    TransaccionUpdate,
+)
+from app.services import (
+    compra_pagada_service,
+    dolar_service,
+    idempotencia_service,
+    pago_resumen_editar_service,
+    que_es_plata_service,
+    transaccion_service,
+)
 
 router = APIRouter(prefix="/transacciones", tags=["transacciones"])
 
@@ -85,18 +102,25 @@ def get_pendientes_ia(
 @router.get("/sugerencia-pesos")
 def sugerencia_pesos(
     monto_usd: Decimal = Query(..., gt=0),
+    con_percepcion: bool = Query(True),
+    fecha: Optional[date] = Query(None),
+    transaccion_id: Optional[UUID] = Query(None),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
     """
-    Sugerencia de cotización, percepción y monto en pesos para un gasto en dólares.
+    Sugerencia de cotización, percepción y monto en pesos para un gasto en dólares: con el cambio
+    del día elegido o, si se edita un movimiento sin cambiarle el día, con el de ese movimiento.
     """
-    sug = dolar_service.sugerir_pesos_para_usd(db, monto_usd, fecha=hoy_argentina())
+    sug = dolar_service.sugerir_pesos_del_movimiento(
+        db, current_user.id, monto_usd, fecha=fecha, transaccion_id=transaccion_id, con_percepcion=con_percepcion
+    )
     return {
         "cotizacion": float(sug["cotizacion"]) if sug["cotizacion"] is not None else None,
         "percepcion": sug["percepcion"],
         "monto_pesos": float(sug["monto_pesos"]) if sug["monto_pesos"] is not None else None,
         "cotizacion_tarjeta": float(sug["cotizacion_tarjeta"]) if sug["cotizacion_tarjeta"] is not None else None,
+        "origen": sug["origen"],
     }
 
 
@@ -162,6 +186,24 @@ def get_transaccion(
     return transaccion_service.obtener_transaccion(db, current_user.id, transaccion_id)
 
 
+@router.get("/{transaccion_id}/pago", response_model=PagoResumenRead)
+def get_pago_resumen(
+    transaccion_id: UUID,
+    monto_total: Optional[Decimal] = Query(None, gt=0, le=Decimal("9999999999999.99")),
+    moneda: Optional[Moneda] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve el total y la diferencia de un pago del resumen, o calcula cómo quedaría."""
+    return pago_resumen_editar_service.ver_pago(
+        db=db,
+        usuario_id=current_user.id,
+        transaccion_id=transaccion_id,
+        monto_total=monto_total,
+        moneda=moneda,
+    )
+
+
 @router.post("", response_model=TransaccionRead, status_code=status.HTTP_201_CREATED)
 def create_transaccion(
     request: Request,
@@ -195,6 +237,39 @@ def update_transaccion(
     Actualiza una transacción existente.
     """
     return transaccion_service.actualizar_transaccion(db, current_user.id, transaccion_id, data)
+
+
+@router.get("/{transaccion_id}/pagos-que-sobran", response_model=PagosQueSobran)
+def get_pagos_que_sobran(
+    transaccion_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devuelve los pagos del resumen que quedarían de más al borrar una compra."""
+    return compra_pagada_service.pagos_que_sobran(db, current_user.id, transaccion_id)
+
+
+@router.post("/{transaccion_id}/eliminar-compra", status_code=status.HTTP_200_OK)
+def eliminar_compra_con_pagos(
+    transaccion_id: UUID,
+    request: Request,
+    data: EliminarCompraPayload,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Borra una compra y ajusta los pagos del resumen que quedaron de más."""
+    cuerpo = data.model_dump(mode="json")
+    return idempotencia_service.ejecutar(
+        db=db,
+        request=request,
+        usuario_id=current_user.id,
+        cuerpo=cuerpo,
+        operar=lambda: compra_pagada_service.eliminar_compra(
+            db, current_user.id, transaccion_id, data, commit=False
+        ),
+        serializar=lambda n: {"pagos_corregidos": n},
+        codigo=status.HTTP_200_OK,
+    )
 
 
 @router.delete("/{transaccion_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -236,6 +311,23 @@ def confirmar_transaccion(
     return transaccion_service.confirmar_transaccion_ia(db, current_user.id, transaccion_id)
 
 
+@router.get("/{transaccion_id}/reintegro/resumen", response_model=ReintegroResumenRead)
+def obtener_resumen_reintegro(
+    transaccion_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """
+    Informa en qué resumen está o iría el reintegro de una compra con tarjeta.
+    """
+    from app.services import reintegro_service
+    return reintegro_service.opciones_resumen_reintegro(
+        db=db,
+        usuario_id=current_user.id,
+        transaccion_id=transaccion_id,
+    )
+
+
 @router.put("/{transaccion_id}/reintegro", response_model=TransaccionRead)
 def registrar_reintegro(
     transaccion_id: UUID,
@@ -254,6 +346,10 @@ def registrar_reintegro(
         monto=data.monto,
         recibido=data.recibido,
         fecha_recibido=data.fecha_recibido,
+        resumen=data.resumen,
+        destino=data.destino,
+        billetera_id=data.billetera_id,
+        monto_pesos=data.monto_pesos,
     )
 
 

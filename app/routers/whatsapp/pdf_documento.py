@@ -73,32 +73,94 @@ def leer_texto_pdf(pdf_bytes: bytes, max_paginas: int = 6) -> tuple[str | None, 
         return None, "PDF_ILEGIBLE"
 
 
+_MESES_ES: dict[str, int] = {
+    "enero": 1,
+    "ene": 1,
+    "febrero": 2,
+    "feb": 2,
+    "marzo": 3,
+    "mar": 3,
+    "abril": 4,
+    "abr": 4,
+    "mayo": 5,
+    "may": 5,
+    "junio": 6,
+    "jun": 6,
+    "julio": 7,
+    "jul": 7,
+    "agosto": 8,
+    "ago": 8,
+    "septiembre": 9,
+    "setiembre": 9,
+    "sep": 9,
+    "set": 9,
+    "octubre": 10,
+    "oct": 10,
+    "noviembre": 11,
+    "nov": 11,
+    "diciembre": 12,
+    "dic": 12,
+}
+
+
 def montos_en_texto(texto: str) -> set[Decimal]:
     """
-    Extrae del texto todos los importes con formato argentino:
-    (\\d{1,3}(\\.\\d{3})+|\\d+),\\d{2}
-    sin importar el $ ni los asteriscos de adelante.
+    Extrae del texto importes en formato argentino (con coma decimal) y enteros con
+    signo de moneda ($, ARS, USD, U$S, US$; sin decimales pegados).
     Retorna un set con los montos como Decimal.
     """
     if not texto:
         return set()
 
-    patron = re.compile(r'(?<![\d.])(?:(\d{1,3}(?:\.\d{3})+)|(\d+)),(\d{2})(?!\d)')
     montos: set[Decimal] = set()
 
-    for m in patron.finditer(texto):
+    # 1. Formato argentino: 15.000,50 o 15000,50
+    patron_ar = re.compile(r'(?<![\d.])(?:(\d{1,3}(?:\.\d{3})+)|(\d+)),(\d{2})(?!\d)')
+    for m in patron_ar.finditer(texto):
         miles_part = m.group(1)
         entero_simple = m.group(2)
         dec_part = m.group(3)
+        entero = miles_part.replace(".", "") if miles_part is not None else (entero_simple or "0")
+        try:
+            montos.add(Decimal(f"{entero}.{dec_part}"))
+        except (InvalidOperation, ValueError):
+            pass
 
-        if miles_part is not None:
-            entero = miles_part.replace(".", "")
+    # 2. Enteros con signo de moneda adelante: $ 15.000, $ 15,000, $ 15000 (sin decimales después)
+    patron_entero = re.compile(
+        r'(?:(?<![A-Za-z])(?:US\$|U\$S|ARS|USD)|\$)[ \t]*'
+        r'(?:(\d{1,3}(?:\.\d{3})+)|(\d{1,3}(?:,\d{3})+)|(\d+))(?!\d|[.,]\d)',
+        re.IGNORECASE,
+    )
+    for m in patron_entero.finditer(texto):
+        miles_punto = m.group(1)
+        miles_coma = m.group(2)
+        entero_simple = m.group(3)
+        if miles_punto is not None:
+            entero = miles_punto.replace(".", "")
+        elif miles_coma is not None:
+            entero = miles_coma.replace(",", "")
         else:
             entero = entero_simple or "0"
-
         try:
-            monto_dec = Decimal(f"{entero}.{dec_part}")
-            montos.add(monto_dec)
+            montos.add(Decimal(entero))
+        except (InvalidOperation, ValueError):
+            pass
+
+    return montos
+
+
+def montos_con_punto_en_texto(texto: str) -> set[Decimal]:
+    """Importes con punto decimal (1,234.56 y 1234.56): solo para verificar lo que leyó la IA."""
+    montos: set[Decimal] = set()
+    patron_punto = re.compile(r'(?<![\d.,])(?:(\d{1,3}(?:,\d{3})+)|(\d+))\.(\d{2})(?![\d.,])')
+    for m in patron_punto.finditer(texto):
+        miles_part = m.group(1)
+        entero_simple = m.group(2)
+        dec_part = m.group(3)
+        entero = miles_part.replace(",", "") if miles_part is not None else (entero_simple or "0")
+        try:
+            montos.add(Decimal(f"{entero}.{dec_part}"))
         except (InvalidOperation, ValueError):
             pass
 
@@ -107,48 +169,118 @@ def montos_en_texto(texto: str) -> set[Decimal]:
 
 def fechas_en_texto(texto: str) -> set[date]:
     """
-    Extrae del texto todas las fechas dd/mm/aaaa válidas.
+    Extrae del texto fechas válidas en formatos dd/mm/aaaa, dd/mm/aa (20aa),
+    aaaa-mm-dd y fechas con mes en español (entero o de tres letras).
     Retorna un set con las fechas como date.
     """
     if not texto:
         return set()
 
-    patron = re.compile(r'(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)')
     fechas: set[date] = set()
 
-    for m in patron.finditer(texto):
+    # 1. dd/mm/aaaa (con /, . o -)
+    patron_dmy4 = re.compile(r'(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)')
+    for m in patron_dmy4.finditer(texto):
         try:
-            dia = int(m.group(1))
-            mes = int(m.group(2))
-            anio = int(m.group(3))
-            d = date(anio, mes, dia)
-            fechas.add(d)
+            fechas.add(date(int(m.group(3)), int(m.group(2)), int(m.group(1))))
         except (ValueError, TypeError):
             pass
 
+    # 2. dd/mm/aa -> 20aa (con /, . o -)
+    patron_dmy2 = re.compile(r'(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{2})(?!\d)')
+    for m in patron_dmy2.finditer(texto):
+        try:
+            fechas.add(date(2000 + int(m.group(3)), int(m.group(2)), int(m.group(1))))
+        except (ValueError, TypeError):
+            pass
+
+    # 3. aaaa-mm-dd
+    patron_iso = re.compile(r'(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)')
+    for m in patron_iso.finditer(texto):
+        try:
+            fechas.add(date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
+        except (ValueError, TypeError):
+            pass
+
+    # 4. Mes en español: "12 de enero de 2026", "12 ene 2026", "12-ene-26"
+    meses_alt = "|".join(sorted(_MESES_ES.keys(), key=len, reverse=True))
+    patron_es = re.compile(
+        rf'(?<!\d)(\d{{1,2}})(?:\s+de\s+|\s*[-/]\s*|\s+)({meses_alt})\.?'
+        r'(?:\s+(?:de|del)\s+|\s*[-/]\s*|\s+)(\d{4}|\d{2})(?!\d)',
+        re.IGNORECASE,
+    )
+    for m in patron_es.finditer(texto):
+        try:
+            dia = int(m.group(1))
+            mes = _MESES_ES[m.group(2).lower()]
+            anio_raw = m.group(3)
+            anio = 2000 + int(anio_raw) if len(anio_raw) == 2 else int(anio_raw)
+            fechas.add(date(anio, mes, dia))
+        except (ValueError, TypeError, KeyError):
+            pass
+
     return fechas
+
+
+def _monto_en_texto_o_resta(
+    monto: Decimal | None,
+    montos_texto: set[Decimal],
+    total_doc: Decimal | None,
+    saldo_ant: Decimal | None,
+) -> bool:
+    """Verifica si el monto figura en el texto o coincide con total_documento - saldo_anterior."""
+    if monto is None:
+        return False
+    if any(monto == m_txt for m_txt in montos_texto):
+        return True
+    if (
+        total_doc is not None
+        and saldo_ant is not None
+        and any(total_doc == m_txt for m_txt in montos_texto)
+        and any(saldo_ant == m_txt for m_txt in montos_texto)
+        and (total_doc - saldo_ant) == monto
+    ):
+        return True
+    return False
 
 
 def verificar_extraccion_contra_texto(resultado: Any, texto: str) -> bool:
     """
     Verifica que la extracción corresponda fidedignamente al texto del PDF.
     Es verdadero solo si:
-    - todos los montos de movimientos y cuotas están en montos_en_texto;
+    - hay movimientos, rendimientos u omitidos;
+    - todos los montos de movimientos, rendimientos y cuotas están en montos_en_texto
+      (o coinciden con total_documento - saldo_anterior cuando ambos están en el texto);
     - el vencimiento y las fechas de las cuotas (si hay) están en fechas_en_texto.
     """
     if not resultado:
         return False
 
-    montos = montos_en_texto(texto)
+    montos = montos_en_texto(texto) | montos_con_punto_en_texto(texto)
     fechas = fechas_en_texto(texto)
 
-    movimientos = getattr(resultado, "movimientos", None)
-    if not movimientos:
+    movimientos = getattr(resultado, "movimientos", None) or []
+    rendimientos = getattr(resultado, "rendimientos", None) or []
+    omitidos = getattr(resultado, "omitidos", None) or []
+    if not movimientos and not rendimientos and not omitidos:
         return False
+
+    total_doc = getattr(resultado, "total_documento", None)
+    saldo_ant = getattr(resultado, "saldo_anterior", None)
 
     for mov in movimientos:
         monto = getattr(mov, "monto", None)
-        if monto is None or not any(monto == m_txt for m_txt in montos):
+        if not _monto_en_texto_o_resta(monto, montos, total_doc, saldo_ant):
+            return False
+
+    for rend in rendimientos:
+        r_monto = rend.get("monto") if isinstance(rend, dict) else getattr(rend, "monto", None)
+        if r_monto is not None and not isinstance(r_monto, Decimal):
+            try:
+                r_monto = Decimal(str(r_monto))
+            except (InvalidOperation, ValueError):
+                return False
+        if not _monto_en_texto_o_resta(r_monto, montos, None, None):
             return False
 
     vencimiento = getattr(resultado, "vencimiento", None)
@@ -189,7 +321,7 @@ def verificar_extraccion_contra_texto(resultado: Any, texto: str) -> bool:
             except (InvalidOperation, ValueError):
                 return False
 
-        if not any(c_monto == m_txt for m_txt in montos):
+        if not _monto_en_texto_o_resta(c_monto, montos, total_doc, saldo_ant):
             return False
 
     return True

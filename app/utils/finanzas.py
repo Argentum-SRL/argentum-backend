@@ -10,10 +10,9 @@ import unicodedata
 from app.models.usuario import Moneda
 from app.services.definiciones_service import (
     ContextoDefiniciones,
-    Naturaleza,
     es_espejo,
     es_gasto,
-    naturaleza,
+    es_gasto_por_compra,
 )
 
 
@@ -570,8 +569,7 @@ def clasificar_gastos(
     total_txs = total_transacciones_usuario if total_transacciones_usuario is not None else len(txs_todos)
     txs = [
         tx for tx in txs_todos
-        if es_gasto(tx, ctx)
-        and naturaleza(tx) is not Naturaleza.CUOTA_HIJA
+        if es_gasto_por_compra(tx, ctx)
         and not es_espejo(tx)
         # 7.1 T4: el costo de una cuota y el perdón de una deuda no son un hábito ni un fijo
         # (la cuota entera ya es un compromiso de deudas)

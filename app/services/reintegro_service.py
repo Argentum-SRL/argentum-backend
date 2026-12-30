@@ -14,20 +14,20 @@ D10. Aviso a los 30 días para compras pendientes de reintegro.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
-from typing import Optional
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from app.core.politica_notificaciones import aviso_activo
-from app.models.billetera import Billetera
+from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.cuota import Cuota
 from app.models.division import AnotacionDivision
-from app.models.grupo_cuotas import GrupoCuotas
+from app.models.grupo_cuotas import EstadoGrupoCuotas, GrupoCuotas
 from app.models.notificacion import NivelNotificacion, Notificacion, TipoNotificacion
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import (
@@ -37,21 +37,29 @@ from app.models.transaccion import (
     TipoTransaccion,
     Transaccion,
 )
-from app.services import calendario_tarjeta_service
+from app.models.usuario import Moneda
+from app.services import calendario_tarjeta_service, pesificacion_service
+from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.fila_manual_service import crear_fila_manual
 from app.services.notificacion_service import crear_notificacion
+from app.services.plazo_fijo_service import controlar_plazo_fijo, es_plazo_fijo
 from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_reintegro_pendiente
-from app.services.transaccion_de_grupo import TEXTO_REINTEGRO_DE_GRUPO, reintegro_repartido
+from app.services.transaccion_de_grupo import (
+    TEXTO_REINTEGRO_DE_GRUPO,
+    quitar_fila_marcada,
+    reintegro_repartido,
+)
 from app.services.transaccion_service import (
     _afecta_saldo,
     _queda_pendiente_por_fecha,
     _validar_moneda_coincide,
     eliminar_transaccion,
     obtener_transaccion,
-    quitar_fila_marcada,
 )
+from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
+from app.utils.formato import formatear_monto
 
 
 def tiene_pago_resumen_confirmado(db: Session, tarjeta_id: UUID, vencimiento: date) -> bool:
@@ -81,24 +89,20 @@ def _archivar_notificacion_reintegro(db: Session, usuario_id: UUID, transaccion_
         n.archivada = True
 
 
-def _validar_compra_para_reintegro(transaccion: Transaccion, monto: Decimal) -> None:
-    """Valida los requisitos previos para registrar o modificar un reintegro."""
-    if monto <= Decimal("0"):
-        raise HTTPException(status_code=400, detail="El reintegro tiene que ser mayor a cero.")
+def _es_gasto_reintegrable(transaccion: Transaccion) -> bool:
+    """Indica si la transacción corresponde a un gasto que admite reintegro."""
+    return (
+        transaccion.tipo == TipoTransaccion.EGRESO
+        and transaccion.pago_resumen_vencimiento is None
+        and transaccion.movimiento_meta_id is None
+        and transaccion.reintegro_de_id is None
+        and not transaccion.es_cuota_hija
+        and transaccion.rol_deuda is None  # 7.1 T4: la plata de una deuda se cambia en Deudas
+    )
 
-    # Solo un gasto puede tener reintegro (excluye ingresos, pagos de resumen, metas, espejos,
-    # cuotas hijas y transacciones de una deuda)
-    if (
-        transaccion.tipo != TipoTransaccion.EGRESO
-        or transaccion.pago_resumen_vencimiento is not None
-        or transaccion.movimiento_meta_id is not None
-        or transaccion.reintegro_de_id is not None
-        or transaccion.es_cuota_hija
-        or transaccion.rol_deuda is not None  # 7.1 T4: la plata de una deuda se cambia en Deudas
-    ):
-        raise HTTPException(status_code=400, detail="Solo un gasto puede tener reintegro.")
 
-    # Contra el monto total de la compra menos partes vinculadas; en cuotas, el del padre
+def _disponible_sin_partes(transaccion: Transaccion) -> Decimal:
+    """Monto de la compra menos lo que otro devolvió como su parte."""
     suma_partes = Decimal("0")
     if getattr(transaccion, "espejos_reintegro", None):
         for e in transaccion.espejos_reintegro:
@@ -110,8 +114,21 @@ def _validar_compra_para_reintegro(transaccion: Transaccion, monto: Decimal) -> 
                 continue
             if getattr(e, "tipo_espejo", None) == "parte" and not getattr(e, "es_cuota_hija", False):
                 suma_partes += abs(Decimal(str(e.monto)))
-    monto_disponible = transaccion.monto - suma_partes
-    if monto > monto_disponible:
+    return Decimal(str(transaccion.monto)) - suma_partes
+
+
+def _validar_compra_para_reintegro(transaccion: Transaccion, monto: Decimal) -> None:
+    """Valida los requisitos previos para registrar o modificar un reintegro."""
+    if monto <= Decimal("0"):
+        raise HTTPException(status_code=400, detail="El reintegro tiene que ser mayor a cero.")
+
+    # Solo un gasto puede tener reintegro (excluye ingresos, pagos de resumen, metas, espejos,
+    # cuotas hijas y transacciones de una deuda)
+    if not _es_gasto_reintegrable(transaccion):
+        raise HTTPException(status_code=400, detail="Solo un gasto puede tener reintegro.")
+
+    # Contra el monto total de la compra menos partes vinculadas; en cuotas, el del padre
+    if monto > _disponible_sin_partes(transaccion):
         raise HTTPException(status_code=400, detail="El reintegro no puede ser mayor que la compra.")
 
 
@@ -220,15 +237,438 @@ def reajustar_otras_compras(db: Session, anot: Optional[AnotacionDivision]) -> N
         ajustar_reintegro_de_mas(db, otra)
 
 
+def _pago_resumen_valido(pago: Transaccion | None, tarjeta_id: UUID | None) -> bool:
+    """Verifica si la transacción corresponde a un pago de resumen confirmado de la tarjeta."""
+    if pago is None or tarjeta_id is None:
+        return False
+    return (
+        pago.tarjeta_id == tarjeta_id
+        and pago.pago_resumen_vencimiento is not None
+        and pago.estado_verificacion in (EstadoVerificacionTransaccion.CONFIRMADA, None)
+    )
+
+
+def recordar_resumen_pagado(db: Session, espejo: Transaccion) -> None:
+    """
+    Antes de borrar un reintegro con tarjeta, guarda en la compra el pago de resumen
+    que ya lo descontó si su cuota estaba pagada con transaccion_pago_id.
+    """
+    if espejo.reintegro_de_id is None or espejo.tipo_espejo == "parte":
+        return
+
+    grupo_id = espejo.grupo_cuotas_id
+    if grupo_id is None and espejo.es_padre_cuotas:
+        grupo_id = db.execute(
+            select(GrupoCuotas.id).where(GrupoCuotas.transaccion_padre_id == espejo.id)
+        ).scalar_one_or_none()
+    if grupo_id is None:
+        return
+
+    cuota = db.execute(
+        select(Cuota).where(Cuota.grupo_id == grupo_id)
+    ).scalars().first()
+    if cuota is None or not cuota.pagada or cuota.transaccion_pago_id is None:
+        return
+
+    compra = db.get(Transaccion, espejo.reintegro_de_id)
+    if compra is not None:
+        compra.reintegro_pago_id = cuota.transaccion_pago_id
+        compra.reintegro_resumen = "pagado"
+        compra.reintegro_vencimiento = cuota.fecha_vencimiento
+
+
+def olvidar_pago_borrado(db: Session, pago_id: UUID) -> None:
+    """Al borrar un pago del resumen, saca su recuerdo de las compras que lo tenían."""
+    db.execute(
+        update(Transaccion)
+        .where(Transaccion.reintegro_pago_id == pago_id)
+        .values(reintegro_pago_id=None, reintegro_resumen=None, reintegro_vencimiento=None)
+    )
+
+
+def _situacion_reintegro(
+    db: Session,
+    compra: Transaccion,
+) -> tuple[Transaccion | None, date | None, Literal["pagado", "siguiente"] | None]:
+    """
+    Devuelve (pago_que_lo_desconto, vencimiento_en_lo_pagado, donde) para una compra con tarjeta.
+    donde indica dónde está o iría sin elegir: 'pagado', 'siguiente' o None.
+    """
+    if compra.metodo_pago != MetodoPago.CREDITO or not compra.tarjeta_id:
+        return None, None, None
+
+    # 1. Si hoy hay reintegro recibido y su cuota está pagada con transaccion_pago_id
+    cuota_actual = db.execute(
+        select(Cuota)
+        .join(Transaccion, Cuota.transaccion_id == Transaccion.id)
+        .where(
+            Transaccion.reintegro_de_id == compra.id,
+            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+        )
+    ).scalars().first()
+    if cuota_actual is not None and cuota_actual.pagada and cuota_actual.transaccion_pago_id is not None:
+        pago = db.get(Transaccion, cuota_actual.transaccion_pago_id)
+        if _pago_resumen_valido(pago, compra.tarjeta_id):
+            return pago, cuota_actual.fecha_vencimiento, "pagado"
+
+    # 2. Si no, revisar el pago recordado en la compra
+    if compra.reintegro_pago_id is not None:
+        pago = db.get(Transaccion, compra.reintegro_pago_id)
+        if _pago_resumen_valido(pago, compra.tarjeta_id):
+            donde = (
+                compra.reintegro_resumen
+                if compra.reintegro_resumen in ("pagado", "siguiente")
+                else None
+            )
+            return pago, compra.reintegro_vencimiento or pago.pago_resumen_vencimiento, donde
+
+    return None, None, None
+
+
+def _proximo_vencimiento_reintegro(
+    db: Session,
+    tarjeta: TarjetaCredito,
+    fecha_ref: date,
+    vencimiento_pagado: date | None = None,
+) -> date:
+    """Busca el primer vencimiento sin pago confirmado y posterior al pago de la situación, si hay."""
+    cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(tarjeta, fecha_ref)
+    while tiene_pago_resumen_confirmado(db, tarjeta.id, vencimiento) or (
+        vencimiento_pagado is not None and vencimiento <= vencimiento_pagado
+    ):
+        cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(
+            tarjeta, cierre + timedelta(days=1)
+        )
+    return vencimiento
+
+
+def destino_recordado(
+    db: Session,
+    usuario_id: UUID,
+    tarjeta_id: UUID,
+) -> tuple[Literal["resumen", "cuenta"], Billetera | None]:
+    """Destino del último reintegro recibido de una compra con esa tarjeta."""
+    Compra = aliased(Transaccion)
+    ultimo = (
+        db.execute(
+            select(Transaccion)
+            .join(Compra, Transaccion.reintegro_de_id == Compra.id)
+            .where(
+                Transaccion.usuario_id == usuario_id,
+                or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+                Transaccion.es_cuota_hija.is_(False),
+                Compra.tarjeta_id == tarjeta_id,
+                Compra.metodo_pago == MetodoPago.CREDITO,
+            )
+            .order_by(Transaccion.fecha_creacion.desc())
+            .limit(1)
+        )
+        .scalars()
+        .first()
+    )
+    if ultimo is None or ultimo.metodo_pago == MetodoPago.CREDITO:
+        return "resumen", None
+    cuenta = db.get(Billetera, ultimo.billetera_id) if ultimo.billetera_id else None
+    if (
+        cuenta is None
+        or cuenta.usuario_id != usuario_id
+        or cuenta.estado != EstadoBilletera.ACTIVA
+        or es_billetera_de_inversion(cuenta)
+        or es_plazo_fijo(cuenta)
+    ):
+        return "resumen", None
+    return "cuenta", cuenta
+
+
+def _crear_espejo_en_cuenta(
+    db: Session,
+    usuario_id: UUID,
+    compra: Transaccion,
+    monto: Decimal,
+    fecha_llegada: date,
+    billetera_id: UUID,
+    metodo_pago: MetodoPago,
+    tarjeta_id: UUID | None,
+    moneda: Moneda | None = None,
+) -> Transaccion:
+    """Crea el espejo simple de un reintegro que entra en una cuenta y mueve su saldo."""
+    espejo = Transaccion(
+        usuario_id=usuario_id,
+        tipo=TipoTransaccion.EGRESO,
+        monto=-monto,
+        moneda=moneda or compra.moneda,
+        fecha=fecha_llegada,
+        descripcion=f"Reintegro: {compra.descripcion}".strip(),
+        categoria_id=compra.categoria_id,
+        subcategoria_id=compra.subcategoria_id,
+        metodo_pago=metodo_pago,
+        billetera_id=billetera_id,
+        tarjeta_id=tarjeta_id,
+        origen=OrigenTransaccion.MANUAL,
+        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
+        es_padre_cuotas=False,
+        es_cuota_hija=False,
+        reintegro_de_id=compra.id,
+        tipo_espejo="reintegro",
+        presupuesto_id=getattr(compra, "presupuesto_id", None),
+        excluir_presupuestos=bool(getattr(compra, "excluir_presupuestos", False)),
+    )
+    espejo.saldo_aplicado = not _queda_pendiente_por_fecha(espejo)
+    db.add(espejo)
+    db.flush()
+
+    if _afecta_saldo(espejo):
+        billetera = db.get(Billetera, espejo.billetera_id)
+        if billetera:
+            _validar_moneda_coincide(espejo.moneda, billetera)
+            impacto = espejo.monto if espejo.tipo == TipoTransaccion.INGRESO else -espejo.monto
+            aplicar_impacto_saldo(billetera, impacto, espejo.fecha)
+
+    from app.services import presupuesto_service
+    presupuesto_service.registrar_impacto_presupuesto(
+        db, espejo, revertir=False, commit=False
+    )
+    return espejo
+
+
+def opciones_resumen_reintegro(
+    db: Session,
+    usuario_id: UUID,
+    transaccion_id: UUID,
+) -> dict[str, Literal["pagado", "siguiente", "resumen", "cuenta"] | date | UUID | None]:
+    """Devuelve en qué resumen o cuenta está o iría el reintegro de una compra con tarjeta."""
+    compra = obtener_transaccion(db, usuario_id, transaccion_id)
+    es_credito = compra.metodo_pago == MetodoPago.CREDITO and compra.tarjeta_id is not None
+
+    espejo_padre = None
+    destino_out: Literal["resumen", "cuenta"] | None = None
+    billetera_out: UUID | None = None
+    if es_credito:
+        espejo_padre = db.execute(
+            select(Transaccion).where(
+                Transaccion.reintegro_de_id == compra.id,
+                or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+                Transaccion.es_cuota_hija.is_(False),
+            )
+        ).scalars().first()
+        if espejo_padre is not None:
+            if espejo_padre.metodo_pago != MetodoPago.CREDITO:
+                destino_out = "cuenta"
+                billetera_out = espejo_padre.billetera_id
+            else:
+                destino_out = "resumen"
+                billetera_out = None
+        else:
+            dest_rec, cuenta_rec = destino_recordado(db, usuario_id, compra.tarjeta_id)
+            cuenta_compatible = cuenta_rec is not None and (
+                cuenta_rec.moneda == compra.moneda
+                or (compra.moneda == Moneda.USD and cuenta_rec.moneda == Moneda.ARS)
+            )
+            if dest_rec == "cuenta" and cuenta_compatible:
+                destino_out = "cuenta"
+                billetera_out = cuenta_rec.id
+            else:
+                destino_out = "resumen"
+                billetera_out = None
+
+    pago, venc_pagado, donde = _situacion_reintegro(db, compra)
+    if pago is None:
+        return {
+            "donde": None,
+            "vencimiento_pagado": None,
+            "vencimiento_siguiente": None,
+            "destino": destino_out,
+            "billetera_id": billetera_out,
+        }
+
+    tarjeta = db.get(TarjetaCredito, compra.tarjeta_id)
+    if tarjeta is None:
+        return {
+            "donde": None,
+            "vencimiento_pagado": None,
+            "vencimiento_siguiente": None,
+            "destino": destino_out,
+            "billetera_id": billetera_out,
+        }
+
+    fecha_ref = espejo_padre.fecha if espejo_padre is not None else hoy_argentina()
+    venc_siguiente = _proximo_vencimiento_reintegro(
+        db,
+        tarjeta,
+        fecha_ref,
+        pago.pago_resumen_vencimiento,
+    )
+    return {
+        "donde": donde,
+        "vencimiento_pagado": venc_pagado,
+        "vencimiento_siguiente": venc_siguiente,
+        "destino": destino_out,
+        "billetera_id": billetera_out,
+    }
+
+
+def _grupo_de_compra(db: Session, compra: Transaccion) -> GrupoCuotas | None:
+    """Devuelve el grupo de cuotas de una compra, si corresponde."""
+    if compra.grupo_cuotas_id is not None:
+        return db.get(GrupoCuotas, compra.grupo_cuotas_id)
+    if compra.es_padre_cuotas:
+        return db.execute(
+            select(GrupoCuotas).where(GrupoCuotas.transaccion_padre_id == compra.id)
+        ).scalar_one_or_none()
+    return None
+
+
+def _monto_pagado_grupo(db: Session, grupo: GrupoCuotas) -> Decimal:
+    """Suma el monto efectivo de las cuotas ya pagadas de un grupo."""
+    cuotas = db.execute(
+        select(Cuota).where(Cuota.grupo_id == grupo.id, Cuota.pagada == True)
+    ).scalars().all()
+    return sum((monto_efectivo_cuota(c) for c in cuotas), Decimal("0"))
+
+
+def limitar_reintegro_a_lo_pagado(
+    db: Session,
+    compra: Transaccion,
+    pagado: Decimal,
+) -> None:
+    """
+    Al cancelar una compra en cuotas con alguna pagada, recorta el reintegro pendiente o con
+    tarjeta sin pagar para que no supere lo pagado. Nunca hace commit.
+    """
+    espejos = db.execute(
+        select(Transaccion).where(
+            Transaccion.reintegro_de_id == compra.id,
+            or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+            Transaccion.es_cuota_hija.is_(False),
+        )
+    ).scalars().all()
+
+    if not espejos:
+        if compra.reintegro_esperado is not None and compra.reintegro_esperado > pagado:
+            compra.reintegro_esperado = pagado
+            db.flush()
+        return
+
+    modificado = False
+    for espejo in espejos:
+        if not espejo.es_padre_cuotas:
+            continue
+        grupo = _grupo_de_compra(db, espejo)
+        if grupo is None:
+            continue
+        cuota = db.execute(
+            select(Cuota).where(Cuota.grupo_id == grupo.id)
+        ).scalars().first()
+        if cuota is None or cuota.pagada:
+            continue
+        if abs(Decimal(str(espejo.monto))) <= pagado:
+            continue
+        neg = -pagado
+        espejo.monto = neg
+        grupo.monto_total = neg
+        grupo.total_financiado = neg
+        cuota.monto_proyectado = neg
+        cuota.monto_real = None  # sin pagar: vale el proyectado
+        hija = db.get(Transaccion, cuota.transaccion_id) if cuota.transaccion_id else None
+        if hija is not None:
+            hija.monto = neg
+        compra.reintegro_esperado = pagado
+        modificado = True
+
+    if modificado:
+        db.flush()
+
+
+def _dolares_de_los_pesos(
+    db: Session,
+    compra: Transaccion,
+    pesos: Decimal,
+    fecha: date,
+) -> Decimal:
+    """Calcula el equivalente en dólares de un reintegro recibido en pesos."""
+    grupo = _grupo_de_compra(db, compra)
+    hijas: list[Transaccion] = []
+    if grupo is not None:
+        hijas = (
+            db.execute(
+                select(Transaccion).where(
+                    Transaccion.grupo_cuotas_id == grupo.id,
+                    Transaccion.es_cuota_hija.is_(True),
+                    Transaccion.reintegro_de_id.is_(None),
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    hijas_pesos = [
+        h
+        for h in hijas
+        if h.moneda == Moneda.ARS
+        and h.moneda_original == Moneda.USD
+        and h.monto_original is not None
+        and Decimal(str(h.monto_original)) > Decimal("0")
+        and Decimal(str(h.monto)) > Decimal("0")
+    ]
+    todas_en_pesos = bool(hijas) and len(hijas_pesos) == len(hijas)
+
+    if hijas_pesos:
+        suma_pesos = sum((Decimal(str(h.monto)) for h in hijas_pesos), Decimal("0"))
+        suma_usd = sum((Decimal(str(h.monto_original)) for h in hijas_pesos), Decimal("0"))
+        if todas_en_pesos and pesos > suma_pesos:
+            raise HTTPException(
+                status_code=400,
+                detail="El reintegro no puede ser mayor que la compra.",
+            )
+        equivalente = (pesos * suma_usd / suma_pesos).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    else:
+        cot = pesificacion_service.cotizacion_mas_cercana(db, fecha)
+        if cot is None or cot <= Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail="No se pudo calcular ese reintegro. Probá de nuevo más tarde.",
+            )
+        tarjeta = db.get(TarjetaCredito, compra.tarjeta_id) if compra.tarjeta_id else None
+        percep = (
+            getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
+            if tarjeta is not None
+            else Decimal("30.00")
+        )
+        valor = cot * (Decimal("1") + Decimal(str(percep)) / Decimal("100"))
+        equivalente = (pesos / valor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    if equivalente < Decimal("0.01"):
+        equivalente = Decimal("0.01")
+
+    if not todas_en_pesos:
+        disponible = _disponible_sin_partes(compra)
+        if equivalente > disponible:
+            if disponible > Decimal("0") and equivalente <= disponible * Decimal("1.5"):
+                equivalente = disponible
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="El reintegro no puede ser mayor que la compra.",
+                )
+
+    return equivalente
+
+
 def registrar_o_actualizar_reintegro(
     db: Session,
     usuario_id: UUID,
     transaccion_id: UUID,
-    monto: Decimal,
+    monto: Decimal | None,
     recibido: bool,
     fecha_recibido: Optional[date] = None,
     commit: bool = True,
     desde_grupo: bool = False,  # lo pasa la división de gastos, que cambia también el reparto
+    resumen: Literal["pagado", "siguiente"] | None = None,
+    destino: Literal["resumen", "cuenta"] | None = None,
+    billetera_id: UUID | None = None,
+    monto_pesos: Decimal | None = None,
 ) -> Transaccion:
     """
     Registra o actualiza el reintegro de una transacción de gasto.
@@ -237,7 +677,145 @@ def registrar_o_actualizar_reintegro(
     compra = obtener_transaccion(db, usuario_id, transaccion_id)
     if not desde_grupo and reintegro_repartido(db, compra):
         raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
+    es_credito = compra.metodo_pago == MetodoPago.CREDITO and compra.tarjeta_id is not None
+    pago_situacion: Transaccion | None = None
+    venc_pagado: date | None = None
+    donde_situacion: Literal["pagado", "siguiente"] | None = None
+    destino_efectivo: Literal["resumen", "cuenta"] = "resumen"
+    billetera_destino: Billetera | None = None
+    espejo_actual: Transaccion | None = None
+    pesos_reintegro: Decimal | None = None
+
+    if recibido and es_credito:
+        espejo_actual = db.execute(
+            select(Transaccion).where(
+                Transaccion.reintegro_de_id == compra.id,
+                or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+                Transaccion.es_cuota_hija.is_(False),
+            )
+        ).scalars().first()
+        if destino is not None:
+            destino_efectivo = destino
+        elif espejo_actual is not None and espejo_actual.metodo_pago != MetodoPago.CREDITO:
+            destino_efectivo = "cuenta"
+        else:
+            destino_efectivo = "resumen"
+
+        if destino_efectivo == "cuenta":
+            b_id_elegida = billetera_id
+            if (
+                b_id_elegida is None
+                and espejo_actual is not None
+                and espejo_actual.metodo_pago != MetodoPago.CREDITO
+            ):
+                b_id_elegida = espejo_actual.billetera_id
+            billetera_destino = (
+                db.get(Billetera, b_id_elegida) if b_id_elegida is not None else None
+            )
+
+    if (
+        recibido
+        and es_credito
+        and _es_gasto_reintegrable(compra)
+        and compra.moneda == Moneda.USD
+        and destino_efectivo == "cuenta"
+        and billetera_destino is not None
+        and billetera_destino.usuario_id == usuario_id
+        and billetera_destino.estado == EstadoBilletera.ACTIVA
+        and not es_plazo_fijo(billetera_destino)
+        and not es_billetera_de_inversion(billetera_destino)
+        and billetera_destino.moneda == Moneda.ARS
+    ):
+        if monto_pesos is not None:
+            pesos_reintegro = Decimal(str(monto_pesos))
+        elif (
+            espejo_actual is not None
+            and espejo_actual.moneda == Moneda.ARS
+            and compra.reintegro_esperado is not None
+            and monto is not None
+            and Decimal(str(monto)) == Decimal(str(compra.reintegro_esperado))
+        ):
+            pesos_reintegro = abs(Decimal(str(espejo_actual.monto)))
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Decinos cuántos pesos te devolvieron.",
+            )
+        if pesos_reintegro <= Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail="El reintegro tiene que ser mayor a cero.",
+            )
+        pesos_reintegro = pesos_reintegro.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if pesos_reintegro <= Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail="El reintegro tiene que ser mayor a cero.",
+            )
+        monto = _dolares_de_los_pesos(
+            db, compra, pesos_reintegro, fecha_recibido or hoy_argentina()
+        )
+
+    if monto is None:
+        raise HTTPException(status_code=400, detail="Ingresá el monto del reintegro.")
     _validar_compra_para_reintegro(compra, monto)
+
+    grupo_compra = _grupo_de_compra(db, compra)
+    if grupo_compra is not None and grupo_compra.estado == EstadoGrupoCuotas.CANCELADO:
+        pagado = _monto_pagado_grupo(db, grupo_compra)
+        if monto > pagado:
+            pago_previo = _situacion_reintegro(db, compra)[0]
+            espejo_previo = espejo_actual if (recibido and es_credito) else db.execute(
+                select(Transaccion).where(
+                    Transaccion.reintegro_de_id == compra.id,
+                    or_(Transaccion.tipo_espejo == "reintegro", Transaccion.tipo_espejo.is_(None)),
+                    Transaccion.es_cuota_hija.is_(False),
+                )
+            ).scalars().first()
+            if espejo_previo is not None and espejo_previo.moneda != compra.moneda:
+                monto_previo = compra.reintegro_esperado
+            elif espejo_previo is not None:
+                monto_previo = abs(Decimal(str(espejo_previo.monto)))
+            else:
+                monto_previo = compra.reintegro_esperado
+            if pago_previo is None or monto_previo is None or monto > monto_previo:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "El reintegro no puede ser mayor que lo que pagaste de esta compra "
+                        f"({formatear_monto(pagado, compra.moneda)})."
+                    ),
+                )
+
+    if recibido and es_credito:
+        if destino_efectivo == "cuenta":
+            if (
+                billetera_destino is None
+                or billetera_destino.usuario_id != usuario_id
+                or billetera_destino.estado != EstadoBilletera.ACTIVA
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Elegí a qué cuenta entró el reintegro.",
+                )
+            controlar_plazo_fijo(billetera_destino)
+            if es_billetera_de_inversion(billetera_destino):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Elegí a qué cuenta entró el reintegro.",
+                )
+            if compra.moneda == Moneda.ARS and billetera_destino.moneda != Moneda.ARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Elegí una cuenta en pesos.",
+                )
+        else:
+            pago_situacion, venc_pagado, donde_situacion = _situacion_reintegro(db, compra)
+            if resumen == "pagado" and pago_situacion is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Ese reintegro no estaba en un resumen pagado.",
+                )
 
     # 1. Borrar espejo anterior si ya existía (solo espejos tipo 'reintegro')
     espejos_existentes = db.execute(
@@ -258,14 +836,27 @@ def registrar_o_actualizar_reintegro(
     if recibido:
         f_llegada = fecha_recibido or hoy_argentina()
 
-        if compra.metodo_pago == MetodoPago.CREDITO and compra.tarjeta_id:
+        if es_credito and destino_efectivo == "resumen":
             # D5. Con crédito: padre + GrupoCuotas de 1 cuota + cuota hija NEGATIVA
             tarjeta = db.get(TarjetaCredito, compra.tarjeta_id)
-            cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(tarjeta, f_llegada)
-            while tiene_pago_resumen_confirmado(db, tarjeta.id, vencimiento):
-                cierre, vencimiento = calendario_tarjeta_service.resumen_de_compra(
-                    tarjeta, cierre + timedelta(days=1)
+            va_al_pagado = pago_situacion is not None and (
+                resumen == "pagado" or (resumen is None and donde_situacion == "pagado")
+            )
+            if va_al_pagado:
+                vencimiento = venc_pagado
+                fecha_hija = vencimiento
+                cuota_pagada = True
+                pago_cuota_id = pago_situacion.id
+            else:
+                vencimiento = _proximo_vencimiento_reintegro(
+                    db,
+                    tarjeta,
+                    f_llegada,
+                    pago_situacion.pago_resumen_vencimiento if pago_situacion is not None else None,
                 )
+                fecha_hija = vencimiento
+                cuota_pagada = False
+                pago_cuota_id = None
 
             espejo_padre = Transaccion(
                 usuario_id=usuario_id,
@@ -285,6 +876,8 @@ def registrar_o_actualizar_reintegro(
                 es_cuota_hija=False,
                 reintegro_de_id=compra.id,
                 tipo_espejo="reintegro",
+                presupuesto_id=getattr(compra, "presupuesto_id", None),
+                excluir_presupuestos=bool(getattr(compra, "excluir_presupuestos", False)),
             )
             espejo_padre.saldo_aplicado = not _queda_pendiente_por_fecha(espejo_padre)
             db.add(espejo_padre)
@@ -313,7 +906,7 @@ def registrar_o_actualizar_reintegro(
                 tipo=TipoTransaccion.EGRESO,
                 monto=-monto,
                 moneda=compra.moneda,
-                fecha=vencimiento,
+                fecha=fecha_hija,
                 descripcion=espejo_padre.descripcion,
                 categoria_id=compra.categoria_id,
                 subcategoria_id=compra.subcategoria_id,
@@ -327,6 +920,8 @@ def registrar_o_actualizar_reintegro(
                 grupo_cuotas_id=grupo.id,
                 reintegro_de_id=compra.id,
                 tipo_espejo="reintegro",
+                presupuesto_id=getattr(compra, "presupuesto_id", None),
+                excluir_presupuestos=bool(getattr(compra, "excluir_presupuestos", False)),
             )
             hija.saldo_aplicado = not _queda_pendiente_por_fecha(hija)
             db.add(hija)
@@ -338,46 +933,58 @@ def registrar_o_actualizar_reintegro(
                 numero_cuota=1,
                 monto_proyectado=-monto,
                 fecha_vencimiento=vencimiento,
-                pagada=False,
+                pagada=cuota_pagada,
+                transaccion_pago_id=pago_cuota_id,
             )
             db.add(cuota_reg)
             db.flush()
 
-        else:
-            # D4. Sin crédito: débito, efectivo, transferencia, etc.
-            espejo = Transaccion(
-                usuario_id=usuario_id,
-                tipo=TipoTransaccion.EGRESO,
-                monto=-monto,
-                moneda=compra.moneda,
-                fecha=f_llegada,
-                descripcion=f"Reintegro: {compra.descripcion}".strip(),
-                categoria_id=compra.categoria_id,
-                subcategoria_id=compra.subcategoria_id,
-                metodo_pago=compra.metodo_pago,
-                billetera_id=compra.billetera_id,
-                tarjeta_id=compra.tarjeta_id,
-                origen=OrigenTransaccion.MANUAL,
-                estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
-                es_padre_cuotas=False,
-                es_cuota_hija=False,
-                reintegro_de_id=compra.id,
-                tipo_espejo="reintegro",
-            )
-            espejo.saldo_aplicado = not _queda_pendiente_por_fecha(espejo)
-            db.add(espejo)
-            db.flush()
-
-            if _afecta_saldo(espejo):
-                billetera = db.get(Billetera, espejo.billetera_id)
-                if billetera:
-                    _validar_moneda_coincide(espejo.moneda, billetera)
-                    impacto = espejo.monto if espejo.tipo == TipoTransaccion.INGRESO else -espejo.monto
-                    aplicar_impacto_saldo(billetera, impacto, espejo.fecha)
+            if va_al_pagado and pago_cuota_id is not None:
+                from app.services import fecha_pago_tarjeta_service
+                fecha_pago_tarjeta_service.fechar_lo_pagado(db, {pago_cuota_id})
 
             from app.services import presupuesto_service
             presupuesto_service.registrar_impacto_presupuesto(
-                db, espejo, revertir=False, commit=False
+                db, hija, revertir=False, commit=False
+            )
+            if pago_situacion is not None:
+                compra.reintegro_pago_id = pago_situacion.id
+                compra.reintegro_resumen = "pagado" if va_al_pagado else "siguiente"
+                compra.reintegro_vencimiento = venc_pagado
+            else:
+                compra.reintegro_pago_id = None
+                compra.reintegro_resumen = None
+                compra.reintegro_vencimiento = None
+
+        elif es_credito and destino_efectivo == "cuenta":
+            metodo_cuenta = (
+                MetodoPago.EFECTIVO
+                if billetera_destino.es_efectivo
+                else MetodoPago.TRANSFERENCIA
+            )
+            _crear_espejo_en_cuenta(
+                db=db,
+                usuario_id=usuario_id,
+                compra=compra,
+                monto=pesos_reintegro if pesos_reintegro is not None else monto,
+                fecha_llegada=f_llegada,
+                billetera_id=billetera_destino.id,
+                metodo_pago=metodo_cuenta,
+                tarjeta_id=None,
+                moneda=Moneda.ARS if pesos_reintegro is not None else None,
+            )
+
+        else:
+            # D4. Sin crédito: débito, efectivo, transferencia, etc.
+            _crear_espejo_en_cuenta(
+                db=db,
+                usuario_id=usuario_id,
+                compra=compra,
+                monto=monto,
+                fecha_llegada=f_llegada,
+                billetera_id=compra.billetera_id,
+                metodo_pago=compra.metodo_pago,
+                tarjeta_id=compra.tarjeta_id,
             )
 
         # Si pasa a recibido, archivar notificación previa si existía

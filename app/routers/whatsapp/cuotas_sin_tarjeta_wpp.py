@@ -31,7 +31,7 @@ from app.routers.whatsapp.parsers import (
     _resolver_y_validar_fecha,
 )
 from app.routers.whatsapp.precio_contado_lote import _extraer_precio_contado
-from app.routers.whatsapp.propuestas import _resolver_cat_display_wpp
+from app.routers.whatsapp.propuestas import _resolver_cat_display_wpp, fecha_y_aviso_propuesta
 from app.routers.whatsapp.resolvers_cascada import (
     _buscar_billetera_en_texto,
     _generar_menu_billeteras,
@@ -119,18 +119,21 @@ def primer_vencimiento(fecha_compra: date) -> date:
     return fecha_compra + relativedelta(months=1)
 
 
-def texto_propuesta(cat: str, cuenta: str, cant: int, cuota, total, moneda, primer_v: date) -> str:
+def texto_propuesta(cat: str, cuenta: str, cant: int, cuota, total, moneda, primer_v: date,
+                    f_corta: str = "", aviso_fecha: str = "") -> str:
     """Propuesta (familia D5b de REGLAS_TEXTOS_WHATSAPP.md)."""
     venc = primer_v.strftime("%d/%m")
     if cant > 1:
+        f_disp = f", {f_corta}" if f_corta else ""
         return (
-            f"{cant} cuotas de {formatear_monto(float(cuota), moneda)} en {cat} desde {cuenta} "
-            f"({formatear_monto(float(total), moneda)}).\n"
+            f"{aviso_fecha}{cant} cuotas de {formatear_monto(float(cuota), moneda)} en {cat} desde {cuenta} "
+            f"({formatear_monto(float(total), moneda)}{f_disp}).\n"
             f"Sin tarjeta: la primera sale sola el {venc}. ¿Las anoto?"
         )
     total_fmt = formatear_monto(float(total), moneda, con_decimales=False)
+    f_disp = f" ({f_corta})" if f_corta else ""
     return (
-        f"{total_fmt} en {cat} desde {cuenta}, en un pago.\n"
+        f"{aviso_fecha}{total_fmt} en {cat} desde {cuenta}, en un pago{f_disp}.\n"
         f"Sin tarjeta: sale solo el {venc}. ¿Lo anoto?"
     )
 
@@ -157,7 +160,7 @@ def _limpiar_tarjeta(ent: dict) -> None:
         ent.pop(k, None)
 
 
-def _proponer(ent: dict, cuenta: Billetera, db: Session, usuario_id: UUID) -> str:
+def proponer(ent: dict, cuenta: Billetera, db: Session, usuario_id: UUID) -> str:
     """Completa las entidades con la cuenta elegida y arma la propuesta."""
     fecha_obj, _ = _resolver_y_validar_fecha(ent.get("fecha"))
     primer_v = primer_vencimiento(fecha_obj)
@@ -172,7 +175,7 @@ def _proponer(ent: dict, cuenta: Billetera, db: Session, usuario_id: UUID) -> st
     cat = _resolver_cat_display_wpp(ent.get("categoria"), db, usuario_id)
     return texto_propuesta(
         cat, nombre_wpp(cuenta), int(ent["cantidad_cuotas"]), ent["monto_cuota"],
-        ent["monto_total"], cuenta.moneda, primer_v,
+        ent["monto_total"], cuenta.moneda, primer_v, *fecha_y_aviso_propuesta(ent),
     )
 
 
@@ -222,7 +225,7 @@ def resolver(ctx, entidades: dict) -> None:
         res.update(intent="slot_filling", slot_filling=True, datos_faltantes=["cuenta_cuotas"])
         res["respuesta_usuario"] = _generar_menu_billeteras(cuentas, encabezado=PREGUNTA_CUENTA)
         return
-    res["respuesta_usuario"] = _proponer(entidades, cuenta, ctx.db, ctx.usuario.id)
+    res["respuesta_usuario"] = proponer(entidades, cuenta, ctx.db, ctx.usuario.id)
     res.update(intent="registrar_transaccion", slot_filling=False, datos_faltantes=[])
     res["confianza"] = max(float(res.get("confianza") or 0.0), 0.85)
 
@@ -299,7 +302,7 @@ def manejar_respuesta(
         _responder(usuario, db, from_number, wamid, mensaje_texto,
                    _generar_menu_billeteras(cuentas, encabezado=PREGUNTA_CUENTA), estado, True)
         return True
-    texto = _proponer(estado, cuenta, db, usuario.id)
+    texto = proponer(estado, cuenta, db, usuario.id)
     _responder(usuario, db, from_number, wamid, mensaje_texto, texto, estado, False)
     return True
 

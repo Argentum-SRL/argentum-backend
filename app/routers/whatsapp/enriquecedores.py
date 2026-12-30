@@ -12,7 +12,7 @@ from app.models.transferencia_interna import TransferenciaInterna
 from app.utils.formato import formatear_monto
 from app.routers.whatsapp.cuentas_wpp import nombre_wpp
 from app.routers.whatsapp.detectors import _es_pedido_deshacer
-from app.routers.whatsapp.parsers import _resolver_y_validar_fecha
+from app.routers.whatsapp.parsers import resolver_fecha_correccion
 from app.routers.whatsapp.resolvers_cascada import resolver_billetera_cascada
 from app.routers.whatsapp.db_lookups import (
     _buscar_ultimo_movimiento_whatsapp,
@@ -64,6 +64,7 @@ def enriquecer_respuesta_por_intent(
     de deshacer y corregir vía IA.
     Muta resultado_ia in-place y devuelve intent_detectado (que puede ser reasignado).
     """
+    from app.routers.whatsapp.correccion_compra_wpp import aviso_no_se_puede
     from app.routers.whatsapp.deshacer_corregir import (
         _construir_propuesta_corregir,
         _construir_propuesta_deshacer,
@@ -345,6 +346,7 @@ def enriquecer_respuesta_por_intent(
             es_c, cambios, err_c = _detectar_correccion_ultimo_movimiento(
                 mensaje_texto, usuario.id, db, tx_last_corr
             )
+            err_c = err_c or aviso_no_se_puede(db, tx_last_corr, cambios)
             if err_c:
                 resultado_ia["respuesta_usuario"] = err_c
                 resultado_ia["entidades"] = {}
@@ -370,11 +372,17 @@ def enriquecer_respuesta_por_intent(
                     if b_m and b_m.moneda == tx_last_corr.moneda:
                         cambios_ia["billetera_id"] = str(b_m.id)
                         cambios_ia["billetera_nombre"] = nombre_wpp(b_m)
+                aviso_fecha = None
                 if ent_ia.get("fecha"):
-                    f_obj, _ = _resolver_y_validar_fecha(ent_ia["fecha"])
-                    cambios_ia["fecha"] = f_obj.isoformat()
+                    f_obj, aviso_fecha = resolver_fecha_correccion(ent_ia["fecha"])
+                    if f_obj:
+                        cambios_ia["fecha"] = f_obj.isoformat()
 
-                if cambios_ia:
+                aviso_fecha = aviso_fecha or aviso_no_se_puede(db, tx_last_corr, cambios_ia)
+                if aviso_fecha:
+                    resultado_ia["respuesta_usuario"] = aviso_fecha
+                    resultado_ia["entidades"] = {}
+                elif cambios_ia:
                     resultado_ia["respuesta_usuario"] = _construir_propuesta_corregir(tx_last_corr, cambios_ia, db)
                     resultado_ia["entidades"] = {"transaccion_id": str(tx_last_corr.id), "cambios": cambios_ia}
                 else:

@@ -226,7 +226,7 @@ def _crear_grupo(db: Session, usuario, cantidad_cuotas: int, padre_id=None) -> G
 
 
 def test_01_padre_1_pago_cuenta(db: Session, base_fixture):
-    """Regla 6: Compra con tarjeta en 1 pago: transacción padre cuenta si cantidad_cuotas = 1."""
+    """Regla 6: Compra con tarjeta en 1 pago: transacción padre NO cuenta (cuenta la cuota hija en su vencimiento)."""
     u = base_fixture["usuario"]
     hoy = base_fixture["hoy"]
     tx_id = uuid4()
@@ -239,11 +239,11 @@ def test_01_padre_1_pago_cuenta(db: Session, base_fixture):
         es_padre_cuotas=True, es_cuota_hija=False, grupo_cuotas_id=grupo.id,
         fecha=hoy,
     )
-    _evaluar_paridad_gasto(db, u.id, tx, hoy, esperado=True)
+    _evaluar_paridad_gasto(db, u.id, tx, hoy, esperado=False)
 
 
 def test_02_hija_1_pago_no_cuenta(db: Session, base_fixture):
-    """Regla 6: Cuota hija de compra en 1 pago NO cuenta (cuenta el padre)."""
+    """Regla 6: Cuota hija de compra en 1 pago SÍ cuenta en la fecha del resumen (o pago adelantado)."""
     u = base_fixture["usuario"]
     hoy = base_fixture["hoy"]
     grupo = _crear_grupo(db, u, cantidad_cuotas=1)
@@ -254,7 +254,7 @@ def test_02_hija_1_pago_no_cuenta(db: Session, base_fixture):
         es_padre_cuotas=False, es_cuota_hija=True, grupo_cuotas_id=grupo.id,
         fecha=hoy,
     )
-    _evaluar_paridad_gasto(db, u.id, tx, hoy, esperado=False)
+    _evaluar_paridad_gasto(db, u.id, tx, hoy, esperado=True)
 
 
 def test_03_padre_cuotas_no_cuenta(db: Session, base_fixture):

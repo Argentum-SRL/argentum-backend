@@ -38,9 +38,15 @@ from app.models.usuario import Moneda, Usuario
 from app.services.deudas import errores
 from app.services.deudas.calculo import CANTIDAD_CUOTAS_MAXIMA, tna_desde_cuota
 from app.services.deudas.nombres import clave_de_persona
-from app.services.deudas.programa import programar_cuotas
+from app.services.deudas.programa import es_automatico, programar_cuotas, reprogramar
 from app.services.deudas.tasas import tasa_estimada
-from app.services.deudas.vinculos import agregar_transaccion, cuenta_de
+from app.services.deudas.vinculos import (
+    agregar_transaccion,
+    borrar_movimiento,
+    cuenta_de,
+    transacciones_de,
+)
+from app.services.mes_persona_service import registrar_correr_adelantos
 from app.utils.fecha import hoy_argentina
 
 CENTAVO = Decimal("0.01")
@@ -214,9 +220,48 @@ def crear_deuda_persona(
     return deuda
 
 
-def proximo_cobro(usuario: Usuario, desde: date) -> date:
-    """Próximo día de cobro: el día en que empieza el mes siguiente de la persona."""
+def proximo_cobro(db: Session, usuario: Usuario, desde: date) -> date:
+    """
+    Próximo día de cobro de la fuente mayor en pesos posterior a `desde`.
+    Si no hay ingreso habitual en pesos o no surge ninguna fecha posterior, devuelve
+    el comienzo del ciclo siguiente de la persona.
+    """
+    from dataclasses import replace
+
+    from app.services.cobros_esperados_service import cobros_pendientes
     from app.services.dashboard_service import get_ciclo_fechas
+    from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+
+    res = obtener_ingreso_habitual(db, usuario, hoy=desde, moneda=Moneda.ARS)
+    fuentes = getattr(res, "fuentes", None) or []
+    if res.monto is not None and fuentes:
+        grupos: dict[tuple[str | None, str | None], list] = {}
+        for fuente in fuentes:
+            clave = (fuente.categoria_id, fuente.subcategoria_id)
+            grupos.setdefault(clave, []).append(fuente)
+
+        fuentes_mayor = max(
+            grupos.values(),
+            key=lambda lista: sum((Decimal(str(f.monto)) for f in lista), Decimal("0")),
+        )
+        solo_mayor = replace(
+            res,
+            fuentes=fuentes_mayor,
+            tiene_aguinaldo=False,
+            proximo_aguinaldo_fecha=None,
+            proximo_aguinaldo_monto=None,
+        )
+        pendientes = cobros_pendientes(
+            db,
+            usuario,
+            solo_mayor,
+            hoy=desde,
+            hasta=desde + timedelta(days=62),
+            moneda="ARS",
+        )
+        posteriores = [c.fecha for c in pendientes if c.fecha > desde]
+        if posteriores:
+            return posteriores[0]
 
     _inicio, fin = get_ciclo_fechas(usuario, desde)
     return fin + timedelta(days=1)
@@ -252,7 +297,7 @@ def crear_adelanto(
     capital = _monto(monto)
     fecha = _fecha_recibido(fecha, hoy)
     billetera = _cuenta(db, usuario.id, billetera_id, moneda)
-    cobro = fecha_cobro or proximo_cobro(usuario, fecha)
+    cobro = fecha_cobro or proximo_cobro(db, usuario, fecha)
     validar_fecha_cobro(cobro, fecha)
     tna = tasa_estimada(db, TipoDeuda.ADELANTO_SUELDO, hoy) if moneda == Moneda.ARS else None
     deuda = Deuda(
@@ -269,3 +314,72 @@ def crear_adelanto(
     programar_cuotas(db, deuda, billetera, hoy)
     db.flush()
     return deuda
+
+
+def _debito_pendiente(db: Session, deuda: Deuda, hoy: date) -> Optional[MovimientoDeuda]:
+    """Débito automático del adelanto todavía sin salir de la cuenta (fecha >= hoy)."""
+    for mov in deuda.movimientos:
+        if not es_automatico(mov) or mov.fecha < hoy:
+            continue
+        txs = transacciones_de(db, mov)
+        if (txs and all(not tx.saldo_aplicado for tx in txs)) or (not txs and not deuda.billetera_id):
+            return mov
+    return None
+
+
+def correr_adelantos(
+    db: Session, usuario: Usuario, hoy: date, entro_el_cobro: bool = False
+) -> None:
+    """Ajusta el vencimiento de adelantos activos cuando el mes sigue al cobro (S3)."""
+    from app.services.dashboard_service import (
+        MIN_DIAS_MES, _filas_de_mes, esperando_cobro, sigue_al_cobro, siguiente_de_siempre,
+    )
+
+    filas = _filas_de_mes(usuario) if sigue_al_cobro(usuario) else ()
+    if not filas:
+        return
+    adelantos = db.execute(
+        select(Deuda).where(
+            Deuda.usuario_id == usuario.id,
+            Deuda.sentido == SentidoDeuda.DEBES,
+            Deuda.tipo == TipoDeuda.ADELANTO_SUELDO,
+            Deuda.estado == EstadoDeuda.ACTIVA,
+        )
+    ).scalars().all()
+    if not adelantos:
+        return
+
+    fecha_s = siguiente_de_siempre(usuario, filas[-1] + timedelta(days=MIN_DIAS_MES))
+    esperando_o_hoy = esperando_cobro(usuario) or fecha_s == hoy
+    manana = hoy + timedelta(days=1)
+    fechas_cobro = {
+        f.fecha for f in (getattr(usuario, "inicios_mes", None) or ()) if f.origen == "cobro"
+    }
+
+    for deuda in adelantos:
+        mov = _debito_pendiente(db, deuda, hoy)
+        if mov is None:
+            continue
+        cuenta = db.get(Billetera, deuda.billetera_id) if deuda.billetera_id else None
+        if entro_el_cobro and deuda.fecha_primer_vencimiento in (hoy, manana):
+            deuda.fecha_primer_vencimiento = hoy
+            for m in [x for x in list(deuda.movimientos) if es_automatico(x) and x.fecha >= hoy]:
+                borrar_movimiento(db, m)
+            programar_cuotas(db, deuda, cuenta, hoy, solo_futuras=False)
+            db.flush()
+            continue
+
+        ya_cobro = any(f > deuda.fecha_inicio for f in fechas_cobro)
+        if (
+            esperando_o_hoy
+            and deuda.fecha_primer_vencimiento == hoy
+            and not ya_cobro
+            and hoy < fecha_s + timedelta(days=7)
+        ):
+            deuda.fecha_primer_vencimiento = manana
+            if mov.fecha == hoy:
+                borrar_movimiento(db, mov)
+            reprogramar(db, deuda, cuenta, hoy)
+
+
+registrar_correr_adelantos(correr_adelantos)

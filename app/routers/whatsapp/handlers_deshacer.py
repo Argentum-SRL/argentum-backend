@@ -143,6 +143,7 @@ def manejar_corregir(
     """
     Detección determinística de corregir último movimiento.
     """
+    from app.routers.whatsapp.correccion_compra_wpp import aviso_no_se_puede
     from app.routers.whatsapp.deshacer_corregir import (
         _construir_propuesta_corregir,
         _detectar_correccion_ultimo_movimiento,
@@ -178,6 +179,7 @@ def manejar_corregir(
             mensaje_texto, usuario.id, db, tx_last_corr
         )
         if es_corr:
+            err_corr = err_corr or aviso_no_se_puede(db, tx_last_corr, cambios)
             if err_corr:
                 nueva_conv = ConversacionWpp(
                     usuario_id=usuario.id,

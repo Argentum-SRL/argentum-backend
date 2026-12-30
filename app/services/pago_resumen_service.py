@@ -4,15 +4,16 @@ Servicio para el pago de resúmenes de tarjeta de crédito y simulación de pesi
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
-
-from app.core.reglas_texto_web import fecha_dm
 
 from app.models.billetera import Billetera
 from app.models.categoria import Categoria
@@ -25,7 +26,7 @@ from app.models.saldo_arrastrado import (
 )
 from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito
-from app.models.transaccion import Transaccion
+from app.models.transaccion import EstadoVerificacionTransaccion, Transaccion
 from app.models.usuario import Moneda
 from app.schemas.tarjeta_credito import (
     CuotaPendienteOtraMoneda,
@@ -34,17 +35,29 @@ from app.schemas.tarjeta_credito import (
 from app.services.resumen_tarjeta_service import (
     _tabla_saldo_arrastrado_existe,
     calcular_resumen_actual,
+    es_del_mismo_resumen,
     filtrar_por_resumen_hasta,
 )
 from app.services.tarjeta_service import (
     get_info_transaccion,
+    mensaje_resumen_impago,
 )
-from app.services import calendario_tarjeta_service
+from app.services import (
+    calendario_tarjeta_service,
+    deuda_apartada_service,
+    fecha_pago_tarjeta_service,
+)
 from app.services.definiciones_service import (
     cond_cuenta_automatica,
     es_billetera_de_inversion,
 )
-from app.services.pesificacion_service import cotizacion_pesificacion
+from app.services.pesificacion_service import (
+    TIPO_ESTIMADO,
+    TIPO_INFORMADO,
+    cotizacion_mas_cercana,
+    cotizacion_pesificacion,
+)
+from app.services.gasto_en_pesos_service import volver_a_la_deuda
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
@@ -132,53 +145,37 @@ def _subcategoria_intereses_banco(db: Session, categoria_banco: Categoria | None
     return subcat_intereses
 
 
-def pagar_resumen_tarjeta(
-    db: Session,
-    usuario_id: UUID,
-    tarjeta_id: UUID,
-    fecha_pago: date | None = None,
-    fecha_resumen: date | None = None,
-    monto: Decimal | None = None,
-    moneda: Moneda | None = None,
-    billetera_id: UUID | None = None,
-    pesificar: bool = False,
-    cotizacion_personalizada: Decimal | None = None,
-    monto_pesos_personalizado: Decimal | None = None,
-    monto_percepcion_personalizado: Decimal | None = None,
-    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] = "cargos_banco",
-    diferencia_categoria_id: UUID | None = None,
-    diferencia_subcategoria_id: UUID | None = None,
-    commit: bool = True,  # commit=False: la operación de afuera hace el único commit
-) -> Transaccion:
-    # 1. Obtener la tarjeta
-    tarjeta = db.query(TarjetaCredito).filter(
-        TarjetaCredito.id == tarjeta_id,
-        TarjetaCredito.usuario_id == usuario_id
-    ).first()
-    if not tarjeta:
-        raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
+@dataclass
+class _PendienteResumen:
+    """Saldos activos y cuotas impagas de una moneda hasta un vencimiento."""
 
-    # Tarea 3.1: Moneda a pagar (por defecto la moneda de la tarjeta si no viene)
-    moneda_a_pagar = moneda or tarjeta.moneda
-    moneda_str = moneda_a_pagar.value if hasattr(moneda_a_pagar, "value") else str(moneda_a_pagar)
+    saldo_actual: SaldoArrastradoTarjeta | None
+    saldos_anteriores: list[SaldoArrastradoTarjeta]
+    cuotas: list[Cuota]
+    cuotas_otra_moneda: list[Cuota]
+    total: Decimal
+
+
+def _pendiente_hasta(
+    db: Session,
+    tarjeta: TarjetaCredito,
+    moneda: Moneda,
+    vencimiento: date,
+    sin_tocar: set[UUID] | None = None,
+) -> _PendienteResumen:
+    """Devuelve saldos activos y cuotas impagas de la moneda hasta ese vencimiento."""
+    moneda_str = moneda.value if hasattr(moneda, "value") else str(moneda)
     tarjeta_moneda_str = tarjeta.moneda.value if hasattr(tarjeta.moneda, "value") else str(tarjeta.moneda)
 
-    # 2. Calcular la fecha de vencimiento límite a pagar
-    if fecha_resumen is not None:
-        limite_vencimiento = fecha_resumen
-    else:
-        hoy = hoy_argentina()
-        limite_vencimiento = calendario_tarjeta_service.vencimiento_proximo(tarjeta, hoy)
-
-    # 2.1 Buscar saldos arrastrados activos de la tarjeta de ESTA moneda hasta este vencimiento (Tarea 3.2 y 3.9)
-    cota_sql = limite_vencimiento + timedelta(days=28)
+    # Buscar saldos arrastrados activos de la tarjeta de esta moneda hasta este vencimiento
+    cota_sql = vencimiento + timedelta(days=28)
     if _tabla_saldo_arrastrado_existe(db):
         saldos_candidatos = (
             db.query(SaldoArrastradoTarjeta)
             .filter(
                 SaldoArrastradoTarjeta.tarjeta_id == tarjeta.id,
                 SaldoArrastradoTarjeta.estado == EstadoSaldoArrastrado.ACTIVO,
-                SaldoArrastradoTarjeta.moneda == moneda_a_pagar,
+                SaldoArrastradoTarjeta.moneda == moneda,
                 SaldoArrastradoTarjeta.fecha_vencimiento_resumen <= cota_sql
             )
             .order_by(SaldoArrastradoTarjeta.fecha_vencimiento_resumen.asc())
@@ -186,28 +183,27 @@ def pagar_resumen_tarjeta(
         )
         saldos_activos = filtrar_por_resumen_hasta(
             tarjeta,
-            limite_vencimiento,
+            vencimiento,
             saldos_candidatos,
             lambda s: s.fecha_vencimiento_resumen,
         )
     else:
         saldos_activos = []
 
-    saldo_actual_activo = next(
+    if sin_tocar:
+        saldos_activos = [s for s in saldos_activos if s.id not in sin_tocar]
+
+    saldo_actual = next(
         (
             s
             for s in saldos_activos
-            if s.fecha_vencimiento_resumen == limite_vencimiento
-            or (
-                s.fecha_vencimiento_resumen.year == limite_vencimiento.year
-                and s.fecha_vencimiento_resumen.month == limite_vencimiento.month
-            )
+            if es_del_mismo_resumen(tarjeta, s.fecha_vencimiento_resumen, vencimiento)
         ),
         None,
     )
-    saldos_anteriores_activos = [s for s in saldos_activos if s is not saldo_actual_activo]
+    saldos_anteriores = [s for s in saldos_activos if s is not saldo_actual]
 
-    # 3. Obtener cuotas impagas hasta el límite de vencimiento (con la misma regla de período que calcular_resumen_actual)
+    # Obtener cuotas impagas hasta el vencimiento (misma regla de período que calcular_resumen_actual)
     cuotas_candidatas = (
         db.query(Cuota)
         .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
@@ -224,39 +220,249 @@ def pagar_resumen_tarjeta(
     )
     cuotas_a_pagar = filtrar_por_resumen_hasta(
         tarjeta,
-        limite_vencimiento,
+        vencimiento,
         cuotas_candidatas,
         lambda c: c.fecha_vencimiento,
     )
+    if sin_tocar:
+        # Cuotas apartadas o devoluciones a favor: no se tocan
+        cuotas_a_pagar = [c for c in cuotas_a_pagar if c.id not in sin_tocar]
 
-    cuotas_coincidentes = []
-    cuotas_otra_moneda = []
+    cuotas: list[Cuota] = []
+    cuotas_otra_moneda: list[Cuota] = []
     for c in cuotas_a_pagar:
         c_moneda = (
             c.grupo.moneda.value if hasattr(c.grupo.moneda, "value") else str(c.grupo.moneda)
         ) if (c.grupo and c.grupo.moneda) else tarjeta_moneda_str
         if c_moneda == moneda_str:
-            cuotas_coincidentes.append(c)
+            cuotas.append(c)
         else:
             cuotas_otra_moneda.append(c)
 
-    monto_cuotas = sum(
-        monto_efectivo_cuota(c)
-        for c in cuotas_coincidentes
-    )
-    monto_saldos_anteriores = sum(s.monto_restante for s in saldos_anteriores_activos)
-    monto_saldo_actual = saldo_actual_activo.monto_restante if saldo_actual_activo else Decimal("0")
+    monto_cuotas = sum((monto_efectivo_cuota(c) for c in cuotas), Decimal("0"))
+    monto_saldos_anteriores = sum((s.monto_restante for s in saldos_anteriores), Decimal("0"))
+    monto_saldo_actual = saldo_actual.monto_restante if saldo_actual else Decimal("0")
+    total = monto_saldo_actual + monto_saldos_anteriores + monto_cuotas
 
-    # Si ya existe un saldo arrastrado activo para este mismo vencimiento y moneda
-    if saldo_actual_activo:
-        total_a_pagar = monto_saldo_actual + monto_saldos_anteriores
+    return _PendienteResumen(
+        saldo_actual=saldo_actual,
+        saldos_anteriores=saldos_anteriores,
+        cuotas=cuotas,
+        cuotas_otra_moneda=cuotas_otra_moneda,
+        total=total,
+    )
+
+
+def _tarjeta_en_descripcion(tarjeta: TarjetaCredito) -> str:
+    """Los últimos 4 números si el nombre termina en ellos ("•••• 1506"); si no, el nombre entero."""
+    nombre = (tarjeta.nombre or "").strip()
+    return nombre[-4:] if re.search(r"(?<!\d)\d{4}$", nombre) else nombre
+
+
+def _aplicar_pago(
+    db: Session,
+    tarjeta: TarjetaCredito,
+    tx: Transaccion,
+    moneda: Moneda,
+    vencimiento: date,
+    monto: Decimal,
+    pendiente: _PendienteResumen,
+) -> tuple[int, Decimal | None]:
+    """Aplica el monto de un pago sobre saldos y cuotas pendientes. Devuelve (cuotas cerradas, saldo nuevo)."""
+    monto_cuotas = sum((monto_efectivo_cuota(c) for c in pendiente.cuotas), Decimal("0"))
+    monto_disponible = monto
+    if monto_cuotas < Decimal("0"):
+        monto_disponible += -monto_cuotas
+
+    # Saldos anteriores primero, después el saldo del resumen actual
+    for s_ant in pendiente.saldos_anteriores:
+        if monto_disponible <= Decimal("0"):
+            break
+        aplicar = min(monto_disponible, s_ant.monto_restante)
+        if aplicar > Decimal("0"):
+            s_ant.monto_restante -= aplicar
+            if s_ant.monto_restante <= Decimal("0"):
+                s_ant.monto_restante = Decimal("0")
+                s_ant.estado = EstadoSaldoArrastrado.SALDADO
+            db.add(PagoSaldoArrastrado(
+                saldo_arrastrado_id=s_ant.id,
+                transaccion_pago_id=tx.id,
+                monto_aplicado=aplicar,
+            ))
+            monto_disponible -= aplicar
+
+    saldo_actual = pendiente.saldo_actual
+    if saldo_actual is not None and monto_disponible > Decimal("0"):
+        aplicar = min(monto_disponible, saldo_actual.monto_restante)
+        if aplicar > Decimal("0"):
+            saldo_actual.monto_restante -= aplicar
+            if saldo_actual.monto_restante <= Decimal("0"):
+                saldo_actual.monto_restante = Decimal("0")
+                saldo_actual.estado = EstadoSaldoArrastrado.SALDADO
+            db.add(PagoSaldoArrastrado(
+                saldo_arrastrado_id=saldo_actual.id,
+                transaccion_pago_id=tx.id,
+                monto_aplicado=aplicar,
+            ))
+            monto_disponible -= aplicar
+
+    # Si hay saldo del resumen, las cuotas suman más de cero y no quedó disponible, no se tocan
+    if saldo_actual is not None and monto_cuotas > Decimal("0") and monto_disponible <= Decimal("0"):
+        db.flush()
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, {tx.id})
+        return 0, None
+
+    for cuota in pendiente.cuotas:
+        cuota.pagada = True
+        cuota.transaccion_pago_id = tx.id
+
+    saldo_generado = None
+    impago_resumen = max(monto_cuotas, Decimal("0")) - monto_disponible
+    if impago_resumen > Decimal("0"):
+        if saldo_actual is not None:
+            # Asegura que el saldo anterior quede SALDADO antes de insertar el nuevo ACTIVO
+            db.flush()
+        saldo_generado = impago_resumen
+        db.add(SaldoArrastradoTarjeta(
+            tarjeta_id=tarjeta.id,
+            fecha_vencimiento_resumen=vencimiento,
+            monto_inicial=saldo_generado,
+            monto_restante=saldo_generado,
+            moneda=moneda,
+            estado=EstadoSaldoArrastrado.ACTIVO,
+            transaccion_origen_id=tx.id,
+        ))
+
+    db.flush()
+    fecha_pago_tarjeta_service.fechar_lo_pagado(db, {tx.id})
+    return len(pendiente.cuotas), saldo_generado
+
+
+def registrar_diferencia(
+    db: Session,
+    usuario_id: UUID,
+    pago: Transaccion,
+    tarjeta: TarjetaCredito,
+    monto: Decimal,
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] = "cargos_banco",
+    diferencia_categoria_id: UUID | None = None,
+    diferencia_subcategoria_id: UUID | None = None,
+) -> Transaccion:
+    """Registra la diferencia de un pago del resumen como un movimiento aparte vinculado al pago."""
+    if diferencia_tipo == "compras_no_cargadas" and not diferencia_categoria_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Elegí la categoría de las compras que no cargaste.",
+        )
+
+    from app.models.transaccion import MetodoPago, OrigenTransaccion, TipoTransaccion
+    from app.schemas.transaccion import TransaccionCreate
+    from app.services import transaccion_service
+
+    categoria = db.query(Categoria).filter(Categoria.nombre.ilike("Banco")).first()
+    nombre_tarjeta = _tarjeta_en_descripcion(tarjeta)
+
+    if diferencia_tipo == "cargos_banco":
+        subcat_cargos = _subcategoria_impuestos_banco(db, categoria)
+        cat_excedente_id = categoria.id if categoria else None
+        subcat_excedente_id = subcat_cargos.id if subcat_cargos else None
+        desc_excedente = f"Cargos del resumen {nombre_tarjeta}"
+    elif diferencia_tipo == "intereses":
+        subcat_intereses = _subcategoria_intereses_banco(db, categoria)
+        cat_excedente_id = categoria.id if categoria else None
+        subcat_excedente_id = subcat_intereses.id if subcat_intereses else None
+        desc_excedente = f"Intereses del resumen {nombre_tarjeta}"
     else:
-        total_a_pagar = monto_cuotas + monto_saldos_anteriores
+        cat_excedente_id = diferencia_categoria_id
+        subcat_excedente_id = diferencia_subcategoria_id
+        desc_excedente = f"Compras no cargadas - Resumen {nombre_tarjeta}"
+
+    tx_excedente_data = TransaccionCreate(
+        tipo=TipoTransaccion.EGRESO,
+        monto=monto,
+        moneda=pago.moneda,
+        fecha=pago.fecha,
+        descripcion=desc_excedente,
+        categoria_id=cat_excedente_id,
+        subcategoria_id=subcat_excedente_id,
+        metodo_pago=MetodoPago.DEBITO,
+        billetera_id=pago.billetera_id,
+        tarjeta_id=tarjeta.id,
+        es_cuota_hija=False,
+        es_padre_cuotas=False,
+        origen=OrigenTransaccion.MANUAL,
+        estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
+        pago_origen_id=pago.id,
+        pago_resumen_vencimiento=None,
+    )
+    return transaccion_service.crear_transaccion(db, usuario_id, tx_excedente_data, commit=False)
+
+
+def _tiene_deuda_apartada(
+    db: Session,
+    tarjeta_id: UUID,
+    pendiente: _PendienteResumen,
+) -> bool:
+    """Indica si el pendiente incluye alguna cuota o saldo apartado."""
+    apartada = deuda_apartada_service.deuda_apartada(db, tarjeta_id)
+    if not apartada.cuotas and not apartada.saldos:
+        return False
+    if any(c.id in apartada.cuotas for c in pendiente.cuotas):
+        return True
+    if any(s.id in apartada.saldos for s in pendiente.saldos_anteriores):
+        return True
+    return pendiente.saldo_actual is not None and pendiente.saldo_actual.id in apartada.saldos
+
+
+def pagar_resumen_tarjeta(
+    db: Session,
+    usuario_id: UUID,
+    tarjeta_id: UUID,
+    fecha_pago: date | None = None,
+    fecha_resumen: date | None = None,
+    monto: Decimal | None = None,
+    moneda: Moneda | None = None,
+    billetera_id: UUID | None = None,
+    pesificar: bool = False,
+    cotizacion_personalizada: Decimal | None = None,
+    monto_pesos_personalizado: Decimal | None = None,
+    monto_percepcion_personalizado: Decimal | None = None,
+    total_pesos: Decimal | None = None,
+    diferencia_tipo: Literal["cargos_banco", "intereses", "compras_no_cargadas"] = "cargos_banco",
+    diferencia_categoria_id: UUID | None = None,
+    diferencia_subcategoria_id: UUID | None = None,
+    sin_tocar: set[UUID] | None = None,
+    commit: bool = True,  # commit=False: la operación de afuera hace el único commit
+) -> Transaccion:
+    # 1. Obtener la tarjeta
+    tarjeta = db.query(TarjetaCredito).filter(
+        TarjetaCredito.id == tarjeta_id,
+        TarjetaCredito.usuario_id == usuario_id
+    ).first()
+    if not tarjeta:
+        raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
+
+    # Tarea 3.1: Moneda a pagar (por defecto la moneda de la tarjeta si no viene)
+    moneda_a_pagar = moneda or tarjeta.moneda
+    moneda_str = moneda_a_pagar.value if hasattr(moneda_a_pagar, "value") else str(moneda_a_pagar)
+
+    # 2. Calcular la fecha de vencimiento límite a pagar
+    if fecha_resumen is not None:
+        limite_vencimiento = fecha_resumen
+    else:
+        hoy = hoy_argentina()
+        limite_vencimiento = calendario_tarjeta_service.vencimiento_proximo(tarjeta, hoy)
+
+    # 2.1 y 3. Obtener saldos arrastrados activos y cuotas impagas hasta este vencimiento
+    pendiente = _pendiente_hasta(
+        db, tarjeta, moneda_a_pagar, limite_vencimiento, sin_tocar=sin_tocar
+    )
+    total_a_pagar = pendiente.total
 
     if total_a_pagar <= Decimal("0"):
-        if cuotas_otra_moneda:
+        if pendiente.cuotas_otra_moneda:
             nom_moneda = "dólares" if moneda_str == "USD" else "pesos"
-            n_otra = len(cuotas_otra_moneda)
+            n_otra = len(pendiente.cuotas_otra_moneda)
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -300,6 +506,7 @@ def pagar_resumen_tarjeta(
     es_pesificacion = False
     monto_convertido = None
     monto_percepcion = None
+    monto_pesos_total = None
     cotizacion = None
     tipo_dolar = None
 
@@ -399,33 +606,67 @@ def pagar_resumen_tarjeta(
                     ),
                 )
 
-            # Cotización dólar oficial vendedor del día del pago (o del vencimiento si es posterior)
-            if cotizacion_personalizada is not None and cotizacion_personalizada > Decimal("0"):
-                cotizacion = cotizacion_personalizada
+            porcentaje_percep = getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
+            hay_personalizado = (
+                (cotizacion_personalizada is not None and cotizacion_personalizada > Decimal("0"))
+                or (monto_pesos_personalizado is not None and monto_pesos_personalizado > Decimal("0"))
+                or (monto_percepcion_personalizado is not None and monto_percepcion_personalizado >= Decimal("0"))
+            )
+
+            if total_pesos is not None and total_pesos > Decimal("0"):
+                monto_pesos_total = total_pesos.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                monto_convertido = None
+                monto_percepcion = None
+                tipo_dolar = TIPO_INFORMADO
+            elif hay_personalizado:
+                if cotizacion_personalizada is not None and cotizacion_personalizada > Decimal("0"):
+                    cot_base = cotizacion_personalizada
+                else:
+                    cot_base, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+                    if cot_base is None:
+                        cot_base = cotizacion_mas_cercana(db, fecha_ref)
+                    if cot_base is None:
+                        if monto_pesos_personalizado is not None and monto_pesos_personalizado > Decimal("0"):
+                            cot_base = Decimal("0")
+                        else:
+                            raise HTTPException(
+                                status_code=400,
+                                detail="Decinos cuánto te salió en pesos.",
+                            )
+                calculos_pesif = calcular_montos_pesificacion(
+                    monto_usd=monto_pago,
+                    cotizacion=cot_base,
+                    porcentaje_percepcion=porcentaje_percep,
+                    monto_pesos=monto_pesos_personalizado,
+                    monto_percepcion=monto_percepcion_personalizado,
+                )
+                monto_convertido = calculos_pesif["monto_convertido"]
+                monto_percepcion = calculos_pesif["monto_percepcion"]
+                monto_pesos_total = calculos_pesif["total"]
+                tipo_dolar = TIPO_INFORMADO
             else:
-                cotizacion, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
-                if cotizacion is None:
+                cot_base, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+                if cot_base is None:
+                    cot_base = cotizacion_mas_cercana(db, fecha_ref)
+                if cot_base is None:
                     raise HTTPException(
                         status_code=400,
-                        detail=(
-                            f"No está el dólar oficial del {fecha_dm(fecha_ref)}. "
-                            "Ingresá la cotización a mano."
-                        ),
+                        detail="Decinos cuánto te salió en pesos.",
                     )
+                calculos_pesif = calcular_montos_pesificacion(
+                    monto_usd=monto_pago,
+                    cotizacion=cot_base,
+                    porcentaje_percepcion=porcentaje_percep,
+                )
+                monto_convertido = calculos_pesif["monto_convertido"]
+                monto_percepcion = calculos_pesif["monto_percepcion"]
+                monto_pesos_total = calculos_pesif["total"]
+                tipo_dolar = TIPO_ESTIMADO
 
-            tipo_dolar = "oficial"
-            porcentaje_percep = getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
-            calculos_pesif = calcular_montos_pesificacion(
-                monto_usd=monto_pago,
-                cotizacion=cotizacion,
-                porcentaje_percepcion=porcentaje_percep,
-                monto_pesos=monto_pesos_personalizado,
-                monto_percepcion=monto_percepcion_personalizado,
+            cotizacion = (monto_pesos_total / monto_pago).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
             )
-            monto_convertido = calculos_pesif["monto_convertido"]
-            monto_percepcion = calculos_pesif["monto_percepcion"]
-
-            monto_debito = monto_convertido
+            monto_debito = monto_pesos_total
             moneda_debito = Moneda.ARS
 
     # 6. Buscar categoría "Banco" y subcategorías
@@ -444,13 +685,13 @@ def pagar_resumen_tarjeta(
     from app.schemas.transaccion import TransaccionCreate
     from app.services import transaccion_service
 
-    ultimos_4 = tarjeta.nombre[-4:] if len(tarjeta.nombre) >= 4 else tarjeta.nombre
+    nombre_tarjeta = _tarjeta_en_descripcion(tarjeta)
     if es_pesificacion:
-        descripcion_pago = f"Pago resumen {ultimos_4} ({formatear_monto(monto_pago, Moneda.USD)})"
+        descripcion_pago = f"Pago resumen {nombre_tarjeta} ({formatear_monto(monto_pago, Moneda.USD)})"
     elif moneda_a_pagar == Moneda.USD:
-        descripcion_pago = f"Pago resumen {ultimos_4} (Dólares)"
+        descripcion_pago = f"Pago resumen {nombre_tarjeta} (Dólares)"
     else:
-        descripcion_pago = f"Pago resumen {ultimos_4}"
+        descripcion_pago = f"Pago resumen {nombre_tarjeta}"
 
     fecha_transaccion = fecha_pago or transaccion_service._hoy_argentina()
 
@@ -477,144 +718,61 @@ def pagar_resumen_tarjeta(
             tipo_dolar_usado=tipo_dolar if es_pesificacion else None
         )
         tx = transaccion_service.crear_transaccion(db, usuario_id, tx_data, commit=False)
-
-        # Tarea 4: Registrar percepción impositiva como gasto propio si hubo pesificación
-        tx_percepcion = None
-        if es_pesificacion and monto_percepcion is not None and monto_percepcion > Decimal("0"):
-            subcat_impuestos = _subcategoria_impuestos_banco(db, categoria)
-
-            tx_percepcion_data = TransaccionCreate(
-                tipo=TipoTransaccion.EGRESO,
-                monto=monto_percepcion,
-                moneda=Moneda.ARS,
-                fecha=fecha_transaccion,
-                descripcion=f"Percepción compras exterior ({porcentaje_percep:.0f}%) - Pago resumen {ultimos_4}",
-                categoria_id=categoria.id if categoria else None,
-                subcategoria_id=subcat_impuestos.id if subcat_impuestos else (subcategoria.id if subcategoria else None),
-                metodo_pago=MetodoPago.DEBITO,
-                billetera_id=billetera_pago_id,
-                tarjeta_id=tarjeta.id,
-                es_cuota_hija=False,
-                es_padre_cuotas=False,
-                origen=OrigenTransaccion.MANUAL,
-                estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
-                pago_origen_id=tx.id
-            )
-            tx_percepcion = transaccion_service.crear_transaccion(db, usuario_id, tx_percepcion_data, commit=False)
+        if es_pesificacion:
+            # Crear el movimiento lo deja siempre como "tarjeta": acá importa si es informado o estimado
+            tx.tipo_dolar_usado = tipo_dolar
 
         # Registrar egreso por excedente/diferencia vinculada al pago si hubo monto mayor al total
         if excedente is not None and excedente > Decimal("0"):
-            if diferencia_tipo == "cargos_banco":
-                subcat_cargos = _subcategoria_impuestos_banco(db, categoria)
-                cat_excedente_id = categoria.id if categoria else None
-                subcat_excedente_id = subcat_cargos.id if subcat_cargos else None
-                desc_excedente = f"Cargos del resumen {ultimos_4}"
-            elif diferencia_tipo == "intereses":
-                subcat_intereses = _subcategoria_intereses_banco(db, categoria)
-                cat_excedente_id = categoria.id if categoria else None
-                subcat_excedente_id = subcat_intereses.id if subcat_intereses else None
-                desc_excedente = f"Intereses del resumen {ultimos_4}"
-            else:
-                cat_excedente_id = diferencia_categoria_id
-                subcat_excedente_id = diferencia_subcategoria_id
-                desc_excedente = f"Compras no cargadas - Resumen {ultimos_4}"
-
-            tx_excedente_data = TransaccionCreate(
-                tipo=TipoTransaccion.EGRESO,
-                monto=excedente,
-                moneda=moneda_debito,
-                fecha=fecha_transaccion,
-                descripcion=desc_excedente,
-                categoria_id=cat_excedente_id,
-                subcategoria_id=subcat_excedente_id,
-                metodo_pago=MetodoPago.DEBITO,
-                billetera_id=billetera_pago_id,
-                tarjeta_id=tarjeta.id,
-                es_cuota_hija=False,
-                es_padre_cuotas=False,
-                origen=OrigenTransaccion.MANUAL,
-                estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
-                pago_origen_id=tx.id,
-                pago_resumen_vencimiento=None
+            registrar_diferencia(
+                db,
+                usuario_id,
+                tx,
+                tarjeta,
+                excedente,
+                diferencia_tipo,
+                diferencia_categoria_id,
+                diferencia_subcategoria_id,
             )
-            transaccion_service.crear_transaccion(db, usuario_id, tx_excedente_data, commit=False)
 
         # 8. Aplicación del pago sobre cuotas y saldos de la moneda pagada (en monto_pago original)
-        monto_disponible = monto_pago
-
-        # 8.1 Orden bancario: El saldo arrastrado anterior de esta moneda se cancela primero
-        for s_ant in saldos_anteriores_activos:
-            if monto_disponible <= Decimal("0"):
-                break
-            aplicar = min(monto_disponible, s_ant.monto_restante)
-            s_ant.monto_restante -= aplicar
-            if s_ant.monto_restante <= Decimal("0"):
-                s_ant.monto_restante = Decimal("0")
-                s_ant.estado = EstadoSaldoArrastrado.SALDADO
-            pago_red = PagoSaldoArrastrado(
-                saldo_arrastrado_id=s_ant.id,
-                transaccion_pago_id=tx.id,
-                monto_aplicado=aplicar
+        if (
+            sin_tocar is None
+            and monto_pago < total_a_pagar
+            and _tiene_deuda_apartada(db, tarjeta.id, pendiente)
+        ):
+            _aplicar_por_resumen(db, tarjeta, tx, moneda_a_pagar, monto_pago, None)
+            cuotas_cerradas = (
+                db.query(Cuota)
+                .filter(Cuota.transaccion_pago_id == tx.id)
+                .count()
             )
-            db.add(pago_red)
-            monto_disponible -= aplicar
-
-        saldo_generado = None
-        saldo_restante_final = None
-
-        if saldo_actual_activo:
-            # Segundo pago parcial sobre el mismo resumen
-            if monto_disponible > Decimal("0"):
-                aplicar = min(monto_disponible, saldo_actual_activo.monto_restante)
-                saldo_actual_activo.monto_restante -= aplicar
-                if saldo_actual_activo.monto_restante <= Decimal("0"):
-                    saldo_actual_activo.monto_restante = Decimal("0")
-                    saldo_actual_activo.estado = EstadoSaldoArrastrado.SALDADO
-                pago_red = PagoSaldoArrastrado(
-                    saldo_arrastrado_id=saldo_actual_activo.id,
-                    transaccion_pago_id=tx.id,
-                    monto_aplicado=aplicar
+            if _tabla_saldo_arrastrado_existe(db):
+                saldos_tx = (
+                    db.query(SaldoArrastradoTarjeta.monto_restante)
+                    .filter(SaldoArrastradoTarjeta.transaccion_origen_id == tx.id)
+                    .all()
                 )
-                db.add(pago_red)
-                monto_disponible -= aplicar
-            saldo_restante_final = saldo_actual_activo.monto_restante
+                saldo_generado = (
+                    sum((fila[0] for fila in saldos_tx), Decimal("0"))
+                    if saldos_tx
+                    else None
+                )
+            else:
+                saldo_generado = None
         else:
-            # Primer pago sobre este resumen para esta moneda:
-            from app.services import presupuesto_service
+            cuotas_cerradas, saldo_generado = _aplicar_pago(
+                db, tarjeta, tx, moneda_a_pagar, limite_vencimiento, monto_pago, pendiente
+            )
+        fecha_pago_tarjeta_service.avisar_compras_adelantadas(db, {tx.id})
+        if monto_pago < total_a_pagar:
+            saldo_restante_final = total_a_pagar - monto_pago
+        elif pendiente.saldo_actual is not None:
+            saldo_restante_final = Decimal("0")
+        else:
+            saldo_restante_final = None
 
-            for cuota in cuotas_coincidentes:
-                cuota.pagada = True
-                cuota.transaccion_pago_id = tx.id
-                # Si se paga el resumen antes del vencimiento, adelantamos la fecha contable
-                # de la cuota hija a la fecha del pago manteniendo Cuota.fecha_vencimiento intacto
-                # para el historial del resumen y una reversión exacta si se elimina el pago.
-                tx_hija = getattr(cuota, "transaccion", None)
-                fecha_hija = getattr(tx_hija, "fecha", None)
-                if isinstance(fecha_hija, date) and fecha_hija > fecha_transaccion:
-                    tx_hija.fecha = fecha_transaccion
-                    cant_cuotas = cuota.grupo.cantidad_cuotas if cuota.grupo else 1
-                    if isinstance(cant_cuotas, int) and cant_cuotas > 1:
-                        presupuesto_service.registrar_impacto_presupuesto(
-                            db, tx_hija, revertir=False, commit=False
-                        )
-
-            # Tarea 3.8 y 3.9: Si el pago no cubrió el total a pagar, lo que queda impago se registra
-            # como saldo arrastrado conservando la moneda del resumen (un saldo en dólares se arrastra en dólares).
-            if monto_pago < total_a_pagar:
-                saldo_generado = total_a_pagar - monto_pago
-                saldo_restante_final = saldo_generado
-                nuevo_saldo = SaldoArrastradoTarjeta(
-                    tarjeta_id=tarjeta.id,
-                    fecha_vencimiento_resumen=limite_vencimiento,
-                    monto_inicial=saldo_generado,
-                    monto_restante=saldo_generado,
-                    moneda=moneda_a_pagar,
-                    estado=EstadoSaldoArrastrado.ACTIVO,
-                    transaccion_origen_id=tx.id
-                )
-                db.add(nuevo_saldo)
-
-        # Archivar notificaciones RESUMEN_IMPAGO de este resumen
+        # Archivar notificaciones RESUMEN_IMPAGO de este resumen, o dejar en ellas solo la otra moneda si falta pagarla
         from app.models.notificacion import Notificacion, TipoNotificacion
         notifs_impago = db.query(Notificacion).filter(
             Notificacion.usuario_id == usuario_id,
@@ -622,13 +780,19 @@ def pagar_resumen_tarjeta(
             Notificacion.tipo == TipoNotificacion.RESUMEN_IMPAGO,
         ).all()
         target_str = limite_vencimiento.strftime("%Y%m%d")
+        mensaje_otra_moneda = None
+        if notifs_impago:
+            db.flush()
+            mensaje_otra_moneda = mensaje_resumen_impago(db, tarjeta, limite_vencimiento)
         for n in notifs_impago:
             es_de_este_resumen = False
             if n.grupo_agrupacion and f"RESUMEN_IMPAGO_{tarjeta.id}_{target_str}" in n.grupo_agrupacion:
                 es_de_este_resumen = True
             elif n.datos_template and n.datos_template.get("vencimiento") == limite_vencimiento.isoformat():
                 es_de_este_resumen = True
-            if es_de_este_resumen:
+            if es_de_este_resumen and mensaje_otra_moneda is not None:
+                n.mensaje = mensaje_otra_moneda
+            elif es_de_este_resumen:
                 n.archivada = True
 
         if commit:
@@ -638,7 +802,7 @@ def pagar_resumen_tarjeta(
             db.flush()
 
         pendientes = []
-        for c in cuotas_otra_moneda:
+        for c in pendiente.cuotas_otra_moneda:
             c_moneda = (
                 c.grupo.moneda.value if hasattr(c.grupo.moneda, "value") else str(c.grupo.moneda)
             ) if (c.grupo and c.grupo.moneda) else "USD"
@@ -655,11 +819,11 @@ def pagar_resumen_tarjeta(
             ))
 
         mensaje_adv = None
-        if cuotas_otra_moneda:
+        if pendiente.cuotas_otra_moneda:
             otra_m_nombre = "dólares" if moneda_str == "ARS" else "pesos"
-            mensaje_adv = f"Se pagaron {len(cuotas_coincidentes)} cuota(s) en {moneda_str}. Quedaron {len(cuotas_otra_moneda)} cuota(s) en {otra_m_nombre} pendientes de pago."
+            mensaje_adv = f"Se pagaron {cuotas_cerradas} cuota(s) en {moneda_str}. Quedaron {len(pendiente.cuotas_otra_moneda)} cuota(s) en {otra_m_nombre} pendientes de pago."
 
-        setattr(tx, "cuotas_pagadas_count", len(cuotas_coincidentes))
+        setattr(tx, "cuotas_pagadas_count", cuotas_cerradas)
         setattr(tx, "moneda_pagada", moneda_str)
         setattr(tx, "monto_pagado", monto_pago)
         setattr(tx, "saldo_arrastrado_generado", saldo_generado)
@@ -669,10 +833,10 @@ def pagar_resumen_tarjeta(
         setattr(tx, "monto_diferencia", excedente)
 
         if es_pesificacion:
-            setattr(tx, "transaccion_percepcion_id", tx_percepcion.id if tx_percepcion else None)
+            setattr(tx, "transaccion_percepcion_id", None)
             setattr(tx, "monto_percepcion", monto_percepcion)
             setattr(tx, "monto_convertido_pesos", monto_convertido)
-            setattr(tx, "monto_pesos_total", (monto_convertido + monto_percepcion) if monto_percepcion else monto_convertido)
+            setattr(tx, "monto_pesos_total", monto_pesos_total)
             setattr(tx, "monto_original", monto_pago)
             setattr(tx, "moneda_original", moneda_str)
             setattr(tx, "cotizacion_aplicada", cotizacion)
@@ -684,6 +848,365 @@ def pagar_resumen_tarjeta(
         logger.exception("Error al pagar resumen de tarjeta %s", tarjeta_id)
         raise
 
+
+def _reabrir_cuotas(db: Session, pagos_ids: set[UUID] | list[UUID]) -> None:
+    """Reabre las cuotas pagadas por los pagos indicados y restaura la fecha de la hija."""
+    if not pagos_ids:
+        return
+    cuotas = (
+        db.query(Cuota)
+        .options(joinedload(Cuota.transaccion), joinedload(Cuota.grupo))
+        .filter(Cuota.transaccion_pago_id.in_(pagos_ids))
+        .all()
+    )
+    for c in cuotas:
+        c.pagada = False
+        c.transaccion_pago_id = None
+        volver_a_la_deuda(c)
+        tx_hija = getattr(c, "transaccion", None)
+        if (
+            tx_hija is not None
+            and isinstance(c.fecha_vencimiento, date)
+            and getattr(tx_hija, "fecha", None) != c.fecha_vencimiento
+        ):
+            tx_hija.fecha = c.fecha_vencimiento
+    db.flush()
+    relacionados = (
+        fecha_pago_tarjeta_service.pagos_en_parte_de_resumenes(db, cuotas) - set(pagos_ids)
+    )
+    if relacionados:
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, relacionados)
+
+
+def tarjeta_del_pago(db: Session, pago: Transaccion) -> UUID | None:
+    """Devuelve la tarjeta del pago sin modificarlo (usa cuotas o saldos si perdió tarjeta_id)."""
+    if pago.tarjeta_id is not None:
+        return pago.tarjeta_id
+
+    row_cuota = (
+        db.query(GrupoCuotas.tarjeta_id)
+        .join(Cuota, Cuota.grupo_id == GrupoCuotas.id)
+        .filter(
+            Cuota.transaccion_pago_id == pago.id,
+            GrupoCuotas.tarjeta_id.is_not(None),
+        )
+        .first()
+    )
+    if row_cuota is not None:
+        return row_cuota[0]
+
+    if not _tabla_saldo_arrastrado_existe(db):
+        return None
+
+    row_origen = (
+        db.query(SaldoArrastradoTarjeta.tarjeta_id)
+        .filter(SaldoArrastradoTarjeta.transaccion_origen_id == pago.id)
+        .first()
+    )
+    if row_origen is not None:
+        return row_origen[0]
+
+    row_bajado = (
+        db.query(SaldoArrastradoTarjeta.tarjeta_id)
+        .join(PagoSaldoArrastrado, PagoSaldoArrastrado.saldo_arrastrado_id == SaldoArrastradoTarjeta.id)
+        .filter(PagoSaldoArrastrado.transaccion_pago_id == pago.id)
+        .first()
+    )
+    if row_bajado is not None:
+        return row_bajado[0]
+
+    return None
+
+
+def devoluciones_a_favor(db: Session, tarjeta_id: UUID | None) -> set[UUID]:
+    """Devuelve los IDs de cuotas impagas de la tarjeta con monto efectivo negativo."""
+    if tarjeta_id is None:
+        return set()
+    cuotas = (
+        db.query(Cuota)
+        .join(GrupoCuotas, Cuota.grupo_id == GrupoCuotas.id)
+        .filter(
+            GrupoCuotas.tarjeta_id == tarjeta_id,
+            Cuota.pagada == False,
+        )
+        .options(joinedload(Cuota.transaccion))
+        .all()
+    )
+    return {c.id for c in cuotas if monto_efectivo_cuota(c) < Decimal("0")}
+
+
+def _olvidar_reintegros_sin_descontar(db: Session, pagos: list[Transaccion]) -> None:
+    """Si un pago reaplicado ya no descuenta el reintegro, la compra deja de recordarlo."""
+    if not pagos:
+        return
+    for compra in db.query(Transaccion).filter(
+        Transaccion.reintegro_pago_id.in_([p.id for p in pagos])
+    ).all():
+        lo_descuenta = (
+            db.query(Cuota.id)
+            .join(Transaccion, Cuota.transaccion_id == Transaccion.id)
+            .filter(
+                Transaccion.reintegro_de_id == compra.id,
+                Transaccion.tipo_espejo.is_distinct_from("parte"),
+                Cuota.transaccion_pago_id == compra.reintegro_pago_id,
+            )
+            .first()
+        )
+        if lo_descuenta is None:
+            compra.reintegro_pago_id = None
+            compra.reintegro_resumen = None
+            compra.reintegro_vencimiento = None
+
+
+def deshacer_pago_resumen(
+    db: Session,
+    pago: Transaccion,
+    tambien: set[UUID] | None = None,
+) -> list[Transaccion]:
+    """
+    Deshace en saldos arrastrados lo que hizo el pago (y los de tambien) y los pagos que dependían de ellos.
+    Devuelve los otros pagos deshechos, del más viejo al más nuevo (fecha_creacion).
+    """
+    if not _tabla_saldo_arrastrado_existe(db):
+        return []
+
+    conjunto: set[UUID] = {pago.id}
+    if tambien:
+        conjunto.update(tambien)
+    while True:
+        nuevos: set[UUID] = set()
+
+        # (1) Pagos que redujeron un saldo cuyo origen está en el conjunto
+        saldos_origen_ids = [
+            row[0]
+            for row in db.query(SaldoArrastradoTarjeta.id)
+            .filter(SaldoArrastradoTarjeta.transaccion_origen_id.in_(conjunto))
+            .all()
+        ]
+        if saldos_origen_ids:
+            for (tx_pago_id,) in (
+                db.query(PagoSaldoArrastrado.transaccion_pago_id)
+                .filter(PagoSaldoArrastrado.saldo_arrastrado_id.in_(saldos_origen_ids))
+                .all()
+            ):
+                if tx_pago_id not in conjunto:
+                    nuevos.add(tx_pago_id)
+
+        # (2) Saldos bajados por el conjunto que están SALDADO: si hay otro del mismo resumen que está o volverá a ACTIVO, sumar su origen
+        saldos_bajados_ids = [
+            row[0]
+            for row in db.query(PagoSaldoArrastrado.saldo_arrastrado_id)
+            .filter(PagoSaldoArrastrado.transaccion_pago_id.in_(conjunto))
+            .all()
+        ]
+        if saldos_bajados_ids:
+            saldos_saldados = (
+                db.query(SaldoArrastradoTarjeta)
+                .filter(
+                    SaldoArrastradoTarjeta.id.in_(saldos_bajados_ids),
+                    SaldoArrastradoTarjeta.estado == EstadoSaldoArrastrado.SALDADO,
+                )
+                .all()
+            )
+            for s_saldado in saldos_saldados:
+                if s_saldado.transaccion_origen_id in conjunto:
+                    continue
+                otros_activos = (
+                    db.query(SaldoArrastradoTarjeta)
+                    .filter(
+                        SaldoArrastradoTarjeta.tarjeta_id == s_saldado.tarjeta_id,
+                        SaldoArrastradoTarjeta.moneda == s_saldado.moneda,
+                        or_(
+                            SaldoArrastradoTarjeta.estado == EstadoSaldoArrastrado.ACTIVO,
+                            SaldoArrastradoTarjeta.id.in_(saldos_bajados_ids),
+                        ),
+                        SaldoArrastradoTarjeta.id != s_saldado.id,
+                    )
+                    .all()
+                )
+                if not otros_activos:
+                    continue
+                tarjeta_s = db.get(TarjetaCredito, s_saldado.tarjeta_id)
+                for otro in otros_activos:
+                    mismo_venc = (
+                        otro.fecha_vencimiento_resumen == s_saldado.fecha_vencimiento_resumen
+                        or (
+                            tarjeta_s is not None
+                            and es_del_mismo_resumen(
+                                tarjeta_s,
+                                otro.fecha_vencimiento_resumen,
+                                s_saldado.fecha_vencimiento_resumen,
+                            )
+                        )
+                    )
+                    if mismo_venc and otro.transaccion_origen_id not in conjunto:
+                        nuevos.add(otro.transaccion_origen_id)
+
+        if not nuevos:
+            break
+        conjunto.update(nuevos)
+
+    # Borrar reducciones y saldos originados antes de reactivar saldos previos (índice único)
+    pagos_saldo = (
+        db.query(PagoSaldoArrastrado)
+        .filter(PagoSaldoArrastrado.transaccion_pago_id.in_(conjunto))
+        .all()
+    )
+    devolver: dict[UUID, Decimal] = {}
+    for ps in pagos_saldo:
+        devolver[ps.saldo_arrastrado_id] = (
+            devolver.get(ps.saldo_arrastrado_id, Decimal("0")) + ps.monto_aplicado
+        )
+        db.delete(ps)
+
+    saldos_origen = (
+        db.query(SaldoArrastradoTarjeta)
+        .filter(SaldoArrastradoTarjeta.transaccion_origen_id.in_(conjunto))
+        .all()
+    )
+    saldos_borrados_ids = {s.id for s in saldos_origen}
+    for s_orig in saldos_origen:
+        db.delete(s_orig)
+
+    db.flush()
+
+    origenes_devueltos: set[UUID] = set()
+    for saldo_id, monto_devolver in devolver.items():
+        if saldo_id in saldos_borrados_ids:
+            continue
+        saldo = db.get(SaldoArrastradoTarjeta, saldo_id)
+        if saldo is not None:
+            saldo.monto_restante += monto_devolver
+            if saldo.monto_restante > Decimal("0"):
+                saldo.estado = EstadoSaldoArrastrado.ACTIVO
+            if saldo.transaccion_origen_id not in conjunto:
+                origenes_devueltos.add(saldo.transaccion_origen_id)
+
+    db.flush()
+    if origenes_devueltos:
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, origenes_devueltos)
+
+    # Reabrir cuotas de los otros pagos del conjunto (las del pago borrado las reabre eliminar_transaccion)
+    otros_ids = conjunto - {pago.id}
+    if not otros_ids:
+        return []
+
+    _reabrir_cuotas(db, otros_ids)
+    db.flush()
+
+    return (
+        db.query(Transaccion)
+        .filter(Transaccion.id.in_(otros_ids))
+        .order_by(Transaccion.fecha_creacion.asc())
+        .all()
+    )
+
+
+def _aplicar_por_resumen(
+    db: Session,
+    tarjeta: TarjetaCredito,
+    pago: Transaccion,
+    moneda: Moneda,
+    monto: Decimal,
+    sin_tocar: set[UUID] | None = None,
+) -> Decimal:
+    """Reparte un pago del resumen más viejo al suyo. Devuelve lo que sobra."""
+    monto_restante = monto
+    venc_pago = pago.pago_resumen_vencimiento
+    # Lo que falta del resumen que se está pagando nunca queda apartado para ese mismo pago
+    sin_tocar_pago = sin_tocar
+    if sin_tocar and _tabla_saldo_arrastrado_existe(db):
+        propios = db.query(SaldoArrastradoTarjeta).filter(SaldoArrastradoTarjeta.id.in_(sin_tocar)).all()
+        sin_tocar_pago = sin_tocar - {
+            s.id for s in propios if es_del_mismo_resumen(tarjeta, s.fecha_vencimiento_resumen, venc_pago)
+        }
+    pendiente_inicial = _pendiente_hasta(db, tarjeta, moneda, venc_pago, sin_tocar=sin_tocar_pago)
+    if pendiente_inicial.total < monto_restante:
+        # Este pago no usa devoluciones: quedan para el pago siguiente o a favor
+        devoluciones = {
+            c.id for c in pendiente_inicial.cuotas if monto_efectivo_cuota(c) < Decimal("0")
+        }
+        if devoluciones:
+            sin_tocar_pago = (sin_tocar_pago or set()) | devoluciones
+            pendiente_inicial = _pendiente_hasta(
+                db, tarjeta, moneda, venc_pago, sin_tocar=sin_tocar_pago
+            )
+    vencs_anteriores: set[date] = {
+        s.fecha_vencimiento_resumen for s in pendiente_inicial.saldos_anteriores
+    }
+    for c in pendiente_inicial.cuotas:
+        if not es_del_mismo_resumen(tarjeta, c.fecha_vencimiento, venc_pago):
+            vencs_anteriores.add(c.fecha_vencimiento)
+
+    vencimientos = sorted(vencs_anteriores) + [venc_pago]
+
+    for venc in vencimientos:
+        if monto_restante <= Decimal("0"):
+            break
+        pendiente = _pendiente_hasta(db, tarjeta, moneda, venc, sin_tocar=sin_tocar_pago)
+        if pendiente.total <= Decimal("0"):
+            continue
+        parte = min(monto_restante, pendiente.total)
+        _aplicar_pago(db, tarjeta, pago, moneda, venc, parte, pendiente)
+        db.flush()
+        monto_restante -= parte
+
+    return monto_restante
+
+
+def reaplicar_pagos(
+    db: Session,
+    pagos: list[Transaccion],
+    tarjeta_id: UUID | None,
+    sin_tocar: set[UUID] | None = None,
+) -> Decimal:
+    """
+    Ordena los pagos por vencimiento de resumen y fecha de creación y vuelve a aplicar cada uno
+    por su monto, del resumen más viejo al suyo, sin tocar la transacción, la billetera ni sus
+    percepciones o cargos. Devuelve la suma de lo que sobró de cada pago.
+    """
+    if not pagos or tarjeta_id is None:
+        return Decimal("0")
+    tarjeta = db.get(TarjetaCredito, tarjeta_id)
+    if not tarjeta:
+        return Decimal("0")
+
+    pagos_ordenados = sorted(
+        (p for p in pagos if p.pago_resumen_vencimiento is not None),
+        key=lambda p: (p.pago_resumen_vencimiento, _clave_fecha_creacion(p)),
+    )
+
+    sobrante = Decimal("0")
+    for pago in pagos_ordenados:
+        if pago.moneda_original is not None:
+            moneda = pago.moneda_original
+            monto_restante = pago.monto_original
+        else:
+            moneda = pago.moneda
+            monto_restante = pago.monto
+
+        if monto_restante is None or monto_restante <= Decimal("0"):
+            continue
+
+        sobrante_pago = _aplicar_por_resumen(
+            db, tarjeta, pago, moneda, monto_restante, sin_tocar
+        )
+        if sobrante_pago > Decimal("0"):
+            sobrante += sobrante_pago
+
+    db.flush()
+    _olvidar_reintegros_sin_descontar(db, pagos)
+    return sobrante
+
+
+def _clave_fecha_creacion(tx: Transaccion) -> datetime:
+    """Normaliza fecha_creacion para ordenar pagos sin mezclar naive y aware."""
+    fc = tx.fecha_creacion
+    if fc is None:
+        return datetime.min
+    if fc.tzinfo is not None:
+        return fc.astimezone(timezone.utc).replace(tzinfo=None)
+    return fc
 
 
 def simular_pesificacion(
@@ -737,7 +1260,9 @@ def simular_pesificacion(
         cot_val = cotizacion
         cot_disponible = True
     else:
-        cot_val, _ = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+        cot_val, fecha_ref = cotizacion_pesificacion(db, fecha_pago, limite_vencimiento)
+        if cot_val is None:
+            cot_val = cotizacion_mas_cercana(db, fecha_ref)
         cot_disponible = (cot_val is not None)
 
     if cot_disponible and cot_val is not None:

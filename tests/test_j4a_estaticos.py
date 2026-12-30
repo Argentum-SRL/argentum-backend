@@ -34,8 +34,14 @@ DUENOS_NATURALEZA = frozenset(
         "app/services/transaccion_service.py",
         # Se separó de transaccion_service el 23/12/2026 (tope de 1.300 líneas); mismo código.
         "app/services/transaccion_de_grupo.py",
+        # Se separaron el 30/12/2026 (tope de 1.300 líneas); mismo código.
+        "app/services/espejos_reintegro_service.py",
+        "app/services/cuotas_de_grupo.py",
         "app/services/cuotas_service.py",
         "app/services/pago_resumen_service.py",
+        "app/services/pago_resumen_editar_service.py",  # la edición, separada de pago_resumen_service
+        "app/services/fecha_pago_tarjeta_service.py",  # la fecha de lo pagado, separada de pago_resumen_service
+        "app/services/compra_pagada_service.py",  # corrige los pagos al borrar una compra pagada (28/12/2026)
         "app/services/meta_service.py",
         "app/services/reintegro_service.py",
         "app/services/que_es_plata_service.py",
@@ -136,7 +142,7 @@ def test_ts3_simbolos_definiciones_service() -> None:
 
 
 def test_tc9_idempotencia_operar_usa_commit_false() -> None:
-    """TC.9: las 13 llamadas (V6: renovar y volvió del plazo fijo; 7.1 T1: deudas; 7.14 D1: división) a idempotencia_service.ejecutar pasan operar=lambda con commit=False."""
+    """TC.9: las 14 llamadas (V6: renovar y volvió del plazo fijo; 7.1 T1: deudas; 7.14 D1: división; 8.22 d: borrar una compra pagada) a idempotencia_service.ejecutar pasan operar=lambda con commit=False."""
     llamadas_encontradas = 0
     for py_path in sorted(ROUTERS_DIR.rglob("*.py")):
         rel = py_path.relative_to(ROOT).as_posix()
@@ -173,6 +179,6 @@ def test_tc9_idempotencia_operar_usa_commit_false() -> None:
             assert commits_encontrados >= 1, (
                 f"{rel}:L{node.lineno} lambda operar no pasa commit=False"
             )
-    assert llamadas_encontradas == 13, (
-        f"Se esperaban 13 llamadas a idempotencia_service.ejecutar, hubo {llamadas_encontradas}"
+    assert llamadas_encontradas == 14, (
+        f"Se esperaban 14 llamadas a idempotencia_service.ejecutar, hubo {llamadas_encontradas}"
     )

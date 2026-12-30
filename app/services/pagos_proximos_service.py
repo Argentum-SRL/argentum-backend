@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -29,14 +29,15 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.historial_suscripcion import HistorialSuscripcion
 from app.models.subcategoria import Subcategoria
 from app.models.suscripcion import EstadoSuscripcion, Suscripcion
-from app.models.tarjeta_credito import EstadoTarjeta, TarjetaCredito
+from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion, Transaccion, EstadoVerificacionTransaccion
 from app.models.usuario import Usuario
-from app.services import factura_service
+from app.services import calendario_tarjeta_service, factura_service
 from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.deudas import PagoPendiente, resumen_deudas
 from app.services.dolar_service import obtener_cotizacion_por_fecha
 from app.services.resumen_tarjeta_service import calcular_resumen_actual
+from app.services.tarjeta_archivada_service import cond_tarjeta_que_cuenta
 from app.utils.cuotas import monto_efectivo_cuota_sql
 from app.utils.fecha import hoy_argentina
 
@@ -58,12 +59,15 @@ def listar_pagos_proximos(
     """
     Lista todos los pagos y cobros comprometidos hasta el fin del ciclo actual (sin recorte).
     Incluye:
-    a. Suscripciones activas con próximo cobro <= fecha_fin_ciclo (incluye vencidas impagas).
+    a. Suscripciones activas con próximo cobro <= fecha_fin_ciclo (incluye vencidas impagas);
+       si tienen tarjeta, solo si el resumen en que cae el cobro vence <= fecha_fin_ciclo.
     b. Cuotas sueltas (sin tarjeta) impagas con vencimiento <= fecha_fin_ciclo.
     c. Por tarjeta activa, el resumen de calcular_resumen_actual si su vencimiento <= fecha_fin_ciclo,
-       descontando cuotas cubiertas por pagos de resumen registrados.
+       descontando cuotas cubiertas por pagos de resumen registrados de su misma moneda
+       (o moneda original si fue pesificado).
     d. Si el resumen de una tarjeta vence después del fin del ciclo pero quedan cuotas de resúmenes anteriores
-       vencidas y sin pagar (no cubiertas), incluye un ítem 'Resumen •••• XXXX' vencido.
+       vencidas y sin pagar (no cubiertas), o lo que falta de uno pagado en parte, incluye un ítem
+       'Resumen •••• XXXX' vencido.
     e. Facturas de items_proximos_pagos con límite = fecha_fin_ciclo.
     f. Lo que debés con fecha hasta fecha_fin_ciclo (incluye lo atrasado), tipo "deuda" (7.1 T4).
     """
@@ -112,12 +116,52 @@ def listar_pagos_proximos(
         latest_monto_sq.label("monto"),
         func.coalesce(latest_moneda_sq, cast(literal(moneda_p), String)).label("moneda"),
         Suscripcion.proximo_cobro.label("fecha"),
+        Suscripcion.tarjeta_id.label("tarjeta_id"),
+        Suscripcion.billetera_id.label("billetera_id"),
     ).where(s_stmt_where)
 
     subs_rows = db.execute(s_stmt).all()
+    subs_tarjeta_ids = {r.tarjeta_id for r in subs_rows if r.tarjeta_id is not None}
+    tarjetas_subs: Dict[UUID, TarjetaCredito] = {}
+    if subs_tarjeta_ids:
+        tarjetas_subs = {
+            t.id: t
+            for t in db.query(TarjetaCredito)
+            .filter(TarjetaCredito.id.in_(subs_tarjeta_ids))
+            .all()
+        }
+    subs_billetera_ids = {
+        r.billetera_id
+        for r in subs_rows
+        if r.billetera_id is not None and r.tarjeta_id is None
+    }
+    billeteras_subs: Dict[UUID, Billetera] = {}
+    if subs_billetera_ids:
+        billeteras_subs = {
+            b.id: b
+            for b in db.query(Billetera)
+            .filter(Billetera.id.in_(subs_billetera_ids))
+            .all()
+        }
+
     for r in subs_rows:
+        con_tarjeta = r.tarjeta_id is not None
+        tarjeta_sub = tarjetas_subs.get(r.tarjeta_id) if con_tarjeta else None
+        # Una suscripción con tarjeta sale de la cuenta al vencer su resumen, no el día del cobro
+        if tarjeta_sub is not None:
+            _, venc_resumen = calendario_tarjeta_service.resumen_de_compra(
+                tarjeta_sub, r.fecha
+            )
+            if venc_resumen > fecha_fin_ciclo:
+                continue
+        se_cobra_en_pesos = False
+        if not con_tarjeta and str(r.moneda).upper() == "USD" and r.billetera_id is not None:
+            b_sub = billeteras_subs.get(r.billetera_id)
+            if b_sub is not None:
+                b_mon = b_sub.moneda.value if hasattr(b_sub.moneda, "value") else str(b_sub.moneda)
+                se_cobra_en_pesos = b_mon.upper() == "ARS"
         dias_rest = (r.fecha - hoy).days
-        proximos_pagos.append({
+        item_sub: Dict[str, Any] = {
             "id": r.id,
             "nombre": r.nombre,
             "monto": float(Decimal(str(r.monto or 0))),
@@ -132,7 +176,17 @@ def listar_pagos_proximos(
             "es_vencido": dias_rest < 0,
             "factura_id": None,
             "estado_factura": None,
-        })
+            "se_cobra_en_pesos": se_cobra_en_pesos,
+            "con_tarjeta": con_tarjeta,
+        }
+        if con_tarjeta:
+            percep_sub = (
+                getattr(tarjeta_sub, "percepcion_moneda_extranjera", Decimal("30.00"))
+                if tarjeta_sub is not None
+                else Decimal("30.00")
+            )
+            item_sub["percepcion"] = float(percep_sub)
+        proximos_pagos.append(item_sub)
 
     # 3. Cuotas sueltas impagas (sin tarjeta de crédito) con vencimiento hasta el fin del ciclo
     c_stmt_where = and_(
@@ -194,13 +248,13 @@ def listar_pagos_proximos(
             "estado_factura": None,
         })
 
-    # 4. Tarjetas de crédito activas
+    # 4. Tarjetas de crédito activas o archivadas con deuda pendiente
     tarjetas_query = (
         db.query(TarjetaCredito)
         .options(joinedload(TarjetaCredito.billetera))
         .filter(
             TarjetaCredito.usuario_id == usuario.id,
-            TarjetaCredito.estado == EstadoTarjeta.ACTIVA,
+            cond_tarjeta_que_cuenta(),
         )
     )
     if billetera_ids:
@@ -233,8 +287,13 @@ def listar_pagos_proximos(
         if tid:
             cuotas_por_tarjeta.setdefault(tid, []).append(c)
 
-    # Identificar pagos de resumen registrados para descontar cuotas cubiertas (solo confirmada o nulo)
-    pago_resumen_stmt = select(Transaccion.tarjeta_id, Transaccion.pago_resumen_vencimiento).where(
+    # Identificar pagos de resumen registrados por tarjeta y moneda cubierta (solo confirmada o nulo)
+    pago_resumen_stmt = select(
+        Transaccion.tarjeta_id,
+        Transaccion.pago_resumen_vencimiento,
+        Transaccion.moneda,
+        Transaccion.moneda_original,
+    ).where(
         Transaccion.usuario_id == usuario.id,
         Transaccion.tipo == TipoTransaccion.EGRESO,
         Transaccion.tarjeta_id.isnot(None),
@@ -245,11 +304,16 @@ def listar_pagos_proximos(
         ),
     )
     pagos_resumen = db.execute(pago_resumen_stmt).all()
-    max_pago_por_tarjeta: Dict[UUID, date] = {}
-    for tid, f_venc in pagos_resumen:
+    max_pago_por_tarjeta: Dict[tuple[UUID, str], date] = {}
+    for tid, f_venc, m_pago, m_orig in pagos_resumen:
         if f_venc and tid:
-            if tid not in max_pago_por_tarjeta or f_venc > max_pago_por_tarjeta[tid]:
-                max_pago_por_tarjeta[tid] = f_venc
+            m_cubierta = m_orig if m_orig is not None else m_pago
+            m_cubierta_val = (
+                m_cubierta.value if hasattr(m_cubierta, "value") else str(m_cubierta)
+            ).upper()
+            clave = (tid, m_cubierta_val)
+            if clave not in max_pago_por_tarjeta or f_venc > max_pago_por_tarjeta[clave]:
+                max_pago_por_tarjeta[clave] = f_venc
 
     for tarjeta in tarjetas:
         resumen_t = calcular_resumen_actual(db, tarjeta, cuotas_preloaded=cuotas_por_tarjeta.get(tarjeta.id, []))
@@ -262,7 +326,12 @@ def listar_pagos_proximos(
         otra_sufijo = "-usd" if otra_moneda == "USD" else "-ars"
         otra_nombre_moneda = "(en dólares)" if otra_moneda == "USD" else "(en pesos)"
         percepcion_tarjeta = getattr(tarjeta, "percepcion_moneda_extranjera", Decimal("30.00"))
-        max_pago = max_pago_por_tarjeta.get(tarjeta.id)
+        if tarjeta.debito_automatico_desde is not None:
+            max_pago = None
+            max_pago_otra = None
+        else:
+            max_pago = max_pago_por_tarjeta.get((tarjeta.id, tarjeta_moneda_val))
+            max_pago_otra = max_pago_por_tarjeta.get((tarjeta.id, otra_moneda))
 
         # Caso 2c: El resumen vence dentro del ciclo actual
         if d_venc <= fecha_fin_ciclo:
@@ -313,13 +382,13 @@ def listar_pagos_proximos(
                     total_otra = Decimal(str(getattr(resumen_t, "total_actual_ars", 0) or 0))
 
             cuotas_cubiertas_otra = Decimal("0.00")
-            if max_pago:
+            if max_pago_otra:
                 for ra in getattr(resumen_t, "resumenes_anteriores", []):
                     for c_ant in ra.cuotas:
-                        if not c_ant.pagada and c_ant.fecha_vencimiento <= max_pago and c_ant.moneda == otra_moneda:
+                        if not c_ant.pagada and c_ant.fecha_vencimiento <= max_pago_otra and c_ant.moneda == otra_moneda:
                             cuotas_cubiertas_otra += Decimal(str(c_ant.monto))
                 for c_act in getattr(resumen_t, "cuotas_resumen_actual", []):
-                    if not c_act.pagada and c_act.fecha_vencimiento <= max_pago and c_act.moneda == otra_moneda:
+                    if not c_act.pagada and c_act.fecha_vencimiento <= max_pago_otra and c_act.moneda == otra_moneda:
                         cuotas_cubiertas_otra += Decimal(str(c_act.monto))
 
             monto_otra_final = max(Decimal("0.00"), total_otra - cuotas_cubiertas_otra)
@@ -355,9 +424,14 @@ def listar_pagos_proximos(
                             continue
                         cuotas_vencidas_impagas.append(c_ant)
 
-            if cuotas_vencidas_impagas:
-                monto_total_vencido = sum(Decimal(str(c.monto)) for c in cuotas_vencidas_impagas)
-                venc_mas_viejo = min(c.fecha_vencimiento for c in cuotas_vencidas_impagas)
+            saldos_en_parte = _saldos_de_resumenes_vencidos(resumen_t, tarjeta_moneda_val, fecha_fin_ciclo)
+            if cuotas_vencidas_impagas or saldos_en_parte:
+                monto_total_vencido = sum(
+                    (Decimal(str(c.monto)) for c in cuotas_vencidas_impagas), Decimal("0.00")
+                ) + sum((m for _, m in saldos_en_parte), Decimal("0.00"))
+                venc_mas_viejo = min(
+                    [c.fecha_vencimiento for c in cuotas_vencidas_impagas] + [f for f, _ in saldos_en_parte]
+                )
                 dias_rest = (venc_mas_viejo - hoy).days
 
                 proximos_pagos.append({
@@ -382,13 +456,19 @@ def listar_pagos_proximos(
             for ra in getattr(resumen_t, "resumenes_anteriores", []):
                 for c_ant in ra.cuotas:
                     if not c_ant.pagada and c_ant.moneda == otra_moneda:
-                        if max_pago and c_ant.fecha_vencimiento <= max_pago:
+                        if max_pago_otra and c_ant.fecha_vencimiento <= max_pago_otra:
                             continue
                         cuotas_vencidas_impagas_otra.append(c_ant)
 
-            if cuotas_vencidas_impagas_otra:
-                monto_total_vencido_otra = sum(Decimal(str(c.monto)) for c in cuotas_vencidas_impagas_otra)
-                venc_mas_viejo_otra = min(c.fecha_vencimiento for c in cuotas_vencidas_impagas_otra)
+            saldos_en_parte_otra = _saldos_de_resumenes_vencidos(resumen_t, otra_moneda, fecha_fin_ciclo)
+            if cuotas_vencidas_impagas_otra or saldos_en_parte_otra:
+                monto_total_vencido_otra = sum(
+                    (Decimal(str(c.monto)) for c in cuotas_vencidas_impagas_otra), Decimal("0.00")
+                ) + sum((m for _, m in saldos_en_parte_otra), Decimal("0.00"))
+                venc_mas_viejo_otra = min(
+                    [c.fecha_vencimiento for c in cuotas_vencidas_impagas_otra]
+                    + [f for f, _ in saldos_en_parte_otra]
+                )
                 dias_rest_otra = (venc_mas_viejo_otra - hoy).days
 
                 proximos_pagos.append({
@@ -423,7 +503,30 @@ def listar_pagos_proximos(
         key=lambda x: (0 if x["dias_restantes"] < 0 else 1, x["fecha_cobro"])
     )
 
+    # 7. No mostrar restos menores a $1 en pesos ni a US$0,01 en dólares (8.26 d).
+    proximos_pagos = [
+        p
+        for p in proximos_pagos
+        if Decimal(str(p.get("monto") or 0))
+        >= (Decimal("0.01") if str(p.get("moneda") or "").upper() == "USD" else Decimal("1"))
+    ]
+
     return proximos_pagos
+
+
+def _saldos_de_resumenes_vencidos(
+    resumen: Any, moneda: str, hasta: date
+) -> List[tuple[date, Decimal]]:
+    """
+    Lo que falta de los resúmenes pagados en parte que vencen hasta `hasta`, con su vencimiento.
+    Se debe igual que un resumen sin pagar: no vuelve a ser plata libre al pasar la fecha.
+    """
+    bloque = (getattr(resumen, "totales_por_moneda", None) or {}).get(moneda)
+    return [
+        (s.fecha_vencimiento_origen, Decimal(str(s.monto_restante)))
+        for s in getattr(bloque, "items_saldo_arrastrado", None) or []
+        if s.fecha_vencimiento_origen <= hasta and s.monto_restante > 0
+    ]
 
 
 def _nombre_pago_deuda(p: PagoPendiente) -> str:
@@ -533,8 +636,6 @@ def calcular_disponible_libre(
 
     # Procesar compromisos en dólares
     pagos_usd = [p for p in pagos_validos if str(p.get("moneda", "")).lower() == "usd"]
-    # Los compromisos en dólares se cubren primero con el saldo en dólares (billeteras activas sin inversión), por fecha_cobro ascendente
-    pagos_usd_sorted = sorted(pagos_usd, key=lambda x: str(x.get("fecha_cobro", "")))
 
     saldo_usd_restante = saldo_total["usd"]
     cubierto_usd_total = Decimal("0.00")
@@ -542,6 +643,8 @@ def calcular_disponible_libre(
     items_dolares_con_pesos: List[Dict[str, Any]] = []
     total_pesos_de_usd = Decimal("0.00")
     total_usd_pesificado = Decimal("0.00")
+    suscripciones_pesos_de_usd = Decimal("0.00")
+    suscripciones_usd_pesificadas = Decimal("0.00")
 
     cot_oficial_venta: Optional[Decimal] = None
     cot_consultada = False
@@ -570,6 +673,7 @@ def calcular_disponible_libre(
         return None
 
     compromisos_usd: List[Dict[str, Any]] = []
+    pagos_usd_para_saldo: List[Dict[str, Any]] = []
     cuotas_pendientes_usd = Decimal("0.00")
     suscripciones_pendientes_usd = Decimal("0.00")
     facturas_pendientes_usd = Decimal("0.00")
@@ -577,6 +681,32 @@ def calcular_disponible_libre(
 
     for p in pagos_usd:
         monto_dec = Decimal(str(p.get("monto") or 0))
+        if p.get("tipo") == "suscripcion" and p.get("se_cobra_en_pesos"):
+            from app.services.cobro_suscripcion_service import _resolver_monto_y_conversion
+
+            conv = _resolver_monto_y_conversion(db, monto_dec, "USD", "ARS", hoy)
+            if conv is not None:
+                monto_final, _, _, _, cot_aplicada, _ = conv
+                suscripciones_pesos_de_usd += monto_final
+                monto_usd_val = int(monto_dec) if monto_dec == int(monto_dec) else monto_dec
+                cot_val = (
+                    int(cot_aplicada)
+                    if cot_aplicada is not None and cot_aplicada == int(cot_aplicada)
+                    else cot_aplicada
+                )
+                items_dolares_con_pesos.append({
+                    "id": f"{p.get('id')}-pesificado",
+                    "tipo": "dolares_con_pesos",
+                    "nombre": str(p.get("nombre", "")),
+                    "monto": monto_final,
+                    "fecha_cobro": str(p.get("fecha_cobro")),
+                    "monto_usd": monto_usd_val,
+                    "cotizacion": cot_val,
+                    "percepcion": None,  # ya viene adentro del monto
+                })
+                continue
+
+        pagos_usd_para_saldo.append(p)
         if p.get("tipo") in ("cuota", "resumen_tarjeta"):
             cuotas_pendientes_usd += monto_dec
         elif p.get("tipo") == "suscripcion":
@@ -594,6 +724,9 @@ def calcular_disponible_libre(
             "fecha_cobro": str(p.get("fecha_cobro")),
         })
 
+    # Los compromisos en dólares se cubren primero con el saldo en dólares (billeteras activas sin inversión), por fecha_cobro ascendente
+    pagos_usd_sorted = sorted(pagos_usd_para_saldo, key=lambda x: str(x.get("fecha_cobro", "")))
+
     for p in pagos_usd_sorted:
         monto_p = Decimal(str(p.get("monto") or 0))
         if monto_p <= Decimal("0.00"):
@@ -605,7 +738,9 @@ def calcular_disponible_libre(
         faltante = monto_p - cubierto
 
         if faltante > Decimal("0.00"):
-            if p.get("tipo") == "resumen_tarjeta":
+            es_resumen = p.get("tipo") == "resumen_tarjeta"
+            es_sub_tarjeta = p.get("tipo") == "suscripcion" and bool(p.get("con_tarjeta"))
+            if es_resumen or es_sub_tarjeta:
                 cot = _obtener_cot_oficial()
                 if cot is None:
                     no_convertible_usd_total += faltante
@@ -613,12 +748,21 @@ def calcular_disponible_libre(
                     percep_raw = p.get("percepcion", Decimal("30.00"))
                     percep = Decimal(str(percep_raw if percep_raw is not None else 30.00))
                     # faltante × cotización oficial venta de hoy × (1 + percepcion/100)
-                    monto_en_pesos = (faltante * cot * (Decimal("1") + (percep / Decimal("100")))).quantize(Decimal("0.01"))
-                    total_pesos_de_usd += monto_en_pesos
-                    total_usd_pesificado += faltante
+                    monto_en_pesos = (
+                        faltante * cot * (Decimal("1") + (percep / Decimal("100")))
+                    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
                     nom_orig = str(p.get("nombre", ""))
-                    nom_base = re.sub(r"\s*\(en d[oó]lares\)", "", nom_orig, flags=re.IGNORECASE).strip()
+                    if es_resumen:
+                        total_pesos_de_usd += monto_en_pesos
+                        total_usd_pesificado += faltante
+                        nom_base = re.sub(
+                            r"\s*\(en d[oó]lares\)", "", nom_orig, flags=re.IGNORECASE
+                        ).strip()
+                    else:
+                        suscripciones_pesos_de_usd += monto_en_pesos
+                        suscripciones_usd_pesificadas += faltante
+                        nom_base = nom_orig.strip()
                     nom_pesificado = f"Parte en dólares de {nom_base} que se paga con pesos"
 
                     monto_usd_val = int(faltante) if faltante == int(faltante) else faltante
@@ -633,7 +777,7 @@ def calcular_disponible_libre(
                         "fecha_cobro": str(p.get("fecha_cobro")),
                         "monto_usd": monto_usd_val,
                         "cotizacion": cot_val,
-                        "percepcion": percep_val,
+                        "percepcion": percep_val or None,
                     })
             else:
                 no_convertible_usd_total += faltante
@@ -641,6 +785,9 @@ def calcular_disponible_libre(
     # El libre en dólares es saldo_usd − lo cubierto con dólares − lo no convertible.
     libre_usd = saldo_total["usd"] - cubierto_usd_total - no_convertible_usd_total
     cuotas_pendientes_usd = max(Decimal("0.00"), cuotas_pendientes_usd - total_usd_pesificado)
+    suscripciones_pendientes_usd = max(
+        Decimal("0.00"), suscripciones_pendientes_usd - suscripciones_usd_pesificadas
+    )
 
     # Procesar compromisos en pesos
     pagos_ars = [p for p in pagos_validos if str(p.get("moneda", "")).lower() == "ars"]
@@ -673,6 +820,7 @@ def calcular_disponible_libre(
         compromisos_ars.append(item_dolar)
 
     cuotas_pendientes_ars += total_pesos_de_usd
+    suscripciones_pendientes_ars += suscripciones_pesos_de_usd
     libre_ars = (
         saldo_total["ars"] - cuotas_pendientes_ars - suscripciones_pendientes_ars
         - facturas_pendientes_ars - deudas_pendientes_ars

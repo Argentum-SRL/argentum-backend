@@ -90,6 +90,12 @@ class Transaccion(Base):
             "(reintegro_de_id IS NULL AND tipo_espejo IS NULL) OR (reintegro_de_id IS NOT NULL AND tipo_espejo IN ('reintegro', 'parte'))",
             name="ck_transacciones_tipo_espejo",
         ),
+        # Reintegro en resumen pagado (23/12/2026): recuerda en la compra el pago que ya lo descontó
+        Index("ix_transacciones_reintegro_pago_id", "reintegro_pago_id", postgresql_where=text("reintegro_pago_id IS NOT NULL")),
+        CheckConstraint(
+            "reintegro_resumen IS NULL OR reintegro_resumen IN ('pagado', 'siguiente')",
+            name="ck_transacciones_reintegro_resumen",
+        ),
         # Deudas (7.1 T0): vínculo y rol van juntos; el rol de la parte de la deuda va con
         # su tipo (lo que entra es ingreso, lo que sale es egreso).
         Index("ix_transacciones_movimiento_deuda_id", "movimiento_deuda_id", postgresql_where=text("movimiento_deuda_id IS NOT NULL")),
@@ -107,6 +113,11 @@ class Transaccion(Base):
             "anotacion_division_id",
             postgresql_where=text("anotacion_division_id IS NOT NULL"),
             sqlite_where=text("anotacion_division_id IS NOT NULL"),
+        ),
+        Index("ix_transacciones_presupuesto_id", "presupuesto_id", postgresql_where=text("presupuesto_id IS NOT NULL")),
+        CheckConstraint(
+            "NOT (excluir_presupuestos AND presupuesto_id IS NOT NULL)",
+            name="ck_transacciones_presupuesto_exclusivo",
         ),
     )
 
@@ -202,12 +213,28 @@ class Transaccion(Base):
         nullable=True,
     )
 
+    # Asignación manual o exclusión de presupuestos (híbrido: NULL + False = automático por categoría)
+    presupuesto_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("presupuestos.id", ondelete="SET NULL"), nullable=True
+    )
+    excluir_presupuestos: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
     # Campos de reintegro de compras (Fase 5C y Fase F1)
     reintegro_esperado: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
     reintegro_de_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("transacciones.id", ondelete="CASCADE"), nullable=True
     )
     tipo_espejo: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Vínculo en la compra con el pago de resumen que ya descontó su reintegro, dónde quedó y en qué vencimiento estaba
+    reintegro_pago_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("transacciones.id", ondelete="SET NULL", name="fk_transacciones_reintegro_pago_id"),
+        nullable=True,
+    )
+    reintegro_resumen: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    reintegro_vencimiento: Mapped[date | None] = mapped_column(Date, nullable=True)
     espejos_reintegro: Mapped[list[Transaccion]] = relationship(
         "Transaccion",
         foreign_keys="[Transaccion.reintegro_de_id]",
@@ -240,16 +267,29 @@ class Transaccion(Base):
             ]
             if espejos_reintegro_puros:
                 espejo = espejos_reintegro_puros[0]
+                es_resumen = espejo.metodo_pago == MetodoPago.CREDITO
+                otra_moneda = espejo.moneda != self.moneda
+                monto_reintegro = (
+                    self.reintegro_esperado
+                    if otra_moneda and self.reintegro_esperado is not None
+                    else abs(espejo.monto)
+                )
                 return {
                     "estado": "recibido",
-                    "monto": abs(espejo.monto),
+                    "monto": monto_reintegro,
                     "fecha_recibido": espejo.fecha,
+                    "destino": "resumen" if es_resumen else "cuenta",
+                    "billetera_id": None if es_resumen else espejo.billetera_id,
+                    "moneda": self.moneda,
+                    "monto_pesos": abs(espejo.monto) if otra_moneda else None,
                 }
         if getattr(self, "reintegro_esperado", None) is not None:
             return {
                 "estado": "pendiente",
                 "monto": self.reintegro_esperado,
                 "fecha_recibido": None,
+                "moneda": self.moneda,
+                "monto_pesos": None,
             }
         return None
 

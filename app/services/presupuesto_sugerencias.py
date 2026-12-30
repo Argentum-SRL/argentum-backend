@@ -150,6 +150,7 @@ def sugerencia_limite(
             p.fecha_inicio,
             p.fecha_fin,
             hoy=hoy,
+            presupuesto_id=presupuesto.id,
         )
         previos.append((calc, lim, compras))
 
@@ -160,6 +161,7 @@ def sugerencia_limite(
         periodo.fecha_inicio,
         periodo.fecha_fin,
         hoy=hoy,
+        presupuesto_id=presupuesto.id,
     )
 
     limite_actual = Decimal(str(periodo.monto_limite))

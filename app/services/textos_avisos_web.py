@@ -1,4 +1,4 @@
-"""Textos exactos de los avisos de la campanita web (familias N1 a N30)."""
+"""Textos exactos de los avisos de la campanita web (familias N1 a N31)."""
 from __future__ import annotations
 
 from datetime import date
@@ -7,7 +7,7 @@ from typing import Any, Mapping, Sequence, Union
 
 from app.core.reglas_texto_web import fecha_dm
 from app.models.usuario import Moneda
-from app.utils.formato import formatear_monto
+from app.utils.formato import formatear_monto, formatear_montos
 
 Monto = Union[Decimal, float, int]
 
@@ -63,27 +63,51 @@ def texto_factura_vence(
     )
 
 
+def _cola_vencidos(vencidos: Mapping[str, Monto] | None) -> str:
+    """Agrega lo vencido al final de N6 si hay saldo atrasado de resúmenes anteriores."""
+    if not vencidos:
+        return ""
+    positivos = {
+        m: v for m, v in vencidos.items() if v is not None and Decimal(str(v)) > 0
+    }
+    if not positivos:
+        return ""
+    venc_fmt = formatear_montos(positivos, con_decimales=False)
+    return f" y te quedan {venc_fmt} vencidos" if venc_fmt else ""
+
+
 def texto_resumen_tarjeta_vence(
     tarjeta_nombre: str,
     fecha_cierre: date,
     fecha_vencimiento: date,
+    vencidos: Mapping[str, Monto] | None = None,
 ) -> str:
     """N6: Resumen de tarjeta por vencer."""
+    cola = _cola_vencidos(vencidos)
     return (
         f"El resumen de tu {tarjeta_nombre} "
         f"cierra el {fecha_dm(fecha_cierre)} "
-        f"y vence el {fecha_dm(fecha_vencimiento)}."
+        f"y vence el {fecha_dm(fecha_vencimiento)}{cola}."
     )
+
+
+def _monto_del_resumen(monto: Union[Monto, Mapping[str, Monto]], moneda: Union[Moneda, str]) -> str:
+    """El monto de un resumen. Con consumos en las dos monedas llega por moneda: "$50.000 y US$200"."""
+    if isinstance(monto, Mapping):
+        return formatear_montos(monto, con_decimales=False)
+    return formatear_monto(monto, moneda, con_decimales=False)
 
 
 def texto_resumen_tarjeta_vence_hoy(
     tarjeta_nombre: str,
-    monto: Monto,
+    monto: Union[Monto, Mapping[str, Monto]],
     moneda: Union[Moneda, str] = Moneda.ARS,
+    vencidos: Mapping[str, Monto] | None = None,
 ) -> str:
     """N6, el día del vencimiento (7.1 T5): con lo que hay que pagar."""
-    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
-    return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}."
+    monto_fmt = _monto_del_resumen(monto, moneda)
+    cola = _cola_vencidos(vencidos)
+    return f"El resumen de tu {tarjeta_nombre} vence hoy: {monto_fmt}{cola}."
 
 
 def texto_cuota_sin_tarjeta_vence(
@@ -363,15 +387,41 @@ def texto_reintegro_pendiente(
 def texto_resumen_impago(
     tarjeta_nombre: str,
     fecha_vencimiento: date,
-    monto: Monto,
+    monto: Union[Monto, Mapping[str, Monto]],
     moneda: Union[Moneda, str] = Moneda.ARS,
 ) -> str:
     """N16: Resumen de tarjeta impago."""
-    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    monto_fmt = _monto_del_resumen(monto, moneda)
     return (
         f"El resumen de tu {tarjeta_nombre} "
         f"venció el {fecha_dm(fecha_vencimiento)}: {monto_fmt}.\n"
         "¿Ya lo pagaste?"
+    )
+
+
+def texto_debito_automatico(
+    tarjeta_nombre: str,
+    montos: Mapping[str, Monto],
+    cuentas: list[str],
+    minimo: bool,
+    estimado: bool,
+) -> str:
+    """Aviso web cuando se anota solo el pago por débito automático de una tarjeta."""
+    monto_fmt = formatear_montos(montos)
+    cuenta_txt = " y ".join(cuentas)
+    if minimo:
+        return (
+            f"Se anotó el pago mínimo de tu {tarjeta_nombre}: {monto_fmt} (estimado).\n"
+            f"Salió de {cuenta_txt}. Si te cobraron otro monto, corregilo."
+        )
+    if estimado:
+        return (
+            f"Se anotó el pago de tu {tarjeta_nombre}: {monto_fmt} (estimado).\n"
+            f"Salió de {cuenta_txt}. Si te cobraron otro monto, corregilo."
+        )
+    return (
+        f"Se anotó el pago de tu {tarjeta_nombre}: {monto_fmt}.\n"
+        f"Salió de {cuenta_txt}. Si no fue así, borralo."
     )
 
 
@@ -425,7 +475,7 @@ def texto_aviso_cuenta(tipo: str, cuenta: str, a: str, b: str = "", c: str = "")
     return f"{cuenta} te cobra comisiones todos los meses.\n" + texto_cuenta_mantenimiento(a, b)
 
 
-# N21 a N30 (7.14 D3 parte 2): avisos de grupos compartidos de división de gastos.
+# N22 a N31 (7.14 D3 parte 2): avisos de grupos compartidos de división de gastos.
 
 
 def _recortar_division(
@@ -455,7 +505,7 @@ def _recortar_division(
 
 
 def texto_division_falta_pago(gasto: str, grupo: str) -> str:
-    """N21: alguien quedó en falta_pago por un cambio de otro."""
+    """N22: alguien quedó en falta_pago por un cambio de otro."""
     return _recortar_division(
         "Cambió {gasto} en {grupo}. Elegí de nuevo con qué pagaste.",
         {},
@@ -466,7 +516,7 @@ def texto_division_falta_pago(gasto: str, grupo: str) -> str:
 def texto_division_pase_avisado(
     persona: str, monto: Monto, moneda: Union[Moneda, str], grupo: str
 ) -> str:
-    """N22: a quien recibe un pase avisado."""
+    """N23: a quien recibe un pase avisado."""
     monto_fmt = formatear_monto(monto, moneda)
     return _recortar_division(
         "{persona} anotó que te pasó {monto} en {grupo}. ¿Te llegó?",
@@ -478,7 +528,7 @@ def texto_division_pase_avisado(
 def texto_division_pase_rechazado(
     persona: str, monto: Monto, moneda: Union[Moneda, str], grupo: str
 ) -> str:
-    """N23: a quien pagó un pase rechazado."""
+    """N24: a quien pagó un pase rechazado."""
     monto_fmt = formatear_monto(monto, moneda)
     return _recortar_division(
         "{persona} dijo que no le llegó tu pase de {monto} en {grupo}.",
@@ -488,7 +538,7 @@ def texto_division_pase_rechazado(
 
 
 def texto_division_gasto_en_duda(persona: str, gasto: str, grupo: str) -> str:
-    """N24: a quien cargó el gasto y al dueño, por una duda."""
+    """N25: a quien cargó el gasto y al dueño, por una duda."""
     return _recortar_division(
         "{persona} dijo que {gasto} no fue así en {grupo}.",
         {},
@@ -497,7 +547,7 @@ def texto_division_gasto_en_duda(persona: str, gasto: str, grupo: str) -> str:
 
 
 def texto_division_gasto_pendiente(persona: str, gasto: str, grupo: str) -> str:
-    """N25: al dueño, por un gasto pendiente de aprobación."""
+    """N26: al dueño, por un gasto pendiente de aprobación."""
     return _recortar_division(
         "{persona} cargó {gasto} en {grupo}. Falta que lo apruebes.",
         {},
@@ -506,7 +556,7 @@ def texto_division_gasto_pendiente(persona: str, gasto: str, grupo: str) -> str:
 
 
 def texto_division_persona_entro(persona: str, grupo: str) -> str:
-    """N26: al dueño, cuando alguien entra al grupo."""
+    """N27: al dueño, cuando alguien entra al grupo."""
     return _recortar_division(
         "{persona} se sumó a {grupo}.",
         {},
@@ -515,7 +565,7 @@ def texto_division_persona_entro(persona: str, grupo: str) -> str:
 
 
 def texto_division_persona_sacada(grupo: str) -> str:
-    """N27: a quien sacaron del grupo."""
+    """N28: a quien sacaron del grupo."""
     return _recortar_division(
         "Ya no estás en {grupo}. Lo que tenías anotado en tus cuentas queda igual.",
         {},
@@ -524,7 +574,7 @@ def texto_division_persona_sacada(grupo: str) -> str:
 
 
 def texto_division_novedades(grupo: str, cantidad: int) -> str:
-    """N28: novedades agrupadas de un grupo (1 o varias)."""
+    """N29: novedades agrupadas de un grupo (1 o varias)."""
     if cantidad == 1:
         return _recortar_division("Hay 1 novedad en {grupo}.", {}, (("grupo", grupo),))
     return _recortar_division(
@@ -533,7 +583,7 @@ def texto_division_novedades(grupo: str, cantidad: int) -> str:
 
 
 def texto_division_grupo_pasado(persona: str, grupo: str) -> str:
-    """N29: a quien le pasaron el grupo."""
+    """N30: a quien le pasaron el grupo."""
     return _recortar_division(
         "{persona} te pasó el grupo {grupo}. Ahora lo manejás vos.",
         {},
@@ -542,9 +592,108 @@ def texto_division_grupo_pasado(persona: str, grupo: str) -> str:
 
 
 def texto_division_grupo_borrado(persona: str, grupo: str) -> str:
-    """N30: a los demás con cuenta cuando se borra el grupo."""
+    """N31: a los demás con cuenta cuando se borra el grupo."""
     return _recortar_division(
         "{persona} borró {grupo}. Lo que tenías anotado en tus cuentas queda igual.",
         {},
         (("grupo", grupo), ("persona", persona)),
     )
+
+
+# E8 (S4): textos de preguntas sobre cobros (tope 90 caracteres; nombre recortado con "…").
+
+
+def _recortar_con_nombre(armar: Any, nombre: str) -> str:
+    """Arma un texto de 90 caracteres o menos recortando el nombre con '…' si hace falta."""
+    texto = armar(nombre)
+    if len(texto) <= 90:
+        return texto
+    sobra = len(texto) - 90
+    largo = max(len(nombre) - sobra - 1, 1)
+    corto = nombre[:largo].rstrip() + "…"
+    return armar(corto)
+
+
+def _frase_cuando_cobra(texto_cobro: str) -> str:
+    """Normaliza un texto_de_cobro para encajar tras 'cobrando' o 'Cobrás'."""
+    base = texto_cobro.strip()
+    if not base:
+        return base
+    minus = base[0].lower() + base[1:]
+    if minus.startswith(("el ", "entre ", "todos ", "una ")):
+        return minus
+    return f"el {minus}"
+
+
+def texto_pregunta_cobro(
+    nombre: str,
+    fecha: date,
+    monto_faltante: Monto,
+    moneda: Union[Moneda, str],
+    parcial: bool = False,
+) -> tuple[str, str]:
+    """E8: pregunta '¿Ya cobraste?' o '¿Ya cobraste lo que faltaba?' con su detalle."""
+    if parcial:
+        monto_fmt = formatear_monto(monto_faltante, moneda, con_decimales=False)
+        detalle = _recortar_con_nombre(lambda n: f"{n}: faltan {monto_fmt}.", nombre)
+        return "¿Ya cobraste lo que faltaba?", detalle
+    f_txt = fecha_dm(fecha)
+    detalle = _recortar_con_nombre(lambda n: f"{n}, esperado el {f_txt}.", nombre)
+    return "¿Ya cobraste?", detalle
+
+
+def texto_pregunta_cuales_entraron() -> tuple[str, str]:
+    """E8: pregunta con lista cuando hubo un ajuste de saldo y faltaban dos o más cobros."""
+    return "¿Cuáles te entraron?", "Marcá los que ya cobraste."
+
+
+def texto_opcion_cobro_lista(
+    nombre: str,
+    fecha: date,
+    monto: Monto,
+    moneda: Union[Moneda, str],
+) -> str:
+    """E8: texto de cada opción en la lista de '¿Cuáles te entraron?'."""
+    f_txt = fecha_dm(fecha)
+    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    return _recortar_con_nombre(lambda n: f"{n}, {f_txt}: {monto_fmt}", nombre)
+
+
+def texto_pregunta_cambio_monto(
+    nombre: str,
+    fecha: date,
+    monto: Monto,
+    moneda: Union[Moneda, str],
+) -> tuple[str, str]:
+    """E8: pregunta cuando un cobro supera en 50% o más lo habitual."""
+    f_txt = fecha_dm(fecha)
+    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    detalle = _recortar_con_nombre(lambda n: f"{n} del {f_txt}: {monto_fmt}.", nombre)
+    return "¿Es lo que vas a cobrar ahora o hubo algo extra?", detalle
+
+
+def texto_pregunta_cambio_fecha(texto_cobro: str) -> str:
+    """E8: pregunta tras 3 cobros seguidos fuera de la fecha declarada."""
+    cuando = _frase_cuando_cobra(texto_cobro)
+    return f"Estás cobrando {cuando}. ¿Lo cambio?"
+
+
+def texto_pregunta_ofrecer_modo(
+    texto_cobro: str,
+    preview: tuple[date, date | None] | None,
+) -> tuple[str, str | None]:
+    """E8: ofrecimiento del modo 'cuando cobrás' con vista previa del mes actual."""
+    cuando = _frase_cuando_cobra(texto_cobro)
+    texto = f"Cobrás {cuando}. ¿Querés que tu mes arranque cuando cobrás?"
+    if preview is None:
+        return texto, None
+    inicio, fin = preview
+    if fin is None:
+        return texto, f"Este mes iría del {fecha_dm(inicio)} hasta que cobres."
+    return texto, f"Este mes iría del {fecha_dm(inicio)} al {fecha_dm(fin)}."
+
+
+def texto_ultima_vez_cobro(monto: Monto, moneda: Union[Moneda, str]) -> str:
+    """E8: pista de la última vez en los datos de alta tras 'Sí, anotarlo' o 'Una parte'."""
+    monto_fmt = formatear_monto(monto, moneda, con_decimales=False)
+    return f"La última vez: {monto_fmt}."

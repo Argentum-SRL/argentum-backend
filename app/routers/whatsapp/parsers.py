@@ -18,7 +18,7 @@ from app.core.jerga import (
 )
 from app.core.reglas_texto_wpp import fecha_corta_wpp
 from app.utils.formato import formatear_monto
-from app.utils.fecha import hoy_argentina
+from app.utils.fecha import DIAS_ADELANTE_SIN_ANIO, fecha_dicha, fecha_sin_anio, hoy_argentina
 from app.models.transaccion import Moneda
 from app.utils.texto import normalizar_texto
 
@@ -74,6 +74,84 @@ def _parsear_monto_texto_cuota(t: str) -> Decimal | None:
         return None
 
 
+def _monto_ia_escrito(mensaje: str, monto_ia: Decimal | None) -> bool:
+    """El monto que entendió la IA está escrito en el mensaje y no es el precio de contado."""
+    from app.routers.whatsapp.precio_contado_lote import _extraer_precio_contado
+    from app.routers.whatsapp.regla_registro import monto_esta_en_texto
+
+    if monto_ia is None or not monto_esta_en_texto(mensaje, monto_ia):
+        return False
+    return _extraer_precio_contado(mensaje) != monto_ia
+
+
+_MESES_RX = (
+    r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)"
+)
+_DIAS_RX = r"(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)"
+# Números que no cuentan lo comprado: fechas, horas y medidas ("el 10", "a las 18", "talle 42")
+_RX_NO_ES_CANTIDAD = re.compile(
+    rf"\b(?:el|del|al)\s+(?:dia\s+|{_DIAS_RX}\s+)?\d{{1,2}}\b(?![.,]?\d|\s*%)(?:\s+de\s+{_MESES_RX})?"
+    rf"|\b{_DIAS_RX}\s+\d{{1,2}}\b(?![.,]?\d)|\b\d{{1,2}}\s+de\s+{_MESES_RX}\b"
+    r"|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b"
+    r"|\b(?:a\s+(?:la|las)|tipo(?:\s+las)?)\s+\d{1,2}(?:[:.]\d{2})?\b(?:\s*(?:hs|horas|media|cuarto|am|pm)\b)?"
+    r"|\b\d{1,2}(?::\d{2}|\s*(?:hs|horas|am|pm)\b)"
+    r"|\bhace\s+(?:como\s+|unos\s+|unas\s+)?\w+\s+(?:dias?|semanas?|mes(?:es)?|horas?|minutos?|anos?)\b"
+    r"|\b(?:talles?|numero|nro|rodado)\s*\d+\b"
+    r"|\b(?:de\s+)?\d+\s+(?:pulgadas|litros?|lts?|kg|kilos?|gr|gramos|cm|metros?|mts?|frigorias|plazas|cuerpos|watts|gb|ml|cc|anos)\b"
+)
+_CANTIDADES = {
+    "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+    "doce": 12, "docena": 12,
+}
+_CADA_UNA = r"(?:cada\s+un[oa]|c/u)"
+_EN_CUOTAS = r"\d+\s*(?:cuotas?|pagos?)\b"
+
+
+def _total_por_unidades(
+    m_norm: str, monto_rx: str, monto_ia: Decimal | None, cuotas: int
+) -> tuple[Decimal | None, bool]:
+    """
+    Total de "4 cubiertas a 100000 cada una": ahí "cada una" es cada cubierta, no cada cuota.
+    Sin "cada una" ("2 remeras de 20000") se multiplica solo si la IA también entendió ese total.
+    Sin cantidad ("remeras a 20000 cada una en 3 cuotas") el total es ese precio. Si la IA entendió
+    otro total que no sale de ahí, el segundo valor es True: hay que preguntar.
+    """
+    texto = " ".join(_RX_NO_ES_CANTIDAD.sub(" ", m_norm).split())
+    numero = rf"(\d{{1,2}}|{'|'.join(_CANTIDADES)})"
+    # "2 packs de 6 birras a 9000 cada uno" son 2, no 6
+    texto = re.sub(rf"\b{numero}(\s+[a-z]+\s+)de\s+\d{{1,2}}\s+(?!cuotas?\b|pagos?\b)(?=[a-z])", r"\1\2", texto)
+    # Se saltea el modelo ("2 iphone 15 a 900000 cada uno") y vale la cantidad que tiene el precio de "cada una"
+    todas = re.findall(
+        rf"(?<![\d.,/$\w])(?={numero}\s+(?:de\s+(?!\d))?(?:(?!cuotas?\b|pagos?\b|de\b)[a-z]+\s+){{1,4}}?"
+        rf"(?:\d{{1,3}}\s+(?=(?:a|por)\s))?(?:a|de|por)\s+({monto_rx})(\s+{_CADA_UNA})?(?=[\s,.;]|$))",
+        texto,
+    )
+    contadas = next((c for c in todas if c[2]), todas[0] if todas else None)
+    if contadas:
+        cantidad, precio_txt, cada_una = contadas
+    else:
+        sueltas = re.search(
+            rf"(?:a|de|por)\s+({monto_rx})\s+{_CADA_UNA}(?:\s+(?:por|x)\s+{numero})?\s*,?\s+(?:en\s+)?{_EN_CUOTAS}",
+            texto,
+        )
+        if not sueltas or re.search(rf"{_EN_CUOTAS}.*{re.escape(sueltas.group(0))}", texto):
+            return None, False
+        precio_txt, cantidad = sueltas.groups()
+        cada_una = True
+    precio = _parsear_monto_texto_cuota(precio_txt.strip())
+    if not precio:
+        return None, False
+    total = (_CANTIDADES.get(cantidad) or int(cantidad or 1)) * precio
+    if not cada_una:
+        return (total if total == monto_ia else None), False
+    if monto_ia in (None, precio, total):
+        return total, False
+    # La IA sumó otra cosa ("2 remeras y 3 medias a 20000 cada una"): vale si son unidades enteras
+    if monto_ia > precio and monto_ia % precio == 0 and monto_ia != precio * cuotas:
+        return monto_ia, False
+    return None, True
+
+
 def _interpretar_cuotas(
     mensaje: str,
     monto_ia: Decimal | None,
@@ -86,7 +164,7 @@ def _interpretar_cuotas(
 
     # Caso 1: "N cuotas de X", "N cuotas sin interés de X", "N cuotas fijas de X", "X por mes/cuota"
     suf_rx = sufijo_multiplicador_rx()
-    monto_rx = rf"\$?\s*[0-9]+(?:[.,][0-9]+)?(?:\s*{suf_rx})?"
+    monto_rx = rf"(?<![\d.,/])\$?\s*(?<![\d.,/])[0-9]+(?:[.,][0-9]+)*(?:\s*{suf_rx})?"
     pat_de = re.search(
         rf"(?:en\s+)?(\d+)\s*(?:cuotas?|pagos?)"
         rf"(?:\s+(?:sin\s+interes|fijas?))?\s+de\s+"
@@ -107,7 +185,12 @@ def _interpretar_cuotas(
             return cant, monto_cuota, monto_total, False, None
 
     pat_gen = re.search(r"(?:en\s+)?(\d+)\s*(?:cuotas?|pagos?)", m_norm)
-    if pat_gen:
+    total_unidades, preguntar = (
+        _total_por_unidades(m_norm, monto_rx, monto_ia, int(pat_gen.group(1))) if pat_gen else (None, False)
+    )
+    if preguntar and 1 < int(pat_gen.group(1)) <= 48:
+        return int(pat_gen.group(1)), None, None, True, None
+    if pat_gen and total_unidades is None:
         cant_gen = int(pat_gen.group(1))
         pat_cada = re.search(
             rf"({monto_rx})\s+(?:por\s+mes|cada\s+una|por\s+cuota)\b",
@@ -126,10 +209,14 @@ def _interpretar_cuotas(
             if m_val is None and monto_ia is not None:
                 m_val = monto_ia
             if m_val is not None:
+                total_cuotas = cant_gen * m_val
+                if "cada una" in pat_cada.group(0) and monto_ia not in (None, m_val, total_cuotas):
+                    # "2 zapatillas en 3 cuotas a 50000 cada una" y la IA entendió $100.000
+                    return cant_gen, None, None, True, None
                 return (
                     cant_gen,
                     m_val,
-                    Decimal(str(cant_gen)) * m_val,
+                    total_cuotas,
                     False,
                     None,
                 )
@@ -164,19 +251,21 @@ def _interpretar_cuotas(
                     None,
                 )
 
-    pat_en = re.search(
-        rf"({monto_rx})\s+"
-        rf"(?:(?:a\s+pagar|(?!por\s+mes|cada\s+una|por\s+cuota)[a-z0-9]+)\s+){{0,4}}?"
-        rf"en\s+(\d+)\s*(?:cuotas?|pagos?)(?:\b|$)",
+    # Con el lookahead salen todos los números que hay antes de "en N cuotas", no solo el primero:
+    # en "2 remeras por 40000 en 3 cuotas" el monto es 40000, no 2.
+    pats_en = list(re.finditer(
+        rf"(?=({monto_rx})\s+"
+        rf"(?:(?:a\s+pagar|(?!por\s+mes|cada\s+una|por\s+cuota)[a-z0-9$.,/]+)\s+){{0,4}}?"
+        rf"en\s+(\d+)\s*(?:cuotas?|pagos?)(?:\b|$))",
         m_norm,
-    )
-    if pat_en:
-        cant = int(pat_en.group(2))
+    ))
+    if pats_en or (pat_gen and total_unidades is not None):
+        cant = int(pats_en[0].group(2) if pats_en else pat_gen.group(1))
         if cant < 1 or cant > 48:
             return cant, None, None, False, "Las cuotas tienen que ser entre 1 y 48."
-        m_str = pat_en.group(1).strip()
-        m_val = _parsear_monto_texto_cuota(m_str)
-        if m_val is None and monto_ia is not None:
+        leidos = [_parsear_monto_texto_cuota(p.group(1).strip()) for p in pats_en]
+        m_val = total_unidades or max((v for v in leidos if v is not None), default=None)
+        if m_val is None or (total_unidades is None and _monto_ia_escrito(mensaje, monto_ia)):
             m_val = monto_ia
         if m_val is not None:
             monto_total = m_val
@@ -205,6 +294,7 @@ def _parsear_fecha_texto(texto: str | None) -> date | None:
     - Numérico: '27/09', '18/09/2026', 'del 27/09'
     - Textual: 'el 18 de septiembre', '23 de septiembre'
     - Relativo: 'hoy', 'ayer', 'anteayer'
+    Sin año vale la regla de fecha_sin_anio: en enero, '28/12' es el diciembre que terminó.
     """
     if not texto:
         return None
@@ -225,32 +315,27 @@ def _parsear_fecha_texto(texto: str | None) -> date | None:
         pass
 
     # 2. Formato textual: 'el 18 de septiembre', 'del 27 de septiembre'
-    m_textual = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+de\s+(\d{4}))?\b", t)
+    m_textual = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+del?\s+(\d{4}))?\b", t)
     if m_textual:
         dia = int(m_textual.group(1))
         mes_raw = normalizar_texto(m_textual.group(2))
-        anio = int(m_textual.group(3)) if m_textual.group(3) else hoy.year
         if mes_raw in _MESES_RIOPLATENSE:
             mes = _MESES_RIOPLATENSE.index(mes_raw) + 1
-            try:
-                return date(anio, mes, dia)
-            except ValueError:
-                pass
+            fecha = fecha_dicha(dia, mes, m_textual.group(3), hoy)
+            if fecha:
+                return fecha
 
     # 3. Formato numérico: 'del 27/09', '27/09', '27/09/2026'
     m_num = re.search(r"(?:el\s+|del\s+)?\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b", t)
     if m_num:
-        dia = int(m_num.group(1))
-        mes = int(m_num.group(2))
-        anio = int(m_num.group(3)) if m_num.group(3) else hoy.year
-        if anio < 100:
-            anio += 2000
-        try:
-            return date(anio, mes, dia)
-        except ValueError:
-            pass
+        return fecha_dicha(int(m_num.group(1)), int(m_num.group(2)), m_num.group(3), hoy)
 
     return None
+
+
+_FECHA_FUTURA = "Todavía no pasó esa fecha"
+_FECHA_VIEJA = "Solo anoto hasta 60 días para atrás"
+_DIAS_ATRAS_MAXIMO = 60
 
 
 def _resolver_y_validar_fecha(fecha_val: str | date | None) -> tuple[date, str | None]:
@@ -273,16 +358,57 @@ def _resolver_y_validar_fecha(fecha_val: str | date | None) -> tuple[date, str |
         if fecha_candidata is None:
             return hoy, None
 
-    limite_antiguedad = hoy - timedelta(days=60)
+    limite_antiguedad = hoy - timedelta(days=_DIAS_ATRAS_MAXIMO)
     if fecha_candidata > hoy:
-        return hoy, "Todavía no pasó esa fecha: va con fecha de hoy."
+        return hoy, f"{_FECHA_FUTURA}: va con fecha de hoy."
     elif fecha_candidata < limite_antiguedad:
-        return (
-            hoy,
-            "Solo anoto hasta 60 días para atrás: va con fecha de hoy.",
-        )
+        return hoy, f"{_FECHA_VIEJA}: va con fecha de hoy."
     else:
         return fecha_candidata, None
+
+
+def resolver_fecha_correccion(fecha_val: str | date) -> tuple[date | None, str | None]:
+    """
+    Fecha nueva al corregir un movimiento ya anotado. Si no se puede usar (futura o de más
+    de 60 días), devuelve (None, aviso): el movimiento queda como estaba, nunca pasa a hoy.
+    """
+    fecha, aviso = _resolver_y_validar_fecha(fecha_val)
+    if aviso is None:
+        return fecha, None
+    if aviso.startswith(_FECHA_FUTURA):
+        return None, f"{_FECHA_FUTURA}: queda como estaba."
+    return None, f"{_FECHA_VIEJA}. Cambialo en miargentum.com"
+
+
+def ajustar_anio_sin_decir(entidades: dict, mensaje: str) -> None:
+    """
+    La IA devuelve siempre la fecha con año, aunque la persona no lo haya dicho. Si quedó a
+    más de 31 días para adelante, ese año no está escrito en el mensaje y con la regla de
+    fecha_sin_anio es una fecha que se puede anotar, vale esa (el 3 de enero, "28/12" es el
+    diciembre que terminó). Una fecha de verdad futura queda igual y se avisa como siempre.
+    Recorre el movimiento principal y los adicionales. Modifica el diccionario in-place.
+    """
+    hoy = hoy_argentina()
+    adicionales = entidades.get("transacciones_adicionales")
+    for item in (entidades, *(adicionales if isinstance(adicionales, list) else ())):
+        if not isinstance(item, dict) or not item.get("fecha"):
+            continue
+        try:
+            fecha = date.fromisoformat(str(item["fecha"]))
+        except ValueError:
+            continue
+        if (fecha - hoy).days <= DIAS_ADELANTE_SIN_ANIO:
+            continue
+        anio_escrito = (
+            rf"(?:[/.-]|\bdel?\s+)(?:{fecha.year}|(?<=\d[/.-]){fecha.year % 100:02d})\b"
+            rf"|\b{_MESES_RIOPLATENSE[fecha.month - 1]}\s+{fecha.year}\b(?!\s*(?:pesos|dolares))"
+            r"|\bde\s+este\s+ano\b"
+        )
+        if re.search(anio_escrito, normalizar_texto(mensaje)):
+            continue
+        corregida = fecha_sin_anio(fecha.day, fecha.month, hoy)
+        if corregida and (hoy - corregida).days <= _DIAS_ATRAS_MAXIMO:
+            item["fecha"] = corregida.isoformat()
 
 
 def _formatear_fecha_natural(fecha_obj: date) -> str | None:

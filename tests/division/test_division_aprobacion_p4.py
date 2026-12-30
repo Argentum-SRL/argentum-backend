@@ -1,5 +1,5 @@
 """
-7.14 D3 (parte 4) — Aprobación del dueño con falta_aprobar (AD1-AD10) y N25 en todos los caminos.
+7.14 D3 (parte 4) — Aprobación del dueño con falta_aprobar (AD1-AD10) y N26 en todos los caminos.
 """
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ def _gasto_3000_aprobado(esc, pagador: str = "Ana", banco_key: str = "banco") ->
 
 
 def test_ad1_ad2_ad3_duda_y_cambios_con_aprueba_dueno(sdb, monkeypatch):
-    """AD1, AD2 y AD3: objetar/dejar igual -> firme; cambiar en duda y dejar -> pendiente + N25; Ana deja -> firme."""
+    """AD1, AD2 y AD3: objetar/dejar igual -> firme; cambiar en duda y dejar -> pendiente + N26; Ana deja -> firme."""
     esc = armar_escenario_compartido(sdb, monkeypatch)
     esc["mp"] = monkeypatch
     api, gid, pids = esc["api"], esc["gid"], esc["pids"]
@@ -99,7 +99,7 @@ def test_ad1_ad2_ad3_duda_y_cambios_con_aprueba_dueno(sdb, monkeypatch):
     assert _n25_ana(sdb, esc["ana"].id) == []
     verificar_ambos(sdb, esc)
 
-    # AD2: Beto objeta, lo pasa a 90000 en duda y lo deja -> pendiente, N25 a Ana y ambos en 0.
+    # AD2: Beto objeta, lo pasa a 90000 en duda y lo deja -> pendiente, N26 a Ana y ambos en 0.
     r3 = api.post(
         f"/division/grupos/{gid}/gastos/{g['id']}/objetar",
         json={"version": r2.json()["version"]},
@@ -188,7 +188,7 @@ def test_ad4_y_ad5_dueno_objeta_o_elimina_y_otro_resuelve_o_restaura(sdb, monkey
     assert g["estado"] == "firme"
     n25_0 = len(_n25_ana(sdb, esc["ana"].id))
 
-    # AD4: Ana objeta -> Beto (creador con resuelven=partes) lo deja -> pendiente + N25.
+    # AD4: Ana objeta -> Beto (creador con resuelven=partes) lo deja -> pendiente + N26.
     r_ob = api.post(f"/division/grupos/{gid}/gastos/{g['id']}/objetar", json={"version": g["version"]})
     assert r_ob.status_code == 200
     usar_usuario(monkeypatch, esc["beto"])
@@ -207,7 +207,7 @@ def test_ad4_y_ad5_dueno_objeta_o_elimina_y_otro_resuelve_o_restaura(sdb, monkey
     ).json()
     assert g["estado"] == "firme"
 
-    # AD5a: Ana elimina y Caro (invitada) restaura -> pendiente + N25.
+    # AD5a: Ana elimina y Caro (invitada) restaura -> pendiente + N26.
     _lid, tok = crear_link(api, gid)
     caro = cliente_invitado()
     assert entrar_invitado(caro, tok, participante_id=pids["Caro"]).status_code == 200
@@ -222,7 +222,7 @@ def test_ad4_y_ad5_dueno_objeta_o_elimina_y_otro_resuelve_o_restaura(sdb, monkey
     assert r_rest_c.status_code == 200 and r_rest_c.json()["estado"] == "pendiente"
     assert len(_n25_ana(sdb, esc["ana"].id)) == n25_1 + 1
 
-    # Ana aprueba -> firme; luego Beto elimina y Beto restaura -> firme (sin N25 nuevo).
+    # Ana aprueba -> firme; luego Beto elimina y Beto restaura -> firme (sin N26 nuevo).
     g = api.post(
         f"/division/grupos/{gid}/gastos/{g['id']}/aprobar",
         json={"version": r_rest_c.json()["version"]},
@@ -264,7 +264,7 @@ def test_ad6_ad7_ad8_reintegros_con_aprueba_dueno(sdb, monkeypatch):
     g = _gasto_3000_aprobado(esc, pagador="Beto")
     fecha_reint = date(2026, 12, 20)
 
-    # AD6: Beto reparte reintegro de 900 -> pendiente, N25 a Ana y Ana debe 0.
+    # AD6: Beto reparte reintegro de 900 -> pendiente, N26 a Ana y Ana debe 0.
     usar_usuario(monkeypatch, esc["beto"])
     r1 = api.post(
         f"/division/grupos/{gid}/gastos/{g['id']}/reintegro",
@@ -289,7 +289,7 @@ def test_ad6_ad7_ad8_reintegros_con_aprueba_dueno(sdb, monkeypatch):
         "monto": "900.00", "recibido": True, "fecha": fecha_reint.isoformat(),
     }
 
-    # Beto lo quita -> pendiente + N25 a Ana.
+    # Beto lo quita -> pendiente + N26 a Ana.
     n25_antes = len(_n25_ana(sdb, esc["ana"].id))
     r3 = api.delete(f"/division/grupos/{gid}/gastos/{g['id']}/reintegro?version={r2.json()['version']}")
     assert r3.status_code == 200 and r3.json()["estado"] == "pendiente"
@@ -303,7 +303,7 @@ def test_ad6_ad7_ad8_reintegros_con_aprueba_dueno(sdb, monkeypatch):
     )
     assert r4.status_code == 200 and r4.json()["estado"] == "firme"
 
-    # AD7: Beto pone un reintegro solo suyo -> sigue firme, sin N25.
+    # AD7: Beto pone un reintegro solo suyo -> sigue firme, sin N26.
     n25_ad7 = len(_n25_ana(sdb, esc["ana"].id))
     usar_usuario(monkeypatch, esc["beto"])
     r5 = api.post(

@@ -374,6 +374,98 @@ def _anotar_rendimientos_confirmados(
     return texto_res
 
 
+def _registrar_lote(
+    usuario: Usuario,
+    entidades: dict,
+    db: Session,
+    conv_previa: ConversacionWpp | None = None,
+    mensaje_original: str | None = None,
+) -> tuple[Transaccion | None, str]:
+    """Anota todos los movimientos de una lista, cada uno con su cuenta o su tarjeta."""
+    billeteras_todas = _obtener_billeteras_activas(usuario.id, db)
+    tarjetas_todas = _obtener_tarjetas_activas(usuario.id, db)
+
+    adicionales = entidades["transacciones_adicionales"]
+    item_ppal = dict(entidades)
+    item_ppal.pop("transacciones_adicionales", None)
+
+    txs_registradas: list[Transaccion] = []
+    items_registrados: list[dict] = []
+    descartadas: list[str] = []
+
+    tx_0, mot_0 = _registrar_item_batch(
+        item_ppal,
+        usuario.id,
+        billeteras_todas,
+        tarjetas_todas,
+        db,
+        mensaje_original=mensaje_original,
+    )
+    if tx_0:
+        txs_registradas.append(tx_0)
+        items_registrados.append(item_ppal)
+    if mot_0:
+        descartadas.append(mot_0)
+
+    for adic in adicionales:
+        if isinstance(adic, dict):
+            tx_ad, mot_ad = _registrar_item_batch(
+                adic,
+                usuario.id,
+                billeteras_todas,
+                tarjetas_todas,
+                db,
+                mensaje_original=mensaje_original,
+            )
+            if tx_ad:
+                txs_registradas.append(tx_ad)
+                items_registrados.append(adic)
+            if mot_ad:
+                descartadas.append(mot_ad)
+
+    if not txs_registradas:
+        return None, "No pude anotar ninguno."
+
+    if conv_previa:
+        conv_previa.accion_ejecutada = f"lote:{','.join(str(t.id) for t in txs_registradas)}"
+    emitir_evento_actualizacion(db, usuario.id, "transacciones")
+    emitir_evento_actualizacion(db, usuario.id, "billeteras")
+    if any(t.metodo_pago == MetodoPago.CREDITO for t in txs_registradas):
+        emitir_evento_actualizacion(db, usuario.id, "tarjetas")
+    db.flush()
+
+    msg_resp = _formatear_confirmacion_lote_unificada(
+        txs_registradas, usuario.id, db, items_registrados
+    )
+
+    if descartadas:
+        msg_resp += "\n" + "\n".join(descartadas)
+
+    b_map = {b.id: b for b in billeteras_todas}
+    billeteras_tocadas = {t.billetera_id for t in txs_registradas if t.billetera_id and t.metodo_pago != MetodoPago.CREDITO}
+    for bid in billeteras_tocadas:
+        b_chk = b_map.get(bid)
+        if b_chk and b_chk.saldo_actual < 0:
+            msg_resp += f"\n{nombre_wpp(b_chk)} quedó en negativo."
+
+    msg_resp += _anotar_rendimientos_confirmados(db, usuario, entidades)
+    from app.routers.whatsapp.factura_wpp import linea_facturas_pagadas
+    msg_resp += linea_facturas_pagadas(db, [t.id for t in txs_registradas if t and t.id])
+
+    from app.routers.whatsapp.aviso_saldo_wpp import obtener_aviso_saldo
+    aviso_lote = obtener_aviso_saldo(txs_registradas, db=db, billeteras_map=b_map)
+    if aviso_lote:
+        msg_resp += f"\n{aviso_lote}"
+
+    if conv_previa:
+        conv_previa.accion_ejecutada = f"lote:{','.join(str(t.id) for t in txs_registradas)}"
+    emitir_evento_actualizacion(db, usuario.id, "transacciones")
+    emitir_evento_actualizacion(db, usuario.id, "billeteras")
+    db.commit()
+
+    return txs_registradas[0], msg_resp
+
+
 def _confirmar_propuesta_transaccion(
     usuario: Usuario,
     db: Session,
@@ -459,87 +551,10 @@ def _confirmar_propuesta_transaccion(
 
     adicionales = entidades.get("transacciones_adicionales")
     if adicionales and isinstance(adicionales, list) and len(adicionales) > 0:
-        billeteras_todas = _obtener_billeteras_activas(usuario.id, db)
-        tarjetas_todas = _obtener_tarjetas_activas(usuario.id, db)
-
-        item_ppal = dict(entidades)
-        item_ppal.pop("transacciones_adicionales", None)
-
-        txs_registradas: list[Transaccion] = []
-        items_registrados: list[dict] = []
-        descartadas: list[str] = []
-
-        tx_0, mot_0 = _registrar_item_batch(
-            item_ppal,
-            usuario.id,
-            billeteras_todas,
-            tarjetas_todas,
-            db,
-            mensaje_original=conv_previa.mensaje_usuario if conv_previa else None,
+        tx_lote, msg_lote = _registrar_lote(
+            usuario, entidades, db, conv_previa, conv_previa.mensaje_usuario if conv_previa else None
         )
-        if tx_0:
-            txs_registradas.append(tx_0)
-            items_registrados.append(item_ppal)
-        if mot_0:
-            descartadas.append(mot_0)
-
-        for adic in adicionales:
-            if isinstance(adic, dict):
-                tx_ad, mot_ad = _registrar_item_batch(
-                    adic,
-                    usuario.id,
-                    billeteras_todas,
-                    tarjetas_todas,
-                    db,
-                    mensaje_original=conv_previa.mensaje_usuario if conv_previa else None,
-                )
-                if tx_ad:
-                    txs_registradas.append(tx_ad)
-                    items_registrados.append(adic)
-                if mot_ad:
-                    descartadas.append(mot_ad)
-
-        if not txs_registradas:
-            return None, "No pude anotar ninguno.", False
-
-        if conv_previa:
-            conv_previa.accion_ejecutada = f"lote:{','.join(str(t.id) for t in txs_registradas)}"
-        emitir_evento_actualizacion(db, usuario.id, "transacciones")
-        emitir_evento_actualizacion(db, usuario.id, "billeteras")
-        if any(t.metodo_pago == MetodoPago.CREDITO for t in txs_registradas):
-            emitir_evento_actualizacion(db, usuario.id, "tarjetas")
-        db.flush()
-
-        msg_resp = _formatear_confirmacion_lote_unificada(
-            txs_registradas, usuario.id, db, items_registrados
-        )
-
-        if descartadas:
-            msg_resp += "\n" + "\n".join(descartadas)
-
-        b_map = {b.id: b for b in billeteras_todas}
-        billeteras_tocadas = {t.billetera_id for t in txs_registradas if t.billetera_id and t.metodo_pago != MetodoPago.CREDITO}
-        for bid in billeteras_tocadas:
-            b_chk = b_map.get(bid)
-            if b_chk and b_chk.saldo_actual < 0:
-                msg_resp += f"\n{nombre_wpp(b_chk)} quedó en negativo."
-
-        msg_resp += _anotar_rendimientos_confirmados(db, usuario, entidades)
-        from app.routers.whatsapp.factura_wpp import linea_facturas_pagadas
-        msg_resp += linea_facturas_pagadas(db, [t.id for t in txs_registradas if t and t.id])
-
-        from app.routers.whatsapp.aviso_saldo_wpp import obtener_aviso_saldo
-        aviso_lote = obtener_aviso_saldo(txs_registradas, db=db, billeteras_map=b_map)
-        if aviso_lote:
-            msg_resp += f"\n{aviso_lote}"
-
-        if conv_previa:
-            conv_previa.accion_ejecutada = f"lote:{','.join(str(t.id) for t in txs_registradas)}"
-        emitir_evento_actualizacion(db, usuario.id, "transacciones")
-        emitir_evento_actualizacion(db, usuario.id, "billeteras")
-        db.commit()
-
-        return txs_registradas[0], msg_resp, False
+        return tx_lote, msg_lote, False
 
     if entidades.get("cuotas_sin_tarjeta"):  # VG: compra en cuotas sin tarjeta
         tx_cst, msg_cst = cuotas_sin_tarjeta_wpp.registrar(usuario, entidades, db, conv_previa=conv_previa)
@@ -881,6 +896,9 @@ def _es_registro_directo(
         else:
             items_a_validar = [entidades] + (adicionales if isinstance(adicionales, list) else [])
 
+        if any(isinstance(it, dict) and it.get("tarjeta_id") for it in items_a_validar):
+            return False
+
         items_validos = 0
         for it in items_a_validar:
             if not isinstance(it, dict):
@@ -1013,6 +1031,8 @@ def _registrar_movimiento_directo(
     if entidades.get("cuotas_sin_tarjeta"):  # VG: compra en cuotas sin tarjeta
         return cuotas_sin_tarjeta_wpp.registrar(usuario, entidades, db, mensaje_original=mensaje_original)
     tarjeta_id_raw = entidades.get("tarjeta_id")
+    if tarjeta_id_raw and registrar_adicionales and entidades.get("transacciones_adicionales"):
+        return _registrar_lote(usuario, entidades, db, mensaje_original=mensaje_original)
     if tarjeta_id_raw:
         tarjeta_id = UUID(str(tarjeta_id_raw))
         tarjeta = db.execute(

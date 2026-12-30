@@ -25,7 +25,7 @@ from app.services.analisis_ciclos_service import (
     obtener_mapa_cotizaciones,
     sumar_periodo,
 )
-from app.services.analisis_comercios_service import desglose_comercios
+from app.services.analisis_comercios_service import desglose_comercios, limpiar_descripcion
 from app.services.analisis_deudas import lineas_deudas
 from app.services.analisis_filtros_service import (
     armar_respuesta_resumen,
@@ -578,10 +578,11 @@ def obtener_movimientos_drilldown(
         tipo_str = tx.tipo.value if hasattr(tx.tipo, "value") else str(tx.tipo)
         cant_cuotas = grupos_map.get(tx.grupo_cuotas_id) if tx.grupo_cuotas_id else None
         cuota_txt = f"{cant_cuotas} cuotas" if cant_cuotas and cant_cuotas > 1 else None
+        desc_base = limpiar_descripcion(tx.descripcion) if cant_cuotas == 1 else tx.descripcion
 
         items.append({
             "id": str(tx.id),
-            "descripcion": tx.descripcion or (tx.subcategoria.nombre if tx.subcategoria else "Movimiento"),
+            "descripcion": desc_base or (tx.subcategoria.nombre if tx.subcategoria else "Movimiento"),
             "fecha": tx.fecha.isoformat(),
             "monto": float(tx.monto),
             "moneda": mon_str,

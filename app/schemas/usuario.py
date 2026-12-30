@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, date
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -70,6 +71,7 @@ class UsuarioRead(UsuarioBase):
     id: UUID
     fecha_registro: datetime
     permiso_lectura_mensajes_en: datetime | None = None
+    mes_modo: str = "fijo"
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -143,6 +145,7 @@ class EditarCicloFinanciero(BaseModel):
     ciclo_tipo: CicloTipo
     ciclo_valor: str
     ciclo_ajuste_direccion: CicloAjusteDireccion | None = None
+    mes: Literal["siempre"] | None = None
 
     @model_validator(mode="after")
     def validar_ciclo_polimorfico(self) -> Self:

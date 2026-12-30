@@ -16,7 +16,7 @@ from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.reglas_texto_web import problemas_texto_web
 from app.main import app
-from app.services import transaccion_service
+from app.services import transaccion_de_grupo, transaccion_service
 from app.services.deudas import errores
 from tests.deudas.ayuda_debes import banco_intereses, cuenta_libre, tasa_bcra, txs_de_usuario
 from tests.deudas.ayuda_deudas import crear_usuario
@@ -118,7 +118,7 @@ def test_api4_transaccion_de_deuda_se_cambia_desde_deudas(api, sdb):
     cliente.post("/deudas/personas", json={"nombre": "Ana", "monto": "5000", "billetera_id": str(cuenta.id)})
     tx = txs_de_usuario(sdb, usuario)[0]
     r = cliente.patch(f"/transacciones/{tx.id}", json={"monto": "1"})
-    assert (r.status_code, r.json()["error"]["message"]) == (400, transaccion_service.TEXTO_DEUDA_EDITAR)
+    assert (r.status_code, r.json()["error"]["message"]) == (400, transaccion_de_grupo.TEXTO_DEUDA_EDITAR)
     r = cliente.delete(f"/transacciones/{tx.id}")
     assert (r.status_code, r.json()["error"]["message"]) == (400, transaccion_service.TEXTO_DEUDA_ELIMINAR)
     r = cliente.patch(f"/transacciones/{tx.id}", json={"descripcion": "Plata de Ana"})
@@ -128,7 +128,7 @@ def test_api4_transaccion_de_deuda_se_cambia_desde_deudas(api, sdb):
 def test_api5_textos_cumplen_las_reglas_de_la_web():
     """API5: todos los textos de error de deudas y de Transacciones pasan problemas_texto_web."""
     textos = list(errores.TODOS) + [
-        transaccion_service.TEXTO_DEUDA_EDITAR,
+        transaccion_de_grupo.TEXTO_DEUDA_EDITAR,
         transaccion_service.TEXTO_DEUDA_ELIMINAR,
     ]
     assert len(set(errores.TODOS)) == len(errores.TODOS) == 54

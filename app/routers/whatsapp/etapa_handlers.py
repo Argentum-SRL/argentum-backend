@@ -16,6 +16,8 @@ from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import TipoTransaccion
 from app.models.usuario import Moneda
 from app.routers.whatsapp import (
+    cobros_wpp,
+    correccion_tarjeta_wpp,
     cuotas_sin_tarjeta_wpp,
     deudas_acciones_wpp,
     deudas_cobro_wpp,
@@ -150,27 +152,44 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         ctx.terminado = True
         return
 
-    # 0.56 Respuesta a una cuenta nueva pendiente: alta con saldo o Crearla (fase_vc4c);
-    # respuesta a la pregunta de deudas: cuenta o Sí/No (7.1 T6) y las de T6b
-    if (
-        deudas_wpp.manejar_respuesta(ctx)
-        or deudas_acciones_wpp.manejar_respuesta(ctx)
-        or manejar_respuesta_alta_cuenta(ctx)
-        or manejar_respuesta_crearla(ctx)
-        or manejar_respuesta_renombrar(ctx)
-    ):
+    # 0.56 Respuesta a cobros (S5), deudas (7.1 T6/T6b) y cuentas nuevas (fase_vc4c)
+    texto_antes_cobros = ctx.mensaje_texto
+    if cobros_wpp.manejar_respuesta(ctx):
         ctx.terminado = True
         return
+    if ctx.resultado_ia is not None:
+        return
+    cambio_texto_cobros = ctx.mensaje_texto != texto_antes_cobros
+    mensaje_texto = ctx.mensaje_texto
 
-    # 0.57 Respuesta pendiente de apartado, plazo fijo o unir una meta (fase_vc4d)
-    if (
-        manejar_respuesta_apartado(ctx)
-        or manejar_respuesta_plazo_fijo(ctx)
-        or manejar_respuesta_vencido(ctx)
-        or manejar_respuesta_unir(ctx)
-    ):
-        ctx.terminado = True
-        return
+    if not cambio_texto_cobros:
+        if (
+            deudas_wpp.manejar_respuesta(ctx)
+            or deudas_acciones_wpp.manejar_respuesta(ctx)
+            or manejar_respuesta_alta_cuenta(ctx)
+            or manejar_respuesta_crearla(ctx)
+            or manejar_respuesta_renombrar(ctx)
+        ):
+            ctx.terminado = True
+            return
+
+        # 0.57 Respuesta pendiente de apartado, plazo fijo o unir una meta (fase_vc4d)
+        if (
+            manejar_respuesta_apartado(ctx)
+            or manejar_respuesta_plazo_fijo(ctx)
+            or manejar_respuesta_vencido(ctx)
+            or manejar_respuesta_unir(ctx)
+        ):
+            ctx.terminado = True
+            return
+
+        # 0.58 Pedidos de cobros por WhatsApp (S5)
+        if cobros_wpp.manejar_cobros(ctx):
+            ctx.terminado = True
+            return
+        if ctx.resultado_ia is not None:
+            return
+        mensaje_texto = ctx.mensaje_texto
 
     # 1. Chequeo determinístico de saludo rioplatense (Tarea 4)
     if manejar_saludo(mensaje_texto, usuario, db, from_number, wamid=wamid):
@@ -236,7 +255,16 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
         ctx.terminado = True
         return
 
-    if prop_para_editar and not conv_activa:
+    if prop_para_editar and correccion_tarjeta_wpp.corregir_tarjeta(
+        mensaje_texto, usuario, db, from_number, wamid, prop_para_editar
+    ):
+        ctx.terminado = True
+        return
+
+    # "¿cuánto debo de la visa galicia?" no pasa la compra a la cuenta Galicia
+    if prop_para_editar and not conv_activa and not correccion_tarjeta_wpp.nombra_una_tarjeta(
+        mensaje_texto, usuario, db, prop_para_editar
+    ):
         es_corr, b_nueva, cands, err_moneda = _evaluar_correccion_billetera(
             mensaje_texto, usuario.id, prop_para_editar, db
         )
@@ -287,6 +315,7 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
                 clave_otra = "billetera_origen" if tipo_prop == "ingreso" else "billetera_destino"
 
                 entidades_nuevas = dict(prop_para_editar.entidades)
+                correccion_tarjeta_wpp.pasar_a_cuenta(entidades_nuevas)
                 entidades_nuevas[clave_bill] = nombre_wpp(b_nueva)
                 entidades_nuevas["billetera"] = nombre_wpp(b_nueva)
                 entidades_nuevas.pop(clave_otra, None)
@@ -355,7 +384,7 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
             if es_cp and cambios_p:
                 if "monto" in cambios_p:
                     ents_act["monto"] = cambios_p["monto"]
-                    if ents_act.get("tarjeta_id"):
+                    if ents_act.get("tarjeta_id") or ents_act.get("cuotas_sin_tarjeta"):
                         ents_act["monto_total"] = cambios_p["monto"]
                         cant_c = int(ents_act.get("cantidad_cuotas") or 1)
                         ents_act["monto_cuota"] = round(cambios_p["monto"] / cant_c, 2)
@@ -380,10 +409,16 @@ def procesar_estados_y_handlers_deterministicos(ctx: ContextoMensaje) -> None:
                         texto_propuesta_usd_pesos,
                     )
                     nuevo_msg = texto_propuesta_usd_pesos(ents_act, b_nom_p or "tu cuenta")
-                elif (
-                    ents_act.get("tipo_flujo") == "propuesta_credito"
-                    and ents_act.get("tarjeta_id")
-                ):
+                elif ents_act.get("cuotas_sin_tarjeta") and ents_act.get("cuenta_cuotas_id"):
+                    from app.routers.whatsapp.cuotas_sin_tarjeta_wpp import proponer
+                    cuenta_c = b_obj_n if "billetera_id" in cambios_p else None
+                    nuevo_msg = proponer(
+                        ents_act,
+                        cuenta_c or db.get(Billetera, UUID(str(ents_act["cuenta_cuotas_id"]))),
+                        db,
+                        usuario.id,
+                    )
+                elif ents_act.get("tarjeta_id") and not ents_act.get("transacciones_adicionales"):
                     tarj_obj = db.get(TarjetaCredito, UUID(str(ents_act["tarjeta_id"])))
                     if tarj_obj:
                         f_c, _ = _resolver_y_validar_fecha(ents_act.get("fecha"))

@@ -79,8 +79,11 @@ D5 Tarjeta de crédito:
                      La primera entra en el resumen de {mes}.
   Anotado en un pago: Listo, anoté {total} en {subcategoria} con {tarjeta}, en un pago.
                       Entra en el resumen de {mes}.
+  Con otra fecha que hoy, la propuesta la dice: "... con {tarjeta} ({total}, {ayer o 9/10})." en cuotas y "..., en un pago{fecha}." en un pago (igual en D5b).
+  Si la fecha pedida no se puede usar, primera línea: el texto de D12 (Fecha futura o Más de 60 días).
   ¿Total o cuota?: ¿Los {monto} son el total o cada cuota?   (si no se entiende: Decime si es el total o cada cuota.)
   ¿Con qué tarjeta?: ¿Con qué tarjeta fue?  + lista numerada "1. Visa Galicia •••• 1506"
+    Varios gastos en un mensaje: ¿Con qué tarjeta fueron los gastos?  Si falta en algunos: ¿Con qué tarjeta fueron los {monto} de {subcategoria}?  + la lista.
   Sin tarjetas: No tenés tarjetas de crédito cargadas.
                 Agregala en miargentum.com o decime de qué cuenta salió y lo anoto como gasto.
   Pago del resumen: El pago del resumen se carga en miargentum.com, no por acá.
@@ -113,6 +116,8 @@ D7 Preguntas de cuenta:
   + lista numerada sin renglón vacío: 1. Efectivo Pesos
   Número fuera de la lista: Ese número no está en la lista. Elegí del 1 al {n}.
   No encontrada: No encontré esa cuenta. Elegí una:  + la lista.  (tarjeta: No encontré esa tarjeta. Elegí una: + la lista.)
+  Si no fue con tarjeta ("fue con débito", "con efectivo", "con ninguna"): la propuesta de siempre desde esa cuenta, o ¿De qué cuenta salió?
+    Sin cuentas en esa moneda: No tenés cuentas en {pesos | dólares}. Creala en miargentum.com
   Otra moneda: {cuenta} es en {moneda de la cuenta} y el gasto es en {moneda del gasto}. Elegí otra:  + la lista.
   ¿Cuenta o tarjeta?: ¿Fue con la cuenta o con la tarjeta?  + "1. Cuenta {cuenta}" y "2. Tarjeta {tarjeta sin "la "}".
   Billetera sin esa moneda (5A, fase_vc4c): {billetera} no tiene cuenta en {pesos | dólares}.
@@ -132,6 +137,7 @@ D9 Borrar:
   ¿Borro el reintegro de {monto} de {compra}?
   Si borrar arrastra otra cosa, una línea ANTES de la pregunta: Si lo borro, también se borra su reintegro de {monto}.  /  Si lo borro, los {monto} que te devolvieron vuelven a ser un cobro.
   Hecho: Listo, lo borré.  /  Listo, borré los {n} gastos.  /  Listo, borré los {n} pases.  /  Listo, borré el reintegro.
+  Si la compra ya estaba en un resumen pagado y sobra plata en ese pago, una línea al final (una sola vez aunque sean varios): Quedó de más en el pago del resumen: corregilo en miargentum.com
   Nada que borrar: No hay nada para borrar.
   Más de 30 minutos: Pasaron más de 30 minutos. Borralo en miargentum.com
   Nada anotado por acá: No anotaste nada por acá en los últimos 30 minutos. Borralo en miargentum.com
@@ -151,6 +157,17 @@ D10 Corregir:
   Hecho: Listo, pasé {1 gasto | {n} gastos} a {subcategoria}.   Memoria no: Listo, solo esta vez.   Anteriores no: Listo, quedan como estaban.
   No entendí qué cambiar: No entendí qué querés cambiar. Por ejemplo: _eran 3000_ o _fue con Santander_.
   Reintegro en el medio: Primero sacá el reintegro en miargentum.com y después cambiá la cuenta.
+  Fecha que no se puede usar: Todavía no pasó esa fecha: queda como estaba.  /  Solo anoto hasta 60 días para atrás. Cambialo en miargentum.com
+  Compra con tarjeta: igual, con "con {tarjeta}" en lugar de "desde {cuenta}": ¿Lo dejo en {monto} en {subcategoria} con {tarjeta}{fecha}?  /  Listo, quedó {monto} en {subcategoria} con {tarjeta}{fecha}.
+  Cuotas ("eran 6 cuotas"): sin confirmar, la propuesta de nuevo con esas cuotas.
+    Si no queda claro cuántas: ¿Cuántas cuotas fueron? Decime, por ejemplo: _eran 6 cuotas_.
+    Ya anotada: Las cuotas no se cambian por acá. Borrala con _borralo_ y mandamela de nuevo.
+    En una lista sin confirmar: Las cuotas no se cambian por acá. Mandame el gasto de nuevo, con las cuotas.
+  Lo que no se puede cambiar en una compra con tarjeta o en cuotas se dice ANTES de preguntar:
+    Pasarla a una cuenta: Esa compra es con tarjeta. Borrala con _borralo_ y mandamela de nuevo.
+    Con cuotas pagas (monto, fecha o cuenta): Esa compra ya tiene cuotas pagas. Cambiala en miargentum.com
+    Con reintegro (monto, fecha o cuenta): Primero sacá el reintegro en miargentum.com y después cambiá la compra.
+    Sin tarjeta, con una fecha en la que ya habría salido una cuota: Con esa fecha ya salió una cuota. Borrala con _borralo_ y mandamela de nuevo.
 D11 Transferencias entre cuentas (el modelo a seguir; quedan igual salvo lo que choca con B y C):
   Listo. Pasaste {monto} de {origen} a {destino}{fecha}.   (con comisión: ", con {monto} de comisión")
   Propuesta: ¿Paso {monto} de {origen} a {destino}{fecha}?   Con cuenta nueva: Creé {cuenta}. ¿Paso {monto} de {origen} a {destino}?
@@ -191,6 +208,7 @@ D13 Consultas:
   Gastos: Este mes (desde el {dd/mm}) gastaste {total} en {n} gastos.
           Lo que más pesó: {cat1} ({monto1}) y {cat2} ({monto2}).
   Sin gastos: Hoy no anotaste gastos.  /  Este mes (desde el {dd/mm}) no encontré gastos de _{palabra}_.  /  El mes pasado (del {dd/mm} al {dd/mm}) no anotaste gastos en {categoria}.
+  Sin gastos pero con compras que cuentan más adelante: Hoy anotaste {total}{ en {categoria} | de _{palabra}_} con tarjeta.  + renglón: Cuenta como gasto el {dd/mm}.  (varias fechas: ... cuando vence cada resumen.  Cuotas sin tarjeta: "para pagar después" en vez de "con tarjeta" y "cuando vence cada pago" en vez de "cuando vence cada resumen".)
   Ingresos y gastos del mes: Este mes (desde el {dd/mm}) entraron {ingresos} y gastaste {gastos}.
   Dólar: Dólar hoy:  + "- Blue: $1.450", "- MEP: $1.400", "- Oficial: $1.050".
   Metas: Tus metas:  + "- {meta}: {actual} de {objetivo} ({p}%)".
@@ -207,6 +225,7 @@ D14 ¿Me lo puedo permitir? y fin de mes: quedan como los dejó T1, con estos ca
   Nota de interés: Lo calculé sin interés. Si tiene, decime cuánto por año (por ejemplo, 60%).
   Precio pendiente (solo WhatsApp): Decime cuánto sale. Por ejemplo: _¿me puedo permitir algo de 300.000 en 6 cuotas?_   (cuotas: Decime en cuántas cuotas. Por ejemplo: ... )
   Fin de mes: "Puede que no hayas cargado todo: el rango ya lo tiene en cuenta." → Como puede faltar algo por cargar, te doy un número más bajo y uno más alto.
+  Fin de mes, cobros posibles sin fecha fija (diferencia de $1.000 o más): Suele entrarte algo más, hasta {monto redondeado al mil}. No lo cuento como seguro.
   En fin de mes, los avisos ("Ojo:") van al final, después de la línea de dólares.
 D15 Avisos de una línea:
   Saldo, un movimiento: Ojo: es de antes del {dd/mm}: cuenta en el mes, pero no cambia tu saldo.
@@ -215,7 +234,9 @@ D15 Avisos de una línea:
   Saldo, varias cuentas, misma fecha de saldo y todos anteriores: Ojo: son de antes del {dd/mm}: cuentan en el mes, pero no cambian tus saldos.
   Saldo, varias cuentas en cualquier otro caso: Ojo: {n} son de antes de que cargaras tus saldos: cuentan en el mes, pero no los cambian.
   Resumen sin pagar: Ojo: el resumen de {tarjeta corta} de {monto} venció el {dd/mm} y sigue sin pagar.  (varios: Ojo: tenés {n} resúmenes sin pagar; el más viejo venció el {dd/mm}.)
-  Frescura y fin de mes: quedan como están.
+    Con consumos en pesos y en dólares, {monto} dice los dos sin sumarlos: $50.000 y US$200. Lo mismo en "Resumen de tarjeta" de Lo que vence.
+  Frescura: queda como está.
+  Fin de mes (compartido con la web, N18; desde el 28/12/2026): Ojo: el {d/mm} te faltarían {monto} para cubrir lo que vence.  (dólares: Ojo: el {d/mm} te faltarían {monto} para cubrir lo que vence en dólares.)
   Lo que vence (7.1 T5; una sola vez por recordatorio, después del de resumen sin pagar y del de personas; {cuándo} es "hoy", "mañana" o "el {dd/mm}"; si pasa de 90 caracteres se recorta el nombre con "…"):
     Cuota de un préstamo: Ojo: {cuándo} vence la cuota {n} de tu préstamo de {nombre}: {monto exacto}.
     Adelanto de sueldo: Ojo: {cuándo} se descuenta tu adelanto de sueldo de {nombre}: {monto}.
@@ -242,11 +263,18 @@ D16 Facturas y fotos:
         Ya tenías cargado: {descripcion} ({monto}, {fecha}).
         Salteé {un pase | {n} pases} entre tus cuentas. Mandame cada uno aparte:  + lista "- $15.000".
         Salteé {un pago | {n} pagos} con tarjeta. Mandámelos escritos, con la tarjeta y las cuotas:  + lista "- Meli+ $20.990".
+        Salteé {uno | {n}} en otra moneda. {Mandámelo escrito | Mandámelos escritos}, en pesos o en dólares:  + lista "- {descripcion}".
         Salteé {uno que no figura | {n} que no figuran} como aprobado{s}.
+        Sin total: No se ve el total en la foto. Mandame otra donde se vea, o escribime el gasto.
+        Resumen de tarjeta: El pago del resumen se carga en miargentum.com, no por acá.
+        Préstamo: Para anotar un préstamo, escribime el monto y las cuotas, así:  + _saqué un préstamo de 500000 en 12 cuotas_ (igual en PDF).
   Rendimientos: Además anoto el rendimiento de {monto} en {cuenta}{fecha}: no es un ingreso.  /  Anoté el rendimiento de {monto} en {cuenta}.  /  Ya tenías el rendimiento de {fecha} en {cuenta}.  /  Ya tenías cargados los rendimientos de {cuenta} hasta {fecha}.  /  Vi un rendimiento de {monto} que no pude anotar. Cargalo en miargentum.com  /  Veo solo rendimientos: cargalos en miargentum.com o mandame gastos o ingresos.  /  No pude anotar el rendimiento{: motivo}.
-  PDF: los textos de hoy quedan, salvo lo que choca con B y C.
+  PDF: los textos de hoy quedan, salvo lo que choca con B y C. PDF escaneado: se lee como foto.
+       Sin total: No encontré el total en el PDF. Escribime el gasto.
+       Resumen de tarjeta: El pago del resumen se carga en miargentum.com, no por acá.
 D17 Reintegros y "¿Qué es esta plata?":
   Listo, anoté el reintegro de {monto} de {compra}{fecha}.
+  Compra con tarjeta cuyo reintegro entró a una cuenta (la última vez de esa tarjeta fue a esa cuenta): Listo, anoté el reintegro de {monto} de {compra}{fecha} en {cuenta}.
   Si no era esa compra, decime _borrá eso_.
   ¿Cuánto te devolvieron? Por ejemplo: _me devolvieron 25000 del súper_.
   ¿De qué compra?  /  ¿De qué gasto?   + lista numerada "1. Súper $100.000" (con fecha: "2. Súper $80.000 · ayer"), sin "Respondé con el número.".
@@ -367,13 +395,64 @@ D24 Deudas por WhatsApp (7.1 T6, sin IA; {quién} dice "tu viejo" si la persona 
   Lo que falta en pesos de hoy, segunda línea de Por persona cuando cambió 5% o más (también _cuánto vale hoy lo que me debe Juan_): Por la inflación, equivale a unos {monto} de hoy.
   Errores de los servicios de deudas: el mismo texto de la web con "cuenta" en lugar de "billetera".
   Borrar o cambiar después de anotar una deuda: Las deudas no se borran por acá. Hacelo en miargentum.com  /  Las deudas no se cambian por acá. Hacelo en miargentum.com
+D25 Cobros por WhatsApp (sueldos S5, sin IA; {d/m} es día y mes sin ceros como 5/1; nunca se menciona cuánto suele cobrar):
+  ¿Cuándo cobro?:
+    Futuro: Tu próximo cobro es el {d/m}, en {n} días.  (mañana: Tu próximo cobro es mañana, el {d/m}.)
+    Rango del mes: Cobrás entre el {desde} y el {hasta}: calculo que el {d/m}.
+    Estimado: Tu próximo cobro sería cerca del {d/m}.
+    Hoy: Hoy te toca cobrar.
+    Atrasado: Tu cobro del {d/m} todavía no entró. + Cuando cobres, contame, así: _cobré 850 mil ayer_.
+    Segunda línea (si hay libre hasta ese día y no está atrasado): Hasta ese día te quedan {monto} libres. | Hasta ese día te faltan {monto}.
+    Falta una parte (en lugar de Atrasado): Del cobro del {d/m} todavía falta una parte. + Cuando te la paguen, contame, así: _cobré 400 mil ayer_.
+    Forma anotada y sin historia para calcular el día: Cobrás {frase}.  (sin fecha fija o por trabajo: Cobrás {frase}, así que no tengo una fecha.)  Con varios: Cobrás así: + "- {nombre}: {texto con minúscula}"
+    Sin datos: Todavía no sé cuándo cobrás. + Contame, por ejemplo: _cobro del 1 al 10_.
+    Pregunta por un cobro que no tiene anotado: No tengo anotado cuándo cobrás {el alquiler}. + Contame, por ejemplo: _cobro {el alquiler} el 10_.  (el aguinaldo va sin la segunda línea)
+  Configurar cómo cobra:
+    Ya está igual: Ya lo tengo así: cobrás {frase}.
+    Confirmar: ¿Cobrás {frase}?  (si cambia uno existente, antes: Ahora tengo {nombre}: {texto con minúscula}.  /  si es uno nuevo con nombre y ya hay otros, antes: Lo sumo como otro cobro: {nombre}.  /  si es en dólares: ¿Cobrás {frase} en dólares?  /  si el mes arrancaba al cobrar y con ese cobro no puede, antes: Con eso tu mes va a arrancar siempre {día del mes}.  /  si cambia el cobro que arranca el mes por uno que no puede, antes: Con eso tu mes va a arrancar siempre el 1 de cada mes.)
+    Con varios activos: ¿Cuál cobrás {frase}? + lista numerada "1. {nombre}" ... + "{n}. Es otro cobro"
+    Guardado: Listo, guardé que cobrás {frase}.  No: Listo, lo dejo como estaba.
+  Varios trabajos:
+    Ya tiene 2 o más anotados: Ya tengo anotados estos: + "- {nombre}: {texto con minúscula}" + Para cambiar uno, contame, por ejemplo: _cobro los viernes_.
+    Pedir formas: Contame cómo cobrás el primero, así: _cobro del 1 al 10_.  /  El primero, {frase}. + Contame cómo cobrás el segundo, así: _cobro los viernes_.  /  El segundo, {frase}. + Contame cómo cobrás el tercero, así: _cobro el 15_.
+    No entendió (primera vez): No te entendí. Contame así: _cobro del 1 al 10_ o _cobro los viernes_.
+    Con cuál arranca: El {segundo | tercero}, {frase}. + ¿Con cuál arranca tu mes? + lista numerada + "{n}. Siempre el mismo día"  /  Elige uno que no puede arrancar: Con ese no se puede. Elegí del 1 al {n}.
+    Guardado: Listo, guardé tus {dos | tres} cobros. + {mes_texto del servicio}
+  Todavía no / este mes no:
+    Todavía no: Listo, no anoté nada. + Cuando cobres, contame, así: _cobré 850 mil ayer_.
+    Este mes no: Listo, no anoté nada.
+  Cobro sin monto / una parte:
+    Sin monto, o contestó un día o un número de una o dos cifras al aviso: ¿Cuánto cobraste?  (contestó un día en lugar del monto: se pregunta una vez más; la segunda: Listo, no lo anoto.)  /  Una parte o el resto, sin monto: ¿Cuánto te pagaron?  /  Cancelar o no sé: Listo, no lo anoto.
+    Número sin "mil" de menos de 10.000 (3 o 4 cifras): ¿Anoto que cobraste {monto}?
+    Más de un cobro pendiente al contestar sin concepto: ¿Cuál cobraste? + lista numerada "1. {nombre}" ... + "{n}. Es otro cobro"
+  Adelanto / vale:
+    Sin monto: ¿De cuánto fue el adelanto? | ¿De cuánto fue el vale?  /  Cancelar: Listo, no lo anoto.
+    Duda: ¿Es un adelanto de sueldo de {monto}?
+  Dejó de cobrar / cambió de trabajo (nunca comenta sobre el trabajo):
+    Sin cobros anotados: No tengo anotado cómo cobrás.  (si cambió de trabajo, segunda línea: Contame, por ejemplo: _cobro del 1 al 10_.)
+    Uno o coincide con el nombre: ¿Ya no cobrás esto: {nombre}, {texto con minúscula}?
+    Varios: ¿Cuál no cobrás más? + lista numerada + "{n}. Ninguno"
+    Guardado: Listo, ya no lo espero.  (si cambió de trabajo, segunda línea: Contame cómo cobrás ahora, así: _cobro del 1 al 10_.)  No o Ninguno: Listo, lo dejo como estaba.
+  Cuándo arranca el mes (nunca cambia sin un sí o sin elegir en la lista; {día del mes} es "el 15 de cada mes" o "el último día hábil"):
+    Pedir el sí: Ahora tu mes arranca {día del mes | cuando cobrás | con el cobro que más te paga}. + ¿Querés que arranque cuando cobrás? | ¿Querés que arranque siempre {día del mes}?  No: Listo, lo dejo como estaba.
+    Ya arranca siempre ese día: Tu mes ya arranca siempre {día del mes}.
+    Sin cobros que puedan arrancar: Para eso necesito saber qué día cobrás. + Contame, por ejemplo: _cobro del 1 al 10_.
+    Ya arranca cuando cobra: Tu mes ya arranca cuando cobrás.
+    Guardado al cobro: Listo, tu mes arranca cuando cobrás.
+    Con varios: ¿Con cuál arranca tu mes? + lista numerada + "{n}. Siempre el mismo día"
+    Siempre fijo: Listo, tu mes arranca siempre el {dia}. | Listo, tu mes arranca siempre el mismo día.
+  Precio de trabajo / pregunta con monto: ¿Anoto que cobraste {monto}?  No: Listo, no lo anoto.
+  Otra operación a medias sigue abierta (al final si no termina en pregunta): La pregunta de arriba sigue en pie.
+  Avisos al pie (uno solo por mensaje, nunca si la respuesta tiene "?"):
+    Arrancó el mes: Arrancó tu mes nuevo.
+    Cobro pendiente: ¿Ya cobraste? Si querés, contame: _cobré 850 mil ayer_.
 D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un ejemplo.  + la lista Ver funciones (10 renglones, el tope de WhatsApp; desde T9 de 7.1 Gastos e ingresos van juntos y se suma Deudas y préstamos). Los ejemplos de cada función están en app/routers/whatsapp/ayuda_wpp.py y salen de frases medidas (frases_bot.json) o de las que el bot lee sin IA. Otra cuenta: Escribí el nombre de la cuenta.  Otra tarjeta: Escribí el nombre de la tarjeta.
 
 
 E. EXCEPCIONES (las únicas)
 
 1. Textos escritos por la IA (TextoIA) que salen tal cual: hasta M2 no se controlan, porque M2 cambia el modelo de OpenAI y vuelve a grabar las respuestas; en M2 estas reglas entran en el prompt de la IA y el control pasa a valer también para ellos.
-2. Plantillas de Meta (resumen del ciclo, cambio de mail, cambio de contraseña): viven en Meta y se cambian aparte (Meta tiene que volver a aprobarlas).
+2. Plantillas de Meta (resumen del mes, que en la app empieza "*Cerraste el mes*", cambio de mail, cambio de contraseña): viven en Meta y se cambian aparte (Meta tiene que volver a aprobarlas).
 3. La web no sigue C2 (cursiva) ni C9 (link): esos dos son solo de WhatsApp.
 
 

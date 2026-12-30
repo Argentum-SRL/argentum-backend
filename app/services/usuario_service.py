@@ -211,6 +211,24 @@ def actualizar_ciclo_financiero(
         if datos.ciclo_valor not in reglas_validas:
             raise HTTPException(status_code=400, detail="Elegí cómo empieza tu mes.")
     
+    modo_antes: str | None = None
+    arrancaba_antes: tuple | None = None
+    dia_antes: str | None = None
+    cambia_a_siempre = datos.mes == "siempre"
+    if cambia_a_siempre:
+        from app.services.cobros_persona_datos_service import (
+            arranque_elegido,
+            bloquear_usuario,
+            cargar_filas_usuario,
+        )
+        from app.services.mes_persona_service import dia_guardado
+
+        bloquear_usuario(db, usuario)
+        db.refresh(usuario, attribute_names=["mes_modo"])
+        dia_antes = dia_guardado(usuario)
+        modo_antes = usuario.mes_modo
+        arrancaba_antes = arranque_elegido(cargar_filas_usuario(db, usuario.id))
+
     usuario.ciclo_tipo = datos.ciclo_tipo
     usuario.ciclo_valor = datos.ciclo_valor
     if datos.ciclo_tipo == CicloTipo.REGLA:
@@ -222,6 +240,31 @@ def actualizar_ciclo_financiero(
             usuario.ciclo_ajuste_direccion = datos.ciclo_ajuste_direccion or CicloAjusteDireccion.ANTERIOR
     else:
         usuario.ciclo_ajuste_direccion = datos.ciclo_ajuste_direccion
+
+    if cambia_a_siempre:
+        from app.models.cobro_persona import CobroPersona
+        from app.services import mes_persona_service
+
+        usuario.mes_modo = "fijo"
+        db.execute(
+            update(CobroPersona)
+            .where(
+                CobroPersona.usuario_id == usuario.id,
+                CobroPersona.arranca_mes == True,
+            )
+            .values(arranca_mes=False)
+            .execution_options(synchronize_session="fetch")
+        )
+        db.flush()
+        mes_persona_service.cambio_de_modo(
+            db, usuario, modo_antes, arrancaba_antes, commit=False, dia_antes=dia_antes
+        )
+    else:
+        # Revisar comienzos de mes si sigue al cobro antes de reajustar presupuestos
+        from app.services.dashboard_service import sigue_al_cobro
+        if sigue_al_cobro(usuario):
+            from app.services import mes_persona_service
+            mes_persona_service.revisar(db, usuario, commit=False)
 
     # Reajustar períodos de presupuestos mensuales activos al nuevo ciclo financiero
     from app.services import presupuesto_service
@@ -442,6 +485,9 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
                 pago_origen_id=None,
                 reintegro_de_id=None,
                 tipo_espejo=None,
+                reintegro_pago_id=None,
+                reintegro_resumen=None,
+                reintegro_vencimiento=None,
                 movimiento_deuda_id=None,
                 rol_deuda=None,
                 anotacion_division_id=None,
@@ -601,6 +647,17 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
         from app.models.evento_actualizacion import EventoActualizacion
         from app.models.contenedor import Contenedor
         from app.models.deuda import Deuda, MovimientoDeuda
+        from app.models.cobro_persona import CobroPersona
+        from app.models.patron_persona import PatronPersona
+        from app.models.inicio_mes import InicioMes
+        from app.models.respuesta_cobro import RespuestaCobro
+
+        db.execute(
+            update(CobroPersona)
+            .where(CobroPersona.usuario_id == usuario_id)
+            .values(junto_con_id=None)
+        )
+        db.flush()
 
         modelos_usuario = [
             ConversacionWpp,
@@ -623,6 +680,10 @@ def eliminar_usuario(db: Session, usuario: Usuario, commit: bool = True) -> dict
             TransferenciaInterna,
             CategoriaExcluida,
             ConfiguracionNotificacion,
+            CobroPersona,
+            PatronPersona,
+            InicioMes,
+            RespuestaCobro,
             Transaccion,
             ImportacionResumen,
             TarjetaCredito,

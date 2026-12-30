@@ -355,11 +355,11 @@ NUEVO: No se encontró ese presupuesto.
 DÓNDE: app/services/presupuesto_service.py:587, app/services/presupuesto_service.py:729, app/services/presupuesto_service.py:741
 
 VIEJO: Solo se pueden renovar presupuestos activos
-NUEVO: Solo se puede empezar un ciclo nuevo en un presupuesto activo.
+NUEVO: Solo se puede empezar otro período en un presupuesto activo.
 DÓNDE: app/services/presupuesto_service.py:1009
 
 VIEJO: El presupuesto ya tiene un período activo vigente
-NUEVO: El presupuesto ya tiene un ciclo en curso.
+NUEVO: El presupuesto ya tiene un período en curso.
 DÓNDE: app/services/presupuesto_service.py:1014
 
 VIEJO: Categoría no encontrada
@@ -389,6 +389,10 @@ DÓNDE: app/services/presupuesto_service.py:65
 VIEJO: Elegí una opción válida.
 NUEVO: Elegí una de las opciones.
 DÓNDE: app/services/que_es_plata_service.py:195
+
+VIEJO: (nuevo, 23/12/2026)
+NUEVO: Ese reintegro no estaba en un resumen pagado.
+DÓNDE: app/services/reintegro_service.py:270
 
 VIEJO: El monto del rendimiento debe ser mayor a 0.
 NUEVO: Ingresá un rendimiento mayor a 0.
@@ -525,3 +529,55 @@ DÓNDE: app/main.py (manejadores de errores)
 VIEJO: Error en la solicitud.
 NUEVO: No se pudo hacer el pedido. Probá de nuevo.
 DÓNDE: app/main.py (manejadores de errores)
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí qué día cobrás.
+DÓNDE: app/services/cobros_persona_service.py:78, app/services/cobros_persona_service.py:90, app/services/cobros_persona_service.py:94, app/services/cobros_persona_service.py:102, app/services/cobros_persona_service.py:111, app/services/cobros_persona_service.py:128, app/services/cobros_persona_service.py:132
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí desde qué día y hasta qué día.
+DÓNDE: app/services/cobros_persona_service.py:81, app/services/cobros_persona_service.py:114
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: El día tiene que ser del 1 al 31.
+DÓNDE: app/services/cobros_persona_service.py:86, app/services/cobros_persona_service.py:105, app/services/cobros_persona_service.py:119
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí con qué cobro arranca tu mes.
+DÓNDE: app/services/cobros_persona_service.py:369, app/services/cobros_persona_service.py:377
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Con ese cobro no puede arrancar tu mes. Elegí otro.
+DÓNDE: app/services/cobros_persona_service.py:383, app/services/cobros_persona_service.py:472, app/services/cobros_persona_service.py:483, app/services/cobros_persona_service.py:629
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ese cobro ya no existe.
+DÓNDE: app/services/cobros_persona_service.py:435, app/services/cobros_persona_service.py:608, app/services/cobros_persona_service.py:681
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí dos cobros para juntar.
+DÓNDE: app/services/cobros_persona_service.py:596
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Solo se pueden juntar cobros en la misma moneda.
+DÓNDE: app/services/cobros_persona_service.py:612
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ese cobro no está junto con otro.
+DÓNDE: app/services/cobros_persona_service.py:678, app/services/cobros_persona_service.py:686
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Esa pregunta ya no está.
+DÓNDE: app/services/preguntas_cobro_service.py:410, app/services/preguntas_cobro_service.py:433, app/services/preguntas_cobro_service.py:495, app/services/preguntas_cobro_service.py:543, app/services/preguntas_cobro_service.py:569
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Elegí una de las opciones.
+DÓNDE: app/services/preguntas_cobro_service.py:386, app/services/preguntas_cobro_service.py:456
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ese cobro ya está anotado.
+DÓNDE: app/services/preguntas_cobro_service.py:451, app/services/preguntas_cobro_service.py:494
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ya tenés 10 cobros. Sacá uno para agregar otro.
+DÓNDE: app/services/cobros_persona_service.py

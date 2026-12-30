@@ -25,10 +25,11 @@ def _script() -> ScriptDirectory:
 
 
 def test_mg1_head_unico_sobre_deudas():
-    """MG1: f7c9e2a4b6d8 sigue a e6b8d1f3a5c7 y es el único head."""
+    """MG1: f7c9e2a4b6d8 sigue a e6b8d1f3a5c7; el único head es b4d6f8a0c2e5, que la une con la de cobros."""
     script = _script()
-    assert script.get_heads() == ["f7c9e2a4b6d8"]
+    assert script.get_heads() == ["b4d6f8a0c2e5"]
     assert script.get_revision("f7c9e2a4b6d8").down_revision == "e6b8d1f3a5c7"
+    assert set(script.get_revision("b4d6f8a0c2e5").down_revision) == {"f7c9e2a4b6d8", "e8a0c2d4f6b9"}
     assert script.get_revision("e6b8d1f3a5c7").down_revision == "d5a7c9e1f3b6"
     assert script.get_revision("d5a7c9e1f3b6").down_revision == "b4d6f8a1c3e5"
     assert script.get_revision("b4d6f8a1c3e5").down_revision == "a9c1e3f5b7d2"

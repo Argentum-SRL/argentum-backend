@@ -285,7 +285,8 @@ def test_te1_compra_credito_1_pago_fuente_unica_y_alertas(
     db.commit()
     db.refresh(presu)
 
-    # 1. Compra con tarjeta de crédito en 1 pago de $100.000 hoy en Supermercado
+    # 1. Compra con tarjeta de crédito en 1 pago de $100.000 cuya cuota cae en este período
+    # (compra el 20/09 -> cierre 22/09 -> vence 05/10/2026, dentro del período activo 05/10..04/11 y <= hoy 15/10)
     transaccion_service.crear_transaccion(
         db,
         usuario.id,
@@ -293,7 +294,7 @@ def test_te1_compra_credito_1_pago_fuente_unica_y_alertas(
             monto=Decimal("100000.00"),
             moneda=Moneda.ARS,
             tipo=TipoTransaccion.EGRESO,
-            fecha=hoy,
+            fecha=date(2026, 9, 20),
             descripcion="Compra super 1 pago",
             categoria_id=cat.id,
             subcategoria_id=sub.id,

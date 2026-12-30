@@ -44,6 +44,7 @@ MAPA_INTERRUPTOR: dict[TipoNotificacion, str] = {
     TipoNotificacion.AVISO_CUENTA: "consejos_activo",
     # 7.14 D3: apaga los de todos los grupos; cada grupo tiene además su propia opción
     TipoNotificacion.GRUPO_DIVISION: "grupos_activo",
+    TipoNotificacion.PREGUNTA_COBRO: "preguntas_cobro_activo",
 }
 
 # Subconjunto de tipos cuyos emisores consultan aviso_activo desde fase_k1.

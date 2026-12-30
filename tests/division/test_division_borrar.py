@@ -262,7 +262,7 @@ def test_bg7_guardas_con_el_grupo_borrado(sdb, monkeypatch):
         ("patch", compra, {"monto": "9000", "tipo": "ingreso"}, transaccion_de_grupo.TEXTO_GRUPO_BORRADO_PARTE),
     ]
     for fila in (espejo, prestado, mi_gasto, pedido):
-        casos.append(("patch", fila, {"monto": "1"}, transaccion_service.TEXTO_DEUDA_EDITAR))
+        casos.append(("patch", fila, {"monto": "1"}, transaccion_de_grupo.TEXTO_DEUDA_EDITAR))
         casos.append(("delete", fila, None, transaccion_service.TEXTO_DEUDA_ELIMINAR))
     for metodo, fila, cuerpo, texto in casos:
         kwargs = {"json": cuerpo} if cuerpo else {}

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Any
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self
 from app.models.usuario import CicloTipo, CicloRegla, Moneda, Sexo, CicloAjusteDireccion
+from app.schemas.cobros import CobroDichoIn, OpcionMes
 
 class DatosActuales(BaseModel):
     nombre: str | None = None
@@ -60,6 +62,36 @@ class CicloFinancieroRequest(BaseModel):
     ciclo_tipo: CicloTipo
     ciclo_valor: str
     ciclo_ajuste_direccion: CicloAjusteDireccion | None = None
+    cobros: list[CobroDichoIn] | None = Field(default=None, max_length=10)
+    mes: OpcionMes | None = None
+    saltear: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def completar_ciclo_desde_cobros(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        if data.get("ciclo_tipo") is not None or data.get("ciclo_valor") is not None:
+            return data
+        saltear = bool(data.get("saltear", False))
+        cobros = data.get("cobros")
+        if not saltear and cobros is None:
+            return data
+        copia = dict(data)
+        if saltear:
+            copia["ciclo_tipo"] = CicloTipo.DIA_FIJO.value
+            copia["ciclo_valor"] = "1"
+            return copia
+
+        from app.services.cobros_textos_service import ciclo_desde_cobros
+
+        lista = cobros if isinstance(cobros, list) else []
+        tipo_c, valor_c, ajuste_c = ciclo_desde_cobros(lista, copia.get("mes"))
+        copia["ciclo_tipo"] = tipo_c
+        copia["ciclo_valor"] = valor_c
+        if copia.get("ciclo_ajuste_direccion") is None and ajuste_c is not None:
+            copia["ciclo_ajuste_direccion"] = ajuste_c
+        return copia
 
     @model_validator(mode="after")
     def validar_ciclo_polimorfico(self) -> Self:

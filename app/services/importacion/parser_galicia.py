@@ -6,6 +6,14 @@ import pdfplumber
 
 from app.services.importacion.schemas import ResultadoParseo, TransaccionCruda
 
+# Patrones para cuotas de dos dígitos (ej. 05/06) e importes explícitos en dólares
+_RE_CUOTA_GALICIA = re.compile(r"(?<![\w/])(\d{2})/(\d{2})(?![\w/])")
+_RE_MONTO_GALICIA = r"-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}-?"
+_RE_USD_GALICIA = re.compile(
+    rf"^(?P<antes>.+?)\s+(?:USD|U\$S)\s+(?P<monto_inline>{_RE_MONTO_GALICIA})(?:\s+.*?)?\s+(?P<monto_final>{_RE_MONTO_GALICIA})$",
+    re.IGNORECASE,
+)
+
 
 def parse_date(date_str: str) -> date | None:
     """
@@ -154,36 +162,64 @@ def parsear_galicia(pdf_bytes: bytes) -> ResultadoParseo:
             if any(exclude in rest_upper for exclude in ("SALDO ANTERIOR", "SU PAGO", "PAGO EN PESOS", "PAGO EN DOLARES", "SUBTOTAL", "TOTAL CONSUMOS")):
                 continue
 
-            # Extraer cuotas si existen (ej. 03/03)
+            # Extraer cuotas si existen: solo dos cifras/dos cifras válidas, tomando la última aparición
             cuota_actual = None
             cuota_total = None
-            cuota_match = re.search(r"\b(\d{1,2})/(\d{1,2})\b", rest_line)
-            if cuota_match:
-                cuota_actual = int(cuota_match.group(1))
-                cuota_total = int(cuota_match.group(2))
-                rest_line = rest_line.replace(cuota_match.group(0), " ")
+            ultimo_match_cuota = None
+            for m_cuota in _RE_CUOTA_GALICIA.finditer(rest_line):
+                act = int(m_cuota.group(1))
+                tot = int(m_cuota.group(2))
+                if 1 <= act <= tot and tot >= 2:
+                    ultimo_match_cuota = m_cuota
 
-            # Separar por palabras para aislar el monto y el comprobante
-            parts = rest_line.split()
-            if len(parts) < 2:
-                continue
+            if ultimo_match_cuota is not None:
+                cuota_actual = int(ultimo_match_cuota.group(1))
+                cuota_total = int(ultimo_match_cuota.group(2))
+                rest_line = (
+                    rest_line[:ultimo_match_cuota.start()]
+                    + " "
+                    + rest_line[ultimo_match_cuota.end():]
+                ).strip()
 
-            # El último elemento es el monto
-            monto_str = parts[-1]
-            try:
-                monto = parse_monto(monto_str)
-            except Exception:
-                continue
+            # Detectar renglón en dólares con USD/U$S + importe repetido al final (vale en cualquier sección)
+            moneda_tx = current_currency
+            monto = None
+            description = ""
+            usd_match = _RE_USD_GALICIA.match(rest_line)
+            if usd_match:
+                try:
+                    monto_inline = parse_monto(usd_match.group("monto_inline"))
+                    monto_final = parse_monto(usd_match.group("monto_final"))
+                    if monto_inline == monto_final:
+                        moneda_tx = "USD"
+                        monto = monto_final
+                        description = " ".join(usd_match.group("antes").split())
+                except Exception:
+                    pass
 
-            # Comprobar si el elemento anterior al monto es el comprobante numérico
-            has_comprobante = len(parts) > 2 and parts[-2].isdigit() and len(parts[-2]) >= 4
+            if monto is None:
+                # Separar por palabras para aislar el monto y el comprobante
+                parts = rest_line.split()
+                if len(parts) < 2:
+                    continue
 
-            if has_comprobante:
-                desc_parts = parts[:-2]
-            else:
-                desc_parts = parts[:-1]
+                # El último elemento es el monto
+                monto_str = parts[-1]
+                try:
+                    monto = parse_monto(monto_str)
+                except Exception:
+                    continue
 
-            description = " ".join(desc_parts).strip()
+                # Comprobar si el elemento anterior al monto es el comprobante numérico
+                has_comprobante = len(parts) > 2 and parts[-2].isdigit() and len(parts[-2]) >= 4
+
+                if has_comprobante:
+                    desc_parts = parts[:-2]
+                else:
+                    desc_parts = parts[:-1]
+
+                description = " ".join(desc_parts).strip()
+
             if not description:
                 continue
 
@@ -198,7 +234,7 @@ def parsear_galicia(pdf_bytes: bytes) -> ResultadoParseo:
                     fecha=fecha,
                     descripcion=description,
                     monto=monto,
-                    moneda=current_currency,
+                    moneda=moneda_tx,
                     cuota_actual=cuota_actual,
                     cuota_total=cuota_total,
                     es_cargo_bancario=es_cargo_bancario

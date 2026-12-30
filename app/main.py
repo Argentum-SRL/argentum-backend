@@ -345,6 +345,11 @@ def _job_vencimientos_tarjetas():
             )
             return
         lock_adquirido = True
+        try:
+            from app.services.debito_automatico_service import procesar_debitos_automaticos
+            procesar_debitos_automaticos(db)
+        except Exception:
+            logger.exception("Error al procesar débitos automáticos de tarjetas")
         procesar_vencimientos_tarjetas(db)
         try:
             from app.services.reintegro_service import notificar_reintegros_pendientes
@@ -1171,6 +1176,7 @@ from app.routers import contenedores
 from app.routers import avisos_cuentas, plazos_fijos
 from app.routers import deudas
 from app.routers import division, division_invitado
+from app.routers import cobros
 
 app.include_router(salud.router)
 app.include_router(auth.router)
@@ -1208,6 +1214,7 @@ app.include_router(avisos_cuentas.router)
 app.include_router(deudas.router)
 app.include_router(division.router)
 app.include_router(division_invitado.router)
+app.include_router(cobros.router)
 
 # Servir archivos estáticos de media (Ignorado por git)
 os.makedirs("media/fotos", exist_ok=True)

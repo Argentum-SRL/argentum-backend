@@ -103,6 +103,30 @@ def _recalcular_apartados(session, flush_context):
     recalcular_anotados(session)
 
 
+@event.listens_for(Session, "after_flush")
+def _anotar_inicios_mes(session, flush_context):
+    """S3: anota a las personas cuyos ingresos cambiaron."""
+    from app.services.mes_persona_service import anotar_cambios
+
+    anotar_cambios(session)
+
+
+@event.listens_for(Session, "before_commit")
+def _revisar_inicios_mes(session):
+    """S3: revisa los comienzos de mes de las personas anotadas."""
+    from app.services.mes_persona_service import revisar_anotados
+
+    revisar_anotados(session)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _limpiar_inicios_mes_rollback(session, previous_transaction):
+    """S3: descarta usuarios anotados si se deshace la transacción principal."""
+    from app.services.mes_persona_service import limpiar_anotados_si_rollback
+
+    limpiar_anotados_si_rollback(session)
+
+
 def get_db():
     db = SessionLocal()
     try:

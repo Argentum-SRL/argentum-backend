@@ -24,7 +24,6 @@ from app.routers.whatsapp.resolvers_cascada import (
     _opciones_mostradas,
     ids_opciones_menu,
     resolver_billetera_cascada,
-    resolver_tarjeta_cascada,
 )
 from app.routers.whatsapp.detectors import (
     _es_cancelacion,
@@ -36,6 +35,7 @@ from app.routers.whatsapp.detectors import (
     _es_confirmacion_nuevo_movimiento,
     _es_descarte_duplicado,
 )
+from app.routers.whatsapp import lote_tarjeta_wpp, respuesta_tarjeta_wpp
 from app.routers.whatsapp.parsers import (
     _nombre_corto_categoria,
     _resolver_y_validar_fecha,
@@ -285,6 +285,28 @@ def _manejar_billetera_o_tarjeta(
     return True
 
 
+def _contestar_que_no_fue_con_esa(
+    dicho: respuesta_tarjeta_wpp.ConQuePago, mensaje: str, usuario: Usuario, db: Session,
+    from_number: str, wamid: str | None, conv_activa: ConversacionWpp, quedan: list[TarjetaCredito],
+) -> bool:
+    """A la pregunta de la tarjeta contestó una cuenta, "con ninguna" o "con esa no"."""
+    estado = dict(conv_activa.slot_filling_estado or {})
+    cuentas = respuesta_tarjeta_wpp.cuentas_nombradas(dicho.resto, usuario.id, db, estado)
+    if quedan and not dicho.sin_tarjeta and not cuentas:  # "no tengo la amex": se ofrecen las otras
+        menu = _generar_menu_tarjetas(quedan)
+        conv_activa.slot_filling_estado = {**estado, "opciones_menu_ids": ids_opciones_menu(quedan)}
+        db.commit()
+        whatsapp_service.enviar_whatsapp(from_number, menu)
+        return True
+    if estado.get("tipo_flujo") == lote_tarjeta_wpp.TIPO_FLUJO:
+        return lote_tarjeta_wpp.continuar(
+            lote_tarjeta_wpp.eleccion_de_cuenta(cuentas), mensaje, usuario, db, from_number, wamid, conv_activa
+        )
+    return respuesta_tarjeta_wpp.pasar_a_cuenta(
+        estado, cuentas, mensaje, usuario, db, from_number, wamid, conv_activa
+    )
+
+
 def manejar_menu_tarjeta(mensaje_texto: str, usuario: Usuario, db: Session, from_number: str, wamid: str | None=None, conv_activa: ConversacionWpp | None=None) -> bool:
     """Maneja la selección de tarjeta de crédito durante el slot filling de un gasto.
 Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la respuesta y retorna True."""
@@ -318,7 +340,7 @@ Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la resp
     mensaje_limpio = mensaje_texto.strip()
     tarjeta_elegida = None
     es_sel = False
-    if mensaje_limpio.isdigit():
+    if mensaje_limpio.isdigit() and len(mensaje_limpio) < 4:  # con 4 es la terminación de la tarjeta
         num = int(mensaje_limpio)
         n_opciones = len(lista_ids)
         if 1 <= num <= n_opciones:
@@ -346,9 +368,23 @@ Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la resp
             )
             return True
     else:
-        t_match, cands = resolver_tarjeta_cascada(mensaje_limpio, tarjetas_en_menu)
+        dicho, t_match, cands = respuesta_tarjeta_wpp.elegir_tarjeta(
+            mensaje_limpio, tarjetas_en_menu, tarjetas_activas
+        )
+        if not cands and (dicho.sin_tarjeta or dicho.excluidas):
+            return _contestar_que_no_fue_con_esa(
+                dicho, mensaje_texto, usuario, db, from_number, wamid, conv_activa,
+                [t for t in (tarjetas_en_menu or tarjetas_activas) if t not in dicho.excluidas],
+            )
         if not t_match and not cands:
-            t_match, cands = resolver_tarjeta_cascada(mensaje_limpio, tarjetas_activas)
+            cuentas = respuesta_tarjeta_wpp.cuentas_nombradas(
+                dicho.resto, usuario.id, db, estado_prev_tarj
+            )
+            if cuentas:  # "con mercado pago": es una cuenta
+                dicho.sin_tarjeta = True
+                return _contestar_que_no_fue_con_esa(
+                    dicho, mensaje_texto, usuario, db, from_number, wamid, conv_activa, []
+                )
         if t_match:
             tarjeta_elegida = t_match
             es_sel = True
@@ -377,6 +413,10 @@ Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la resp
             db.commit()
             whatsapp_service.enviar_whatsapp(from_number, menu)
             return True
+    if es_sel and tarjeta_elegida and estado_prev_tarj.get("tipo_flujo") == lote_tarjeta_wpp.TIPO_FLUJO:
+        return lote_tarjeta_wpp.continuar(
+            str(tarjeta_elegida.id), mensaje_texto, usuario, db, from_number, wamid, conv_activa
+        )
     if es_sel and tarjeta_elegida:
         estado_prev_tarj.pop("opciones_menu_ids", None)
         estado_prev_tarj.pop("candidatas_tarjetas_ids", None)
@@ -443,6 +483,17 @@ Si no aplica, retorna False. Si aplica, persiste ConversacionWpp, envía la resp
     if 'datos_faltantes' in estado_prev_cuotas:
         estado_prev_cuotas['datos_faltantes'] = [d for d in estado_prev_cuotas['datos_faltantes'] if 'aclarar_cuotas' not in d]
     tarjetas_activas = _obtener_tarjetas_activas(usuario.id, db)
+    posibles_ids = estado_prev_cuotas.pop("tarjetas_posibles_ids", None) or []
+    posibles = [t for t in tarjetas_activas if str(t.id) in posibles_ids]
+    if len(posibles) > 1:  # nombró una tarjeta que puede ser más de una: se pregunta cuál
+        menu = _generar_menu_tarjetas(posibles)
+        estado_prev_cuotas["datos_faltantes"] = ["tarjeta"]
+        estado_prev_cuotas["opciones_menu_ids"] = ids_opciones_menu(posibles)
+        conv_activa.slot_filling_activo = False
+        db.add(ConversacionWpp(usuario_id=usuario.id, wamid=wamid, mensaje_usuario=mensaje_texto, tipo_mensaje=TipoMensajeWpp.TEXTO, transcripcion=None, mensaje_bot=menu, intent_detectado='slot_filling', entidades=estado_prev_cuotas, accion_ejecutada=None, confianza=Decimal('1.000'), slot_filling_activo=True, slot_filling_estado=estado_prev_cuotas))
+        db.commit()
+        whatsapp_service.enviar_whatsapp(from_number, menu)
+        return True
     t_id_prev = estado_prev_cuotas.get('tarjeta_id')
     tarjeta_obj = db.get(TarjetaCredito, UUID(t_id_prev)) if t_id_prev else None
     if not tarjeta_obj:

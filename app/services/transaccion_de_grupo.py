@@ -16,6 +16,7 @@ from app.models.deuda import ROL_PRESTADO
 from app.models.division import GRUPO_BORRADO, AnotacionDivision, GastoDivision, GrupoDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import MetodoPago, TipoTransaccion, Transaccion
+from app.schemas.transaccion import TransaccionUpdate
 from app.services import presupuesto_service
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.utils.cuotas import calcular_plan_cuotas, cambiar_monto_cuota, monto_efectivo_cuota
@@ -39,6 +40,10 @@ TEXTO_MENOS_QUE_LO_DE_OTROS = (
 TEXTO_COMPRA_EN_RESUMEN = "Esa compra ya está en un resumen pagado. Eso no se puede cambiar."
 TEXTO_DE_UN_REINTEGRO = "Este movimiento viene de un reintegro. Cambialo desde la compra."
 TEXTO_REINTEGRO_DE_GRUPO = "Ese reintegro está repartido en un grupo. Se cambia desde el grupo."
+
+CAMPOS_DE_PLATA = (
+    "monto", "moneda", "tipo", "billetera_id", "tarjeta_id", "metodo_pago", "fecha", "estado_verificacion",
+)
 
 
 def _anotacion_de_grupo(db: Session, tx: Transaccion) -> Optional[AnotacionDivision]:
@@ -243,8 +248,6 @@ def corregir_monto_con_tarjeta(db: Session, compra: Transaccion, monto: Decimal)
             cuota.transaccion.monto = nuevo
     grupo.monto_total = grupo.total_financiado = compra.monto = plan["total_financiado"]
     db.flush()
-    from app.services import presupuesto_service
-
     cuentan = [compra]
     if grupo.cantidad_cuotas > 1:
         cuentan = [c.transaccion for c in _cuotas_de_compra(db, compra) if c.transaccion is not None]
@@ -349,3 +352,94 @@ def _frenar_reintegro_de_grupo(db: Session, tx: Transaccion) -> None:
     if reintegro_repartido(db, compra):
         raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
     raise HTTPException(status_code=400, detail=TEXTO_DE_UN_REINTEGRO)
+
+
+def quitar_fila_marcada(db: Session, tx: Transaccion) -> None:
+    """Elimina una fila que creó un grupo, devolviendo saldo y presupuesto si corresponde."""
+    if tx.rol_deuda is None:
+        presupuesto_service.registrar_impacto_presupuesto(db, tx, revertir=True, commit=False)
+    if tx.saldo_aplicado:
+        bloqueadas = bloquear_billeteras(db, [tx.billetera_id], tx.usuario_id)
+        cuenta = bloqueadas.get(tx.billetera_id) or db.get(Billetera, tx.billetera_id)
+        if cuenta is not None:
+            monto = Decimal(str(tx.monto))
+            impacto = monto if tx.tipo == TipoTransaccion.INGRESO else -monto
+            aplicar_impacto_saldo(cuenta, -impacto, tx.fecha)
+    padre = db.get(Transaccion, tx.reintegro_de_id) if tx.reintegro_de_id is not None else None
+    if padre is not None and tx in padre.__dict__.get("espejos_reintegro", ()):
+        padre.espejos_reintegro.remove(tx)
+    db.delete(tx)
+    db.flush()
+
+
+def _soltar_compra_de_grupo(db: Session, compra: Transaccion) -> None:
+    """
+    Antes de eliminar la compra de un grupo ya borrado: sus partes de otros y lo que sobró de su
+    reintegro se van con ella y lo prestado queda como un movimiento más de la deuda (sin marca, a
+    la vista), salvo el de las cuotas ya pagadas, que se va porque esa plata ya salió. Si además
+    otro me cubrió, "Pagó otro" y "Te cubrieron" siguen marcados: se van juntos con la deuda.
+    """
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    filas = db.execute(
+        select(Transaccion).where(
+            Transaccion.anotacion_division_id == compra.anotacion_division_id,
+            Transaccion.id != compra.id,
+        )
+    ).scalars().all()
+    dp = anot.datos_pago or {} if anot is not None else {}
+    de_mas, desc_mas = dp.get("reintegro_de_mas", []), dp.get("descuento_de_mas", [])
+    ya_pagados = prestados_ya_pagados(db, compra, anot, list(filas))
+    for fila in filas:
+        if fila.reintegro_de_id == compra.id or str(fila.id) in de_mas or fila.id in ya_pagados:
+            quitar_fila_marcada(db, fila)
+        elif fila.rol_deuda == ROL_PRESTADO or str(fila.id) in desc_mas:
+            fila.anotacion_division_id = None
+    if anot is not None and anot.congelada and anot.transaccion_creada:
+        # Si vuelvo al grupo y la compra se rehace, lo que ya pagué no se pide de nuevo.
+        registrar_cuotas_pagadas(db, anot, compra)
+    compra.anotacion_division_id = None
+    if anot is not None:
+        anot.transaccion_id = None
+        anot.transaccion_creada = False
+    db.flush()
+    from app.services import reintegro_service
+    reintegro_service.reajustar_otras_compras(db, anot)
+
+
+def controlar_edicion(
+    db: Session, tx: Transaccion, data: TransaccionUpdate
+) -> tuple[TransaccionUpdate, dict[str, Any], bool]:
+    """
+    Antes de editar un movimiento: frena cambiarle la plata si es de un grupo o de una deuda. En la
+    compra de un grupo ya borrado se puede corregir; con tarjeta, el monto ya queda cambiado acá.
+    Devuelve lo que falta editar, los campos de plata que cambian y si es esa corrección.
+    """
+    datos = data.model_dump(exclude_unset=True)
+    cambian = {
+        c: datos[c] for c in CAMPOS_DE_PLATA
+        if c in datos and str(datos[c]) != str(getattr(tx, c, None)) and datos[c] != getattr(tx, c, None)
+    }
+    corrige = bool(cambian) and _compra_corregible(db, tx, cambian)
+    if cambian and not corrige:
+        frenar_si_es_de_grupo(db, tx, eliminar=False)
+        _frenar_reintegro_de_grupo(db, tx)
+        if tx.movimiento_deuda_id is not None:
+            raise HTTPException(status_code=400, detail=TEXTO_DEUDA_EDITAR)
+    if corrige and tx.tarjeta_id is not None:
+        corregir_monto_con_tarjeta(db, tx, Decimal(str(cambian["monto"])))
+        data = TransaccionUpdate(**{c: v for c, v in datos.items() if c != "monto"})
+    return data, cambian, corrige
+
+
+def soltar_si_es_compra_de_grupo(db: Session, tx: Transaccion) -> Transaccion:
+    """Al eliminar la compra de un grupo borrado suelta sus filas; una cuota lleva a su compra entera."""
+    if _anotacion_de_grupo(db, tx) is None:
+        return tx
+    if tx.es_cuota_hija:
+        tx = db.execute(
+            select(Transaccion)
+            .join(GrupoCuotas, GrupoCuotas.transaccion_padre_id == Transaccion.id)
+            .where(GrupoCuotas.id == tx.grupo_cuotas_id)
+        ).scalar_one()
+    _soltar_compra_de_grupo(db, tx)
+    return tx

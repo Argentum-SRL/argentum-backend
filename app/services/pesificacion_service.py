@@ -4,12 +4,49 @@ Servicio para obtener la cotización de pesificación de consumos en dólares de
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy.orm import Session
 
+from app.models.cotizacion_dolar import CotizacionDolar
 from app.services import dolar_service
 from app.utils.fecha import hoy_argentina
+
+TIPO_INFORMADO = "informado"
+TIPO_ESTIMADO = "estimado"
+
+
+def cotizacion_mas_cercana(db: Session, fecha: date) -> Decimal | None:
+    """
+    Dólar oficial vendedor más cercano guardado a la fecha: la última anterior o igual
+    y, si no hay, la primera posterior.
+    """
+    anterior = (
+        db.query(CotizacionDolar)
+        .filter(
+            CotizacionDolar.tipo == "oficial",
+            CotizacionDolar.venta.is_not(None),
+            CotizacionDolar.fecha <= fecha,
+        )
+        .order_by(CotizacionDolar.fecha.desc())
+        .first()
+    )
+    if anterior is not None:
+        return Decimal(str(anterior.venta)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    posterior = (
+        db.query(CotizacionDolar)
+        .filter(
+            CotizacionDolar.tipo == "oficial",
+            CotizacionDolar.venta.is_not(None),
+            CotizacionDolar.fecha > fecha,
+        )
+        .order_by(CotizacionDolar.fecha.asc())
+        .first()
+    )
+    if posterior is not None:
+        return Decimal(str(posterior.venta)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return None
 
 
 def cotizacion_pesificacion(

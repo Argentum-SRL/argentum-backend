@@ -261,7 +261,8 @@ def _tarjeta_y_cuota(db, u, galicia, venc_tarjeta, venc_cuota):
     resumen = type("R", (), {
         "fecha_vencimiento_proximo": venc_tarjeta,
         "fecha_cierre_proximo": date(2026, 12, 8),
-        "total_comprometido_resumen_actual": D("125000.40"),
+        "total_actual_ars": D("125000.40"),
+        "total_actual_usd": D("0"),
     })()
     return tarjeta, cuota, resumen
 

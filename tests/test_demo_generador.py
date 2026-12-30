@@ -714,13 +714,25 @@ def test_12_oraculo_numeros_demo(db: Session):
     Todo con valores exactos Decimal.
     """
     from app.models.periodo_presupuesto import PeriodoPresupuesto
-    from app.services import definiciones_service, dashboard_service, presupuesto_service
+    from app.models.tarjeta_credito import TarjetaCredito
+    from app.services import (
+        calendario_tarjeta_service,
+        definiciones_service,
+        dashboard_service,
+        presupuesto_service,
+    )
 
     pw_test = "PruebaLocal1234!"
     ejecutar_crear(db, password=pw_test, hoy=HOY_TEST)
     usuario = db.execute(select(Usuario).where(Usuario.email == EMAIL_DEMO)).scalar_one()
     billeteras = {b.nombre: b for b in db.execute(select(Billetera).where(Billetera.usuario_id == usuario.id)).scalars()}
     presupuestos = db.execute(select(Presupuesto).where(Presupuesto.usuario_id == usuario.id)).scalars().all()
+    t_visa = db.execute(select(TarjetaCredito).where(TarjetaCredito.usuario_id == usuario.id)).scalar_one()
+
+    def _fecha_contable(f: date, es_credito: bool) -> date:
+        if not es_credito:
+            return f
+        return calendario_tarjeta_service.resumen_de_compra(t_visa, f)[1]
 
     plan = construir_plan_completo()
 
@@ -751,13 +763,17 @@ def test_12_oraculo_numeros_demo(db: Session):
                 if c_ini <= it["fecha"] <= c_fin:
                     plan_gastos_ars += it["monto"]
 
-        # Variables semanales
+        # Variables semanales (con tarjeta en 1 pago cuentan en el vencimiento del resumen)
         for v in plan["variables"]:
-            if c_ini <= v.fecha <= c_fin:
+            if v.es_credito and v.fecha > HOY_TEST:
+                continue
+            f_v = _fecha_contable(v.fecha, v.es_credito)
+            if c_ini <= f_v <= c_fin:
                 plan_gastos_ars += v.monto
             # Reintegros recibidos en el ciclo
-            if v.es_reintegro_25 and v.reintegro_monto and v.reintegro_fecha:
-                if c_ini <= v.reintegro_fecha <= c_fin:
+            if v.es_reintegro_25 and v.reintegro_monto and v.reintegro_fecha and v.reintegro_fecha <= HOY_TEST:
+                f_r = _fecha_contable(v.reintegro_fecha, v.es_credito)
+                if c_ini <= f_r <= c_fin:
                     plan_gastos_ars -= v.reintegro_monto
 
         # Cena con amigas (meses pares: f_cena = 27, f_dev = 28)
@@ -769,19 +785,23 @@ def test_12_oraculo_numeros_demo(db: Session):
             if c_ini <= f_dev <= c_fin:
                 plan_gastos_ars -= Decimal("30000.00")
 
-        # Devolución compra ropa Zara (15/10/2026: $70.000 devuelta entera)
-        f_ropa = date(2026, 10, 15)
+        # Devolución compra ropa Zara (15/10/2026: $70.000 devuelta entera en tarjeta)
+        f_ropa = _fecha_contable(date(2026, 10, 15), True)
         if c_ini <= f_ropa <= c_fin:
             plan_gastos_ars += Decimal("70000.00")
             plan_gastos_ars -= Decimal("70000.00")
 
-        # Suscripciones en el ciclo (día 25): Netflix $11.999, Spotify $4.299, ChatGPT $26.000, Gimnasio $45.000, Prepaga $185.000, Celular $22.000
+        # Suscripciones (día 25):
+        # - Crédito (vencimiento de resumen): Netflix $11.999, Spotify $4.299, ChatGPT $26.000
+        # - Débito (día 25): Gimnasio $45.000, Prepaga $185.000, Celular $22.000
         for year, month in [(2026, 5), (2026, 6), (2026, 7), (2026, 8), (2026, 9), (2026, 10)]:
             f_sub = date(year, month, 25)
-            if c_ini <= f_sub <= c_fin:
+            f_sub_cred = _fecha_contable(f_sub, True)
+            if c_ini <= f_sub_cred <= c_fin:
                 plan_gastos_ars += Decimal("11999.00")
                 plan_gastos_ars += Decimal("4299.00")
                 plan_gastos_ars += Decimal("26000.00")
+            if c_ini <= f_sub <= c_fin:
                 plan_gastos_ars += Decimal("45000.00")
                 plan_gastos_ars += Decimal("185000.00")
                 plan_gastos_ars += Decimal("22000.00")
@@ -846,15 +866,37 @@ def test_12_oraculo_numeros_demo(db: Session):
         # Uso de presupuestos
         p_super = Decimal("0.00")
         for v in plan["variables"]:
-            if v.subcategoria_nombre == "Supermercado" and c_ini <= v.fecha <= c_fin:
+            if v.es_credito and v.fecha > HOY_TEST:
+                continue
+            f_v = _fecha_contable(v.fecha, v.es_credito)
+            if v.subcategoria_nombre == "Supermercado" and c_ini <= f_v <= c_fin:
                 p_super += v.monto
-            if v.subcategoria_nombre == "Supermercado" and v.es_reintegro_25 and v.reintegro_monto and v.reintegro_fecha:
-                if c_ini <= v.reintegro_fecha <= c_fin:
+            if v.subcategoria_nombre == "Supermercado" and v.es_reintegro_25 and v.reintegro_monto and v.reintegro_fecha and v.reintegro_fecha <= HOY_TEST:
+                f_r = _fecha_contable(v.reintegro_fecha, v.es_credito)
+                if c_ini <= f_r <= c_fin:
                     p_super -= v.reintegro_monto
 
-        p_delivery = sum(v.monto for v in plan["variables"] if v.subcategoria_nombre == "Delivery" and c_ini <= v.fecha <= c_fin)
-        p_cafe = sum(v.monto for v in plan["variables"] if "cafe" in v.subcategoria_nombre.lower() and c_ini <= v.fecha <= c_fin)
-        p_salidas = sum(v.monto for v in plan["variables"] if v.subcategoria_nombre == "Salidas" and c_ini <= v.fecha <= c_fin)
+        p_delivery = sum(
+            v.monto
+            for v in plan["variables"]
+            if not (v.es_credito and v.fecha > HOY_TEST)
+            and v.subcategoria_nombre == "Delivery"
+            and c_ini <= _fecha_contable(v.fecha, v.es_credito) <= c_fin
+        )
+        p_cafe = sum(
+            v.monto
+            for v in plan["variables"]
+            if not (v.es_credito and v.fecha > HOY_TEST)
+            and "cafe" in v.subcategoria_nombre.lower()
+            and c_ini <= _fecha_contable(v.fecha, v.es_credito) <= c_fin
+        )
+        p_salidas = sum(
+            v.monto
+            for v in plan["variables"]
+            if not (v.es_credito and v.fecha > HOY_TEST)
+            and v.subcategoria_nombre == "Salidas"
+            and c_ini <= _fecha_contable(v.fecha, v.es_credito) <= c_fin
+        )
 
         plan_presus = {
             "supermercado": p_super,

@@ -277,7 +277,7 @@ def test_av2_seis_tipos_apagado_vs_prendido(db_and_factory, monkeypatch):
         .filter_by(usuario_id=u_on.id, tipo=TipoNotificacion.PROYECCION_NEGATIVA)
         .one()
     )
-    assert "te faltan $50.000" in n_fdm.mensaje
+    assert "te faltarían $50.000" in n_fdm.mensaje
 
     # 2) SALDO_CERO
     n_sc_off = notificacion_service.crear_notificacion(
@@ -607,7 +607,7 @@ def test_av4_agregar_aviso_fin_de_mes_apagado(db_and_factory, monkeypatch):
         tipo=TipoNotificacion.PROYECCION_NEGATIVA,
         nivel=NivelNotificacion.FINANCIERA_IMPORTANTE,
         mensaje=(
-            "Ojo: con lo que tenés hoy te faltan $50.000 "
+            "Ojo: con lo que tenés hoy te faltarían $50.000 "
             "para cubrir lo que vence hasta el 30/11."
         ),
         canal_web=True,
@@ -686,6 +686,7 @@ def test_av6_esquemas_y_defaults_en_true(db_and_factory):
         "resumen_impago_activo",
         "reintegro_pendiente_activo",
         "consejos_activo",
+        "preguntas_cobro_activo",
     )
     for campo in campos_nuevos:
         assert campo in ConfiguracionNotificacionRead.model_fields

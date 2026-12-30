@@ -170,7 +170,7 @@ def _cobrar_suscripcion(db: Session, suscripcion: Suscripcion, hoy: date, primer
         if not billetera:
             return False
 
-        moneda_destino = billetera.moneda
+        moneda_destino = precio.moneda
         datos_conversion = _resolver_monto_y_conversion(
             db, precio.monto, precio.moneda, moneda_destino, fecha_periodo_a_cobrar
         )

@@ -123,6 +123,7 @@ def test_t2_llamadas_exactas_a_reglas_de_cuentas():
     }
     esperado_plata_sql = {
         "app/services/aviso_fin_de_mes_service.py": 1,
+        "app/services/cobros_esperados_service.py": 1,
         "app/services/consejos_extra_datos.py": 1,
         "app/services/contrato_numero_service.py": 1,
         "app/services/fin_de_mes_service.py": 1,

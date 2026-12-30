@@ -345,15 +345,37 @@ def crear_entorno_contrato(monkeypatch: Any | None = None):
     return client, sql_counter, _cleanup
 
 
-def _sin_datos_de_deuda(valor):
-    """Saca rol_deuda y movimiento_deuda_id (7.1 T7b, posteriores a la referencia) si van vacíos."""
+def _sin_agregados_de_tarjeta(url, filas):
+    """Saca lo agregado el 28/12/2026: a dónde volvió el reintegro y la tarjeta de cada compra."""
+    items = filas["items"] + filas["proximos"] if isinstance(filas, dict) else filas
+    for fila in items:
+        if url == "/grupos-cuotas":
+            assert fila.pop("tarjeta_id")
+        for dueno in (fila, fila.get("transaccion") or {}):
+            if dueno.get("reintegro"):
+                assert dueno["reintegro"].pop("destino") == "cuenta"
+                assert dueno["reintegro"].pop("billetera_id")
+                assert dueno["reintegro"].pop("moneda") == dueno["moneda"]
+                assert dueno["reintegro"].pop("monto_pesos") is None
+    return filas
+
+
+def _sin_campos_nuevos(valor):
+    """Saca, si vienen vacíos, los campos posteriores a la referencia: deudas, compra en un pago y presupuesto elegido."""
     if isinstance(valor, list):
-        return [_sin_datos_de_deuda(v) for v in valor]
+        return [_sin_campos_nuevos(v) for v in valor]
     if isinstance(valor, dict):
         return {
-            k: _sin_datos_de_deuda(v)
+            k: _sin_campos_nuevos(v)
             for k, v in valor.items()
-            if not (k in ("rol_deuda", "movimiento_deuda_id") and v is None)
+            if not (
+                (
+                    k in ("rol_deuda", "movimiento_deuda_id", "cuenta_el", "fecha_compra", "presupuesto_id",
+                          "monto_dolares", "pagado_en_pesos")
+                    and v is None
+                )
+                or (k in ("excluir_presupuestos", "pesos_estimados") and v is False)
+            )
         }
     return valor
 
@@ -373,7 +395,8 @@ def test_rp1_respuestas_identicas_a_fixtures_de_referencia(monkeypatch):
             esperado = json.loads(ruta.read_text(encoding="utf-8"))
             resp = client.get(url)
             assert resp.status_code == 200
-            assert _sin_datos_de_deuda(resp.json()) == esperado, f"Respuesta distinta en {url}"
+            obtenido = _sin_agregados_de_tarjeta(url, _sin_campos_nuevos(resp.json()))
+            assert obtenido == esperado, f"Respuesta distinta en {url}"
     finally:
         cleanup()
 
