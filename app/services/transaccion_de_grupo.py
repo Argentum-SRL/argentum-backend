@@ -89,7 +89,7 @@ def _cuotas_de_compra(db: Session, compra: Transaccion) -> list[Cuota]:
     )
 
 
-def _es_prepagada(cuota: Cuota) -> bool:
+def es_prepagada(cuota: Cuota) -> bool:
     """La cuota quedó en 0 porque su plata salió en el movimiento del prepago."""
     hija = cuota.transaccion
     return bool(cuota.pagada and hija is not None and hija.monto == 0 and monto_efectivo_cuota(cuota) > 0)
@@ -98,23 +98,32 @@ def _es_prepagada(cuota: Cuota) -> bool:
 def cuotas_pagadas_de_compra(
     db: Session, compra: Optional[Transaccion]
 ) -> Optional[dict[str, Any]]:
-    """Las cuotas pagadas en un resumen de una compra con tarjeta, sin las prepagadas."""
+    """
+    Las cuotas pagadas en un resumen de una compra con tarjeta, sin las prepagadas, y qué pagos
+    en parte se vuelven a aplicar al borrarla.
+    """
+    from app.services.pago_resumen_compra_service import pagos_que_se_rehacen
+
     if compra is None or compra.tarjeta_id is None:
         return None
     cuotas = _cuotas_de_compra(db, compra)
     pagadas = {
         str(c.numero_cuota): str(c.transaccion_pago_id) if c.transaccion_pago_id is not None else None
         for c in cuotas
-        if c.pagada and not _es_prepagada(c)
+        if c.pagada and not es_prepagada(c)
     }
     if not pagadas:
         return None
     grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)
-    return {
+    registro: dict[str, Any] = {
         "tarjeta_id": str(compra.tarjeta_id),
         "cuotas": int(grupo.cantidad_cuotas),
         "pagadas": pagadas,
     }
+    a_rehacer = pagos_que_se_rehacen(db, compra)
+    if a_rehacer:
+        registro["a_rehacer"] = sorted(str(p) for p in a_rehacer)
+    return registro
 
 
 def registrar_cuotas_pagadas(
@@ -147,7 +156,7 @@ def prestados_ya_pagados(
     )
     prepago_id = datos.get("prepago_id")
     hay_prepago = prepago_id is not None and db.get(Transaccion, UUID(prepago_id)) is not None
-    salio = [c.pagada and (hay_prepago or not _es_prepagada(c)) for c in cuotas]
+    salio = [c.pagada and (hay_prepago or not es_prepagada(c)) for c in cuotas]
     if len(prestados) == len(cuotas):
         return {f.id for f, pagada in zip(prestados, salio) if pagada}
     # Alguna cuota no llevó par: cada fila va con la cuota de ese día (al pagar puede adelantarse).
@@ -215,12 +224,21 @@ def _compra_corregible(db: Session, tx: Transaccion, cambian: dict) -> bool:
     if "monto" in cambian:
         espejos = db.scalars(select(Transaccion).where(Transaccion.reintegro_de_id == tx.id)).all()
         # El reintegro con tarjeta tiene dos filas, la compra y su cuota: cuenta una.
-        minimo = sum(
-            (abs(Decimal(str(e.monto))) for e in espejos if not e.es_cuota_hija), Decimal("0")
-        )
+        minimo = sum((monto_en_la_compra(e, tx) for e in espejos if not e.es_cuota_hija), Decimal("0"))
         if Decimal(str(cambian["monto"])) < minimo:
             raise HTTPException(status_code=400, detail=TEXTO_MENOS_QUE_LO_DE_OTROS)
     return True
+
+
+def monto_en_la_compra(espejo: Transaccion, compra: Transaccion) -> Decimal:
+    """Cuánto resta un reintegro o una parte, en la moneda de la compra (puede estar en pesos)."""
+    if espejo.moneda == compra.moneda:
+        monto = espejo.monto
+    elif espejo.moneda_original == compra.moneda and espejo.monto_original is not None:
+        monto = espejo.monto_original
+    else:  # Volvió en pesos a una cuenta: la compra guarda cuántos dólares son.
+        monto = compra.reintegro_esperado or 0
+    return abs(Decimal(str(monto)))
 
 
 def _cuotas_corregibles(db: Session, compra: Transaccion) -> bool:
@@ -229,7 +247,7 @@ def _cuotas_corregibles(db: Session, compra: Transaccion) -> bool:
     if compra.tarjeta_id is None or grupo is None or grupo.tiene_interes:
         return False
     cuotas = _cuotas_de_compra(db, compra)
-    return len(cuotas) == grupo.cantidad_cuotas and not any(_es_prepagada(c) for c in cuotas)
+    return len(cuotas) == grupo.cantidad_cuotas and not any(es_prepagada(c) for c in cuotas)
 
 
 def corregir_monto_con_tarjeta(db: Session, compra: Transaccion, monto: Decimal) -> None:
@@ -248,10 +266,7 @@ def corregir_monto_con_tarjeta(db: Session, compra: Transaccion, monto: Decimal)
             cuota.transaccion.monto = nuevo
     grupo.monto_total = grupo.total_financiado = compra.monto = plan["total_financiado"]
     db.flush()
-    cuentan = [compra]
-    if grupo.cantidad_cuotas > 1:
-        cuentan = [c.transaccion for c in _cuotas_de_compra(db, compra) if c.transaccion is not None]
-    for fila in cuentan:
+    for fila in [c.transaccion for c in _cuotas_de_compra(db, compra) if c.transaccion is not None]:
         presupuesto_service.registrar_impacto_presupuesto(db, fila, revertir=False, commit=False)
 
 

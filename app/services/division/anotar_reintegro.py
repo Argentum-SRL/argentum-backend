@@ -17,13 +17,18 @@ from uuid import UUID
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.models.billetera import Billetera
 from app.models.division import AnotacionDivision, EventoDivision, GastoDivision, ParticipanteDivision
 from app.models.transaccion import Transaccion
 from app.services import reintegro_service
 from app.services.definiciones_service import cond_parte_de, cond_reintegro_de
 from app.services.division import errores
+from app.services.division.anotar_cuentas import cuenta_operable
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
+
+# A dónde volvió un reintegro de una compra con tarjeta.
+CLAVES_DE_DONDE = ("destino", "billetera_id", "monto_pesos", "resumen")
 
 
 def disponible_de(db: Session, compra: Transaccion) -> Decimal:
@@ -44,26 +49,60 @@ def disponible_de(db: Session, compra: Transaccion) -> Decimal:
 
 
 def reintegro_de_compra(db: Session, compra: Transaccion) -> Optional[dict[str, Any]]:
-    """El reintegro cargado en la compra (monto, recibido y fecha), o None."""
-    filas = db.execute(
-        select(Transaccion.monto, Transaccion.fecha).where(cond_reintegro_de(compra.id))
-    ).all()
+    """
+    El reintegro cargado en la compra (monto, recibido y fecha), o None. Con tarjeta, además a dónde
+    volvió: la cuenta (y cuántos pesos, si la compra es en dólares) o en qué resumen quedó.
+    """
+    filas = db.scalars(select(Transaccion).where(cond_reintegro_de(compra.id))).all()
     if compra.reintegro_esperado is None and not filas:
         return None
     monto = compra.reintegro_esperado
     if monto is None:
         monto = abs(Decimal(str(filas[0].monto)))
+    donde: dict[str, Any] = {}
+    if filas and compra.tarjeta_id is not None:
+        if filas[0].tarjeta_id is None:
+            donde = {"destino": "cuenta", "billetera_id": str(filas[0].billetera_id)}
+            if filas[0].moneda != compra.moneda:
+                donde["monto_pesos"] = str(abs(Decimal(str(filas[0].monto))).quantize(CENTAVO))
+        elif compra.reintegro_resumen is not None:
+            donde = {"destino": "resumen", "resumen": compra.reintegro_resumen}
     return {
         "monto": str(Decimal(str(monto)).quantize(CENTAVO)),
         "recibido": bool(filas),
         # Con tarjeta hay dos filas: la del día que llegó y la del resumen, que es posterior.
         "fecha": min(f.fecha for f in filas).isoformat() if filas else None,
+        **donde,
     }
+
+
+def _donde_vuelve(db: Session, compra: Transaccion, datos: dict[str, Any]) -> dict[str, Any]:
+    """A dónde vuelve, si todavía se puede; si no (cuenta archivada, otro pago), lo de siempre."""
+    if compra.tarjeta_id is None or not datos["recibido"]:
+        return {}
+    if datos.get("destino") == "cuenta":
+        cuenta = db.get(Billetera, UUID(datos["billetera_id"])) if datos.get("billetera_id") else None
+        moneda = cuenta.moneda if cuenta is not None else compra.moneda
+        if datos.get("al_rehacer") and not cuenta_operable(cuenta, compra.usuario_id, moneda):
+            return {"destino": "resumen"}
+        pesos = datos.get("monto_pesos")
+        return {
+            "destino": "cuenta", "billetera_id": cuenta.id if cuenta is not None else None,
+            "monto_pesos": Decimal(pesos) if pesos else None,
+        }
+    donde = {"destino": datos["destino"]} if datos.get("destino") else {}
+    if datos.get("resumen") and not (
+        datos.get("al_rehacer") and reintegro_service.situacion_reintegro(db, compra)[0] is None
+    ):
+        donde["resumen"] = datos["resumen"]
+    return donde
 
 
 def poner_reintegro(db: Session, compra: Transaccion, datos: dict[str, Any]) -> None:
     """Deja el reintegro de la compra igual a `datos`; frena si con las partes no alcanza."""
-    if reintegro_de_compra(db, compra) == datos:
+    actual = reintegro_de_compra(db, compra)
+    pedido = {k: v for k, v in datos.items() if k != "al_rehacer"}
+    if actual is not None and all(actual.get(k) == v for k, v in pedido.items()):
         return
     monto = Decimal(datos["monto"])
     if monto > disponible_de(db, compra):
@@ -72,7 +111,7 @@ def poner_reintegro(db: Session, compra: Transaccion, datos: dict[str, Any]) -> 
     reintegro_service.registrar_o_actualizar_reintegro(
         db, compra.usuario_id, compra.id, monto, recibido=datos["recibido"],
         fecha_recibido=date.fromisoformat(datos["fecha"]) if datos["fecha"] else None,
-        commit=False, desde_grupo=True,
+        commit=False, desde_grupo=True, **_donde_vuelve(db, compra, datos),
     )
     db.expire(compra, ["espejos_reintegro"])
 
@@ -223,15 +262,21 @@ def aplicar_reintegros_medios(
         for i, a in enumerate(activas[: len(compras)]):
             dp = dict(a.datos_pago or {})
             if i == idx:
-                dp["recibe_reintegro"] = True
+                dp["recibe_reintegro"] = dp.get("recibe_reintegro") or True
             else:
                 dp.pop("recibe_reintegro", None)
             a.datos_pago = dp or None
         if idx is not None:
-            poner_reintegro(db, compras[idx], reintegro_que_va(db, gasto, p.id, None))
+            va = reintegro_que_va(db, gasto, p.id, None)
+            marca = (activas[idx].datos_pago or {}).get("recibe_reintegro")
+            antes = guardados.get(idx)
+            donde = marca if isinstance(marca, dict) else {}
+            if antes is not None and antes["monto"] == va["monto"]:
+                donde = {k: antes[k] for k in CLAVES_DE_DONDE if k in antes} or donde
+            poner_reintegro(db, compras[idx], {**va, **donde, "al_rehacer": True})
         return idx, (r_rep if idx is not None else CERO)
     for i, compra in enumerate(compras):
         guard_i = guardados.get(i)
         if guard_i is not None and Decimal(guard_i["monto"]) <= disponible_de(db, compra):
-            poner_reintegro(db, compra, guard_i)
+            poner_reintegro(db, compra, {**guard_i, "al_rehacer": True})
     return None, CERO

@@ -230,14 +230,39 @@ class PerdonCreateIn(_EntradaBase):
 
 
 class ReintegroIn(_EntradaBase):
-    """Reintegro del banco: de quien pagó (repartir=false) o repartido entre todos."""
+    """
+    Reintegro del banco: de quien pagó (repartir=false) o repartido entre todos. De una compra mía
+    con tarjeta se puede decir a dónde volvió: al resumen (y a cuál, si ya se pagó) o a una cuenta.
+    """
 
     version: Version
-    monto: Monto
+    monto: Optional[Monto] = None  # No hace falta si volvió en pesos (monto_pesos).
     repartir: bool = False
     fecha: Optional[date] = None
     participante_id: Optional[UUID] = None
     transaccion_id: Optional[UUID] = None
+    destino: Optional[Literal["resumen", "cuenta"]] = None
+    billetera_id: Optional[UUID] = None
+    monto_pesos: Optional[Monto] = None
+    resumen: Optional[Literal["pagado", "siguiente"]] = None
+
+    @model_validator(mode="after")
+    def _con_monto(self) -> ReintegroIn:
+        if self.monto is None and self.monto_pesos is None:
+            raise ValueError("Ingresá el monto del reintegro.")
+        if self.destino != "cuenta" and (self.billetera_id or self.monto_pesos):
+            raise ValueError("Elegí a qué cuenta entró el reintegro.")
+        if self.destino == "cuenta" and (self.billetera_id is None or self.resumen):
+            raise ValueError("Elegí a qué cuenta entró el reintegro.")
+        return self
+
+    def a_donde(self) -> dict[str, str]:
+        """Solo lo que se eligió, como se guarda."""
+        elegido = {
+            "destino": self.destino, "billetera_id": self.billetera_id,
+            "monto_pesos": self.monto_pesos, "resumen": self.resumen,
+        }
+        return {k: str(v) for k, v in elegido.items() if v is not None}
 
 
 class MiAnotacionPaseIn(_EntradaBase):

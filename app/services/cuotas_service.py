@@ -12,6 +12,7 @@ from app.services.cuotas_de_grupo import (
     corregir_monto_de_grupo_borrado,
     es_grupo_de_division,
     frenar_cuotas_de_grupo,
+    pares_por_cuota,
     realinear_pares,
     recordar_prepago,
 )
@@ -478,7 +479,7 @@ def prepagar_grupo(
     db.flush()
 
     if es_grupo_de_division(db, grupo):
-        realinear_pares(db, grupo.transaccion_padre)
+        realinear_pares(db, grupo.transaccion_padre, prepago=True)
         recordar_prepago(db, grupo.transaccion_padre, nueva_transaccion)
 
     # 11. db.commit() o flush
@@ -665,8 +666,10 @@ def espejos_que_siguen(db: Session, compra: Transaccion) -> list[Transaccion]:
             Cuota.grupo_id.in_([e.grupo_cuotas_id for e in espejos if e.grupo_cuotas_id])
         )
     ).all())
+    # La parte de otros de un grupo va una por cuota: cada una con la suya.
+    de_grupo = {par.id: cuota.pagada for cuota, par, _ in pares_por_cuota(db, compra)}
     hoy = hoy_argentina()
-    return [e for e in espejos if not pagos.get(e.grupo_cuotas_id, e.grupo_cuotas_id is None and e.fecha <= hoy)]
+    return [e for e in espejos if not de_grupo.get(e.id, pagos.get(e.grupo_cuotas_id, e.grupo_cuotas_id is None and e.fecha <= hoy))]
 
 
 def llevar_categoria_a_reintegros(db: Session, compra: Transaccion, antes: tuple) -> None:

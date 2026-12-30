@@ -152,6 +152,7 @@ def cambiar_fecha(db: Session, grupo: GrupoCuotas, fecha: date, hoy: date | None
     Si la nueva fecha es hoy, esa cuota sale de la cuenta ahora (como al cargar la compra).
     """
     from app.models.billetera import Billetera
+    from app.services.cuotas_de_grupo import seguir_a_las_cuotas
     from app.services.cuotas_service import fecha_de_cuota
 
     if hoy is None:
@@ -180,6 +181,7 @@ def cambiar_fecha(db: Session, grupo: GrupoCuotas, fecha: date, hoy: date | None
     if pendientes[0].numero_cuota == 1:
         grupo.primer_vencimiento = fecha
     db.flush()
+    seguir_a_las_cuotas(db, pendientes)
 
 
 def frenar_fecha_con_tarjeta(data) -> None:

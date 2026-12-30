@@ -18,8 +18,6 @@ from sqlalchemy.orm import Session
 
 from app.models.division import (
     ANOTACION_ANOTADO,
-    ANOTACION_FALTA_PAGO,
-    ANOTACION_SIN_CUENTA,
     AnotacionDivision,
     GastoDivision,
     GrupoDivision,
@@ -160,6 +158,7 @@ def extraer_previos(
         p.pop("reintegro_de_mas", None)
         p.pop("descuento_de_mas", None)
         p.pop("categorias", None)
+        p.pop("cuenta_del_par", None)
         guardados[a.medio] = p.pop("reintegro", None)
         prepagadas[a.medio] = bool(p.pop("prepagada", False))
         prepagos[a.medio] = ac.prepago_vivo(db, p)
@@ -177,6 +176,9 @@ def extraer_previos(
         "cuotas_pagadas": cuotas_pagadas,
         "elegidas": elegidas,
         "categorias": {i: cg.categoria_de_compra(db, e, gasto) for i, e in elegidas.items()},
+        "presupuestos": {
+            a.medio: cg.presupuesto_de_compra(db, a.usuario_id, elegidas[a.medio]) for a in anots
+        },
         "recibe_idx": recibe_idx,
     }
 
@@ -341,6 +343,7 @@ def crear_o_enganchar_compras(
     formas: dict[int, tuple[UUID, Optional[UUID], MetodoPago, int]],
     categorias: dict[int, tuple[Optional[UUID], Optional[UUID]]],
     cat_default: tuple[Optional[UUID], Optional[UUID]],
+    presupuestos: dict[int, tuple[Optional[UUID], bool]],
     *,
     restaurando: bool,
 ) -> tuple[list[Transaccion], list[Decimal], bool]:
@@ -377,7 +380,7 @@ def crear_o_enganchar_compras(
             if compra is None:
                 compra = ac.crear_compra(
                     db, usuario_id, desc_compra, monto_i, gasto.moneda, gasto.fecha,
-                    cat_i, subcat_i, formas[i], anot_i.id,
+                    cat_i, subcat_i, formas[i], anot_i.id, presupuestos.get(i, (None, False)),
                 )
             else:
                 ac.actualizar_descripcion_compra(db, compra, desc_compra)
@@ -389,11 +392,3 @@ def crear_o_enganchar_compras(
         compras.append(compra)
         montos.append(monto_i)
     return compras, montos, False
-
-
-def estado_final(falta_pago: bool, sin_cuenta: bool) -> str:
-    if falta_pago:
-        return ANOTACION_FALTA_PAGO
-    if sin_cuenta:
-        return ANOTACION_SIN_CUENTA
-    return ANOTACION_ANOTADO

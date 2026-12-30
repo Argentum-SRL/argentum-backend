@@ -44,6 +44,8 @@ def crear_fila_manual(
     grupo_cuotas_id: Optional[UUID] = None,
     cuenta_como_gasto: bool = True,
     fecha_creacion: Optional[datetime] = None,
+    presupuesto_id: Optional[UUID] = None,
+    excluir_presupuestos: bool = False,
 ) -> Transaccion:
     """Crea una transacción manual confirmada y marcada; mueve saldo y presupuesto si <= hoy."""
     bloqueadas = bloquear_billeteras(db, [billetera.id], usuario_id)
@@ -62,6 +64,7 @@ def crear_fila_manual(
         reintegro_de_id=reintegro_de_id, tipo_espejo=tipo_espejo,
         anotacion_division_id=anotacion_id,
         fecha_creacion=fecha_creacion or datetime.now(timezone.utc),
+        presupuesto_id=presupuesto_id, excluir_presupuestos=excluir_presupuestos,
     )
     db.add(tx)
     if fecha <= hoy:

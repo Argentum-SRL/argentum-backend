@@ -522,6 +522,7 @@ def actualizar_tarjeta(db: Session, usuario_id: UUID, tarjeta_id: UUID, data: Ta
 
             cuotas_recalculadas = (
                 fechas_resumen_service.recalcular_cuotas_cambio_tarjeta(
+                    db,
                     tarjeta=tarjeta,
                     cuotas_abiertas=cuotas_abiertas,
                     grupos_recalcular=grupos_recalcular,

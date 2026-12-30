@@ -14,6 +14,7 @@ from app.models.transaccion import Transaccion
 from app.schemas.transaccion import TransaccionUpdate
 from app.services import transaccion_service
 from tests.division.ayuda_anotar import (
+    VENCE,
     CERO,
     D,
     armar_escenario,
@@ -136,7 +137,7 @@ def test_ca3_al_cambiar_el_orden_la_compra_sigue_siendo_la_misma(sdb, monkeypatc
         "version": 1, "monto": "5000", "transaccion_id": visa_tx,
     })
     assert r.status_code == 200, r.text
-    antes = numeros(sdb, esc)
+    antes = numeros(sdb, esc, hoy=VENCE)
     assert antes[1:3] == (CERO, D("2000.00"))
     r = esc["api"].put(f"{_ruta(esc, g)}/mi-anotacion", json={
         "anotar": True, "mis_pagos": [_pago(esc, "visa", "6000"), _pago(esc, "banco", "3000")],
@@ -144,7 +145,7 @@ def test_ca3_al_cambiar_el_orden_la_compra_sigue_siendo_la_misma(sdb, monkeypatc
     assert r.status_code == 200, r.text
     pagos = r.json()["mi_anotacion"]["pagos"]
     assert [p["transaccion_id"] for p in pagos] == [visa_tx, banco_tx]
-    assert numeros(sdb, esc) == antes
+    assert numeros(sdb, esc, hoy=VENCE) == antes
     assert _nombres(sdb, esc) == {"3000.00": "comida", "6000.00": "transporte"}
     verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"])
 

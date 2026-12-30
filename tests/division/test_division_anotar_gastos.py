@@ -39,6 +39,7 @@ from app.services.division import errores
 from app.services.division.anotar_gastos import sincronizar_gasto
 from tests.deudas.ayuda_deudas import crear_usuario
 from tests.division.ayuda_anotar import (
+    VENCE,
     CERO,
     D,
     HOY,
@@ -270,7 +271,7 @@ def test_an4_tele_con_visa_en_3_cuotas(sdb, monkeypatch):
 
 
 def test_an5_super_con_visa_en_1_pago_y_fin_de_mes(sdb, monkeypatch):
-    """AN5: Súper 9000 con Visa en 1 pago: gasto 3000, saldo 0, Te deben 6000, cotidiano intacto."""
+    """AN5: Súper 9000 con Visa en 1 pago: gasto 3000 al vencer, Te deben 6000, cotidiano intacto."""
     esc = armar_escenario(sdb, monkeypatch)
     # Gasto previo en ciclo anterior para que fin_de_mes evalúe gasto_cotidiano_actual.
     crear_gasto_suelto(sdb, esc["ana"], esc["banco"], esc["cats"], "1000", date(2026, 11, 1), "Base")
@@ -291,8 +292,9 @@ def test_an5_super_con_visa_en_1_pago_y_fin_de_mes(sdb, monkeypatch):
     )
     assert r.status_code == 201, r.text
     assert saldo_cuenta(sdb, esc["banco"].id) == saldo_antes
-    # Gasto total del día de la compra = 1000 + 2500 + 3000 = 6500 (del grupo aporta 3000.00).
-    assert gasto_total(sdb, esc["ana"].id) == D("6500.00")
+    # Hoy el súper todavía no cuenta (1000 + 2500); al vencer el resumen suma mi parte, 3000.
+    assert gasto_total(sdb, esc["ana"].id) == D("3500.00")
+    assert gasto_total(sdb, esc["ana"].id, hoy=VENCE) == D("6500.00")
     res = resumen(sdb, esc["ana"].id)
     assert len(res.te_deben) == 1 and res.te_deben[0].saldo == D("6000.00")
 

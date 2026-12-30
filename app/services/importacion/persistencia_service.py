@@ -24,7 +24,7 @@ from app.models.importacion import (
     CorreccionImportacion,
     TipoCorreccion
 )
-from app.services import cuotas_service, gasto_en_pesos_service
+from app.services import cuotas_de_grupo, cuotas_service, gasto_en_pesos_service
 from app.services.importacion.schemas import TransaccionCruda
 
 
@@ -627,6 +627,7 @@ def importar_transacciones_resumen(
                                     gasto_en_pesos_service.pasar_a_pesos_lo_pagado(
                                         db, {cuota.transaccion_pago_id}
                                     )
+                                    cuotas_de_grupo.seguir_a_las_cuotas(db, [cuota])
                                 cuota_encontrada = True
                                 break
                         

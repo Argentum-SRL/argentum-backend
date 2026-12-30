@@ -397,6 +397,8 @@ def fechar_lo_pagado(db: Session, pagos_ids: set[UUID]) -> None:
     Vuelve a fechar las cuotas de pagos_ids y las de los pagos en parte de los que dependen.
     Nunca hace commit ni avisa del presupuesto.
     """
+    from app.services.cuotas_de_grupo import seguir_a_las_cuotas
+
     db.flush()
     if not pagos_ids:
         return
@@ -423,6 +425,7 @@ def fechar_lo_pagado(db: Session, pagos_ids: set[UUID]) -> None:
         from app.services.gasto_en_pesos_service import pasar_a_pesos_lo_pagado
 
         pasar_a_pesos_lo_pagado(db, pagos_ids)
+        seguir_a_las_cuotas(db, cuotas)
         return
 
     conjunto = set(pagos_ids) | pagos_en_parte_relacionados(db, pagos_ids)
@@ -462,6 +465,7 @@ def fechar_lo_pagado(db: Session, pagos_ids: set[UUID]) -> None:
     from app.services.gasto_en_pesos_service import pasar_a_pesos_lo_pagado
 
     pasar_a_pesos_lo_pagado(db, conjunto)
+    seguir_a_las_cuotas(db, cuotas_conjunto)
 
 
 def avisar_compras_adelantadas(db: Session, pagos_ids: set[UUID]) -> None:

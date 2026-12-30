@@ -32,6 +32,8 @@ from app.services.division.liquidacion import liquidar_grupos
 from tests.division.ayuda_grupos import crear_cliente, crear_grupo_base, ids_personas
 
 HOY = date(2026, 12, 22)
+# La Visa cierra el 20 y vence el 5: lo comprado HOY en un pago cuenta este día.
+VENCE = date(2027, 2, 5)
 D = Decimal
 CENTAVO = Decimal("0.01")
 CERO = Decimal("0.00")

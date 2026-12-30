@@ -19,6 +19,7 @@ from app.models.grupo_cuotas import GrupoCuotas
 from app.models.tarjeta_credito import TarjetaCredito
 from app.models.transaccion import Transaccion
 from app.services import calendario_tarjeta_service
+from app.services.cuotas_de_grupo import seguir_a_las_cuotas
 from app.utils.fecha import hoy_argentina
 
 ERR_TARJETA_NO_ENCONTRADA = "No se encontró esa tarjeta."
@@ -184,6 +185,12 @@ def _recalcular_cuotas_de_grupos(
                 grupo.primer_vencimiento = nuevo_venc
 
 
+def _mover_lo_de_otros(db: Session, cuotas_ids: set[UUID]) -> None:
+    """La parte de otros de una compra de un grupo cambia de fecha con su cuota."""
+    if cuotas_ids:
+        seguir_a_las_cuotas(db, db.query(Cuota).filter(Cuota.id.in_(cuotas_ids)).all())
+
+
 def _mover_cuotas_por_cambio_fechas(
     db: Session,
     tarjeta: TarjetaCredito,
@@ -226,6 +233,7 @@ def _mover_cuotas_por_cambio_fechas(
     # que cambiaron de resumen usando la misma regla que crear_cuotas.
     _recalcular_cuotas_de_grupos(tarjeta, grupos_candidatos, cuotas_movidas_ids)
 
+    _mover_lo_de_otros(db, cuotas_movidas_ids)
     return len(cuotas_movidas_ids)
 
 
@@ -319,6 +327,7 @@ def identificar_abiertos_para_cambio_tarjeta(
 
 
 def recalcular_cuotas_cambio_tarjeta(
+    db: Session,
     tarjeta: TarjetaCredito,
     cuotas_abiertas: list[Cuota],
     grupos_recalcular: list[tuple[GrupoCuotas, date]],
@@ -374,6 +383,7 @@ def recalcular_cuotas_cambio_tarjeta(
                     c.grupo.primer_vencimiento = nuevo_venc
                 cuotas_movidas_ids.add(c.id)
 
+    _mover_lo_de_otros(db, cuotas_movidas_ids)
     return len(cuotas_movidas_ids)
 
 

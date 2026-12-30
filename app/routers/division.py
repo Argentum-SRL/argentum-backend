@@ -899,7 +899,7 @@ def post_reintegro(
         gasto = acciones.accion_cargar_reintegro(
             db, grupo, yo, gasto_id, data.version, data.monto, repartido=data.repartir,
             fecha=data.fecha, participante_id=data.participante_id,
-            transaccion_id=data.transaccion_id,
+            transaccion_id=data.transaccion_id, donde=data.a_donde(),
         )
         return grupo, yo, gasto
 

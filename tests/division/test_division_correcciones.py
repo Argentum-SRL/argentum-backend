@@ -323,8 +323,8 @@ def test_co2_con_tarjeta(sdb, monkeypatch, cuotas):
         assert _que_empieza(sdb, "Reintegro de más").fecha == HOY
         assert _que_empieza(sdb, "Te quedó del reintegro").fecha == HOY
         assert ingreso_total(sdb, uid, hoy=HOY) == D("1666.66")
-        if cuotas == 1:  # Compra y reintegro cuentan el mismo día: ningún mes queda en negativo.
-            assert gasto_total(sdb, uid, hoy=HOY) == CERO
+        # La compra y su reintegro cuentan al vencer: hoy solo se ve lo de más.
+        assert gasto_total(sdb, uid, hoy=HOY) == D("1666.66")
         assert saldo_cuenta(sdb, esc["banco"].id) == CERO
         verificar_invariantes_grupo(sdb, uid, esc["gid"])
         _reintegro(esc, gasto, "4999")

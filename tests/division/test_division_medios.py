@@ -18,6 +18,7 @@ from app.services import cuotas_service, transaccion_service
 from app.services.division import errores
 from app.services.division.anotar_medios import planear_medios
 from tests.division.ayuda_anotar import (
+    VENCE,
     CERO,
     D,
     HOY,
@@ -112,7 +113,9 @@ def test_me1_visa_y_banco_un_solo_movimiento_deuda(sdb, monkeypatch):
     assert ma["transaccion_id"] == ma["pagos"][0]["transaccion_id"]
     assert ma["cuenta_id"] == ma["pagos"][0]["cuenta_id"]
 
-    assert numeros(sdb, esc) == (D("-3000.00"), D("3000.00"), CERO, D("6000.00"), CERO)
+    # Hoy cuenta lo del Banco; lo de la Visa, al vencer el resumen.
+    assert numeros(sdb, esc) == (D("-3000.00"), D("1000.00"), CERO, D("6000.00"), CERO)
+    assert numeros(sdb, esc, hoy=VENCE) == (D("-3000.00"), D("3000.00"), CERO, D("6000.00"), CERO)
     # Un solo movimiento de deuda de 6000 en medio 0.
     movs = sdb.scalars(select(MovimientoDeuda)).all()
     assert len(movs) == 1 and Decimal(str(movs[0].monto_capital)).quantize(D("0.01")) == D("6000.00")
@@ -385,7 +388,7 @@ def test_me6_dos_pagadores_con_varios_medios_delta_negativo(sdb, monkeypatch):
         },
     )
     assert r.status_code == 201, r.text
-    assert numeros(sdb, esc) == (D("-1500.00"), D("3000.00"), CERO, CERO, D("1000.00"))
+    assert numeros(sdb, esc, hoy=VENCE) == (D("-1500.00"), D("3000.00"), CERO, CERO, D("1000.00"))
     verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"])
 
 
@@ -418,7 +421,7 @@ def test_me7_reintegro_propio_y_repartido_en_varios_medios(sdb, monkeypatch):
     )
     assert r_prop.status_code == 200, r_prop.text
     assert r_prop.json()["reintegro"]["de_mas"] == "1000.00"
-    assert numeros(sdb, esc) == (D("-3000.00"), CERO, D("1000.00"), D("6000.00"), CERO)
+    assert numeros(sdb, esc, hoy=VENCE) == (D("-3000.00"), CERO, D("1000.00"), D("6000.00"), CERO)
     verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"])
 
     # Pasar a repartido de 900 (sin transaccion_id elige Visa) -> mi_parte 2700, Te deben 5400, gasto 2700.
@@ -428,7 +431,7 @@ def test_me7_reintegro_propio_y_repartido_en_varios_medios(sdb, monkeypatch):
     )
     assert r_rep.status_code == 200, r_rep.text
     assert r_rep.json()["mi_parte"] == "2700.00"
-    assert numeros(sdb, esc) == (D("-3000.00"), D("2700.00"), CERO, D("5400.00"), CERO)
+    assert numeros(sdb, esc, hoy=VENCE) == (D("-3000.00"), D("2700.00"), CERO, D("5400.00"), CERO)
     anot0 = sdb.execute(
         select(AnotacionDivision).where(
             AnotacionDivision.gasto_id == UUID(g["id"]), AnotacionDivision.medio == 0
@@ -603,12 +606,12 @@ def test_me10_grupo_borrado_eliminar_una_compra_rehace_lo_que_sobro(sdb, monkeyp
             "version": 1, "monto": "4000", "transaccion_id": pagos[0]["transaccion_id"],
         })
         assert r.status_code == 200, r.text
-        assert numeros(sdb, esc)[1:3] == (CERO, D("1000.00"))
+        assert numeros(sdb, esc, hoy=VENCE)[1:3] == (CERO, D("1000.00"))
         url = f"/division/grupos/{esc['gid']}?version=1"
         assert esc["api"].delete(url).status_code == 204
         tx_id = pagos[primero]["transaccion_id"]
         assert esc["api"].delete(f"/transacciones/{tx_id}").status_code in (200, 204)
-        assert numeros(sdb, esc)[1:3] == (D(str(gasto)), ingreso), primero
+        assert numeros(sdb, esc, hoy=VENCE)[1:3] == (D(str(gasto)), ingreso), primero
 
 
 def test_me11_eliminar_la_deuda_se_lleva_lo_que_sobro_de_otro_medio(sdb, monkeypatch):
@@ -626,11 +629,11 @@ def test_me11_eliminar_la_deuda_se_lleva_lo_que_sobro_de_otro_medio(sdb, monkeyp
     assert r.status_code == 200, r.text
     assert api.delete(f"/division/grupos/{gid}?version=1").status_code == 204
     assert api.delete(f"/transacciones/{banco_tx}").status_code in (200, 204)
-    assert numeros(sdb, esc)[1:3] == (CERO, D("2000.00"))
+    assert numeros(sdb, esc, hoy=VENCE)[1:3] == (CERO, D("2000.00"))
     deuda_id = sdb.scalar(select(Deuda.id).where(Deuda.usuario_id == esc["ana"].id))
     assert api.delete(f"/deudas/{deuda_id}").status_code in (200, 204)
     # Queda la compra de 6000 con su reintegro de 4000.
-    assert numeros(sdb, esc)[1:] == (D("2000.00"), CERO, CERO, CERO)
+    assert numeros(sdb, esc, hoy=VENCE)[1:] == (D("2000.00"), CERO, CERO, CERO)
 
 
 def test_me12_reintegro_repartido_mayor_que_lo_puesto_con_ese_medio(sdb, monkeypatch):

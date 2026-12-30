@@ -18,7 +18,12 @@ from app.models.billetera import Billetera, EstadoBilletera
 from app.models.categoria import Categoria, EstadoCategoria, TipoCategoria
 from app.models.cuota import Cuota
 from app.models.deuda import Deuda, MovimientoDeuda
-from app.models.division import AnotacionDivision
+from app.models.division import (
+    ANOTACION_ANOTADO,
+    ANOTACION_FALTA_PAGO,
+    ANOTACION_SIN_CUENTA,
+    AnotacionDivision,
+)
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.subcategoria import Subcategoria
 from app.models.tarjeta_credito import TarjetaCredito
@@ -139,7 +144,8 @@ def normalizar_pago(mi_pago: Any) -> Optional[dict[str, Any]]:
     if datos.get("resto_sin_anotar"):
         limpio["resto_sin_anotar"] = True
     if datos.get("recibe_reintegro"):
-        limpio["recibe_reintegro"] = True
+        donde = datos["recibe_reintegro"]  # True, o a dónde volvió esa plata
+        limpio["recibe_reintegro"] = dict(donde) if isinstance(donde, dict) else True
     if isinstance(datos.get("fechas_prepago"), dict):
         limpio["fechas_prepago"] = dict(datos["fechas_prepago"])
     return limpio or None
@@ -149,6 +155,7 @@ def crear_compra(
     db: Session, usuario_id: UUID, descripcion: str, monto: Decimal, moneda: Moneda, fecha: date,
     cat_id: Optional[UUID], subcat_id: Optional[UUID],
     forma: tuple[UUID, Optional[UUID], MetodoPago, int], anot_id: UUID,
+    presupuesto: tuple[Optional[UUID], bool] = (None, False),
 ) -> Transaccion:
     """Crea la compra entera vía transaccion_service (commit=False) y la marca con la anotación."""
     billetera_id, tarjeta_id, metodo, cuotas = forma
@@ -167,6 +174,7 @@ def crear_compra(
             descripcion=descripcion[:300], categoria_id=cat_id, subcategoria_id=subcat_id,
             metodo_pago=metodo, billetera_id=billetera_id, tarjeta_id=tarjeta_id,
             es_padre_cuotas=tarjeta_id is not None, info_cuotas=info,
+            presupuesto_id=presupuesto[0], excluir_presupuestos=presupuesto[1],
             origen=OrigenTransaccion.MANUAL,
             estado_verificacion=EstadoVerificacionTransaccion.CONFIRMADA,
         ),
@@ -313,3 +321,11 @@ def renombrar_grupo_en_finanzas(
         if tx is not None and viejo_sufijo in (tx.descripcion or ""):
             actualizar_descripcion_compra(db, tx, tx.descripcion.replace(viejo_sufijo, nuevo_sufijo))
     db.flush()
+
+
+def estado_final(falta_pago: bool, sin_cuenta: bool) -> str:
+    if falta_pago:
+        return ANOTACION_FALTA_PAGO
+    if sin_cuenta:
+        return ANOTACION_SIN_CUENTA
+    return ANOTACION_ANOTADO

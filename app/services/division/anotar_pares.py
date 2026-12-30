@@ -1,8 +1,9 @@
 """
 Pares de neto cero de una compra del grupo (7.14 D2): "Parte de otros" y "Les prestaste".
 
-Con el par, el gasto queda en mi parte y Te deben sube por el resto, sin mover el saldo. En una
-compra en cuotas va un par por cuota, con la fecha de cada una.
+Con el par, el gasto queda en mi parte y Te deben sube por el resto, sin mover el saldo. Con
+tarjeta va un par por cuota (uno solo si es en un pago) y cuenta el mismo día que ella; después lo
+mantiene así cuotas_de_grupo.realinear_pares.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from app.models.deuda import ROL_PRESTADO
 from app.models.division import AnotacionDivision, GastoDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import TipoTransaccion, Transaccion
+from app.services.cuotas_de_grupo import fecha_de_par, realinear_pares
 from app.services.deudas import deudas_de_grupo
 from app.services.division import anotar_cuentas as ac
 from app.services.division.calculo import CENTAVO, CERO
@@ -106,7 +108,10 @@ def crear_pares_prestado(
     db: Session, usuario_id: UUID, gasto: GastoDivision, compra: Transaccion,
     deuda, mov, delta_pos: Decimal, anot: AnotacionDivision, hoy: date,
 ) -> bool:
-    """Crea el par (espejo + prestado) en 1 pago o uno por cuota. False si no hay cuenta."""
+    """
+    Crea el par (espejo + prestado); con tarjeta, uno por cuota (o el único pago), en el día en que
+    cuenta: cuando vence el resumen o cuando se pagó, si fue antes. False si no hay cuenta.
+    """
     billetera_par = _billetera_de_par(db, usuario_id, gasto, compra, deuda)
     if billetera_par is None:
         return False
@@ -117,7 +122,7 @@ def crear_pares_prestado(
 
     if grupo_cuotas_id is not None:
         gc = db.get(GrupoCuotas, grupo_cuotas_id)
-        if gc is not None and gc.cantidad_cuotas > 1:
+        if gc is not None:
             cuotas = list(
                 db.scalars(
                     select(Cuota).where(Cuota.grupo_id == gc.id).order_by(Cuota.numero_cuota)
@@ -125,13 +130,7 @@ def crear_pares_prestado(
             )
             pesos = [monto_efectivo_cuota(c).quantize(CENTAVO) for c in cuotas]
             for c, parte in zip(cuotas, repartir_por_cuotas(delta_pos, pesos)):
-                clave = str(c.numero_cuota)
-                fecha_par = (
-                    date.fromisoformat(fechas_prepago[clave])
-                    if clave in fechas_prepago
-                    else c.fecha_vencimiento
-                )
-                items_par.append((fecha_par, parte))
+                items_par.append((fecha_de_par(c, fechas_prepago), parte))
     if not items_par:
         items_par = [(compra.fecha, delta_pos)]
 
@@ -146,6 +145,7 @@ def crear_pares_prestado(
             hoy=hoy, anotacion_id=anot.id, reintegro_de_id=compra.id, tipo_espejo="parte",
             grupo_cuotas_id=grupo_cuotas_id, cuenta_como_gasto=True,
             fecha_creacion=base_ts + timedelta(microseconds=2 * idx),
+            presupuesto_id=compra.presupuesto_id, excluir_presupuestos=compra.excluir_presupuestos,
         )
         tx_p = deudas_de_grupo.agregar_fila(
             db, deuda, mov, billetera_par, ROL_PRESTADO, parte, fecha_par,
@@ -154,5 +154,5 @@ def crear_pares_prestado(
         if tx_p is not None:
             tx_p.anotacion_division_id = anot.id
             tx_p.fecha_creacion = base_ts + timedelta(microseconds=2 * idx + 1)
-    db.flush()
+    realinear_pares(db, compra)
     return True

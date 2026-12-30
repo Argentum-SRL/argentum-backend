@@ -61,6 +61,7 @@ _CLAVES_INTERNAS_PAGO = frozenset({
     "prepago_id",
     "cuotas_pagadas",
     "congelada_hasta",
+    "cuenta_del_par",
 })
 _CLAVES_DE_DONDE_SALIO = ("transaccion_id", "tarjeta_id", "cuenta_id")
 

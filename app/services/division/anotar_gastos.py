@@ -47,6 +47,7 @@ from app.services.division.anotar_reintegro import (
 from app.services.division.calculo import CENTAVO, CERO
 from app.services.division.errores import ErrorDivision
 from app.services.fila_manual_service import crear_fila_manual
+from app.services.pago_resumen_compra_service import rehacer_pagos
 from app.services.transaccion_de_grupo import quitar_fila_marcada, registrar_cuotas_pagadas
 from app.utils.fecha import hoy_argentina
 
@@ -68,13 +69,14 @@ def _decidir_anotar(
 
 def _deshacer_anotacion(
     db: Session, anot: AnotacionDivision, *, conservar_compra_id: Optional[UUID] = None,
-    al_eliminar: bool = False,
+    al_eliminar: bool = False, rehaciendo: bool = False,
     categoria_antes: Optional[tuple[Optional[str], Optional[str]]] = None,
 ) -> None:
     """
     Quita las filas creadas y suelta la enganchada. Quitar una compra con reintegro o con cuotas
     prepagadas frena, salvo al eliminar el gasto: ahí se anota en datos_pago para el restaurar,
-    igual que las categorías elegidas a mano.
+    igual que las categorías elegidas a mano. Rehaciendo, los pagos del resumen quedan como están: la
+    compra vuelve enseguida con sus cuotas pagadas.
     """
     if al_eliminar:
         gasto = db.get(GastoDivision, anot.gasto_id)
@@ -111,7 +113,7 @@ def _deshacer_anotacion(
         anot.transaccion_creada = False
         db.flush()
         transaccion_service.eliminar_transaccion(
-            db, compra_creada.usuario_id, compra_creada.id, commit=False
+            db, compra_creada.usuario_id, compra_creada.id, commit=False, conservar_pagos=rehaciendo
         )
     elif conservar_compra_id is None:
         anot.transaccion_id = None
@@ -164,7 +166,7 @@ def _montos_participante(
 
 def _deshacer_todas(
     db: Session, anots: list[AnotacionDivision], conservar: dict[int, Transaccion], *,
-    al_eliminar: bool = False,
+    al_eliminar: bool = False, rehaciendo: bool = False,
     categoria_antes: Optional[tuple[Optional[str], Optional[str]]] = None,
 ) -> None:
     """Deshace las anotaciones; al final, la que tiene el movimiento de la deuda."""
@@ -172,7 +174,7 @@ def _deshacer_todas(
         cand = conservar.get(a.medio)
         _deshacer_anotacion(
             db, a, conservar_compra_id=cand.id if cand is not None else None,
-            al_eliminar=al_eliminar, categoria_antes=categoria_antes,
+            al_eliminar=al_eliminar, rehaciendo=rehaciendo, categoria_antes=categoria_antes,
         )
 
 
@@ -262,14 +264,14 @@ def _sincronizar_participante(
     if fallo_forma:
         lista, conservar, formas = [], {}, {}
     pagadas_por_medio = ap.recolectar_cuotas_pagadas(
-        db, anots, info["cuotas_pagadas"], conservar
+        db, anots, info["cuotas_pagadas"], conservar, rehaciendo=True
     )
     ap.controlar_cambio_pago_resumen(
         pagadas_por_medio, lista, es_otro=es_otro,
         pagos_entrada=pagos_entrada, sin_cambio=SIN_CAMBIO,
     )
     fechas_por_medio = {a.medio: (a.datos_pago or {}).get("fechas_prepago") for a in anots}
-    _deshacer_todas(db, anots, conservar)
+    _deshacer_todas(db, anots, conservar, rehaciendo=True)
     activas = am.preparar_anotaciones_activas(
         db, grupo, gasto, p, anots, lista, conservar, info["prepagos"], fechas_por_medio
     )
@@ -285,13 +287,16 @@ def _sincronizar_participante(
         else:
             compras, montos_c, falta_pago = am.crear_o_enganchar_compras(
                 db, grupo, gasto, usuario_id, monto_p, lista, activas, conservar, formas,
-                info["categorias"], cat_default, restaurando=restaurando,
+                info["categorias"], cat_default, info["presupuestos"], restaurando=restaurando,
             )
-    ap.restaurar_y_conservar_pagadas(db, compras, activas, conservar, pagadas_por_medio)
+    pagos_a_rehacer = ap.restaurar_y_conservar_pagadas(
+        db, compras, activas, conservar, pagadas_por_medio
+    )
 
     reint_idx, r_repartido = aplicar_reintegros_medios(
         db, gasto, p, compras, activas, guardados, info["recibe_idx"], restaurando=restaurando
     )
+    rehacer_pagos(db, pagos_a_rehacer)
 
     deuda, mov = None, None
     if delta != CERO:
@@ -322,12 +327,14 @@ def _sincronizar_participante(
         else:
             abs_d = -delta
             cat_otro = cg.categoria_de_otro(db, info["elegidas"], gasto)
+            presu_otro = cg.presupuesto_de_otro(db, usuario_id, info["elegidas"])
             crear_fila_manual(
                 db, usuario_id, b_auto, tipo=TipoTransaccion.EGRESO, monto=abs_d,
                 moneda=gasto.moneda, fecha=gasto.fecha,
                 descripcion=f"Pagó otro: {gasto.descripcion}",
                 categoria_id=cat_otro[0], subcategoria_id=cat_otro[1], hoy=hoy, anotacion_id=anot0.id,
                 cuenta_como_gasto=True,
+                presupuesto_id=presu_otro[0], excluir_presupuestos=presu_otro[1],
             )
             tx_ped = deudas_de_grupo.agregar_fila(
                 db, deuda, mov, b_auto, ROL_PEDIDO, abs_d, gasto.fecha,
@@ -342,7 +349,7 @@ def _sincronizar_participante(
         cg.guardar_elegidas(anot0, info["elegidas"].get(0, {}))
     if compras:
         reintegro_service.ajustar_reintegro_de_mas(db, compras[0])
-    estado = am.estado_final(falta_pago, sin_cuenta)
+    estado = ac.estado_final(falta_pago, sin_cuenta)
     for a in activas:
         a.estado = estado
     db.flush()

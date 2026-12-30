@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models.cuota import Cuota
 from app.models.grupo_cuotas import GrupoCuotas
-from app.models.saldo_arrastrado import SaldoArrastradoTarjeta
+from app.models.saldo_arrastrado import PagoSaldoArrastrado, SaldoArrastradoTarjeta
 from app.models.transaccion import Transaccion
 from app.services import (
     deuda_apartada_service,
@@ -70,6 +70,32 @@ def _pagos_a_rehacer(db: Session, cuotas: list[Cuota]) -> dict[UUID, Transaccion
     return {p.id: p for p in pagos}
 
 
+def pagos_que_se_rehacen(db: Session, compra: Transaccion) -> set[UUID]:
+    """
+    Los pagos del resumen que se vuelven a aplicar al borrar la compra, con los que pagaron después
+    lo que ellos dejaron: división los anota para rehacerlos también si la compra vuelve.
+    """
+    if not pago_resumen_service._tabla_saldo_arrastrado_existe(db):
+        return set()
+    db.flush()
+    cuotas = _cuotas_pagadas_en_resumen(db, compra)
+    pagos = set(_pagos_a_rehacer(db, cuotas)) if cuotas else set()
+    nuevos = set(pagos)
+    while nuevos:
+        filas = (
+            db.query(PagoSaldoArrastrado.transaccion_pago_id)
+            .join(
+                SaldoArrastradoTarjeta,
+                PagoSaldoArrastrado.saldo_arrastrado_id == SaldoArrastradoTarjeta.id,
+            )
+            .filter(SaldoArrastradoTarjeta.transaccion_origen_id.in_(nuevos))
+            .all()
+        )
+        nuevos = {fila[0] for fila in filas} - pagos
+        pagos |= nuevos
+    return pagos
+
+
 def soltar_pagos_de_compra(db: Session, compra: Transaccion) -> list[_PagosSueltos]:
     """
     Antes de borrar o cancelar una compra, deshace los pagos del resumen que la incluían y los que
@@ -81,8 +107,28 @@ def soltar_pagos_de_compra(db: Session, compra: Transaccion) -> list[_PagosSuelt
     cuotas = _cuotas_pagadas_en_resumen(db, compra)
     if not cuotas:
         return []
-    pagos = _pagos_a_rehacer(db, cuotas)
+    return _soltar(db, _pagos_a_rehacer(db, cuotas))
 
+
+def rehacer_pagos(db: Session, pagos_ids: set[UUID]) -> None:
+    """
+    Deshace esos pagos del resumen y los vuelve a aplicar con lo que la tarjeta tiene ahora: lo usa
+    división al rehacer o quitar una compra que un pago en parte incluía. Nunca hace commit.
+    """
+    pagos = (
+        db.query(Transaccion)
+        .filter(Transaccion.id.in_(pagos_ids), Transaccion.pago_resumen_vencimiento.is_not(None))
+        .all()
+        if pagos_ids
+        else []
+    )
+    if pagos:
+        db.flush()
+        reaplicar_pagos_sueltos(db, _soltar(db, {p.id: p for p in pagos}))
+
+
+def _soltar(db: Session, pagos: dict[UUID, Transaccion]) -> list[_PagosSueltos]:
+    """Deshace los pagos y los que dependían de ellos, agrupados por tarjeta."""
     por_tarjeta: dict[UUID, list[Transaccion]] = {}
     for pago in pagos.values():
         tarjeta_id = pago_resumen_service.tarjeta_del_pago(db, pago)

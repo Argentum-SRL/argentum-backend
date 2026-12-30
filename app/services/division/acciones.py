@@ -243,15 +243,17 @@ def accion_aprobar_gasto(
 
 def accion_cargar_reintegro(
     db: Session, grupo: GrupoDivision, yo: ParticipanteDivision, gasto_id: UUID,
-    version: int, monto: Decimal, *, repartido: bool = False, fecha: Optional[date] = None,
+    version: int, monto: Optional[Decimal], *, repartido: bool = False, fecha: Optional[date] = None,
     participante_id: Optional[UUID] = None, transaccion_id: Optional[UUID] = None,
+    donde: Optional[dict[str, Any]] = None,
 ) -> GastoDivision:
     gasto_prev = gasto_del_grupo(db, grupo.id, gasto_id)
     controlar_edicion_item(grupo, yo, gasto_prev.cargado_por_id)
     estado_antes, ev_antes, pasaron = gasto_prev.estado, avisos.ultimo_evento_id(db, grupo.id), []
     gasto = cargar_reintegro(
         db, grupo, yo, gasto_id, version, monto, repartido=repartido, fecha=fecha,
-        participante_id=participante_id, transaccion_id=transaccion_id, falta_pago_out=pasaron,
+        participante_id=participante_id, transaccion_id=transaccion_id, donde=donde,
+        falta_pago_out=pasaron,
     )
     ctx = _ctx_gasto(gasto, pasaron, _paso_a_pend(estado_antes, gasto))
     avisos.avisar_si_nuevo(db, grupo, yo, ev_antes, ctx)

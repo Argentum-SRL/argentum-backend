@@ -1,7 +1,10 @@
 """Compras con tarjeta que anotó un grupo de División: sus cuotas y los pares de lo que es de otros."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -10,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.models.cuota import Cuota
 from app.models.deuda import ROL_PRESTADO
 from app.models.division import AnotacionDivision
-from app.models.grupo_cuotas import EstadoGrupoCuotas, GrupoCuotas
+from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import Transaccion
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
 from app.services.transaccion_de_grupo import (
@@ -19,6 +22,7 @@ from app.services.transaccion_de_grupo import (
     _compra_corregible,
     corregir_monto_con_tarjeta,
     de_grupo_borrado,
+    es_prepagada,
     frenar_compra_suelta,
     mover_fila_de_par,
 )
@@ -74,79 +78,138 @@ def recordar_prepago(db: Session, compra: Transaccion, prepago: Transaccion) -> 
         anot.datos_pago = {**(anot.datos_pago or {}), "prepago_id": str(prepago.id)}
 
 
-def realinear_pares(db: Session, compra: Transaccion | None) -> None:
+def pares_por_cuota(
+    db: Session, compra: Transaccion
+) -> list[tuple[Cuota, Transaccion, Transaccion]]:
+    """Cada cuota de la compra con su par ("Parte de otros" y "Les prestaste"); vacío si no coinciden."""
+    if compra.anotacion_division_id is None or compra.grupo_cuotas_id is None:
+        return []
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    if anot is None:
+        return []
+    cuotas = db.scalars(
+        select(Cuota).where(Cuota.grupo_id == compra.grupo_cuotas_id).order_by(Cuota.numero_cuota)
+    ).all()
+    filas = db.scalars(
+        select(Transaccion)
+        .where(Transaccion.anotacion_division_id == anot.id)
+        .order_by(Transaccion.fecha_creacion, Transaccion.id)
+    ).all()
+    aparte = set((anot.datos_pago or {}).get("descuento_de_mas") or ())
+    espejos = [f for f in filas if f.reintegro_de_id == compra.id and f.tipo_espejo == "parte"]
+    prestados = [f for f in filas if f.rol_deuda == ROL_PRESTADO and str(f.id) not in aparte]
+    if not cuotas or len(espejos) != len(cuotas) or len(prestados) != len(cuotas):
+        return []
+    return list(zip(cuotas, espejos, prestados))
+
+
+def fecha_de_par(cuota: Cuota, fechas_prepago: dict[str, str]) -> date:
+    """El día en que cuenta la cuota: cuando vence o cuando se pagó, si fue antes; prepagada, ese día."""
+    clave = str(cuota.numero_cuota)
+    if clave in fechas_prepago:
+        return date.fromisoformat(fechas_prepago[clave])
+    return cuota.transaccion.fecha if cuota.transaccion is not None else cuota.fecha_vencimiento
+
+
+def _mover_par(
+    db: Session, espejo: Transaccion, prestado: Transaccion, fecha: date, hoy: date
+) -> None:
+    """Pasa el par a esa fecha. Las dos filas se compensan en la misma cuenta: el saldo no cambia."""
+    if (espejo.saldo_aplicado, espejo.billetera_id) != (prestado.saldo_aplicado, prestado.billetera_id):
+        mover_fila_de_par(db, espejo, fecha, hoy, es_gasto=True)
+        mover_fila_de_par(db, prestado, fecha, hoy, es_gasto=False)
+        return
+    for fila in (espejo, prestado):
+        fila.fecha = fecha
+        fila.saldo_aplicado = fecha <= hoy
+
+
+def _en_la_moneda_de_la_cuota(
+    db: Session, anot: AnotacionDivision, cuota: Cuota, espejo: Transaccion, prestado: Transaccion
+) -> None:
     """
-    Acomoda las fechas de los pares (espejo + prestado) de una compra en cuotas marcada al
-    adelantar o prepagar: cada par toma la fecha de su cuota y, en el prepago, los de cuotas
-    prepagadas pasan a hoy moviendo saldo (neto cero) y guardando esa fecha en datos_pago.
+    Una compra en dólares pagada con pesos cuenta en pesos: su par también, al mismo valor y en la
+    cuenta de donde salió el pago. Si deja de estar pagada así, vuelve a los dólares. La deuda del
+    grupo no cambia: sigue en dólares.
     """
+    for fila in (espejo, prestado):
+        if fila.moneda_original is not None:
+            fila.monto, fila.moneda = fila.monto_original, fila.moneda_original
+            fila.monto_original = fila.moneda_original = None
+            fila.cotizacion_aplicada = fila.tipo_dolar_usado = None
+            fila.billetera_id = UUID((anot.datos_pago or {})["cuenta_del_par"])
+    hija = cuota.transaccion
     if (
-        compra is None
-        or compra.anotacion_division_id is None
-        or compra.grupo_cuotas_id is None
+        hija is None
+        or hija.moneda == espejo.moneda
+        or hija.moneda_original != espejo.moneda
+        or not hija.monto_original
     ):
         return
-
-    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
-    grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)
-    if anot is None or grupo is None:
+    pago = db.get(Transaccion, cuota.transaccion_pago_id) if cuota.transaccion_pago_id else None
+    if pago is None:
         return
+    anot.datos_pago = {**(anot.datos_pago or {}), "cuenta_del_par": str(espejo.billetera_id)}
+    dolares = abs(Decimal(str(espejo.monto)))
+    pesos = (dolares * abs(hija.monto) / abs(hija.monto_original)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    for fila, signo in ((espejo, -1), (prestado, 1)):
+        fila.monto_original, fila.moneda_original = signo * dolares, fila.moneda
+        fila.monto, fila.moneda = signo * pesos, hija.moneda
+        fila.cotizacion_aplicada = hija.cotizacion_aplicada
+        fila.tipo_dolar_usado = hija.tipo_dolar_usado
+        fila.billetera_id = pago.billetera_id
 
-    cuotas = list(
-        db.scalars(
-            select(Cuota).where(Cuota.grupo_id == grupo.id).order_by(Cuota.numero_cuota)
-        ).all()
-    )
-    espejos = list(
-        db.scalars(
-            select(Transaccion)
-            .where(
-                Transaccion.anotacion_division_id == anot.id,
-                Transaccion.reintegro_de_id == compra.id,
-                Transaccion.tipo_espejo == "parte",
-            )
-            .order_by(Transaccion.fecha_creacion, Transaccion.id)
-        ).all()
-    )
-    descuento_mas = set((anot.datos_pago or {}).get("descuento_de_mas") or ())
-    prestados = [
-        p
-        for p in db.scalars(
-            select(Transaccion)
-            .where(
-                Transaccion.anotacion_division_id == anot.id,
-                Transaccion.rol_deuda == ROL_PRESTADO,
-            )
-            .order_by(Transaccion.fecha_creacion, Transaccion.id)
-        ).all()
-        if str(p.id) not in descuento_mas
-    ]
-    if not cuotas or len(espejos) != len(cuotas) or len(prestados) != len(cuotas):
+
+def realinear_pares(db: Session, compra: Transaccion | None, prepago: bool = False) -> None:
+    """
+    Deja el par de cada cuota como cuenta la cuota: en su fecha y en su moneda. Con prepago=True, las
+    que se acaban de prepagar pasan a hoy y esa fecha queda en datos_pago. Sin commit ni avisos.
+    """
+    if compra is None or compra.anotacion_division_id is None:
         return
-
-    hoy = hoy_argentina()
-    datos_pago = dict(anot.datos_pago or {})
-    fechas_prepago = dict(datos_pago.get("fechas_prepago") or {})
-    es_prepago = grupo.estado == EstadoGrupoCuotas.COMPLETADO
-
-    for cuota, espejo, prestado in zip(cuotas, espejos, prestados):
-        tx_hija = cuota.transaccion
-        fue_prepagada = es_prepago and (
-            (tx_hija is not None and "(Prepagada)" in (tx_hija.descripcion or ""))
-            or cuota.fecha_vencimiento > hoy
-        )
-        clave = str(cuota.numero_cuota)
-        if fue_prepagada:
-            nueva_fecha = hoy
-            fechas_prepago[clave] = hoy.isoformat()
-        elif clave in fechas_prepago:
-            nueva_fecha = date.fromisoformat(fechas_prepago[clave])
-        else:
-            nueva_fecha = cuota.fecha_vencimiento
-        mover_fila_de_par(db, espejo, nueva_fecha, hoy, es_gasto=True)
-        mover_fila_de_par(db, prestado, nueva_fecha, hoy, es_gasto=False)
-
-    if fechas_prepago:
-        datos_pago["fechas_prepago"] = fechas_prepago
-        anot.datos_pago = datos_pago
     db.flush()
+    pares = pares_por_cuota(db, compra)
+    if not pares:
+        return
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id)
+    hoy = hoy_argentina()
+    fechas = dict((anot.datos_pago or {}).get("fechas_prepago") or {})
+    if prepago:
+        for cuota, _, _ in pares:
+            if es_prepagada(cuota):
+                fechas.setdefault(str(cuota.numero_cuota), hoy.isoformat())
+        anot.datos_pago = {**(anot.datos_pago or {}), "fechas_prepago": fechas}
+    for cuota, espejo, prestado in pares:
+        _en_la_moneda_de_la_cuota(db, anot, cuota, espejo, prestado)
+        _mover_par(db, espejo, prestado, fecha_de_par(cuota, fechas), hoy)
+    db.flush()
+
+
+def seguir_a_las_cuotas(db: Session, cuotas: Iterable[Cuota]) -> None:
+    """Al cambiar el día o la moneda en que cuentan esas cuotas, los pares de grupos las siguen."""
+    grupos = {c.grupo_id for c in cuotas}
+    if not grupos:
+        return
+    for compra in db.scalars(
+        select(Transaccion)
+        .join(GrupoCuotas, GrupoCuotas.transaccion_padre_id == Transaccion.id)
+        .where(GrupoCuotas.id.in_(grupos), Transaccion.anotacion_division_id.is_not(None))
+    ).all():
+        realinear_pares(db, compra)
+
+
+def par_sigue_a_su_cuota(db: Session, hija: Transaccion, antes: tuple) -> None:
+    """Si se cambia la categoría o el presupuesto de una sola cuota, la parte de otros la sigue."""
+    grupo = db.get(GrupoCuotas, hija.grupo_cuotas_id) if hija.grupo_cuotas_id is not None else None
+    compra = db.get(Transaccion, grupo.transaccion_padre_id) if grupo is not None else None
+    if compra is None:
+        return
+    for cuota, espejo, _ in pares_por_cuota(db, compra):
+        if cuota.transaccion_id != hija.id:
+            continue
+        if (espejo.categoria_id, espejo.subcategoria_id) == antes:
+            espejo.categoria_id, espejo.subcategoria_id = hija.categoria_id, hija.subcategoria_id
+        espejo.presupuesto_id = hija.presupuesto_id
+        espejo.excluir_presupuestos = hija.excluir_presupuestos

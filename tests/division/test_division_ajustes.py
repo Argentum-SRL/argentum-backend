@@ -13,6 +13,7 @@ from app.models.transaccion import TipoTransaccion, Transaccion
 from app.services import cuotas_service
 from app.services.division import errores
 from tests.division.ayuda_anotar import (
+    VENCE,
     CERO,
     D,
     HOY,
@@ -284,6 +285,8 @@ def test_aj7_descuento_sin_compartir_con_varios_medios(sdb, monkeypatch):
         },
     )
     assert r.status_code == 201, r.text
-    assert numeros(sdb, esc) == (D("-4500.00"), D("1500.00"), CERO, D("6000.00"), CERO)
+    # Hoy cuenta lo del Banco; lo de la Visa, al vencer el resumen.
+    assert numeros(sdb, esc) == (D("-4500.00"), D("900.00"), CERO, D("6000.00"), CERO)
+    assert numeros(sdb, esc, hoy=VENCE) == (D("-4500.00"), D("1500.00"), CERO, D("6000.00"), CERO)
     assert [p["monto"] for p in r.json()["mi_anotacion"]["pagos"]] == ["4500.00", "3000.00"]
     verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"])

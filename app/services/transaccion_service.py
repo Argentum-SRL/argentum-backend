@@ -20,7 +20,7 @@ from app.services.resumen_tarjeta_service import (
     _tabla_saldo_arrastrado_existe,
     filtrar_por_resumen_hasta,
 )
-from app.services import calendario_tarjeta_service, cuotas_service, presupuesto_service
+from app.services import calendario_tarjeta_service, cuotas_de_grupo, cuotas_service, presupuesto_service
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.services.transaccion_de_grupo import (
     TEXTO_DEUDA_ELIMINAR,
@@ -721,7 +721,8 @@ def actualizar_transaccion(
             data.metodo_pago = MetodoPago.EFECTIVO if (b_obj and getattr(b_obj, "es_efectivo", False)) else MetodoPago.TRANSFERENCIA
 
     compra = cuotas_service.compra_de(db, transaccion)
-    categoria_antes = (compra.categoria_id, compra.subcategoria_id) if compra is not None else None
+    editada = compra if compra is not None else transaccion
+    categoria_antes = (editada.categoria_id, editada.subcategoria_id)
     monto_viejo = transaccion.monto
     moneda_vieja = transaccion.moneda
     fecha_vieja = transaccion.fecha
@@ -847,6 +848,8 @@ def actualizar_transaccion(
         cuotas_service.igualar_compra_y_cuotas(db, transaccion, campos_cuota)
     if compra is not None:
         cuotas_service.llevar_categoria_a_reintegros(db, compra, categoria_antes)
+    else:
+        cuotas_de_grupo.par_sigue_a_su_cuota(db, transaccion, categoria_antes)
 
     # Impacto en presupuestos (Aplicar con datos nuevos)
     _avisar_presupuesto(db, transaccion)
@@ -906,6 +909,7 @@ def eliminar_transaccion(
     transaccion_id: UUID,
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
     desde_reintegro: bool = False,  # lo pasa reintegro_service, que ya hizo su control
+    conservar_pagos: bool = False,  # lo pasa división cuando va a rehacer la misma compra
 ):
     from app.services import factura_service, pago_resumen_compra_service
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
@@ -946,7 +950,7 @@ def eliminar_transaccion(
 
     # Si un pago del resumen ya incluía la compra, se deshace ahora y se vuelve a aplicar sin ella
     pagos_sueltos = []
-    if transaccion.es_padre_cuotas and transaccion.reintegro_de_id is None:
+    if transaccion.es_padre_cuotas and transaccion.reintegro_de_id is None and not conservar_pagos:
         pagos_sueltos = pago_resumen_compra_service.soltar_pagos_de_compra(db, transaccion)
 
     quitar_espejos_de_compra(db, usuario_id, transaccion)

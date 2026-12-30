@@ -4,7 +4,7 @@ Cuotas ya pagadas en un resumen de tarjeta para compras creadas por división (7
 Antes de borrar una compra creada por el grupo se anota (transaccion_de_grupo.registrar_cuotas_pagadas) en datos_pago["cuotas_pagadas"] qué cuotas
 estaban pagadas y con qué movimiento de pago. Al rehacer la compra con la misma tarjeta y la misma
 cantidad de cuotas, las cuotas anotadas vuelven a quedar pagadas con el mismo pago (si todavía
-existe) y la fecha de su cuota hija se adelanta a la del pago igual que en pagar_resumen_tarjeta.
+existe) y cuentan desde el día en que cuentan las demás de ese resumen.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from app.models.division import (
 )
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import Transaccion
-from app.services import presupuesto_service
+from app.services import fecha_pago_tarjeta_service
 from app.services.division import errores
 from app.services.division.errores import ErrorDivision
 from app.services.transaccion_de_grupo import cuotas_pagadas_de_compra
@@ -38,11 +38,17 @@ def _filtrar_registro_vivo(db: Session, registro: dict[str, Any]) -> Optional[di
             vivas[str(num)] = pago_id
     if not vivas:
         return None
-    return {
+    vivo: dict[str, Any] = {
         "tarjeta_id": str(registro["tarjeta_id"]),
         "cuotas": int(registro["cuotas"]),
         "pagadas": vivas,
     }
+    a_rehacer = [p for p in registro.get("a_rehacer") or [] if db.get(Transaccion, UUID(p)) is not None]
+    if a_rehacer:
+        vivo["a_rehacer"] = a_rehacer
+    if registro.get("viva"):
+        vivo["viva"] = True
+    return vivo
 
 
 def recolectar_cuotas_pagadas(
@@ -50,8 +56,13 @@ def recolectar_cuotas_pagadas(
     anots: Sequence[AnotacionDivision],
     previas_por_medio: dict[int, list[dict[str, Any]]],
     conservar: dict[int, Transaccion],
+    *,
+    rehaciendo: bool = False,
 ) -> dict[int, list[dict[str, Any]]]:
-    """Junta cuotas pagadas previas y de compras vivas que se van a borrar, por medio."""
+    """
+    Junta cuotas pagadas previas y de compras vivas que se van a borrar, por medio. Con rehaciendo,
+    las de compras vivas llevan "viva": sus pagos no se deshacen al borrarlas.
+    """
     salida: dict[int, list[dict[str, Any]]] = {}
     for medio, regs in previas_por_medio.items():
         vivos = [r for reg in regs if (r := _filtrar_registro_vivo(db, reg)) is not None]
@@ -64,6 +75,8 @@ def recolectar_cuotas_pagadas(
             compra = db.get(Transaccion, anot.transaccion_id)
             reg = cuotas_pagadas_de_compra(db, compra)
             if reg is not None:
+                if rehaciendo:
+                    reg["viva"] = True
                 vivo = _filtrar_registro_vivo(db, reg)
                 if vivo is not None:
                     salida.setdefault(anot.medio, []).append(vivo)
@@ -119,7 +132,8 @@ def aplicar_cuotas_pagadas(
     db: Session, compra: Transaccion, registro: dict[str, Any]
 ) -> None:
     """
-    Vuelve a marcar pagadas las cuotas de una compra rehecha con la misma tarjeta y cuotas.
+    Vuelve a marcar pagadas las cuotas de una compra rehecha con la misma tarjeta y cuotas. Cada una
+    cuenta desde el día en que su resumen quedó pagado entero, como en pagar_resumen_tarjeta.
 
     Propuesta que puede cambiar: si cambió el monto o la fecha del gasto, cada cuota que ya estaba
     pagada sigue pagada con el mismo pago y no se pide la diferencia.
@@ -137,6 +151,7 @@ def aplicar_cuotas_pagadas(
             select(Cuota).where(Cuota.grupo_id == gc.id).order_by(Cuota.numero_cuota)
         ).all()
     )
+    pagos: set[UUID] = set()
     for cuota in cuotas:
         clave = str(cuota.numero_cuota)
         if clave not in pagadas:
@@ -149,14 +164,9 @@ def aplicar_cuotas_pagadas(
                 continue
         cuota.pagada = True
         cuota.transaccion_pago_id = pago.id if pago is not None else None
-        tx_hija = cuota.transaccion
-        if pago is not None and tx_hija is not None and tx_hija.fecha > pago.fecha:
-            tx_hija.fecha = pago.fecha
-            if gc.cantidad_cuotas > 1:
-                presupuesto_service.registrar_impacto_presupuesto(
-                    db, tx_hija, revertir=False, commit=False
-                )
-    db.flush()
+        if pago is not None:
+            pagos.add(pago.id)
+    fecha_pago_tarjeta_service.fechar_lo_pagado(db, pagos)
 
 
 def _consumir_registro(
@@ -181,13 +191,17 @@ def restaurar_y_conservar_pagadas(
     activas: Sequence[AnotacionDivision],
     conservar: dict[int, Transaccion],
     pagadas_por_medio: dict[int, list[dict[str, Any]]],
-) -> None:
+) -> set[UUID]:
     """
     Reaplica cuotas pagadas a compras recién rehechas (antes de crear pares) y guarda en
     datos_pago las que no se usaron (pasando las de medios borrados al medio 0).
+
+    Devuelve los pagos en parte que hay que volver a aplicar: los de una compra que vuelve después
+    de haberse quitado y los de una que se quitó recién y no vuelve.
     """
     if not pagadas_por_medio:
-        return
+        return set()
+    a_rehacer: set[UUID] = set()
     pendientes = {m: list(regs) for m, regs in pagadas_por_medio.items() if regs}
     for i, compra in enumerate(compras):
         if (
@@ -204,6 +218,8 @@ def restaurar_y_conservar_pagadas(
         reg = _consumir_registro(pendientes, i, clave)
         if reg is not None:
             aplicar_cuotas_pagadas(db, compra, reg)
+            if not reg.get("viva"):
+                a_rehacer |= {UUID(p) for p in reg.get("a_rehacer") or []}
 
     sobrantes_por_dest: dict[int, list[dict[str, Any]]] = {}
     for medio in sorted(pendientes):
@@ -211,6 +227,8 @@ def restaurar_y_conservar_pagadas(
             vivo = _filtrar_registro_vivo(db, reg)
             if vivo is None:
                 continue
+            if vivo.pop("viva", False):
+                a_rehacer |= {UUID(p) for p in vivo.get("a_rehacer") or []}
             dest = medio if medio < len(activas) else 0
             sobrantes_por_dest.setdefault(dest, []).append(vivo)
 
@@ -220,6 +238,7 @@ def restaurar_y_conservar_pagadas(
         dp["cuotas_pagadas"] = list(dp.get("cuotas_pagadas") or []) + regs
         anot.datos_pago = dp
     db.flush()
+    return a_rehacer
 
 
 def cerrar_anotaciones_sin_parte(

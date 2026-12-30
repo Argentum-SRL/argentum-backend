@@ -47,6 +47,7 @@ from app.services.saldo_billetera_service import aplicar_impacto_saldo
 from app.services.textos_avisos_web import texto_reintegro_pendiente
 from app.services.transaccion_de_grupo import (
     TEXTO_REINTEGRO_DE_GRUPO,
+    monto_en_la_compra,
     quitar_fila_marcada,
     reintegro_repartido,
 )
@@ -190,8 +191,10 @@ def ajustar_reintegro_de_mas(db: Session, compra: Transaccion) -> None:
     partes = [e for e in espejos if e.tipo_espejo == "parte"]
     reintegros = [e for e in espejos if e.tipo_espejo != "parte"]
     del_grupo = [e for e in partes if e.anotacion_division_id is not None]
-    mio = sum((c.monto for c in compras), Decimal("0")) - sum((abs(e.monto) for e in partes), Decimal("0"))
-    recibido = sum((abs(e.monto) for e in reintegros if not e.es_cuota_hija), Decimal("0"))
+    de_cada = {c.id: c for c in compras}
+    resta = {e.id: monto_en_la_compra(e, de_cada[e.reintegro_de_id]) for e in espejos}
+    mio = sum((c.monto for c in compras), Decimal("0")) - sum((resta[e.id] for e in partes), Decimal("0"))
+    recibido = sum((resta[e.id] for e in reintegros if not e.es_cuota_hija), Decimal("0"))
     de_mas = recibido - mio
     if de_mas > 0 and del_grupo:
         # El día del reintegro: es cuando baja el gasto, también con tarjeta (no el del resumen).
@@ -286,7 +289,7 @@ def olvidar_pago_borrado(db: Session, pago_id: UUID) -> None:
     )
 
 
-def _situacion_reintegro(
+def situacion_reintegro(
     db: Session,
     compra: Transaccion,
 ) -> tuple[Transaccion | None, date | None, Literal["pagado", "siguiente"] | None]:
@@ -471,7 +474,7 @@ def opciones_resumen_reintegro(
                 destino_out = "resumen"
                 billetera_out = None
 
-    pago, venc_pagado, donde = _situacion_reintegro(db, compra)
+    pago, venc_pagado, donde = situacion_reintegro(db, compra)
     if pago is None:
         return {
             "donde": None,
@@ -579,7 +582,7 @@ def limitar_reintegro_a_lo_pagado(
         db.flush()
 
 
-def _dolares_de_los_pesos(
+def dolares_de_los_pesos(
     db: Session,
     compra: Transaccion,
     pesos: Decimal,
@@ -752,9 +755,10 @@ def registrar_o_actualizar_reintegro(
                 status_code=400,
                 detail="El reintegro tiene que ser mayor a cero.",
             )
-        monto = _dolares_de_los_pesos(
-            db, compra, pesos_reintegro, fecha_recibido or hoy_argentina()
-        )
+        if not desde_grupo or monto is None:  # El grupo ya reparte los dólares que manda.
+            monto = dolares_de_los_pesos(
+                db, compra, pesos_reintegro, fecha_recibido or hoy_argentina()
+            )
 
     if monto is None:
         raise HTTPException(status_code=400, detail="Ingresá el monto del reintegro.")
@@ -764,7 +768,7 @@ def registrar_o_actualizar_reintegro(
     if grupo_compra is not None and grupo_compra.estado == EstadoGrupoCuotas.CANCELADO:
         pagado = _monto_pagado_grupo(db, grupo_compra)
         if monto > pagado:
-            pago_previo = _situacion_reintegro(db, compra)[0]
+            pago_previo = situacion_reintegro(db, compra)[0]
             espejo_previo = espejo_actual if (recibido and es_credito) else db.execute(
                 select(Transaccion).where(
                     Transaccion.reintegro_de_id == compra.id,
@@ -810,7 +814,7 @@ def registrar_o_actualizar_reintegro(
                     detail="Elegí una cuenta en pesos.",
                 )
         else:
-            pago_situacion, venc_pagado, donde_situacion = _situacion_reintegro(db, compra)
+            pago_situacion, venc_pagado, donde_situacion = situacion_reintegro(db, compra)
             if resumen == "pagado" and pago_situacion is None:
                 raise HTTPException(
                     status_code=400,

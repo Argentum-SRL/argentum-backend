@@ -57,6 +57,7 @@ from app.services.pesificacion_service import (
     cotizacion_mas_cercana,
     cotizacion_pesificacion,
 )
+from app.services.cuotas_de_grupo import seguir_a_las_cuotas
 from app.services.gasto_en_pesos_service import volver_a_la_deuda
 from app.utils.cuotas import monto_efectivo_cuota
 from app.utils.fecha import hoy_argentina
@@ -871,6 +872,7 @@ def _reabrir_cuotas(db: Session, pagos_ids: set[UUID] | list[UUID]) -> None:
         ):
             tx_hija.fecha = c.fecha_vencimiento
     db.flush()
+    seguir_a_las_cuotas(db, cuotas)
     relacionados = (
         fecha_pago_tarjeta_service.pagos_en_parte_de_resumenes(db, cuotas) - set(pagos_ids)
     )
