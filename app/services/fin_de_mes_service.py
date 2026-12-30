@@ -38,6 +38,7 @@ from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.frescura_service import Frescura, calcular_frescura
 from app.services.gasto_cotidiano_service import gasto_cotidiano
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+from app.services.mes_que_viene_service import cobro_que_abre
 from app.services.pagos_proximos_service import calcular_disponible_libre
 from app.utils.fecha import hoy_argentina
 
@@ -355,13 +356,21 @@ def calcular_fin_de_mes(
     )
     ingreso_deducible = hay_habitual or bool(pendientes)
 
-    proximo_ingreso = pendientes[0].fecha if pendientes else None
-    proximo_cobro_rango = pendientes[0].rango_dias if pendientes else None
+    # A quien arranca el mes al cobrar, el cobro que abre el mes que viene no le cuenta en este (S7)
+    abre = cobro_que_abre(db, usuario, "ARS", fecha_ref, fin_ciclo, pendientes)
+    pendientes_ciclo = [
+        p
+        for p in pendientes
+        if p.fecha <= fin_ciclo and not (abre is not None and abre.es_del_mes_que_viene(p))
+    ]
+    proximo = next(iter(pendientes_ciclo or pendientes), None)
+    proximo_ingreso = proximo.fecha if proximo is not None else None
+    proximo_cobro_rango = proximo.rango_dias if proximo is not None else None
     cobro_esperado = cobro_que_espera(usuario)
 
     # 3. Fecha límite y cobra en ciclo
     limite, hasta_ingreso = fecha_limite(fecha_ref, fin_ciclo, proximo_ingreso)
-    en_ciclo = cobra_en_ciclo(proximo_ingreso, fin_ciclo)
+    en_ciclo = bool(pendientes_ciclo)
     atrasado = proximo_ingreso is not None and proximo_ingreso < fecha_ref
     # Lo espera pero ya no lo suma (si lo terminó, no hay ningún cobro que esperar)
     sin_sumar = None
@@ -376,13 +385,12 @@ def calcular_fin_de_mes(
     # Lo que se descontó de la plata que hay (schemas/dashboard.SaldoDisponibleMoneda)
     total_compromisos_ars = Decimal(str(disponible["ars"]["saldo_total"])) - libre_ars
 
-    if en_ciclo and not atrasado:
+    if cobra_en_ciclo(proximo_ingreso, fin_ciclo) and not atrasado:
         disp_cobro = calcular_disponible_libre(db, usuario, fecha_fin_ciclo=limite, hoy=fecha_ref)
         libre_hasta_cobro = Decimal(str(disp_cobro["ars"]["saldo_disponible"]))
     else:
         libre_hasta_cobro = None
 
-    pendientes_ciclo = [p for p in pendientes if p.fecha <= fin_ciclo]
     cobros_en_ciclo = len(pendientes_ciclo)
     cobro_estimado = bool(pendientes_ciclo) and any(p.estimado for p in pendientes_ciclo)
     pendientes_hoy_o_antes = sum(
@@ -398,10 +406,26 @@ def calcular_fin_de_mes(
     # Lo que ya entró por otro lado (otra categoría, "Actualizar saldo" o dólares) no puede volver a entrar
     ya_entro = sum((c.monto for c in tapados if c.fecha <= fin_ciclo), Decimal("0"))
     techo = techo_de_cobros(db, usuario, fecha_ref, fin_ciclo) - ya_entro
+    hay_techo = max(ingreso_esperado, techo) > Decimal("0")
+    if abre is not None and techo > ingreso_esperado:
+        # Ni suma al número alto el sueldo del mes que viene: solo lo que entra aparte de ese cobro
+        sin_el_que_abre = techo_de_cobros(
+            db, usuario, fecha_ref, fin_ciclo, sin_pares=abre.arranque.pares, sin_dias=abre.dias
+        )
+        entro_de_este = sum(
+            (
+                c.monto
+                for c in tapados
+                if c.fecha <= fin_ciclo and not abre.es_del_mes_que_viene(c)
+            ),
+            Decimal("0"),
+        )
+        techo = min(techo, sin_el_que_abre + abre.falta - entro_de_este)
     ingreso_posible = max(ingreso_esperado, techo)
+    # El aviso "te faltan" va día por día: ahí el cobro cuenta desde que entra, abra o no el mes
     cobros_ars = tuple(
         (p.fecha + timedelta(days=p.atraso), p.monto)
-        for p in pendientes_ciclo
+        for p in pendientes
         if fecha_ref <= p.fecha <= fin_ciclo
     )
     cobros_usd: tuple[tuple[date, Decimal], ...] = ()
@@ -439,7 +463,7 @@ def calcular_fin_de_mes(
         and not frescura.datos_viejos
         and (
             bool(pendientes)
-            or (ingreso_posible > Decimal("0") and len(sin_facturas) >= 3)
+            or (hay_techo and len(sin_facturas) >= 3)
         )
     )
     rango = rango_fin_de_mes(

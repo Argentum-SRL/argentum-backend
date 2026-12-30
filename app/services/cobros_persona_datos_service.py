@@ -194,8 +194,9 @@ def aprendidos_desde_datos(
     hoy: date,
     datos_ing: DatosIngresos,
     commit: bool = True,
+    guardar: bool = True,
 ) -> list[CobroAprendido]:
-    """Devuelve lo aprendido desde caché válida o lo calcula y guarda en patrones_persona."""
+    """Devuelve lo aprendido desde caché válida o lo calcula y (con `guardar`) lo guarda en patrones_persona."""
     ahora = ahora_utc()
     dia_iso = hoy.isoformat()
     guardados: dict[str, Any] = {}
@@ -241,6 +242,8 @@ def aprendidos_desde_datos(
         aprender_cobros(datos_ing.por_moneda_par["ARS"], "ARS", hoy)
         + aprender_cobros(datos_ing.por_moneda_par["USD"], "USD", hoy)
     )
+    if not guardar:
+        return calculados
 
     guardado_ok = False
     try:

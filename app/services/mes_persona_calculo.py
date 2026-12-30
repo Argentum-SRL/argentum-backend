@@ -68,6 +68,8 @@ class Arranque:
     # Día del mes de ese cobro (tipo, valor, ajuste); None si todavía no se sabe.
     dia: tuple[str, str, str | None] | None = None
     dia_aprendido: bool = False
+    # Ids de ese cobro y sus partes, como texto
+    ids: frozenset[str] = frozenset()
 
     def monto_en(self, fecha: date) -> Decimal:
         """Total cobrado ese día en los pares del arranque."""

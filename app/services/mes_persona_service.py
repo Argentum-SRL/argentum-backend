@@ -154,13 +154,16 @@ def _construir_arranque(
     ref_hoy: date,
     datos_ing: DatosIngresos,
     elegido_id: UUID | None = None,
+    guardar: bool = True,
 ) -> Arranque | None:
     """Arma el Arranque del cobro activo que arranca el mes (o de `elegido_id`), o None."""
     from app.services.cobros_persona_service import id_de_aprendido
 
     filas = cargar_filas_usuario(db, usuario.id)
     completar_nombres_catalogo(db, filas, datos_ing)
-    lista_ap = aprendidos_desde_datos(db, usuario, ref_hoy, datos_ing, commit=False)
+    lista_ap = aprendidos_desde_datos(
+        db, usuario, ref_hoy, datos_ing, commit=False, guardar=guardar
+    )
     repartos = repartir_por_monedas(filas, datos_ing, ref_hoy)
     items, _ = armar_items(
         usuario.id, filas, lista_ap, datos_ing, repartos, ref_hoy, id_de_aprendido
@@ -314,6 +317,7 @@ def _construir_arranque(
         otros=_otros_fn,
         dia=_dia_del_item(principal),
         dia_aprendido=principal.aprendido is not None,
+        ids=frozenset(str(i) for i in ids_grupo),
     )
 
 

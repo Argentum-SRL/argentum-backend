@@ -841,11 +841,14 @@ def techo_de_cobros(
     hoy: date,
     hasta: date,
     moneda: Moneda | str = "ARS",
+    sin_pares: frozenset[ParFuente] = frozenset(),
+    sin_dias: frozenset[date] = frozenset(),
 ) -> Decimal:
     """
     Suma el techo de cobros posibles entre mañana y `hasta` agrupando los ingresos de los
     últimos 200 días (sin Aguinaldo) por (categoría, subcategoría). Un ingreso que entró una sola
-    vez no dice que suela entrar: no suma. Solo lectura.
+    vez no dice que suela entrar: no suma. No mira los ingresos de `sin_pares` en `sin_dias` (el cobro
+    que arranca el mes, que ya entró: S7). Solo lectura.
     """
     if hasta <= hoy:
         return Decimal("0")
@@ -897,6 +900,12 @@ def techo_de_cobros(
             dichos, cobros_meta_por_par, niveles, moneda_str, hoy, hasta
         )
         cobros_por_par = quitar_terminados_de_techo(dichos, cobros_por_par, reparto)
+
+    if sin_dias:
+        cobros_por_par = {
+            par: [c for c in cobros if par not in sin_pares or c[0] not in sin_dias]
+            for par, cobros in cobros_por_par.items()
+        }
 
     return sum(
         (
