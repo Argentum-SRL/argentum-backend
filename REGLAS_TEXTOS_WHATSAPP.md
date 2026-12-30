@@ -409,7 +409,7 @@ D25 Cobros por WhatsApp (sueldos S5, sin IA; {d/m} es día y mes sin ceros como 
     Pregunta por un cobro que no tiene anotado: No tengo anotado cuándo cobrás {el alquiler}. + Contame, por ejemplo: _cobro {el alquiler} el 10_.  (el aguinaldo va sin la segunda línea)
   Configurar cómo cobra:
     Ya está igual: Ya lo tengo así: cobrás {frase}.
-    Confirmar: ¿Cobrás {frase}?  (si cambia uno existente, antes: Ahora tengo {nombre}: {texto con minúscula}.  /  si es uno nuevo con nombre y ya hay otros, antes: Lo sumo como otro cobro: {nombre}.  /  si es en dólares: ¿Cobrás {frase} en dólares?  /  si el mes arrancaba al cobrar y con ese cobro no puede, antes: Con eso tu mes va a arrancar siempre {día del mes}.)
+    Confirmar: ¿Cobrás {frase}?  (si cambia uno existente, antes: Ahora tengo {nombre}: {texto con minúscula}.  /  si es uno nuevo con nombre y ya hay otros, antes: Lo sumo como otro cobro: {nombre}.  /  si es en dólares: ¿Cobrás {frase} en dólares?  /  si el mes arrancaba al cobrar y con ese cobro no puede, antes: Con eso tu mes va a arrancar siempre {día del mes}.  /  si cambia el cobro que arranca el mes por uno que no puede, antes: Con eso tu mes va a arrancar siempre el 1 de cada mes.)
     Con varios activos: ¿Cuál cobrás {frase}? + lista numerada "1. {nombre}" ... + "{n}. Es otro cobro"
     Guardado: Listo, guardé que cobrás {frase}.  No: Listo, lo dejo como estaba.
   Varios trabajos:
@@ -422,7 +422,9 @@ D25 Cobros por WhatsApp (sueldos S5, sin IA; {d/m} es día y mes sin ceros como 
     Todavía no: Listo, no anoté nada. + Cuando cobres, contame, así: _cobré 850 mil ayer_.
     Este mes no: Listo, no anoté nada.
   Cobro sin monto / una parte:
-    Sin monto, o contestó un día o un número de una a tres cifras al aviso: ¿Cuánto cobraste?  (contestó un día en lugar del monto: se pregunta una vez más; la segunda: Listo, no lo anoto.)  /  Una parte o el resto, sin monto: ¿Cuánto te pagaron?  /  Cancelar o no sé: Listo, no lo anoto.
+    Sin monto, o contestó un día o un número de una o dos cifras al aviso: ¿Cuánto cobraste?  (contestó un día en lugar del monto: se pregunta una vez más; la segunda: Listo, no lo anoto.)  /  Una parte o el resto, sin monto: ¿Cuánto te pagaron?  /  Cancelar o no sé: Listo, no lo anoto.
+    Número sin "mil" de menos de 10.000 (3 o 4 cifras): ¿Anoto que cobraste {monto}?
+    Más de un cobro pendiente al contestar sin concepto: ¿Cuál cobraste? + lista numerada "1. {nombre}" ... + "{n}. Es otro cobro"
   Adelanto / vale:
     Sin monto: ¿De cuánto fue el adelanto? | ¿De cuánto fue el vale?  /  Cancelar: Listo, no lo anoto.
     Duda: ¿Es un adelanto de sueldo de {monto}?

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+DIA_SIN_COBRO = 1
+
 TEXTOS_REGLAS_NOMBRE: dict[str, str] = {
     "ultimo_dia_habil": "Último día hábil",
     "primer_dia_habil": "Primer día hábil",
@@ -118,3 +120,8 @@ def dia_de_siempre(cobro: Any) -> tuple[str, str, str | None]:
         return ("dia_fijo", str(desde_dia), None)
 
     return ("dia_fijo", "1", None)
+
+
+def texto_deja_de_arrancar(dia: int = DIA_SIN_COBRO) -> str:
+    """Aviso cuando el cobro que arranca el mes pasa a una forma que no puede arrancarlo."""
+    return f"Con eso tu mes va a arrancar siempre el {dia} de cada mes."

@@ -69,6 +69,12 @@ class CobroPatchRequest(BaseModel):
     dia_semana: int | None = None
     estado: EstadoCobro | None = None
     arranca_mes: bool | None = None
+    mes_dia: int | None = Field(
+        default=None,
+        ge=1,
+        le=31,
+        description="Día en que arranca siempre el mes; solo con arranca_mes=False",
+    )
 
     @field_validator("nombre", mode="before")
     @classmethod

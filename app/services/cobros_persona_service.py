@@ -10,7 +10,7 @@ from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
 from app.models.cobro_persona import CobroPersona
-from app.models.usuario import Usuario
+from app.models.usuario import CicloTipo, Usuario
 from app.schemas.cobros import (
     CobroDichoIn,
     CobroPatchRequest,
@@ -711,6 +711,10 @@ def editar_cobro(
         elif fila.arranca_mes:
             fila.arranca_mes = False
             usuario.mes_modo = "fijo"
+            if body.mes_dia is not None:
+                usuario.ciclo_tipo = CicloTipo.DIA_FIJO
+                usuario.ciclo_valor = str(body.mes_dia)
+                usuario.ciclo_ajuste_direccion = None
 
     if toco_cambiado_en:
         fila.actualizado_en = ahora

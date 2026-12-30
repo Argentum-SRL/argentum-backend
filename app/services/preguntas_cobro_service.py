@@ -1,6 +1,7 @@
 """Armado y respuesta de preguntas puntuales sobre cobros (paso S4)."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Sequence
@@ -33,6 +34,7 @@ from app.services.dashboard_service import sigue_al_cobro
 from app.services.definiciones_service import condicion_ingreso
 from app.services.preguntas_cobro_detectar_service import (
     ContextoPreguntas,
+    _estado_respuesta_par,
     agrupar_cobros_en_turnos,
     buscar_cambio_fecha,
     buscar_cambio_monto,
@@ -74,6 +76,17 @@ _RESPUESTAS_MONTO = frozenset({"nuevo", "extra", "no_se"})
 _RESPUESTAS_FECHA = frozenset({"si", "no", "nunca"})
 _RESPUESTAS_MODO = frozenset({"si", "no"})
 _RESPUESTAS_REPREGUNTA = frozenset({"si", "una_parte", "todavia_no", "no_entro"})
+
+
+@dataclass(frozen=True)
+class CobroQueFalta:
+    """Cobro esperado (atrasado o próximo) que todavía no entró."""
+
+    cobro_id: UUID
+    nombre: str
+    texto: str
+    moneda: str
+    fecha: date
 
 
 def _botones_cobro(parcial: bool, forma: str) -> list[OpcionCobro]:
@@ -405,6 +418,122 @@ def nombre_de_pregunta(
         pendiente_de_clave(db, usuario, ctx, fila.clave, ref_hoy) if ctx is not None else None
     )
     return encontrado[3].nombre if encontrado is not None else None
+
+
+def _pendientes_por_principal(
+    db: Session,
+    usuario: Usuario,
+    hoy: date,
+    moneda: str | None = None,
+    dias: int = 7,
+) -> dict[
+    UUID,
+    tuple[str, CobroEsperado, ItemArmado, ItemArmado, RespuestaCobro | None],
+]:
+    """Devuelve el turno pendiente más viejo por cobro principal (hasta hoy + dias)."""
+    ctx = cargar_contexto(db, usuario, hoy)
+    if ctx is None:
+        return {}
+
+    monedas = (moneda,) if moneda else ("ARS", "USD")
+    hasta = hoy + timedelta(days=dias)
+    por_princ: dict[
+        UUID,
+        tuple[str, CobroEsperado, ItemArmado, ItemArmado, RespuestaCobro | None],
+    ] = {}
+    for mon in monedas:
+        pends = pendientes_moneda(db, usuario, mon, hoy, hasta)
+        for pend in pends:
+            if pend.fecha > hasta:
+                continue
+            item = emparejar_item(pend, mon, ctx)
+            if item is None:
+                continue
+            principal, _partes = ctx.grupo_por_item.get(item.id, (item, []))
+            if principal.estado != "activo":
+                continue
+            margen = min(7, pend.tolerancia)
+            estado_r, fila_r = _estado_respuesta_par(
+                ctx.respuestas, mon, pend.par, pend.fecha, margen, hoy
+            )
+            if (
+                estado_r == "bloqueada"
+                and fila_r is not None
+                and fila_r.respuesta == "no_este_mes"
+            ):
+                continue
+            prev = por_princ.get(principal.id)
+            if prev is None or (pend.fecha, -pend.monto) < (
+                prev[1].fecha,
+                -prev[1].monto,
+            ):
+                por_princ[principal.id] = (mon, pend, item, principal, fila_r)
+    return por_princ
+
+
+def cobros_que_faltan(
+    db: Session,
+    usuario: Usuario,
+    hoy: date | None = None,
+    moneda: str | None = None,
+    dias: int = 7,
+) -> list[CobroQueFalta]:
+    """Lista de cobros activos que faltan entrar hasta hoy + `dias`. Solo lectura."""
+    ref_hoy = hoy or hoy_argentina()
+    por_princ = _pendientes_por_principal(db, usuario, ref_hoy, moneda=moneda, dias=dias)
+    salida = [
+        CobroQueFalta(
+            cobro_id=principal.id,
+            nombre=principal.nombre,
+            texto=principal.texto,
+            moneda=mon,
+            fecha=pend.fecha,
+        )
+        for mon, pend, _item, principal, _fila_r in por_princ.values()
+    ]
+    salida.sort(key=lambda c: (c.fecha, c.nombre, str(c.cobro_id)))
+    return salida
+
+
+def alta_del_cobro(
+    db: Session,
+    usuario: Usuario,
+    cobro_id: UUID,
+    respuesta: str,
+    hoy: date | None = None,
+) -> AltaCobroOut | None:
+    """Devuelve el alta del cobro elegido (contesta su pregunta si ya venció). Sin commit."""
+    ref_hoy = hoy or hoy_argentina()
+    por_princ = _pendientes_por_principal(db, usuario, ref_hoy, moneda=None, dias=7)
+    encontrado = por_princ.get(cobro_id)
+    if encontrado is None:
+        return None
+    mon, pend, item, principal, fila_r = encontrado
+    if pend.fecha <= ref_hoy:
+        fila = (
+            fila_r
+            if fila_r is not None
+            else buscar_o_crear_pregunta(
+                db,
+                usuario.id,
+                "cobro",
+                clave_de_cobro(mon, pend.par, pend.fecha),
+                ahora_utc(),
+                commit=False,
+            )
+        )
+        alta = responder(
+            db,
+            usuario,
+            fila.id,
+            RespuestaPreguntaIn(respuesta=respuesta),
+            hoy=ref_hoy,
+            commit=False,
+        ).alta
+        if alta is None and respuesta in ("si", "una_parte"):
+            return _armar_alta(db, usuario, mon, pend, item, principal, ref_hoy)
+        return alta
+    return _armar_alta(db, usuario, mon, pend, item, principal, ref_hoy)
 
 
 def responder(

@@ -47,6 +47,7 @@ from app.services import (
     whatsapp_service,
 )
 from app.services.cobros_persona_lista_service import puede_arrancar
+from app.services.cobros_textos_service import DIA_SIN_COBRO, texto_deja_de_arrancar
 from app.services.dashboard_service import sigue_al_cobro
 from app.services.evento_service import emitir_evento_actualizacion
 from app.utils.texto import normalizar_texto
@@ -151,7 +152,7 @@ def forma_a_dicho_in(f: FormaLeida, arranca: bool = False) -> CobroDichoIn:
     )
 
 
-def etiquetas_cobros(cobros: Sequence[CobroOut]) -> list[str]:
+def etiquetas_cobros(cobros: Sequence[Any]) -> list[str]:
     conteo: dict[str, int] = {}
     for c in cobros:
         cl = clave_nombre(c.nombre)
@@ -160,6 +161,53 @@ def etiquetas_cobros(cobros: Sequence[CobroOut]) -> list[str]:
         f"{c.nombre}, {baja(c.texto)}" if conteo[clave_nombre(c.nombre)] > 1 else c.nombre
         for c in cobros
     ]
+
+
+def elegir_en_lista(
+    texto: str, etiquetas: Sequence[str], extras_ultima: tuple[str, ...]
+) -> int | str | None:
+    """Interpreta una elección por número, nombre u ordinal en una lista numerada."""
+    n_tot = len(etiquetas) + 1
+    if re.fullmatch(r"\d{1,2}", texto):
+        num = int(texto)
+        if not 1 <= num <= n_tot:
+            return "fuera"
+        return "ultima" if num == n_tot else num - 1
+
+    norm = normalizar_texto(texto).strip(" .!?¡¿,")
+    if norm in extras_ultima:
+        return "ultima"
+
+    ord_map = {
+        "el primero": 0, "primero": 0, "la primera": 0, "primera": 0,
+        "el segundo": 1, "segundo": 1, "la segunda": 1, "segunda": 1,
+        "el tercero": 2, "tercero": 2, "la tercera": 2, "tercera": 2,
+    }
+    for idx, et in enumerate(etiquetas):
+        if norm in (normalizar_texto(et), normalizar_texto(et.split(",")[0])):
+            return idx
+    if norm in ord_map:
+        # "El segundo" nombra al segundo cobro: si no está en la lista, no puede arrancar el mes
+        if any(et in ("El primero", "El segundo", "El tercero") for et in etiquetas):
+            return "no_puede"
+        if ord_map[norm] < len(etiquetas):
+            return ord_map[norm]
+    return None
+
+
+def cerrar_y_seguir(ctx: ContextoMensaje, conv: ConversacionWpp) -> bool:
+    """Cierra la pregunta pendiente y deja seguir el mensaje por el flujo normal."""
+    conv.slot_filling_activo = False
+    ctx.db.commit()
+    return False
+
+
+def cancelar(ctx: ContextoMensaje, conv: ConversacionWpp, mensaje: str) -> bool:
+    """Cancela la pregunta pendiente y contesta con `mensaje`."""
+    conv.slot_filling_activo = False
+    conv.accion_ejecutada = "cancelada"
+    guardar(ctx, mensaje, None)
+    return True
 
 
 def buscar_por_concepto(activos: Sequence[CobroOut], concepto: str) -> CobroOut | None:
@@ -306,6 +354,8 @@ def proponer_forma(
         # Con el sí de esta pregunta el mes deja de arrancar al cobrar: se avisa antes
         texto = f"Con eso tu mes va a arrancar siempre {frase_dia_del_mes(ctx.usuario)}.\n{texto}"
     if objetivo is not None:
+        if objetivo.arranca_mes and sigue_al_cobro(ctx.usuario) and not puede_arrancar(forma.forma):
+            texto = f"{texto_deja_de_arrancar()}\n{texto}"
         texto = f"Ahora tengo {objetivo.nombre}: {baja(objetivo.texto)}.\n{texto}"
     elif sumar and forma.nombre:
         texto = f"Lo sumo como otro cobro: {forma.nombre}.\n{texto}"
@@ -329,15 +379,31 @@ def guardar_una_forma(
 ) -> bool:
     try:
         if objetivo_id is not None:
+            patch: dict[str, Any] = {
+                "forma": forma.forma,
+                "regla": forma.regla,
+                "ajuste": forma.ajuste,
+                "desde_dia": forma.desde_dia,
+                "hasta_dia": forma.hasta_dia,
+                "dia_semana": forma.dia_semana,
+            }
+            activos = cobros_persona_service.obtener_cobros(
+                ctx.db, ctx.usuario, hoy=hoy
+            ).cobros
+            actual = next((c for c in activos if str(c.id) == objetivo_id), None)
+            if (
+                actual is not None
+                and actual.arranca_mes
+                and sigue_al_cobro(ctx.usuario)
+                and not puede_arrancar(forma.forma)
+            ):
+                patch["arranca_mes"] = False
+                patch["mes_dia"] = DIA_SIN_COBRO
             cobros_persona_service.editar_cobro(
                 ctx.db,
                 ctx.usuario,
                 UUID(objetivo_id),
-                CobroPatchRequest(
-                    forma=forma.forma, regla=forma.regla, ajuste=forma.ajuste,
-                    desde_dia=forma.desde_dia, hasta_dia=forma.hasta_dia,
-                    dia_semana=forma.dia_semana,
-                ),
+                CobroPatchRequest(**patch),
                 hoy=hoy,
             )
         elif sumar:
@@ -564,32 +630,41 @@ def registrar_cobro(
     preg_id: UUID | None = None,
     texto_monto: str | None = None,
     contesta_el_aviso: bool = False,
+    cobro_id: UUID | None = None,
+    sin_pregunta: bool = False,
 ) -> bool:
     """Precarga ctx.resultado_ia con el alta si sirve; si no, arma frase y sigue por la IA."""
     alta = None
-    try:
-        objetivo_id = preg_id
-        if objetivo_id is None:
-            preg = preguntas_cobro_service.obtener_pregunta(
-                ctx.db, ctx.usuario, hoy=hoy, commit=False, solo_cobro=True
-            )
-            objetivo_id = preg.id if preg is not None else None
-        if objetivo_id is not None:
-            res = preguntas_cobro_service.responder(
-                ctx.db, ctx.usuario, objetivo_id,
-                RespuestaPreguntaIn(respuesta=respuesta), hoy=hoy, commit=False,
-            )
-            alta = res.alta
-    except HTTPException:
-        ctx.db.rollback()
-        alta = None
+    if not sin_pregunta:
+        try:
+            if cobro_id is not None:
+                alta = preguntas_cobro_service.alta_del_cobro(
+                    ctx.db, ctx.usuario, cobro_id, respuesta, hoy
+                )
+            else:
+                objetivo_id = preg_id
+                if objetivo_id is None:
+                    preg = preguntas_cobro_service.obtener_pregunta(
+                        ctx.db, ctx.usuario, hoy=hoy, commit=False, solo_cobro=True
+                    )
+                    objetivo_id = preg.id if preg is not None else None
+                if objetivo_id is not None:
+                    res = preguntas_cobro_service.responder(
+                        ctx.db, ctx.usuario, objetivo_id,
+                        RespuestaPreguntaIn(respuesta=respuesta), hoy=hoy, commit=False,
+                    )
+                    alta = res.alta
+        except HTTPException:
+            ctx.db.rollback()
+            alta = None
 
     sirve = (
         alta is not None
         and (moneda is None or moneda == alta.moneda)
-        # "300 mil" a secas contesta por el cobro del aviso, sea un sueldo o un alquiler
+        # Con cobro_id ya eligió el cobro; si no, "300 mil" a secas contesta por el cobro del aviso
         and (
-            (contesta_el_aviso and concepto is None)
+            cobro_id is not None
+            or (contesta_el_aviso and concepto is None)
             or _concepto_compatible(concepto, alta.nombre)
         )
     )

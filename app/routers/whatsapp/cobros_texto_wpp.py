@@ -38,6 +38,7 @@ __all__ = [
     "leer_cobro",
     "leer_dos_formas",
     "leer_forma",
+    "leer_monto_dudoso",
     "leer_monto_suelto",
     "leer_respuesta_ya_cobraste",
     "lugar_dicho",
@@ -123,6 +124,25 @@ def leer_monto_suelto(
     if es_monto_corto(texto, hoy, cifras=2):
         return None
     return _leer_suelto(texto, hoy)
+
+
+def leer_monto_dudoso(
+    texto: str, hoy: date
+) -> tuple[Decimal, str | None, date | None] | None:
+    """
+    Lee un monto pelado de 3 o 4 cifras menor a 10.000 (sin '$', sin 'mil', 'lucas', 'k' ni
+    moneda; puede llevar punto de miles o decimales) para confirmarlo antes de anotar.
+    """
+    leido = _leer_suelto(texto, hoy)
+    if leido is None:
+        return None
+    val, mon, _fecha = leido
+    if mon is not None or not (Decimal("100") <= val < Decimal("10000")):
+        return None
+    dicho = _extraer_texto_monto(texto, hoy) or ""
+    if not re.fullmatch(r"(?:\d{3,4}(?:[.,]\d{1,2})?|\d\.\d{3}(?:,\d{1,2})?)", dicho):
+        return None
+    return leido
 
 
 def es_monto_corto(texto: str, hoy: date, cifras: int) -> bool:

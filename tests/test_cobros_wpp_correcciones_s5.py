@@ -493,12 +493,15 @@ def test_chico_dolares(dicho, regla):
     assert (forma.moneda, forma.regla) == ("USD", regla)
 
 
-@pytest.mark.parametrize("dicho", ["900", "si 900", "fueron 900", "si, 850", "900 de sueldo", "casi 900"])
-def test_chico_tres_cifras_despues_del_aviso(db, bot, monkeypatch, dicho):
+@pytest.mark.parametrize("dicho,monto", [
+    ("900", "$900"), ("si 900", "$900"), ("fueron 900", "$900"),
+    ("si, 850", "$850"), ("900 de sueldo", "$900"), ("casi 900", "$900"),
+])
+def test_chico_tres_cifras_despues_del_aviso(db, bot, monkeypatch, dicho, monto):
     _pie(db, bot, monkeypatch)
     antes = _montos(db, TipoTransaccion.INGRESO)
     _enviar(TEL, dicho)
-    assert bot["enviados"][-1] == CUANTO
+    assert bot["enviados"][-1] == f"¿Anoto que cobraste {monto}?"
     assert _montos(db, TipoTransaccion.INGRESO) == antes
     _enviar(TEL, "900 mil")
     assert bot["enviados"][-1].startswith("Listo, anoté un ingreso de $900.000")

@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import re
-from typing import Any, Sequence
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.entidades import entidad_de_texto
 from app.core.reglas_texto_wpp import _sin_cursiva
 from app.models.conversacion_wpp import ConversacionWpp
+from app.models.respuesta_cobro import RespuestaCobro
 from app.routers.whatsapp import deudas_wpp
 from app.routers.whatsapp.cobros_acciones_wpp import (
     ejecutar_arranca_cobro,
@@ -31,13 +32,17 @@ from app.routers.whatsapp.cobros_avisos_wpp import (
     INTENT_COBRO,
     INTENT_PREGUNTA_COBRO,
 )
+from app.routers.whatsapp.cobros_cual_wpp import preguntar_cual, responder_cual
 from app.routers.whatsapp.cobros_flujos_wpp import (
     TEXTO_CON_ESE_NO,
     TEXTO_DEJO_COMO_ESTABA,
     TEXTO_NO_ANOTO,
     TEXTO_NUMERO_FUERA,
     a_verbo_pasado,
+    cancelar,
+    cerrar_y_seguir,
     cuando_para_frase,
+    elegir_en_lista,
     espera_ese_cobro,
     estado_cobro,
     finalizar_varios,
@@ -64,6 +69,7 @@ from app.routers.whatsapp.cobros_texto_wpp import (
     leer_cobro,
     leer_dos_formas,
     leer_forma,
+    leer_monto_dudoso,
     leer_monto_suelto,
     leer_respuesta_ya_cobraste,
     lugar_dicho,
@@ -80,7 +86,10 @@ from app.routers.whatsapp.resolvers_cascada import (
 )
 from app.schemas.cobros import CobrosFormaRequest
 from app.services import cobros_persona_service, preguntas_cobro_service
+from app.services.cobros_persona_lista_service import puede_arrancar
+from app.services.dashboard_service import sigue_al_cobro
 from app.services.evento_service import emitir_evento_actualizacion
+from app.services.respuestas_cobro_service import leer_clave
 from app.services.wpp_interactivos import SI_NO
 from app.utils.fecha import hoy_argentina
 from app.utils.formato import formatear_monto
@@ -227,37 +236,6 @@ def manejar_cobros(ctx: ContextoMensaje) -> bool:
 # ---------------------------------------------------------------- respuestas pendientes
 
 
-def _elegir_en_lista(
-    texto: str, etiquetas: Sequence[str], extras_ultima: tuple[str, ...]
-) -> int | str | None:
-    n_tot = len(etiquetas) + 1
-    if re.fullmatch(r"\d{1,2}", texto):
-        num = int(texto)
-        if not 1 <= num <= n_tot:
-            return "fuera"
-        return "ultima" if num == n_tot else num - 1
-
-    norm = normalizar_texto(texto).strip(" .!?¡¿,")
-    if norm in extras_ultima:
-        return "ultima"
-
-    ord_map = {
-        "el primero": 0, "primero": 0, "la primera": 0, "primera": 0,
-        "el segundo": 1, "segundo": 1, "la segunda": 1, "segunda": 1,
-        "el tercero": 2, "tercero": 2, "la tercera": 2, "tercera": 2,
-    }
-    for idx, et in enumerate(etiquetas):
-        if norm in (normalizar_texto(et), normalizar_texto(et.split(",")[0])):
-            return idx
-    if norm in ord_map:
-        # "El segundo" nombra al segundo cobro: si no está en la lista, no puede arrancar el mes
-        if any(et in ("El primero", "El segundo", "El tercero") for et in etiquetas):
-            return "no_puede"
-        if ord_map[norm] < len(etiquetas):
-            return ord_map[norm]
-    return None
-
-
 def _otro_lugar(ctx: ContextoMensaje, texto: str, hoy: date) -> bool:
     """True si el monto nombra algo que no es una cuenta ("5000 en el chino"): no es un cobro."""
     lugar = lugar_dicho(texto, hoy)
@@ -267,16 +245,47 @@ def _otro_lugar(ctx: ContextoMensaje, texto: str, hoy: date) -> bool:
     return _buscar_billetera_en_texto(lugar, cuentas, excluir_efectivo=False) is None
 
 
-def _cerrar_y_seguir(ctx: ContextoMensaje, conv: ConversacionWpp) -> bool:
-    conv.slot_filling_activo = False
-    ctx.db.commit()
-    return False
+def _moneda_de_pregunta(db: Session, preg_id: UUID | None) -> str:
+    """Moneda del cobro de la pregunta pendiente, o ARS si no se puede leer."""
+    if preg_id is None:
+        return "ARS"
+    fila = db.get(RespuestaCobro, preg_id)
+    leida = leer_clave(fila.clave) if fila is not None and fila.clave else None
+    return leida[0] if leida is not None else "ARS"
 
 
-def _cancelar(ctx: ContextoMensaje, conv: ConversacionWpp, mensaje: str) -> bool:
-    conv.slot_filling_activo = False
-    conv.accion_ejecutada = "cancelada"
-    _guardar(ctx, mensaje, None)
+def _confirmar_si_dudoso(
+    ctx: ContextoMensaje,
+    texto: str,
+    hoy: date,
+    *,
+    parte: bool,
+    concepto: str | None,
+    fecha_prev: date | None,
+    preg_id: UUID | None,
+) -> bool:
+    """Si el monto es un número pelado dudoso, pide confirmación y devuelve True."""
+    dudoso = leer_monto_dudoso(texto, hoy)
+    if dudoso is None:
+        return False
+    val, mon_dicha, f_dud = dudoso
+    mon = mon_dicha or _moneda_de_pregunta(ctx.db, preg_id)
+    if mon == "USD" and val >= Decimal("1000"):
+        return False
+    fecha_eff = f_dud or fecha_prev
+    m_fmt = formatear_monto(val, moneda_enum(mon), con_decimales=False)
+    est = estado_cobro(
+        "confirmar_monto",
+        monto=str(val),
+        moneda=mon,
+        fecha=fecha_eff.isoformat() if fecha_eff is not None else None,
+        parte=parte,
+        concepto=concepto,
+        pregunta_id=str(preg_id) if preg_id is not None else None,
+        texto=texto,
+        texto_monto=None,
+    )
+    _guardar(ctx, f"¿Anoto que cobraste {m_fmt}?", est)
     return True
 
 
@@ -288,7 +297,7 @@ def _falta_el_monto(
     if not es_dia and not es_monto_corto(texto, hoy, cifras=2):
         return False
     if estado.get("reintentos"):
-        return _cancelar(ctx, conv, TEXTO_NO_ANOTO)
+        return cancelar(ctx, conv, TEXTO_NO_ANOTO)
     conv.slot_filling_activo = False
     conv.accion_ejecutada = "respondida"
     nuevo = {**estado, "reintentos": 1}
@@ -306,7 +315,7 @@ def _responder_paso_forma_n(
     formas = [forma_de_dict(d) for d in estado.get("formas") or []]
 
     if _es_cancelacion(texto):
-        return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+        return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
 
     if paso == "forma_1":
         dos = leer_dos_formas(texto)
@@ -341,7 +350,7 @@ def _responder_paso_forma_n(
                 est,
             )
             return True
-        return _cerrar_y_seguir(ctx, conv)
+        return cerrar_y_seguir(ctx, conv)
 
     formas.append(leida)
     conv.slot_filling_activo = False
@@ -375,7 +384,7 @@ def _responder_ya_cobraste(
     resp = leer_respuesta_ya_cobraste(texto, hoy)
     # Un número suelto de una o dos cifras o un monto con otro destino no contestan el aviso
     if resp is None or re.fullmatch(r"\d{1,2}", texto) or _otro_lugar(ctx, texto, hoy):
-        return _cerrar_y_seguir(ctx, conv)
+        return cerrar_y_seguir(ctx, conv)
 
     pid_raw = estado.get("pregunta_id")
     preg_id = UUID(pid_raw) if pid_raw else None
@@ -385,17 +394,28 @@ def _responder_ya_cobraste(
         and resp.concepto in _CONCEPTOS_DUDOSOS
         and not (preg_id and espera_ese_cobro(ctx, preg_id, resp.concepto, hoy))
     ):
-        return _cerrar_y_seguir(ctx, conv)
+        return cerrar_y_seguir(ctx, conv)
     conv.slot_filling_activo = False
     conv.accion_ejecutada = "respondida"
 
     if resp.accion in ("si", "parte"):
         es_parte = resp.accion == "parte"
+        if _confirmar_si_dudoso(
+            ctx, texto, hoy,
+            parte=es_parte, concepto=resp.concepto, fecha_prev=resp.fecha, preg_id=preg_id,
+        ):
+            return True
         if resp.monto is not None:
+            resp_str = "una_parte" if es_parte else "si"
+            if resp.concepto is None and preg_id is not None:
+                if preguntar_cual(
+                    ctx, resp.monto, resp.moneda, resp.fecha, resp_str, texto, hoy,
+                    preg_id=preg_id, texto_monto=resp.texto_monto,
+                ):
+                    return True
             ctx.db.commit()
             return registrar_cobro(
-                ctx, resp.monto, resp.moneda, resp.fecha,
-                "una_parte" if es_parte else "si",
+                ctx, resp.monto, resp.moneda, resp.fecha, resp_str,
                 resp.concepto, texto, hoy=hoy, preg_id=preg_id, texto_monto=resp.texto_monto,
                 contesta_el_aviso=True,
             )
@@ -426,13 +446,78 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
     if _es_saludo(texto):
         return False
     if _hay_propuesta_mas_nueva(ctx, conv):
-        return _cerrar_y_seguir(ctx, conv)
+        return cerrar_y_seguir(ctx, conv)
 
     hoy = hoy_argentina()
     paso = estado.get("paso")
 
     if paso == "ya_cobraste":
         return _responder_ya_cobraste(ctx, conv, estado, texto, hoy)
+
+    if paso == "cual_cobraste":
+        return responder_cual(ctx, conv, estado, texto, hoy)
+
+    if paso == "confirmar_monto":
+        pid_raw = estado.get("pregunta_id")
+        preg_id = UUID(pid_raw) if pid_raw else None
+        resp_str = "una_parte" if estado.get("parte") else "si"
+        f_est = date.fromisoformat(estado["fecha"]) if estado.get("fecha") else None
+        concepto_est = estado.get("concepto")
+
+        if _es_confirmacion(texto) or texto == "1":
+            conv.slot_filling_activo = False
+            conv.accion_ejecutada = "respondida"
+            val = Decimal(estado["monto"])
+            mon = estado.get("moneda")
+            texto_orig = estado.get("texto") or texto
+            if concepto_est is None and preg_id is not None:
+                if preguntar_cual(
+                    ctx, val, mon, f_est, resp_str, texto_orig, hoy,
+                    preg_id=preg_id, texto_monto=estado.get("texto_monto"),
+                ):
+                    return True
+            ctx.db.commit()
+            return registrar_cobro(
+                ctx, val, mon, f_est, resp_str, concepto_est, texto_orig, hoy=hoy,
+                preg_id=preg_id, texto_monto=estado.get("texto_monto"),
+                contesta_el_aviso=bool(preg_id),
+            )
+
+        sin_no = re.sub(r"(?i)^no[\s,]+", "", texto).strip()
+        suelto = leer_monto_suelto(sin_no, hoy)
+        if suelto is not None and not _otro_lugar(ctx, sin_no, hoy):
+            val_n, mon_n, f_n = suelto
+            mon_eff = mon_n or _moneda_de_pregunta(ctx.db, preg_id)
+            es_dud = (
+                leer_monto_dudoso(sin_no, hoy) is not None
+                and not (mon_eff == "USD" and val_n >= Decimal("1000"))
+            )
+            if not es_dud:
+                conv.slot_filling_activo = False
+                conv.accion_ejecutada = "respondida"
+                conc_n = concepto_dicho(sin_no) or concepto_est
+                f_eff = f_n or f_est
+                if conc_n is None and preg_id is not None:
+                    if preguntar_cual(
+                        ctx, val_n, mon_n, f_eff, resp_str, sin_no, hoy, preg_id=preg_id,
+                    ):
+                        return True
+                ctx.db.commit()
+                return registrar_cobro(
+                    ctx, val_n, mon_n, f_eff, resp_str, conc_n, sin_no, hoy=hoy,
+                    preg_id=preg_id, contesta_el_aviso=bool(preg_id),
+                )
+            # Otro número pelado ("1200"): se vuelve a preguntar con el nuevo
+            conv.slot_filling_activo = False
+            conv.accion_ejecutada = "respondida"
+            return _confirmar_si_dudoso(
+                ctx, sin_no, hoy, parte=bool(estado.get("parte")),
+                concepto=concepto_dicho(sin_no) or concepto_est, fecha_prev=f_est, preg_id=preg_id,
+            )
+
+        if _es_cancelacion(texto) or texto == "2":
+            return cancelar(ctx, conv, TEXTO_NO_ANOTO)
+        return cerrar_y_seguir(ctx, conv)
 
     if paso == "confirmar_forma":
         forma = forma_de_dict(estado["forma"])
@@ -444,7 +529,7 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
                 hoy, conv_id=conv.id,
             )
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+            return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
         otra = leer_forma(re.sub(r"(?i)^no[\s,]+", "", texto).strip(), suelta=True)
         if otra is not None:
             conv.slot_filling_activo = False
@@ -452,22 +537,27 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
             obj_id = estado.get("objetivo_id")
             obj = next((c for c in activos if str(c.id) == obj_id), None) if obj_id else None
             return proponer_forma(ctx, otra, objetivo=obj, sumar=bool(estado.get("sumar")))
-        return _cerrar_y_seguir(ctx, conv)
+        return cerrar_y_seguir(ctx, conv)
 
     if paso == "cual_forma":
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+            return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
         etiquetas, opciones = estado.get("etiquetas") or [], estado.get("opciones") or []
-        elec = _elegir_en_lista(texto, etiquetas, ("es otro cobro", "otro cobro", "otro", "nuevo"))
+        elec = elegir_en_lista(texto, etiquetas, ("es otro cobro", "otro cobro", "otro", "nuevo"))
         if elec == "fuera":
             conv.slot_filling_activo = False
             _guardar(ctx, TEXTO_NUMERO_FUERA.format(n=len(etiquetas) + 1), estado)
             return True
         if elec is None:
-            return _cerrar_y_seguir(ctx, conv)
+            return cerrar_y_seguir(ctx, conv)
         conv.slot_filling_activo = False
         conv.accion_ejecutada = "respondida"
         forma = forma_de_dict(estado["forma"])
+        if elec != "ultima" and not puede_arrancar(forma.forma) and sigue_al_cobro(ctx.usuario):
+            activos = cobros_persona_service.obtener_cobros(ctx.db, ctx.usuario, hoy=hoy).cobros
+            obj = next((c for c in activos if str(c.id) == opciones[elec]), None)
+            if obj is not None and obj.arranca_mes:
+                return proponer_forma(ctx, forma, objetivo=obj, sumar=False)
         return guardar_una_forma(
             ctx, forma, None if elec == "ultima" else opciones[elec],
             elec == "ultima", hoy, conv_id=conv.id,
@@ -478,9 +568,9 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
 
     if paso == "con_cual":
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+            return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
         etiquetas, candidatos = estado.get("etiquetas") or [], estado.get("candidatos") or []
-        elec = _elegir_en_lista(
+        elec = elegir_en_lista(
             texto, etiquetas, ("siempre", "ninguno", "el mismo dia", "siempre el mismo dia"),
         )
         if elec in ("fuera", "no_puede"):
@@ -489,7 +579,7 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
             _guardar(ctx, aviso.format(n=len(etiquetas) + 1), estado)
             return True
         if elec is None:
-            return _cerrar_y_seguir(ctx, conv)
+            return cerrar_y_seguir(ctx, conv)
         formas = [forma_de_dict(d) for d in estado.get("formas") or []]
         arr_idx = None if elec == "ultima" else candidatos[elec]
         conv.slot_filling_activo = False
@@ -513,7 +603,7 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
     if paso == "monto":
         norm_m = normalizar_texto(texto).strip(" .!?¡¿,")
         if _es_cancelacion(texto) or re.fullmatch(_NO_SE_MONTO, norm_m):
-            return _cancelar(ctx, conv, TEXTO_NO_ANOTO)
+            return cancelar(ctx, conv, TEXTO_NO_ANOTO)
         pid_raw = estado.get("pregunta_id")
         if norm_m in _TODAVIA_NO_SUELTO:
             conv.slot_filling_activo = False
@@ -526,27 +616,40 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
             return True
         suelto = leer_monto_suelto(texto, hoy)
         if suelto is None or _otro_lugar(ctx, texto, hoy):
-            return _cerrar_y_seguir(ctx, conv)
+            return cerrar_y_seguir(ctx, conv)
         val, mon, f_m = suelto
         conv.slot_filling_activo = False
         conv.accion_ejecutada = "respondida"
-        ctx.db.commit()
+        preg_id = UUID(pid_raw) if pid_raw else None
+        es_parte = bool(estado.get("parte"))
+        concepto = concepto_dicho(texto) or estado.get("concepto")
         f_est = date.fromisoformat(estado["fecha"]) if estado.get("fecha") else None
+        if _confirmar_si_dudoso(
+            ctx, texto, hoy,
+            parte=es_parte, concepto=concepto, fecha_prev=f_est, preg_id=preg_id,
+        ):
+            return True
+        resp_str = "una_parte" if es_parte else "si"
+        f_eff = f_m or f_est
+        if concepto is None and preg_id is not None:
+            if preguntar_cual(
+                ctx, val, mon, f_eff, resp_str, texto, hoy, preg_id=preg_id,
+            ):
+                return True
+        ctx.db.commit()
         return registrar_cobro(
-            ctx, val, mon, f_m or f_est,
-            "una_parte" if estado.get("parte") else "si",
-            concepto_dicho(texto) or estado.get("concepto"), texto, hoy=hoy,
-            preg_id=UUID(pid_raw) if pid_raw else None, contesta_el_aviso=bool(pid_raw),
+            ctx, val, mon, f_eff, resp_str, concepto, texto, hoy=hoy,
+            preg_id=preg_id, contesta_el_aviso=bool(preg_id),
         )
 
     if paso == "monto_adelanto":
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_NO_ANOTO)
+            return cancelar(ctx, conv, TEXTO_NO_ANOTO)
         if _falta_el_monto(ctx, conv, estado, texto, hoy):
             return True
         suelto = leer_monto_suelto(texto, hoy)
         if suelto is None or _otro_lugar(ctx, texto, hoy):
-            return _cerrar_y_seguir(ctx, conv)
+            return cerrar_y_seguir(ctx, conv)
         val, mon, f_m = suelto
         conv.slot_filling_activo = False
         conv.accion_ejecutada = "respondida"
@@ -576,7 +679,7 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
             if ctx.transcripcion is not None:
                 ctx.transcripcion = ctx.mensaje_texto
             return False
-        return _cerrar_y_seguir(ctx, conv)
+        return cerrar_y_seguir(ctx, conv)
 
     if paso == "confirmar_termino":
         if _es_confirmacion(texto) or texto == "1":
@@ -586,20 +689,20 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
                 ctx, estado["cobro_id"], bool(estado.get("cambio")), hoy, conv_id=conv.id
             )
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
-        return _cerrar_y_seguir(ctx, conv)
+            return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+        return cerrar_y_seguir(ctx, conv)
 
     if paso == "cual_termino":
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+            return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
         etiquetas, opciones = estado.get("etiquetas") or [], estado.get("opciones") or []
-        elec = _elegir_en_lista(texto, etiquetas, ("ninguno", "ninguna"))
+        elec = elegir_en_lista(texto, etiquetas, ("ninguno", "ninguna"))
         if elec == "fuera":
             conv.slot_filling_activo = False
             _guardar(ctx, TEXTO_NUMERO_FUERA.format(n=len(etiquetas) + 1), estado)
             return True
         if elec is None:
-            return _cerrar_y_seguir(ctx, conv)
+            return cerrar_y_seguir(ctx, conv)
         conv.slot_filling_activo = False
         conv.accion_ejecutada = "respondida"
         if elec == "ultima":
@@ -611,9 +714,9 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
 
     if paso == "con_cual_arranca":
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+            return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
         etiquetas, opciones = estado.get("etiquetas") or [], estado.get("opciones") or []
-        elec = _elegir_en_lista(
+        elec = elegir_en_lista(
             texto, etiquetas, ("siempre", "ninguno", "el mismo dia", "siempre el mismo dia"),
         )
         if elec == "fuera":
@@ -621,7 +724,7 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
             _guardar(ctx, TEXTO_NUMERO_FUERA.format(n=len(etiquetas) + 1), estado)
             return True
         if elec is None:
-            return _cerrar_y_seguir(ctx, conv)
+            return cerrar_y_seguir(ctx, conv)
         conv.slot_filling_activo = False
         conv.accion_ejecutada = "respondida"
         if elec == "ultima":
@@ -630,9 +733,9 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
 
     if paso in ("confirmar_arranca_cobro", "confirmar_arranca_siempre", "confirmar_varios"):
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
+            return cancelar(ctx, conv, TEXTO_DEJO_COMO_ESTABA)
         if not (_es_confirmacion(texto) or texto == "1"):
-            return _cerrar_y_seguir(ctx, conv)
+            return cerrar_y_seguir(ctx, conv)
         conv.slot_filling_activo = False
         conv.accion_ejecutada = "respondida"
         if paso == "confirmar_arranca_cobro":
@@ -652,7 +755,7 @@ def manejar_respuesta(ctx: ContextoMensaje) -> bool:
                 ctx.transcripcion = ctx.mensaje_texto
             return False
         if _es_cancelacion(texto):
-            return _cancelar(ctx, conv, TEXTO_NO_ANOTO)
-        return _cerrar_y_seguir(ctx, conv)
+            return cancelar(ctx, conv, TEXTO_NO_ANOTO)
+        return cerrar_y_seguir(ctx, conv)
 
-    return _cerrar_y_seguir(ctx, conv)
+    return cerrar_y_seguir(ctx, conv)

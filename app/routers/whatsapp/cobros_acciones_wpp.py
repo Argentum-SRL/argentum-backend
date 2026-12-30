@@ -37,6 +37,10 @@ from app.services.cobros_esperados_service import cobros_pendientes
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services.fin_de_mes_service import calcular_fin_de_mes
 from app.services.ingreso_habitual_service import obtener_ingreso_habitual
+from app.services.preguntas_cobro_detectar_service import (
+    cargar_contexto,
+    emparejar_item,
+)
 from app.utils.formato import formatear_monto
 
 
@@ -122,7 +126,13 @@ def _responder_cuando_uno(
         ctx.db, ctx.usuario, habitual, hoy, hoy + timedelta(days=62),
         moneda=cobro.moneda, con_estimados=True,
     )
-    pend = next((p for p in pends if p.cobro_id == str(cobro.id)), None)
+    datos = cargar_contexto(ctx.db, ctx.usuario, hoy)
+    pend = None
+    for p in pends:
+        item = emparejar_item(p, cobro.moneda, datos) if datos is not None else None
+        if p.cobro_id == str(cobro.id) or (item is not None and str(item.id) == str(cobro.id)):
+            pend = p
+            break
     if pend is None:
         texto = _texto_forma(cobro)
     elif pend.parcial and pend.fecha < hoy:
