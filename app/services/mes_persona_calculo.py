@@ -355,8 +355,13 @@ def inicios_reactivacion(
     siguiente: Callable[[date], date],
     hoy: date,
     esperas: Sequence[EsperaTurno] = (),
+    siguiente_viejo: Callable[[date], date] | None = None,
 ) -> list[Inicio]:
-    """Arma las filas al reactivar 'cobro': meses intermedios en 'siempre' y el actual."""
+    """Arma las filas al reactivar 'cobro': meses intermedios y el actual.
+
+    Con `siguiente_viejo` usa el día anterior y origen 'persona' en los meses intermedios
+    para que no se muevan en revisiones futuras; sin él se comporta igual que hoy.
+    """
     calculados = calcular_inicios(
         ultima_fecha, (), arranque, siguiente, hoy, esperas=esperas
     )
@@ -365,11 +370,13 @@ def inicios_reactivacion(
     nueva = calculados[-1]
     salida: list[Inicio] = []
     tope = nueva.fecha - timedelta(days=MIN_DIAS_MES)
+    sig_intermedios = siguiente_viejo if siguiente_viejo is not None else siguiente
+    origen_intermedios = "persona" if siguiente_viejo is not None else "siempre"
     cursor = ultima_fecha
-    fecha_s = siguiente(cursor + timedelta(days=MIN_DIAS_MES))
+    fecha_s = sig_intermedios(cursor + timedelta(days=MIN_DIAS_MES))
     while fecha_s <= tope:
-        salida.append(Inicio(fecha=fecha_s, origen="siempre"))
+        salida.append(Inicio(fecha=fecha_s, origen=origen_intermedios))
         cursor = fecha_s
-        fecha_s = siguiente(cursor + timedelta(days=MIN_DIAS_MES))
+        fecha_s = sig_intermedios(cursor + timedelta(days=MIN_DIAS_MES))
     salida.append(nueva)
     return salida

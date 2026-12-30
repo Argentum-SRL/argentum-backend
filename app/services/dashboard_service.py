@@ -5,6 +5,7 @@ import calendar
 import logging
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -16,7 +17,7 @@ from sqlalchemy.orm.exc import DetachedInstanceError
 
 from app.core.config import settings
 from app.utils.fecha import hoy_argentina
-from app.models.usuario import Usuario, CicloTipo, Moneda
+from app.models.usuario import Usuario, CicloAjusteDireccion, CicloTipo, Moneda
 from app.models.billetera import Billetera, EstadoBilletera
 from app.models.contenedor import Contenedor
 from app.models.transaccion import Transaccion
@@ -227,6 +228,27 @@ def _fin_mientras_espera(usuario: Usuario, comienzo: date, hoy_real: date) -> da
     return comienzo - timedelta(days=1)
 
 
+def _ciclo_anterior_de(usuario: Usuario) -> Any:
+    """Devuelve un objeto liviano con el ciclo guardado en `ciclo_anterior`, o `usuario`."""
+    raw = getattr(usuario, "ciclo_anterior", None)
+    if not raw or not isinstance(raw, str):
+        return usuario
+    partes = raw.split("|")
+    if len(partes) != 3 or not partes[0] or not partes[1]:
+        return usuario
+    try:
+        tipo = CicloTipo(partes[0])
+        ajuste = CicloAjusteDireccion(partes[2]) if partes[2] else None
+    except ValueError:
+        # Se ignora: si el formato guardado no es válido, se usa el ciclo actual.
+        return usuario
+    return SimpleNamespace(
+        ciclo_tipo=tipo,
+        ciclo_valor=partes[1],
+        ciclo_ajuste_direccion=ajuste,
+    )
+
+
 def get_ciclo_fechas(usuario: Usuario, hoy: date) -> tuple[date, date]:
     """Calcula fecha_inicio y fecha_fin del ciclo al que pertenece `hoy`."""
     filas = _filas_de_mes(usuario)
@@ -235,14 +257,15 @@ def get_ciclo_fechas(usuario: Usuario, hoy: date) -> tuple[date, date]:
 
     f0 = filas[0]
     if hoy < f0:
-        ultimo_ini, _ = get_ciclo_de_siempre(usuario, f0 - timedelta(days=1))
+        ref_ant = _ciclo_anterior_de(usuario)
+        ultimo_ini, _ = get_ciclo_de_siempre(ref_ant, f0 - timedelta(days=1))
         if (f0 - ultimo_ini).days < MIN_DIAS_MES:
-            corte_ini, _ = get_ciclo_de_siempre(usuario, ultimo_ini - timedelta(days=1))
+            corte_ini, _ = get_ciclo_de_siempre(ref_ant, ultimo_ini - timedelta(days=1))
         else:
             corte_ini = ultimo_ini
         if hoy >= corte_ini:
             return corte_ini, f0 - timedelta(days=1)
-        return get_ciclo_de_siempre(usuario, hoy)
+        return get_ciclo_de_siempre(ref_ant, hoy)
 
     idx = bisect_right(filas, hoy) - 1
     if idx < len(filas) - 1:

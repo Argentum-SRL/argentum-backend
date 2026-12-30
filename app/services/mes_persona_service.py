@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any, Callable, Mapping, Sequence
 from uuid import UUID
 
@@ -12,11 +13,12 @@ from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.models.cobro_persona import CobroPersona
 from app.models.inicio_mes import InicioMes
 from app.models.notificacion import Notificacion, TipoNotificacion
 from app.models.subcategoria import Subcategoria
 from app.models.transaccion import TipoTransaccion, Transaccion
-from app.models.usuario import Usuario
+from app.models.usuario import CicloAjusteDireccion, CicloTipo, Usuario
 from app.services.cobros_aprender_service import ParFuente, a_utc
 from app.services.cobros_aprendidos_service import (
     ReglaCobro,
@@ -46,6 +48,7 @@ from app.services.cobros_persona_lista_service import (
     armar_items,
 )
 from app.services.cobros_reparto_service import Reparto
+from app.services.cobros_textos_service import dia_de_siempre
 from app.services.dashboard_service import (
     MIN_DIAS_MES,
     esperando_cobro,
@@ -542,6 +545,8 @@ def _revisar_bloqueado(
     ref_hoy: date,
     cambio_de_cobro: bool,
     reactivando: bool,
+    siguiente_viejo: Callable[[date], date] | None = None,
+    cambio_de_dia: bool = False,
 ) -> bool:
     """Núcleo de revisar con el usuario ya bloqueado y refrescado."""
     filas = _cargar_inicios_usuario(db, usuario.id)
@@ -558,6 +563,10 @@ def _revisar_bloqueado(
     ciclo_siempre = lambda d: get_ciclo_de_siempre(usuario, d)
     fecha_ultima = filas[-1].fecha if filas else None
 
+    if cambio_de_dia and len(filas) >= 2 and filas[-2].origen == "siempre":
+        # Si cambió el día de siempre, el mes cerrado anterior queda fijo y no se mueve.
+        filas[-2].origen = "persona"
+
     if not filas:
         base_act = ciclo_siempre(ref_hoy - timedelta(days=_DIAS_ACTIVACION))[0]
         calculados = calcular_inicios(
@@ -572,8 +581,16 @@ def _revisar_bloqueado(
         deseados: list[Inicio] = [elegido]
     elif reactivando:
         deseados = inicios_reactivacion(
-            filas[-1].fecha, arranque, siguiente, ref_hoy, esperas=esperas
+            filas[-1].fecha,
+            arranque,
+            siguiente,
+            ref_hoy,
+            esperas=esperas,
+            siguiente_viejo=siguiente_viejo,
         )
+        if cambio_de_dia and len(deseados) == 1 and filas[-1].origen == "siempre":
+            # Al agregar solo el mes en curso, la fila previa pasa a ser la anteúltima cerrada.
+            filas[-1].origen = "persona"
         cola_actual = ()
     elif cambio_de_cobro:
         if len(filas) >= 2:
@@ -634,7 +651,7 @@ def _revisar_bloqueado(
     if _correr_adelantos_cb is not None:
         _correr_adelantos_cb(db, usuario, ref_hoy, entro_el_cobro)
 
-    if cambio or esperando_cobro(usuario):
+    if cambio or cambio_de_dia or esperando_cobro(usuario):
         from app.services import presupuesto_mes_service
 
         presupuesto_mes_service.acomodar_periodos(db, usuario, ref_hoy)
@@ -649,6 +666,8 @@ def revisar(
     commit: bool = True,
     cambio_de_cobro: bool = False,
     reactivando: bool = False,
+    siguiente_viejo: Callable[[date], date] | None = None,
+    cambio_de_dia: bool = False,
 ) -> bool:
     """Recalcula y actualiza inicios_mes si el usuario sigue al cobro. Devuelve si cambió."""
     if not sigue_al_cobro(usuario):
@@ -660,7 +679,15 @@ def revisar(
     if not sigue_al_cobro(usuario):
         return False
 
-    cambio = _revisar_bloqueado(db, usuario, ref_hoy, cambio_de_cobro, reactivando)
+    cambio = _revisar_bloqueado(
+        db,
+        usuario,
+        ref_hoy,
+        cambio_de_cobro,
+        reactivando,
+        siguiente_viejo=siguiente_viejo,
+        cambio_de_dia=cambio_de_dia,
+    )
     if commit:
         db.commit()
     else:
@@ -695,6 +722,77 @@ def revisar_todos(db: Session, hoy: date | None = None) -> int:
     return cambiados
 
 
+def _normalizar_ciclo(
+    tipo: CicloTipo | str | None,
+    valor: str | None,
+    ajuste: CicloAjusteDireccion | str | None,
+) -> tuple[CicloTipo | None, str | None, CicloAjusteDireccion | None]:
+    """Normaliza los tres campos del día de siempre a enums del modelo."""
+    t = (
+        tipo
+        if isinstance(tipo, CicloTipo)
+        else (CicloTipo(str(tipo)) if tipo else None)
+    )
+    v = str(valor) if valor is not None and str(valor) != "" else None
+    a = (
+        ajuste
+        if isinstance(ajuste, CicloAjusteDireccion)
+        else (CicloAjusteDireccion(str(ajuste)) if ajuste else None)
+    )
+    return t, v, a
+
+
+def _serializar_ciclo(
+    tipo: CicloTipo,
+    valor: str,
+    ajuste: CicloAjusteDireccion | None,
+) -> str:
+    """Formatea el ciclo como 'tipo|valor|ajuste' (ajuste vacío si no hay)."""
+    ajuste_txt = ajuste.value if ajuste is not None else ""
+    return f"{tipo.value}|{valor}|{ajuste_txt}"
+
+
+def _actualizar_dia_desde_cobro(
+    db: Session,
+    usuario: Usuario,
+    fila_arranca: CobroPersona,
+) -> tuple[bool, Callable[[date], date] | None]:
+    """Guarda en la persona el día del cobro elegido si cambió; conserva ciclo_anterior."""
+    tipo_antes, valor_antes, ajuste_antes = _normalizar_ciclo(
+        usuario.ciclo_tipo,
+        usuario.ciclo_valor,
+        usuario.ciclo_ajuste_direccion,
+    )
+    tipo_txt, valor_txt, ajuste_txt = dia_de_siempre(fila_arranca)
+    nuevo_tipo, nuevo_valor, nuevo_ajuste = _normalizar_ciclo(
+        tipo_txt, valor_txt, ajuste_txt
+    )
+    if (nuevo_tipo, nuevo_valor, nuevo_ajuste) == (
+        tipo_antes,
+        valor_antes,
+        ajuste_antes,
+    ):
+        return False, None
+
+    # Guardar ciclo_anterior solo si está vacío y la persona ya tenía día configurado.
+    if not usuario.ciclo_anterior and tipo_antes is not None and valor_antes is not None:
+        usuario.ciclo_anterior = _serializar_ciclo(
+            tipo_antes, valor_antes, ajuste_antes
+        )
+
+    usuario.ciclo_tipo = nuevo_tipo
+    usuario.ciclo_valor = nuevo_valor
+    usuario.ciclo_ajuste_direccion = nuevo_ajuste
+    db.flush()
+
+    ref_viejo = SimpleNamespace(
+        ciclo_tipo=tipo_antes,
+        ciclo_valor=valor_antes,
+        ciclo_ajuste_direccion=ajuste_antes,
+    )
+    return True, (lambda d: siguiente_de_siempre(ref_viejo, d))
+
+
 def cambio_de_modo(
     db: Session,
     usuario: Usuario,
@@ -712,6 +810,17 @@ def cambio_de_modo(
     modo_ahora = getattr(usuario, "mes_modo", "fijo")
 
     if modo_prev == "fijo" and modo_ahora == "cobro":
+        filas_cobro = cargar_filas_usuario(db, usuario.id)
+        fila_arranca = next(
+            (f for f in filas_cobro if f.arranca_mes and f.estado == "activo"),
+            None,
+        )
+        cambio_dia = False
+        sig_viejo: Callable[[date], date] | None = None
+        if fila_arranca is not None:
+            cambio_dia, sig_viejo = _actualizar_dia_desde_cobro(
+                db, usuario, fila_arranca
+            )
         tiene_filas = bool(_cargar_inicios_usuario(db, usuario.id))
         return revisar(
             db,
@@ -720,18 +829,32 @@ def cambio_de_modo(
             commit=commit,
             cambio_de_cobro=False,
             reactivando=tiene_filas,
+            siguiente_viejo=sig_viejo if tiene_filas else None,
+            cambio_de_dia=cambio_dia,
         )
 
     if modo_prev == "cobro" and modo_ahora == "cobro":
         filas_cobro = cargar_filas_usuario(db, usuario.id)
         arrancaba_ahora = arranque_elegido(filas_cobro)
+        cambio_arranque = arrancaba_ahora != arrancaba_antes
+        cambio_dia = False
+        if cambio_arranque:
+            fila_arranca = next(
+                (f for f in filas_cobro if f.arranca_mes and f.estado == "activo"),
+                None,
+            )
+            if fila_arranca is not None:
+                cambio_dia, _ = _actualizar_dia_desde_cobro(
+                    db, usuario, fila_arranca
+                )
         return revisar(
             db,
             usuario,
             hoy=ref_hoy,
             commit=commit,
-            cambio_de_cobro=(arrancaba_ahora != arrancaba_antes),
+            cambio_de_cobro=cambio_arranque,
             reactivando=False,
+            cambio_de_dia=cambio_dia,
         )
 
     if modo_prev == "cobro" and modo_ahora == "fijo":

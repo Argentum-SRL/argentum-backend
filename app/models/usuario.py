@@ -129,6 +129,7 @@ class Usuario(Base):
         nullable=True,
         default=None,
     )
+    ciclo_anterior: Mapped[str | None] = mapped_column(String(80), nullable=True)
     mes_modo: Mapped[str] = mapped_column(
         String(10), nullable=False, default="fijo", server_default="fijo"
     )

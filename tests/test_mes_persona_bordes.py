@@ -202,6 +202,8 @@ def test_esperando_mucho_no_suma_dos_cobros(db, monkeypatch):  # noqa: F811
     cobros = [(date(2026, m, 5), MILLON) for m in range(8, 12)]
     rango = CobroDichoIn(forma="mes", desde_dia=1, hasta_dia=10, arranca_mes=True)
     caso = Caso(db, monkeypatch, date(2026, 11, 20), cobros, [rango], siempre="1")
+    caso.p.u.ciclo_valor = "1"  # el día de siempre no coincide con el cobro
+    db.commit()
     for dia in range(1, 18):
         hoy = date(2026, 12, dia)
         assert caso.dia(hoy) == (date(2026, 11, 5), hoy)

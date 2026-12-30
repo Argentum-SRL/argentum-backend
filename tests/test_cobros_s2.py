@@ -180,7 +180,7 @@ def test_un_cobro_con_fecha_dicha_espera_estimado_y_sin_decir_nada_cero(db, monk
         p_con.u,
         CobrosFormaRequest(
             cobros=[CobroDichoIn(forma="mes", regla="5")],
-            mes="cuando_cobro",
+            mes="siempre",
         ),
         hoy=hoy,
     )
@@ -225,7 +225,7 @@ def test_rango_uno_a_diez_pendiente_tolerancia_y_cobros_ars(db, monkeypatch):  #
         p.u,
         CobrosFormaRequest(
             cobros=[CobroDichoIn(forma="mes", desde_dia=1, hasta_dia=10)],
-            mes="cuando_cobro",
+            mes="siempre",
         ),
         hoy=date(2026, 12, 2),
     )
