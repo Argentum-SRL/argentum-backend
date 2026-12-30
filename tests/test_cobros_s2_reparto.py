@@ -150,6 +150,8 @@ def test_caso1_ingreso_eventual_grande_no_tapa_el_sueldo(
         ),
         hoy=hoy,
     )
+    p.u.ciclo_valor = "1"  # el día de siempre no coincide con el cobro
+    db.commit()
     assert p.fin_de_mes(hoy).ingreso_esperado == D("500000")
     assert len(resp.cobros) == 1
     assert resp.cobros[0].arranca_mes is True
@@ -169,7 +171,7 @@ def test_caso1_un_solo_sueldo_y_bono_unico_espera_sueldo(db, monkeypatch):  # no
         p.u,
         CobrosFormaRequest(
             cobros=[CobroDichoIn(forma="mes", regla="5")],
-            mes="cuando_cobro",
+            mes="siempre",
         ),
         hoy=hoy,
     )
@@ -229,7 +231,7 @@ def test_caso2b_terminado_y_trabajo_nuevo_por_put(db, monkeypatch, dia_nuevo):  
         p.u,
         CobrosFormaRequest(
             cobros=[CobroDichoIn(nombre="Nuevo", forma="mes", regla=str(dia_nuevo))],
-            mes="cuando_cobro",
+            mes="siempre",
         ),
         hoy=hoy,
     )
@@ -577,7 +579,7 @@ def test_casoA_quincena_dicha_un_solo_cobro_y_espera_un_millon(db, monkeypatch):
         p.u,
         CobrosFormaRequest(
             cobros=[CobroDichoIn(forma="quincena", desde_dia=5, hasta_dia=20)],
-            mes="cuando_cobro",
+            mes="siempre",
         ),
         hoy=hoy,
     )
@@ -711,6 +713,8 @@ def test_casoD_juntos_terminados_vuelven_juntos_y_arranca_en_parte_va_al_princip
 
     hoy_ene = date(2027, 1, 3)
     fijar_hoy(monkeypatch, hoy_ene)
+    p.u.ciclo_valor = "1"  # el día de siempre no coincide con el cobro
+    db.commit()
     assert p.fin_de_mes(hoy_ene).ingreso_esperado == D("1000000")
 
 
@@ -914,6 +918,8 @@ def test_trabajo_nuevo_sin_cargar_se_espera_y_se_ve(db, monkeypatch, dia, texto)
     )
     assert [(c.nombre, c.texto, c.arranca_mes) for c in resp.cobros] == [("Nuevo", texto, True)]
     assert len(resp.terminados) == 1
+    p.u.ciclo_valor = "1"  # el día de siempre no coincide con el cobro
+    db.commit()
     assert p.fin_de_mes(hoy_mar).ingreso_esperado == D("1600000")
 
 

@@ -259,6 +259,8 @@ def test_c_cambiar_cobro_que_arranca_por_uno_que_no_puede(
     _guardar_cobros(
         db, u, dict(nombre="Sueldo", forma="mes", regla="5"), mes="cuando_cobro"
     )
+    antes = _mes(db, u)
+    assert antes == ("cobro", CicloTipo.DIA_FIJO, "5")  # al elegirlo quedó el día del cobro
 
     _enviar(TEL, dicho)
     esperado = (
@@ -280,7 +282,7 @@ def test_c_cambiar_cobro_que_arranca_por_uno_que_no_puede(
         assert not cobros[0].arranca_mes
     else:
         assert bot["enviados"][-1] == "Listo, lo dejo como estaba."
-        assert _mes(db, u) == ("cobro", CicloTipo.DIA_FIJO, "15")
+        assert _mes(db, u) == antes
         cobros = cobros_persona_service.obtener_cobros(db, u, hoy=HOY).cobros
         assert cobros[0].forma == "mes" and cobros[0].regla == "5"
         assert cobros[0].arranca_mes

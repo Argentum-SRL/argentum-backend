@@ -899,7 +899,7 @@ def test_cs10_migracion_absorbido_upgrade_y_downgrade():
         "script_location", str(ini_path.parent / "alembic")
     )
     script = ScriptDirectory.from_config(alembic_cfg)
-    assert script.get_heads() == ["d7f9b1c3e5a8"]
+    assert script.get_heads() == ["e8a0c2d4f6b9"]
 
     rev = script.get_revision("b8d0f2a4c6e1")
     assert rev is not None

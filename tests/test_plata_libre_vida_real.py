@@ -327,7 +327,8 @@ def test_textos_con_un_cobro_en_fecha_no_cambian(db):  # noqa: F811
     t, msj = _textos(r)
     assert t["subtitulo"] == "Es con lo que llegarías al 31/12, contando tu cobro del 20/12."
     assert "Suma tu cobro habitual del 20/12: +$1.000.000." in t["filas"][0]["notas"]
-    assert t["linea_cobro"].startswith("Hasta tu cobro del 20/12 te quedan ")
+    # Sin nada que pagar antes del 20/12 sale igual al libre de hoy: la tarjeta no lo repite (S6)
+    assert t["linea_cobro"] is None
     assert "Hasta tu cobro del 20/12 te quedan " in msj
 
 

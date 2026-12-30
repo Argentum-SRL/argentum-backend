@@ -289,7 +289,8 @@ def test_4_arrancar_al_cobrar_pide_un_si(db, bot, monkeypatch, pedido, respuesta
     assert armar_interactivo(texto) is not None
     assert _mes(db, u) == antes
     _enviar(TEL, respuesta)
-    assert _mes(db, u) == (queda, *antes[1:])
+    # Con el sí queda también el día del cobro, como en el alta (S6)
+    assert _mes(db, u) == (("cobro", CicloTipo.DIA_FIJO, "5") if queda == "cobro" else antes)
     if respuesta == "sí":
         assert bot["enviados"][-1] == "Listo, tu mes arranca cuando cobrás."
     if respuesta == "no":
