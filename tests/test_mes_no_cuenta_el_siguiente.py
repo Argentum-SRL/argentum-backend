@@ -263,6 +263,23 @@ def test_el_aviso_te_faltan_cuenta_el_sueldo_el_dia_que_entra(db, monkeypatch, m
     assert aviso_fin_de_mes_service.avisos_que_corresponden(r, (moneda,), frozenset({moneda})) == []
 
 
+def test_si_el_mes_termina_mucho_despues_el_cobro_se_cuenta(db, monkeypatch):  # noqa: F811
+    """El día guardado no es el del cobro: el mes sigue hasta el 31 y el sueldo del 8 entra antes de ese fin."""
+    p, _ = _vivir(db, monkeypatch, _del_mes([8] * 11), hasta=date(2027, 1, 20), cada=30)
+    p.u.ciclo_tipo, p.u.ciclo_valor = "dia_fijo", "1"
+    db.commit()
+    r = p.fin_de_mes(date(2027, 1, 20))
+    assert (r.fin_ciclo, r.ingreso_esperado) == (date(2027, 1, 31), CERO)
+    hoy = date(2027, 2, 9)
+    fijar_hoy(monkeypatch, hoy)
+    p.cobra((date(2027, 2, 8), MILLON))
+    mes_persona_service.revisar(db, p.u, hoy=hoy)
+    p.u.ciclo_tipo, p.u.ciclo_valor = "dia_fijo", "20"
+    db.commit()
+    r = p.fin_de_mes(hoy)
+    assert (r.fin_ciclo, r.ingreso_esperado) == (date(2027, 3, 19), MILLON)
+
+
 def test_mes_fijo_no_cambia(db, monkeypatch):  # noqa: F811
     hoy = date(2027, 2, 15)
     fijar_hoy(monkeypatch, hoy)

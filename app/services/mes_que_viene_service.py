@@ -83,7 +83,8 @@ def cobro_que_abre(
         if esperado is not None:
             base = max(base, esperado)
     toca = _primer_turno(arranque, base + timedelta(days=MIN_DIAS_MES))
-    if toca is None:
+    if toca is None or (fin - toca).days > DIAS_MARGEN_TURNO:
+        # Si el mes termina mucho después de ese cobro, es plata que entra antes del fin: se cuenta.
         return None
 
     if not arranque.pares:
