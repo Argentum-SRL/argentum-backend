@@ -107,14 +107,14 @@ def test_todavia_no_y_no_entra_nunca_se_espera_uno_solo_y_se_vuelve_a_preguntar(
 
 
 def test_el_mes_se_cierra_a_los_45_dias(db, monkeypatch):  # noqa: F811
-    """El mes espera hasta el 19/1 (5/12 más 45 días) y después arranca el día de siempre."""
+    """El mes espera hasta el 19/1 (5/12 más 45 días) y después arranca el día del cobro."""
     p = _persona(db, monkeypatch)
     _dice(
         db, p, date(2026, 11, 6),
         CobroDichoIn(forma="mes", regla="5", arranca_mes=True), mes="cuando_cobro",
     )
     _contesta(db, monkeypatch, p, date(2026, 12, 8), "todavia_no")
-    for hoy, comienzo in ((date(2027, 1, 19), date(2026, 11, 5)), (date(2027, 1, 20), date(2027, 1, 1))):
+    for hoy, comienzo in ((date(2027, 1, 19), date(2026, 11, 5)), (date(2027, 1, 20), date(2027, 1, 5))):
         fijar_hoy(monkeypatch, hoy)
         mes_persona_service.revisar(db, p.u, hoy=hoy)
         assert get_ciclo_fechas(p.u, hoy)[0] == comienzo

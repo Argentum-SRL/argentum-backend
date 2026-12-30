@@ -93,6 +93,7 @@ class CobroEsperado:
     despues: int | None = field(default=None, compare=False)
     plata_desde: date | None = field(default=None, compare=False)
     parcial: bool = field(default=False, compare=False)
+    rango_dias: tuple[int, int] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)

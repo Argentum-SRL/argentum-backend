@@ -10,10 +10,13 @@ from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.schemas.cobros import (
+    CobroDichoIn,
     CobroPatchRequest,
     CobrosFormaRequest,
     CobrosJuntarRequest,
     CobrosResponse,
+    CobrosVistaPreviaRequest,
+    CobrosVistaPreviaResponse,
     PreguntaOut,
     RespuestaPreguntaIn,
     RespuestaPreguntaOut,
@@ -29,6 +32,24 @@ def get_cobros(
     current_user: Usuario = Depends(get_current_user),
 ):
     return cobros_persona_service.obtener_cobros(db, current_user)
+
+
+@router.post("", response_model=CobrosResponse)
+def post_cobro(
+    body: CobroDichoIn,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    return cobros_persona_service.agregar_cobro(db, current_user, body)
+
+
+@router.post("/vista-previa", response_model=CobrosVistaPreviaResponse)
+def post_cobros_vista_previa(
+    body: CobrosVistaPreviaRequest,
+    current_user: Usuario = Depends(get_current_user),
+):
+    _ = current_user
+    return cobros_persona_service.vista_previa(body)
 
 
 @router.put("/forma", response_model=CobrosResponse)

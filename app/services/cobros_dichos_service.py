@@ -606,8 +606,10 @@ def pendientes_de_dichos(
     conteo_par_120 = Counter(cobros_par_120)
     pendientes: list[Any] = []
 
-    # (id del dicho, posición, serie, sus cobros, si usa el monto regular, si es la única de la fuente)
-    armadas: list[tuple[str, int, SerieDicha, list[CobroSimple], bool, bool]] = []
+    # (id del dicho, posición, serie, sus cobros, si usa el monto regular, si es la única de la fuente, rango dicho)
+    armadas: list[
+        tuple[str, int, SerieDicha, list[CobroSimple], bool, bool, tuple[int, int] | None]
+    ] = []
     turnos_por_serie: list[list[Any]] = []
     for dicho in dichos_par:
         propios_raw = propios_por_id.get(dicho.id, ())
@@ -624,6 +626,17 @@ def pendientes_de_dichos(
         series = series_de(dicho, desde_turnos, hasta, propios)
         if not series:
             continue
+
+        rango_dias = (
+            (dicho.desde_dia, dicho.hasta_dia)
+            if (
+                dicho.forma == "mes"
+                and dicho.fecha_dicha
+                and dicho.desde_dia is not None
+                and dicho.hasta_dia is not None
+            )
+            else None
+        )
 
         del_dicho_120 = [(f, m) for f, m in propios if f >= desde_120]
         if historia is not None:
@@ -655,19 +668,27 @@ def pendientes_de_dichos(
             if primero is None:
                 continue
             turnos_por_serie.append(turnos[primero:])
-            armadas.append((dicho.id, idx, serie, cobros_serie, usar_regular, una_sola_serie))
+            armadas.append(
+                (dicho.id, idx, serie, cobros_serie, usar_regular, una_sola_serie, rango_dias)
+            )
 
     turnos_por_serie = con_tardios(
         turnos_por_serie,
-        [cobros_serie for _, _, _, cobros_serie, _, _ in armadas],
-        [serie.tolerancia for _, _, serie, _, _, _ in armadas],
+        [cobros_serie for _, _, _, cobros_serie, _, _, _ in armadas],
+        [serie.tolerancia for _, _, serie, _, _, _, _ in armadas],
         hoy,
         reglas,
         sueltos,
     )
-    for turnos, (dicho_id, idx, serie, cobros_serie, usar_regular, una_sola_serie) in zip(
-        turnos_por_serie, armadas
-    ):
+    for turnos, (
+        dicho_id,
+        idx,
+        serie,
+        cobros_serie,
+        usar_regular,
+        una_sola_serie,
+        rango_dias,
+    ) in zip(turnos_por_serie, armadas):
         if _dejo_de_cobrar(turnos, hoy, serie.tolerancia, reglas=reglas):
             continue
         monto = monto_con_reglas(
@@ -690,6 +711,7 @@ def pendientes_de_dichos(
                 estimado=es_estimado,
                 serie=f"{dicho_id}:{idx}",
                 cobro_id=dicho_id,
+                rango_dias=rango_dias,
             )
             for p in pends
         )

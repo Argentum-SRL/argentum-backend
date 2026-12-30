@@ -585,6 +585,7 @@ def responder(
     es_segunda = fila.respuesta is not None
     ahora = max(ahora_utc(), a_utc(fila.preguntada_en))
     alta: AltaCobroOut | None = None
+    terminado: UUID | None = None
 
     if fila.tipo == "cobro" and fila.clave.startswith("saldo|"):
         partes_cl = fila.clave.split("|")
@@ -680,6 +681,7 @@ def responder(
                 hoy=ref_hoy,
                 commit=False,
             )
+            terminado = principal.id
 
     elif fila.tipo == "cambio_monto":
         fila.respuesta = body.respuesta
@@ -739,4 +741,4 @@ def responder(
         db.commit()
     else:
         db.flush()
-    return RespuestaPreguntaOut(alta=alta)
+    return RespuestaPreguntaOut(alta=alta, terminado=terminado)

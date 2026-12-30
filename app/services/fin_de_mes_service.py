@@ -28,7 +28,11 @@ from app.services.cobros_esperados_service import (
 )
 from app.services.conciliacion_service import calcular_saldo_teorico
 from app.services.contrato_numero_service import ContratoNumero, cobertura_usuario
-from app.services.dashboard_service import fin_para_lo_que_viene, get_ciclo_fechas
+from app.services.dashboard_service import (
+    esperando_cobro,
+    fin_para_lo_que_viene,
+    get_ciclo_fechas,
+)
 from app.services.definiciones_service import cond_plata_para_gastar
 from app.services.frescura_service import Frescura, calcular_frescura
 from app.services.gasto_cotidiano_service import gasto_cotidiano
@@ -122,6 +126,8 @@ class ResultadoFinDeMes:
     cobros_ars: tuple[tuple[date, Decimal], ...] = ()
     cobros_usd: tuple[tuple[date, Decimal], ...] = ()
     cobro_estimado: bool = False
+    proximo_cobro_rango: Optional[tuple[int, int]] = None
+    esperando_cobro: bool = False
 
     @property
     def mostrar_tarjeta(self) -> bool:
@@ -348,6 +354,8 @@ def calcular_fin_de_mes(
     ingreso_deducible = hay_habitual or bool(pendientes)
 
     proximo_ingreso = pendientes[0].fecha if pendientes else None
+    proximo_cobro_rango = pendientes[0].rango_dias if pendientes else None
+    esta_esperando = esperando_cobro(usuario)
 
     # 3. Fecha límite y cobra en ciclo
     limite, hasta_ingreso = fecha_limite(fecha_ref, fin_ciclo, proximo_ingreso)
@@ -543,5 +551,7 @@ def calcular_fin_de_mes(
         cobros_ars=cobros_ars,
         cobros_usd=cobros_usd,
         cobro_estimado=cobro_estimado,
+        proximo_cobro_rango=proximo_cobro_rango,
+        esperando_cobro=esta_esperando,
     )
 

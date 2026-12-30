@@ -461,7 +461,7 @@ def test_calcular_fin_de_mes_integracion(db: Session, usuario_test: Usuario, mon
     assert tt["monto"] == "Entre $1.145.000 y $1.345.000"
     assert tt["subtitulo"] == "Es con lo que llegarías al 30/11, contando tu cobro del 25/11."
     assert tt["linea_riesgo"] is None
-    assert tt["linea_cobro"] == "Hasta tu cobro del 25/11 te quedan $485.000 libres."
+    assert tt["linea_cobro"] == "Hasta tu próximo cobro (el 25/11) te quedan $485.000."
     assert tt["linea_cobertura"] is None
 
     assert linea_saldo(res) == "-$50.000 en el ciclo (empezaste con $550.000)."

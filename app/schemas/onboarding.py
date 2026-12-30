@@ -83,41 +83,10 @@ class CicloFinancieroRequest(BaseModel):
             copia["ciclo_valor"] = "1"
             return copia
 
-        from app.services.cobros_textos_service import dia_de_siempre
+        from app.services.cobros_textos_service import ciclo_desde_cobros
 
         lista = cobros if isinstance(cobros, list) else []
-        mes = copia.get("mes")
-        elegido: Any = None
-        if mes == "cuando_cobro" and lista:
-            marcados = [
-                c
-                for c in lista
-                if (c.get("arranca_mes") if isinstance(c, dict) else getattr(c, "arranca_mes", False))
-            ]
-            if len(marcados) == 1:
-                elegido = marcados[0]
-            elif len(lista) == 1:
-                elegido = lista[0]
-        elif len(lista) == 1:
-            unico = lista[0]
-            forma_u = unico.get("forma") if isinstance(unico, dict) else getattr(unico, "forma", None)
-            if forma_u == "mes":
-                elegido = unico
-
-        tipo_c, valor_c, ajuste_c = "dia_fijo", "1", None
-        if elegido is not None:
-            try:
-                t_cand, v_cand, a_cand = dia_de_siempre(elegido)
-                if t_cand == "dia_fijo":
-                    dia_num = int(v_cand)
-                    if 1 <= dia_num <= 31:
-                        tipo_c, valor_c, ajuste_c = t_cand, str(dia_num), a_cand
-                elif t_cand == "regla" and v_cand in {e.value for e in CicloRegla}:
-                    tipo_c, valor_c, ajuste_c = t_cand, v_cand, a_cand
-            except (ValueError, TypeError):
-                # Se ignora: el servicio valida los días y devuelve 400 con texto claro.
-                pass
-
+        tipo_c, valor_c, ajuste_c = ciclo_desde_cobros(lista, copia.get("mes"))
         copia["ciclo_tipo"] = tipo_c
         copia["ciclo_valor"] = valor_c
         if copia.get("ciclo_ajuste_direccion") is None and ajuste_c is not None:

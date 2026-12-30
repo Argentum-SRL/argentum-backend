@@ -31,6 +31,7 @@ from app.services import (
     admin_registro_service,
     admin_service,
     admin_uso_service,
+    cobros_persona_service,
     costos_service,
     monitor_wpp_service,
     reautenticacion_service,
@@ -115,6 +116,11 @@ def _armar_usuario_detalle(
         dolar_fecha=costo.dolar_fecha,
         sin_dolar=costo.sin_dolar,
     )
+    mes_texto, cobros_texto = cobros_persona_service.resumen_admin_solo_lectura(
+        db, user, hoy=hoy
+    )
+    user_data.mes_texto = mes_texto
+    user_data.cobros_texto = cobros_texto
     return user_data
 
 

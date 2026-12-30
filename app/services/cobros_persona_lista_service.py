@@ -36,9 +36,12 @@ from app.services.cobros_dichos_service import (
 from app.services.cobros_persona_datos_service import DatosIngresos
 from app.services.cobros_reparto_service import Reparto, cobros_de_aprendido_en_par
 from app.services.cobros_textos_service import (
+    DIA_SIN_COBRO,
+    TEXTO_MES_EL_QUE_MAS_PAGA,
     TEXTOS_REGLAS_NOMBRE,
     texto_de_aprendido,
     texto_de_cobro,
+    texto_deja_de_arrancar,
 )
 from app.services.dolar_service import obtener_cotizaciones_por_fechas
 from app.utils.fecha import TZ_ARGENTINA
@@ -547,10 +550,7 @@ def _mes_texto(usuario: Usuario, filas: Sequence[CobroPersona]) -> str:
         return "Tu mes arranca siempre el mismo día."
     arrancan = [f for f in filas if f.arranca_mes]
     if not arrancan:
-        return (
-            "Tu mes va a arrancar con el cobro que más te pague, "
-            "cuando haya dos meses anotados."
-        )
+        return TEXTO_MES_EL_QUE_MAS_PAGA
     if any(f.estado == "activo" for f in arrancan):
         return "Tu mes arranca cuando cobrás."
     return "Elegí con qué cobro arranca tu mes."
@@ -612,7 +612,51 @@ def armar_respuesta(
     return CobrosResponse(
         mes_modo=usuario.mes_modo if usuario.mes_modo in ("fijo", "cobro") else "fijo",
         mes_texto=_mes_texto(usuario, filas),
+        aviso_deja_de_arrancar=texto_deja_de_arrancar(DIA_SIN_COBRO),
         cobros=[_a_cobro_out(p, ps) for p, ps in activos],
         terminados=[_a_cobro_out(p, ps) for p, ps in inactivos],
         opciones=opciones_cobros(TEXTOS_REGLAS_NOMBRE),
     )
+
+
+def resumen_admin_cobros(
+    usuario: Usuario,
+    filas: Sequence[CobroPersona],
+    agrupados: Sequence[tuple[ItemArmado, list[ItemArmado]]],
+) -> tuple[str, list[str]]:
+    """Arma (mes_texto, cobros_texto) solo lectura y sin montos para la ficha de admin."""
+    activos = sorted(
+        [(p, ps) for p, ps in agrupados if p.estado == "activo"],
+        key=_clave_orden_grupo,
+    )
+    cobros_texto: list[str] = []
+    for principal, _partes in activos:
+        linea = f"{principal.nombre}: {principal.texto}"
+        if principal.origen == "app":
+            linea += " (según lo que anotó)"
+        cobros_texto.append(linea)
+
+    if getattr(usuario, "mes_modo", "fijo") != "cobro":
+        if usuario.ciclo_tipo and usuario.ciclo_valor:
+            val_c = str(usuario.ciclo_valor).strip()
+            if val_c in TEXTOS_REGLAS_NOMBRE or val_c.isdigit():
+                ajuste_raw = getattr(usuario, "ciclo_ajuste_direccion", None)
+                ajuste = ajuste_raw.value if hasattr(ajuste_raw, "value") else ajuste_raw
+                dia_txt = texto_de_cobro("mes", regla=val_c, ajuste=ajuste)
+                mes_texto = f"Siempre el mismo día: {dia_txt}"
+            else:
+                mes_texto = "Siempre el mismo día"
+        else:
+            mes_texto = "Sin configurar"
+    else:
+        arrancan = [f for f in filas if f.arranca_mes]
+        if not arrancan:
+            mes_texto = "Con el cobro que más le pague (esperando dos meses anotados)"
+        else:
+            elegido = next((p for p, _ in activos if p.arranca_mes), None)
+            if elegido is not None:
+                mes_texto = f"Cuando cobra: {elegido.nombre} ({elegido.texto})"
+            else:
+                mes_texto = "Cuando cobra (sin cobro activo)"
+
+    return mes_texto, cobros_texto

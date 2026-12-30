@@ -513,7 +513,14 @@ def test_get_cobros_sin_montos_fuera_de_monto_texto(api):
     assert cobro["monto_texto"] == "Suele ser unos $1.000.000."
     for clave_prohibida in ("piso", "tipico", "techo", "monto"):
         assert clave_prohibida not in cobro
-    assert set(body.keys()) == {"mes_modo", "mes_texto", "cobros", "terminados", "opciones"}
+    assert set(body.keys()) == {
+        "mes_modo",
+        "mes_texto",
+        "aviso_deja_de_arrancar",
+        "cobros",
+        "terminados",
+        "opciones",
+    }
     assert set(body["opciones"].keys()) == {
         "formas",
         "dias_habiles",

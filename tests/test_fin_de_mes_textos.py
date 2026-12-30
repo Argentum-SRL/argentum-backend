@@ -224,7 +224,7 @@ def test_textos_tarjeta_sin_cobro_en_ciclo():
     )
     tt = textos_tarjeta(res)
     assert tt is not None
-    assert tt["subtitulo"] == "Es con lo que llegarías al 30/11, cuando termina tu ciclo."
+    assert tt["subtitulo"] == "Es con lo que llegarías al 30/11, cuando termina tu mes."
     assert tt["linea_cobro"] is None
     assert tt["linea_riesgo"] == "En 1 de tus últimos 3 meses no te alcanzó."
 

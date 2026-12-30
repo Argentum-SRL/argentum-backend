@@ -577,3 +577,7 @@ DÓNDE: app/services/preguntas_cobro_service.py:386, app/services/preguntas_cobr
 VIEJO: (nuevo, 29/12/2026)
 NUEVO: Ese cobro ya está anotado.
 DÓNDE: app/services/preguntas_cobro_service.py:451, app/services/preguntas_cobro_service.py:494
+
+VIEJO: (nuevo, 29/12/2026)
+NUEVO: Ya tenés 10 cobros. Sacá uno para agregar otro.
+DÓNDE: app/services/cobros_persona_service.py

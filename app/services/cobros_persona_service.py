@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from types import SimpleNamespace
 from typing import Mapping, Sequence
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -10,14 +11,16 @@ from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
 from app.models.cobro_persona import CobroPersona
-from app.models.usuario import CicloTipo, Usuario
+from app.models.usuario import CicloAjusteDireccion, CicloTipo, Usuario
 from app.schemas.cobros import (
     CobroDichoIn,
     CobroPatchRequest,
     CobrosFormaRequest,
     CobrosResponse,
+    CobrosVistaPreviaRequest,
+    CobrosVistaPreviaResponse,
 )
-from app.services.cobros_aprender_service import CobroAprendido
+from app.services.cobros_aprender_service import CobroAprendido, aprender_cobros
 from app.services.cobros_dichos_service import id_texto
 from app.services.cobros_persona_datos_service import (
     DatosIngresos,
@@ -39,9 +42,15 @@ from app.services.cobros_persona_lista_service import (
     campos_desde_aprendido,
     elegir_principal,
     puede_arrancar,
+    resumen_admin_cobros,
 )
 from app.services.cobros_reparto_service import Reparto
-from app.services.cobros_textos_service import TEXTOS_REGLAS_NOMBRE
+from app.services.cobros_textos_service import (
+    TEXTO_MES_EL_QUE_MAS_PAGA,
+    TEXTOS_REGLAS_NOMBRE,
+    ciclo_desde_cobros,
+    texto_vista_previa_mes,
+)
 from app.utils.fecha import hoy_argentina
 
 _NS_COBRO_APRENDIDO = uuid5(NAMESPACE_URL, "argentum.cobro_aprendido")
@@ -378,6 +387,28 @@ def obtener_cobros(
     return _obtener_cobros_interno(db, usuario, ref_hoy, commit=commit, ya_bloqueado=False)
 
 
+def resumen_admin_solo_lectura(
+    db: Session,
+    usuario: Usuario,
+    hoy: date | None = None,
+) -> tuple[str, list[str]]:
+    """Devuelve (mes_texto, cobros_texto) para la ficha de admin sin escribir en la base."""
+    ref_hoy = hoy or hoy_argentina()
+    datos_ing = cargar_ingresos_800(db, usuario.id, ref_hoy)
+    filas = cargar_filas_usuario(db, usuario.id)
+    completar_nombres_catalogo(db, filas, datos_ing)
+    lista_ap = (
+        aprender_cobros(datos_ing.por_moneda_par["ARS"], "ARS", ref_hoy)
+        + aprender_cobros(datos_ing.por_moneda_par["USD"], "USD", ref_hoy)
+    )
+    repartos = repartir_por_monedas(filas, datos_ing, ref_hoy)
+    items, _ = armar_items(
+        usuario.id, filas, lista_ap, datos_ing, repartos, ref_hoy, id_de_aprendido
+    )
+    agrupados = agrupar_partes(items)
+    return resumen_admin_cobros(usuario, filas, agrupados)
+
+
 def _finalizar_respuesta(
     db: Session,
     usuario: Usuario,
@@ -426,16 +457,13 @@ def _preparar_escritura(
     return datos_ing, filas, lista_ap, repartos, sueltos_por_id
 
 
-def guardar_forma(
-    db: Session,
-    usuario: Usuario,
-    body: CobrosFormaRequest,
-    hoy: date | None = None,
-    commit: bool = True,
-) -> CobrosResponse:
-    """Reemplaza los cobros activos del usuario y actualiza mes_modo (sin tocar ciclo)."""
+def _validar_forma_request(
+    cobros: Sequence[CobroDichoIn],
+    mes: str | None,
+) -> tuple[list[tuple[CobroDichoIn, DatosCobroNorm]], str, int | None]:
+    """Valida los cobros y el modo de mes; compartido por guardar_forma y vista_previa."""
     normalizados: list[tuple[CobroDichoIn, DatosCobroNorm]] = []
-    for item in body.cobros:
+    for item in cobros:
         norm = _validar_datos_cobro(
             item.forma,
             item.regla,
@@ -447,9 +475,9 @@ def guardar_forma(
         normalizados.append((item, norm))
 
     arranca_idx: int | None = None
-    if body.mes in (None, "siempre"):
+    if mes in (None, "siempre"):
         nuevo_mes_modo = "fijo"
-    elif body.mes == "el_que_mas_paga":
+    elif mes == "el_que_mas_paga":
         nuevo_mes_modo = "cobro"
     else:
         nuevo_mes_modo = "cobro"
@@ -471,6 +499,173 @@ def guardar_forma(
                 status_code=400,
                 detail="Con ese cobro no puede arrancar tu mes. Elegí otro.",
             )
+
+    return normalizados, nuevo_mes_modo, arranca_idx
+
+
+def _ajuste_de_ciclo(
+    ciclo_tipo: CicloTipo,
+    ciclo_valor: str,
+    ajuste: CicloAjusteDireccion | None,
+) -> CicloAjusteDireccion | None:
+    """Aplica la misma regla de ajuste hábil que el alta según tipo y valor de ciclo."""
+    if ciclo_tipo == CicloTipo.REGLA:
+        val = ciclo_valor.lower()
+        if val in ("ultimo_dia_habil", "primer_dia_habil") or val.startswith("dia_habil_"):
+            return None
+        return ajuste or CicloAjusteDireccion.ANTERIOR
+    return ajuste
+
+
+def vista_previa(
+    body: CobrosVistaPreviaRequest,
+    hoy: date | None = None,
+) -> CobrosVistaPreviaResponse:
+    """Devuelve cómo quedaría el mes con la configuración elegida, sin escribir nada."""
+    _validar_forma_request(body.cobros, body.mes)
+
+    if body.mes == "el_que_mas_paga":
+        return CobrosVistaPreviaResponse(texto=TEXTO_MES_EL_QUE_MAS_PAGA)
+
+    from app.services.dashboard_service import get_ciclo_de_siempre
+
+    ref_hoy = hoy or hoy_argentina()
+
+    if body.mes == "cuando_cobro":
+        tipo_c, valor_c, ajuste_c = ciclo_desde_cobros(body.cobros, body.mes)
+        ciclo_tipo = CicloTipo(tipo_c)
+        ciclo_valor = valor_c
+        ajuste_enum = CicloAjusteDireccion(ajuste_c) if ajuste_c else None
+        ciclo_ajuste = _ajuste_de_ciclo(ciclo_tipo, ciclo_valor, ajuste_enum)
+        ref_u = SimpleNamespace(
+            ciclo_tipo=ciclo_tipo,
+            ciclo_valor=ciclo_valor,
+            ciclo_ajuste_direccion=ciclo_ajuste,
+        )
+        inicio, fin = get_ciclo_de_siempre(ref_u, ref_hoy)
+        return CobrosVistaPreviaResponse(
+            texto=texto_vista_previa_mes(inicio, fin, cuando_cobro=True)
+        )
+
+    if body.ciclo_tipo is None and body.ciclo_valor is None:
+        ciclo_tipo = CicloTipo.DIA_FIJO
+        ciclo_valor = "1"
+        ciclo_ajuste = None
+    else:
+        if body.ciclo_tipo is None or body.ciclo_valor is None:
+            raise HTTPException(status_code=400, detail="Elegí cómo empieza tu mes.")
+        ciclo_tipo = body.ciclo_tipo
+        if ciclo_tipo == CicloTipo.DIA_FIJO:
+            try:
+                dia = int(body.ciclo_valor)
+                if not (1 <= dia <= 31):
+                    raise ValueError()
+            except ValueError:
+                raise HTTPException(
+                    status_code=400, detail="El día tiene que ser del 1 al 31."
+                )
+            ciclo_valor = str(dia)
+        else:
+            if body.ciclo_valor not in TEXTOS_REGLAS_NOMBRE:
+                raise HTTPException(status_code=400, detail="Elegí cómo empieza tu mes.")
+            ciclo_valor = body.ciclo_valor
+        ciclo_ajuste = _ajuste_de_ciclo(
+            ciclo_tipo, ciclo_valor, body.ciclo_ajuste_direccion
+        )
+
+    ref_u = SimpleNamespace(
+        ciclo_tipo=ciclo_tipo,
+        ciclo_valor=ciclo_valor,
+        ciclo_ajuste_direccion=ciclo_ajuste,
+    )
+    inicio, fin = get_ciclo_de_siempre(ref_u, ref_hoy)
+    return CobrosVistaPreviaResponse(
+        texto=texto_vista_previa_mes(inicio, fin, cuando_cobro=False)
+    )
+
+
+def agregar_cobro(
+    db: Session,
+    usuario: Usuario,
+    body: CobroDichoIn,
+    hoy: date | None = None,
+    commit: bool = True,
+) -> CobrosResponse:
+    """Agrega un cobro dicho sin modificar los existentes; tope de 10 activos dichos."""
+    regla, ajuste, desde_d, hasta_d, dia_sem = _validar_datos_cobro(
+        body.forma,
+        body.regla,
+        body.ajuste,
+        body.desde_dia,
+        body.hasta_dia,
+        body.dia_semana,
+    )
+    if body.arranca_mes and not puede_arrancar(body.forma):
+        raise HTTPException(
+            status_code=400,
+            detail="Con ese cobro no puede arrancar tu mes. Elegí otro.",
+        )
+
+    ref_hoy = hoy or hoy_argentina()
+    _, filas, _, _, _ = _preparar_escritura(db, usuario, ref_hoy)
+    modo_antes = usuario.mes_modo
+    arrancaba_antes = arranque_elegido(filas)
+
+    activos_dichos = sum(1 for f in filas if f.estado == "activo" and f.fecha_dicha)
+    if activos_dichos >= 10:
+        raise HTTPException(
+            status_code=400,
+            detail="Ya tenés 10 cobros. Sacá uno para agregar otro.",
+        )
+
+    ahora = ahora_para_usuario(filas)
+    if body.arranca_mes:
+        for f in filas:
+            if f.arranca_mes:
+                f.arranca_mes = False
+        db.flush()
+        usuario.mes_modo = "cobro"
+
+    db.add(
+        CobroPersona(
+            usuario_id=usuario.id,
+            nombre=body.nombre,
+            forma=body.forma,
+            regla=regla,
+            ajuste=ajuste,
+            desde_dia=desde_d,
+            hasta_dia=hasta_d,
+            dia_semana=dia_sem,
+            moneda=body.moneda,
+            arranca_mes=body.arranca_mes,
+            estado="activo",
+            fecha_dicha=True,
+            creado_en=ahora,
+            actualizado_en=ahora,
+        )
+    )
+    db.flush()
+    return _finalizar_respuesta(
+        db,
+        usuario,
+        ref_hoy,
+        commit,
+        modo_antes=modo_antes,
+        arrancaba_antes=arrancaba_antes,
+    )
+
+
+def guardar_forma(
+    db: Session,
+    usuario: Usuario,
+    body: CobrosFormaRequest,
+    hoy: date | None = None,
+    commit: bool = True,
+) -> CobrosResponse:
+    """Reemplaza los cobros activos del usuario y actualiza mes_modo (sin tocar ciclo)."""
+    normalizados, nuevo_mes_modo, arranca_idx = _validar_forma_request(
+        body.cobros, body.mes
+    )
 
     bloquear_usuario(db, usuario)
     db.refresh(usuario, attribute_names=["mes_modo"])
@@ -691,6 +886,8 @@ def editar_cobro(
                 for f in filas
             ):
                 fila.arranca_mes = False
+            else:
+                usuario.mes_modo = "cobro"
         if fila.estado != body.estado:
             fila.estado = body.estado
             toco_cambiado_en = True

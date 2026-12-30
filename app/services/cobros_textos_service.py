@@ -1,9 +1,16 @@
 """Textos legibles y regla de día fijo para cobros de cada persona."""
 from __future__ import annotations
 
-from typing import Any
+from datetime import date
+from typing import Any, Sequence
+
+from app.services.perfil_financiero_textos import MESES
 
 DIA_SIN_COBRO = 1
+TEXTO_MES_EL_QUE_MAS_PAGA = (
+    "Tu mes va a arrancar con el cobro que más te pague, "
+    "cuando haya dos meses anotados."
+)
 
 TEXTOS_REGLAS_NOMBRE: dict[str, str] = {
     "ultimo_dia_habil": "Último día hábil",
@@ -120,6 +127,68 @@ def dia_de_siempre(cobro: Any) -> tuple[str, str, str | None]:
         return ("dia_fijo", str(desde_dia), None)
 
     return ("dia_fijo", "1", None)
+
+
+def ciclo_desde_cobros(
+    cobros: Sequence[Any],
+    mes: str | None,
+) -> tuple[str, str, str | None]:
+    """Elige el cobro que fija el día del mes (alta y vista previa) y devuelve su ciclo."""
+    elegido: Any = None
+    if mes == "cuando_cobro" and cobros:
+        marcados = [
+            c
+            for c in cobros
+            if (
+                c.get("arranca_mes")
+                if isinstance(c, dict)
+                else getattr(c, "arranca_mes", False)
+            )
+        ]
+        if len(marcados) == 1:
+            elegido = marcados[0]
+        elif len(cobros) == 1:
+            elegido = cobros[0]
+    elif len(cobros) == 1:
+        unico = cobros[0]
+        forma_u = (
+            unico.get("forma")
+            if isinstance(unico, dict)
+            else getattr(unico, "forma", None)
+        )
+        if forma_u == "mes":
+            elegido = unico
+
+    tipo_c, valor_c, ajuste_c = "dia_fijo", "1", None
+    if elegido is not None:
+        try:
+            t_cand, v_cand, a_cand = dia_de_siempre(elegido)
+            if t_cand == "dia_fijo":
+                dia_num = int(v_cand)
+                if 1 <= dia_num <= 31:
+                    tipo_c, valor_c, ajuste_c = t_cand, str(dia_num), a_cand
+            elif t_cand == "regla" and v_cand in TEXTOS_REGLAS_NOMBRE:
+                tipo_c, valor_c, ajuste_c = t_cand, v_cand, a_cand
+        except (ValueError, TypeError):
+            # Se ignora: el servicio valida los días y devuelve 400 con texto claro.
+            pass
+
+    return tipo_c, valor_c, ajuste_c
+
+
+def texto_vista_previa_mes(
+    inicio: date,
+    fin: date,
+    cuando_cobro: bool,
+) -> str:
+    """Arma el texto de vista previa del mes según arranque al cobrar o siempre el mismo día."""
+    mes_ini = MESES[inicio.month - 1]
+    if cuando_cobro:
+        return f"Tu mes iría del {inicio.day} de {mes_ini} al próximo cobro."
+    mes_fin = MESES[fin.month - 1]
+    if inicio.month == fin.month and inicio.year == fin.year:
+        return f"Tu mes iría del {inicio.day} al {fin.day} de {mes_fin}."
+    return f"Tu mes iría del {inicio.day} de {mes_ini} al {fin.day} de {mes_fin}."
 
 
 def texto_deja_de_arrancar(dia: int = DIA_SIN_COBRO) -> str:

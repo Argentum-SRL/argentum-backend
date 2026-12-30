@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.models.usuario import CicloAjusteDireccion, CicloTipo
+
 FormaCobro = Literal[
     "mes",
     "quincena",
@@ -57,6 +59,22 @@ class CobrosFormaRequest(BaseModel):
     mes: OpcionMes | None = None
 
 
+class CobrosVistaPreviaRequest(BaseModel):
+    """Pedido de POST /cobros/vista-previa para previsualizar el mes."""
+
+    cobros: list[CobroDichoIn] = Field(default_factory=list, max_length=10)
+    mes: OpcionMes | None = None
+    ciclo_tipo: CicloTipo | None = None
+    ciclo_valor: str | None = None
+    ciclo_ajuste_direccion: CicloAjusteDireccion | None = None
+
+
+class CobrosVistaPreviaResponse(BaseModel):
+    """Respuesta de POST /cobros/vista-previa."""
+
+    texto: str
+
+
 class CobroPatchRequest(BaseModel):
     """Pedido parcial de PATCH /cobros/{id}."""
 
@@ -93,6 +111,7 @@ class OpcionCobro(BaseModel):
 
     valor: str
     texto: str
+    puede_arrancar: bool | None = None
 
 
 class OpcionesCobros(BaseModel):
@@ -140,6 +159,7 @@ class CobrosResponse(BaseModel):
 
     mes_modo: ModoMes
     mes_texto: str
+    aviso_deja_de_arrancar: str
     cobros: list[CobroOut]
     terminados: list[CobroOut]
     opciones: OpcionesCobros
@@ -180,18 +200,23 @@ class RespuestaPreguntaOut(BaseModel):
     """Resultado de contestar una pregunta de cobro."""
 
     alta: AltaCobroOut | None = None
+    terminado: UUID | None = None
 
 
 def opciones_cobros(reglas_nombre: dict[str, str]) -> OpcionesCobros:
     """Devuelve el catálogo fijo de opciones que muestra la pantalla de cobros."""
     return OpcionesCobros(
         formas=[
-            OpcionCobro(valor="mes", texto="Una vez por mes"),
-            OpcionCobro(valor="quincena", texto="Por quincena"),
-            OpcionCobro(valor="semana", texto="Por semana"),
-            OpcionCobro(valor="cada_14", texto="Cada 14 días"),
-            OpcionCobro(valor="dia_o_trabajo", texto="Por día o por trabajo"),
-            OpcionCobro(valor="sin_fecha", texto="Sin fecha fija"),
+            OpcionCobro(valor="mes", texto="Una vez por mes", puede_arrancar=True),
+            OpcionCobro(valor="quincena", texto="Por quincena", puede_arrancar=True),
+            OpcionCobro(valor="semana", texto="Por semana", puede_arrancar=False),
+            OpcionCobro(valor="cada_14", texto="Cada 14 días", puede_arrancar=False),
+            OpcionCobro(
+                valor="dia_o_trabajo",
+                texto="Por día o por trabajo",
+                puede_arrancar=False,
+            ),
+            OpcionCobro(valor="sin_fecha", texto="Sin fecha fija", puede_arrancar=False),
         ],
         dias_habiles=[
             OpcionCobro(valor=clave, texto=texto)

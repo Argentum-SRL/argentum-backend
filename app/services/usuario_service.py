@@ -211,6 +211,21 @@ def actualizar_ciclo_financiero(
         if datos.ciclo_valor not in reglas_validas:
             raise HTTPException(status_code=400, detail="Elegí cómo empieza tu mes.")
     
+    modo_antes: str | None = None
+    arrancaba_antes: tuple | None = None
+    cambia_a_siempre = datos.mes == "siempre"
+    if cambia_a_siempre:
+        from app.services.cobros_persona_datos_service import (
+            arranque_elegido,
+            bloquear_usuario,
+            cargar_filas_usuario,
+        )
+
+        bloquear_usuario(db, usuario)
+        db.refresh(usuario, attribute_names=["mes_modo"])
+        modo_antes = usuario.mes_modo
+        arrancaba_antes = arranque_elegido(cargar_filas_usuario(db, usuario.id))
+
     usuario.ciclo_tipo = datos.ciclo_tipo
     usuario.ciclo_valor = datos.ciclo_valor
     if datos.ciclo_tipo == CicloTipo.REGLA:
@@ -223,11 +238,30 @@ def actualizar_ciclo_financiero(
     else:
         usuario.ciclo_ajuste_direccion = datos.ciclo_ajuste_direccion
 
-    # Revisar comienzos de mes si sigue al cobro antes de reajustar presupuestos
-    from app.services.dashboard_service import sigue_al_cobro
-    if sigue_al_cobro(usuario):
+    if cambia_a_siempre:
+        from app.models.cobro_persona import CobroPersona
         from app.services import mes_persona_service
-        mes_persona_service.revisar(db, usuario, commit=False)
+
+        usuario.mes_modo = "fijo"
+        db.execute(
+            update(CobroPersona)
+            .where(
+                CobroPersona.usuario_id == usuario.id,
+                CobroPersona.arranca_mes == True,
+            )
+            .values(arranca_mes=False)
+            .execution_options(synchronize_session="fetch")
+        )
+        db.flush()
+        mes_persona_service.cambio_de_modo(
+            db, usuario, modo_antes, arrancaba_antes, commit=False
+        )
+    else:
+        # Revisar comienzos de mes si sigue al cobro antes de reajustar presupuestos
+        from app.services.dashboard_service import sigue_al_cobro
+        if sigue_al_cobro(usuario):
+            from app.services import mes_persona_service
+            mes_persona_service.revisar(db, usuario, commit=False)
 
     # Reajustar períodos de presupuestos mensuales activos al nuevo ciclo financiero
     from app.services import presupuesto_service
