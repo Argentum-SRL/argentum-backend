@@ -517,6 +517,7 @@ def test_get_cobros_sin_montos_fuera_de_monto_texto(api):
         "mes_modo",
         "mes_texto",
         "aviso_deja_de_arrancar",
+        "dia_siempre",
         "cobros",
         "terminados",
         "opciones",

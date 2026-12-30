@@ -148,7 +148,7 @@ def post_moneda(
 
     # Validar paso anterior
     if not current_user.ciclo_tipo or not current_user.ciclo_valor:
-        raise HTTPException(status_code=400, detail="Primero configurá tu ciclo financiero.")
+        raise HTTPException(status_code=400, detail="Primero contanos cómo cobrás.")
 
 
     if (body.moneda_principal == "USD" or body.moneda_secundaria_activa) and not body.tipo_dolar:

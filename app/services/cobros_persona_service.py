@@ -1,7 +1,7 @@
 """Servicio público de cobros de cada persona: obtener, guardar, editar, juntar y separar."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Mapping, Sequence
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -11,6 +11,7 @@ from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
 from app.models.cobro_persona import CobroPersona
+from app.models.respuesta_cobro import RespuestaCobro
 from app.models.usuario import CicloAjusteDireccion, CicloTipo, Usuario
 from app.schemas.cobros import (
     CobroDichoIn,
@@ -416,18 +417,36 @@ def _finalizar_respuesta(
     commit: bool,
     modo_antes: str | None = None,
     arrancaba_antes: tuple | None = None,
+    dia_antes: str | None = None,
 ) -> CobrosResponse:
     resp = _obtener_cobros_interno(db, usuario, ref_hoy, commit=False, ya_bloqueado=True)
     from app.services import mes_persona_service
 
     mes_persona_service.cambio_de_modo(
-        db, usuario, modo_antes, arrancaba_antes, hoy=ref_hoy, commit=False
+        db, usuario, modo_antes, arrancaba_antes, hoy=ref_hoy, commit=False, dia_antes=dia_antes
     )
     if commit:
         db.commit()
     else:
         db.flush()
     return resp
+
+
+def _borrar_ya_no_recien_contestado(db: Session, usuario_id: UUID, terminados: Sequence[CobroPersona]) -> None:
+    """Al reactivar un cobro deshace también el "ya no lo cobro" que lo había terminado."""
+    for f in terminados:
+        prefijo = f"{f.moneda}|{id_texto(f.categoria_id) or ''}|{id_texto(f.subcategoria_id) or ''}|"
+        db.execute(
+            delete(RespuestaCobro)
+            .where(
+                RespuestaCobro.usuario_id == usuario_id,
+                RespuestaCobro.tipo == "cobro",
+                RespuestaCobro.respuesta == "ya_no",
+                RespuestaCobro.clave.startswith(prefijo, autoescape=True),
+                RespuestaCobro.respondida_en >= f.actualizado_en - timedelta(minutes=1),
+            )
+            .execution_options(synchronize_session="fetch")
+        )
 
 
 def _preparar_escritura(
@@ -843,6 +862,7 @@ def editar_cobro(
                     existentes.add(id_otro)
 
     toco_cambiado_en = False
+    dia_antes: str | None = None
     if datos_norm is not None:
         nueva_forma, regla, ajuste, desde_d, hasta_d, dia_sem = datos_norm
         prev_tupla = (
@@ -889,6 +909,9 @@ def editar_cobro(
             else:
                 usuario.mes_modo = "cobro"
         if fila.estado != body.estado:
+            if body.estado == "activo":
+                grupo = [fila, *(f for f in filas if f.junto_con_id == fila.id)]
+                _borrar_ya_no_recien_contestado(db, usuario.id, grupo)
             fila.estado = body.estado
             toco_cambiado_en = True
         for pt in filas:
@@ -909,6 +932,9 @@ def editar_cobro(
             fila.arranca_mes = False
             usuario.mes_modo = "fijo"
             if body.mes_dia is not None:
+                from app.services.mes_persona_service import dia_guardado
+
+                dia_antes = dia_guardado(usuario)
                 usuario.ciclo_tipo = CicloTipo.DIA_FIJO
                 usuario.ciclo_valor = str(body.mes_dia)
                 usuario.ciclo_ajuste_direccion = None
@@ -917,7 +943,13 @@ def editar_cobro(
         fila.actualizado_en = ahora
     db.flush()
     return _finalizar_respuesta(
-        db, usuario, ref_hoy, commit, modo_antes=modo_antes, arrancaba_antes=arrancaba_antes
+        db,
+        usuario,
+        ref_hoy,
+        commit,
+        modo_antes=modo_antes,
+        arrancaba_antes=arrancaba_antes,
+        dia_antes=dia_antes,
     )
 
 

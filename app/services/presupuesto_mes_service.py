@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Optional
 from uuid import uuid4
 
@@ -31,6 +32,7 @@ def _insertar_periodo_si_falta(
     presu: Presupuesto,
     fecha_inicio: date,
     fecha_fin: date,
+    monto_limite: Optional[Decimal] = None,
 ) -> None:
     """Inserta el período con on_conflict_do_nothing sobre (presupuesto_id, fecha_inicio)."""
     dialect_name = db.bind.dialect.name if db.bind is not None else "postgresql"
@@ -44,7 +46,7 @@ def _insertar_periodo_si_falta(
         "presupuesto_id": presu.id,
         "fecha_inicio": fecha_inicio,
         "fecha_fin": fecha_fin,
-        "monto_limite": presu.monto,
+        "monto_limite": presu.monto if monto_limite is None else monto_limite,
         "fecha_creacion": datetime.now(timezone.utc),
     }
     stmt = dialect_insert(PeriodoPresupuesto).values(**valores).on_conflict_do_nothing(
@@ -52,6 +54,74 @@ def _insertar_periodo_si_falta(
     )
     db.execute(stmt)
     db.flush()
+
+
+def _dias_en_comun(per: PeriodoPresupuesto, ini: date, fin: date) -> int:
+    """Cuántos días de `per` caen entre `ini` y `fin` (0 o menos si no se tocan)."""
+    return (min(per.fecha_fin, fin) - max(per.fecha_inicio, ini)).days + 1
+
+
+def volver_a_siempre(db: Session, usuario: Usuario, hoy: date) -> None:
+    """Devuelve los últimos períodos mensuales al calendario de siempre, sin crear avisos ni commit."""
+    meses = [get_ciclo_fechas(usuario, hoy)]
+    for _ in range(2):
+        meses.append(get_ciclo_fechas(usuario, meses[-1][0] - timedelta(days=1)))
+    presupuestos = (
+        db.execute(
+            select(Presupuesto)
+            .options(selectinload(Presupuesto.periodos))
+            .where(
+                Presupuesto.usuario_id == usuario.id,
+                Presupuesto.eliminado_en.is_(None),
+                Presupuesto.estado != EstadoPresupuesto.FINALIZADO,
+                Presupuesto.periodo == PeriodoPresupuestoTipo.MENSUAL,
+            )
+            .execution_options(populate_existing=True)
+        )
+        .scalars()
+        .all()
+    )
+    for presu in presupuestos:
+        se_renueva = (
+            presu.estado == EstadoPresupuesto.ACTIVO
+            and presu.renovacion == RenovacionPresupuesto.AUTOMATICA
+        )
+        # El tope que valía en cada mes: el del período que más días le cubría; el de hoy, el actual
+        topes = {}
+        for ini, fin in meses:
+            tocaban = [p for p in presu.periodos if _dias_en_comun(p, ini, fin) > 0]
+            if tocaban:
+                mayor = max(tocaban, key=lambda p: (_dias_en_comun(p, ini, fin), p.fecha_inicio))
+                topes[ini] = presu.monto if ini <= hoy <= fin else mayor.monto_limite
+
+        libres = list(presu.periodos)
+        faltan: list[tuple[date, date]] = []
+        quedan: list[tuple[PeriodoPresupuesto, date, date]] = []
+        for ini, fin in meses:
+            tocan = [p for p in libres if _dias_en_comun(p, ini, fin) > 0]
+            if not tocan:
+                faltan.append((ini, fin))
+                continue
+            per = max(tocan, key=lambda p: (_dias_en_comun(p, ini, fin), p.fecha_inicio))
+            libres.remove(per)
+            quedan.append((per, ini, fin))
+        for sobra in [p for p in libres if p.fecha_fin >= meses[-1][0]]:
+            db.delete(sobra)
+        db.flush()
+        # Dos pasadas: (presupuesto, comienzo) es único y los comienzos se pueden cruzar
+        for i, (per, _, fin) in enumerate(quedan):
+            per.fecha_inicio, per.fecha_fin = date(1900, 1, 1 + i), fin
+        db.flush()
+        for per, ini, _ in quedan:
+            per.fecha_inicio = ini
+            per.monto_limite = topes[ini]
+        db.flush()
+        for ini, fin in faltan:
+            # Solo rellena un hueco: nunca crea un período antes del primero que tenía,
+            # ni en uno que renueva la persona si ese mes no lo tenía.
+            if (ini in topes or se_renueva) and any(p.fecha_fin < ini for p in libres):
+                _insertar_periodo_si_falta(db, presu, ini, fin, topes.get(ini))
+        db.expire(presu, ["periodos"])
 
 
 def acomodar_periodos(db: Session, usuario: Usuario, hoy: date) -> None:

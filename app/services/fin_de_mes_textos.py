@@ -277,6 +277,11 @@ def textos_tarjeta(r: Any) -> Optional[Dict[str, Any]]:
                 f"Es con lo que llegarías al {fin_ciclo:%d/%m}, "
                 f"contando tu cobro del {proximo_ingreso:%d/%m}."
             )
+    elif getattr(r, "cobro_sin_sumar", None):
+        subtitulo = (
+            f"Es con lo que llegarías al {fin_ciclo:%d/%m} "
+            f"sin contar tu cobro del {r.cobro_sin_sumar:%d/%m}, que todavía no entró."
+        )
     else:
         subtitulo = f"Es con lo que llegarías al {fin_ciclo:%d/%m}, cuando termina tu mes."
 
@@ -321,10 +326,10 @@ def textos_tarjeta(r: Any) -> Optional[Dict[str, Any]]:
 
 
 def linea_saldo(r: Any) -> str:
-    """Genera la línea resumen de variación de saldo en el ciclo sin repetir el saldo actual."""
+    """Genera la línea resumen de variación de saldo en el mes sin repetir el saldo actual."""
     if _m(abs(r.movimiento)) == "$0":
-        return "Sin cambios en el ciclo."
-    return f"{signo(r.movimiento)} en el ciclo (empezaste con {_m(r.saldo_inicio)})."
+        return "Sin cambios en tu mes."
+    return f"{signo(r.movimiento)} en tu mes (empezaste con {_m(r.saldo_inicio)})."
 
 
 def mensaje_wpp(r: Any) -> str:

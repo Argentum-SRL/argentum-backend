@@ -154,12 +154,22 @@ class CobroOut(BaseModel):
     partes: list[ParteCobroOut]
 
 
+class DiaSiempreOut(BaseModel):
+    """Con qué día abre "Siempre el mismo día": el guardado o, si el mes sigue al cobro, el de antes."""
+
+    ciclo_tipo: CicloTipo
+    ciclo_valor: str
+    ciclo_ajuste_direccion: CicloAjusteDireccion | None
+    texto: str
+
+
 class CobrosResponse(BaseModel):
     """Respuesta completa de /cobros."""
 
     mes_modo: ModoMes
     mes_texto: str
     aviso_deja_de_arrancar: str
+    dia_siempre: DiaSiempreOut
     cobros: list[CobroOut]
     terminados: list[CobroOut]
     opciones: OpcionesCobros

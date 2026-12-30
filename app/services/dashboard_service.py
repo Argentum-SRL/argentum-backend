@@ -302,6 +302,13 @@ def esperando_cobro(usuario: Usuario) -> bool:
     return s <= hoy_argentina()
 
 
+def cobro_que_espera(usuario: Usuario) -> date | None:
+    """Fecha en que tenía que llegar el cobro que arranca el mes, si todavía lo espera."""
+    if not esperando_cobro(usuario):
+        return None
+    return siguiente_de_siempre(usuario, _filas_de_mes(usuario)[-1] + timedelta(days=MIN_DIAS_MES))
+
+
 def fin_para_lo_que_viene(usuario: Usuario, hoy: date) -> date:
     """Fin del ciclo para cuentas futuras: mientras espera el cobro, el del mes de siempre que ya empezó."""
     inicio, fin = get_ciclo_fechas(usuario, hoy)

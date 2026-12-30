@@ -752,6 +752,29 @@ def _serializar_ciclo(
     return f"{tipo.value}|{valor}|{ajuste_txt}"
 
 
+def dia_guardado(usuario: Usuario) -> str | None:
+    """El día de siempre que la persona tiene guardado, como texto, o None si no tiene."""
+    tipo, valor, ajuste = _normalizar_ciclo(
+        usuario.ciclo_tipo, usuario.ciclo_valor, usuario.ciclo_ajuste_direccion
+    )
+    if tipo is None or valor is None:
+        return None
+    return _serializar_ciclo(tipo, valor, ajuste)
+
+
+def _dejar_como_estaba(db: Session, usuario: Usuario, dia_antes: str | None) -> bool:
+    """Si se arrepintió antes de que cerrara un mes y vuelve al día que tenía, saca el comienzo guardado."""
+    inicios = _cargar_inicios_usuario(db, usuario.id)
+    dia_ahora = dia_guardado(usuario)
+    original = usuario.ciclo_anterior or dia_antes or dia_ahora
+    if len(inicios) != 1 or dia_ahora is None or dia_ahora != original:
+        return False
+    db.delete(inicios[0])
+    usuario.ciclo_anterior = None
+    db.flush()
+    return True
+
+
 def _actualizar_dia_desde_cobro(
     db: Session,
     usuario: Usuario,
@@ -800,8 +823,12 @@ def cambio_de_modo(
     arrancaba_antes: tuple | None,
     hoy: date | None = None,
     commit: bool = True,
+    dia_antes: str | None = None,
 ) -> bool:
-    """Alinea inicios_mes y presupuestos tras cambiar modo o cobro que arranca el mes."""
+    """Alinea inicios_mes y presupuestos tras cambiar modo o cobro que arranca el mes.
+
+    `dia_antes` es el `dia_guardado` de antes, si en el mismo cambio también se eligió el día.
+    """
     if not settings.MES_SIGUE_COBRO:
         return False
 
@@ -858,10 +885,14 @@ def cambio_de_modo(
         )
 
     if modo_prev == "cobro" and modo_ahora == "fijo":
-        db.expire(usuario, ["inicios_mes"])
         from app.services import presupuesto_mes_service
 
-        presupuesto_mes_service.acomodar_periodos(db, usuario, ref_hoy)
+        como_estaba = _dejar_como_estaba(db, usuario, dia_antes)
+        db.expire(usuario, ["inicios_mes"])
+        if como_estaba:
+            presupuesto_mes_service.volver_a_siempre(db, usuario, ref_hoy)
+        else:
+            presupuesto_mes_service.acomodar_periodos(db, usuario, ref_hoy)
         if commit:
             db.commit()
         else:

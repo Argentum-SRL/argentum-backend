@@ -355,11 +355,11 @@ NUEVO: No se encontró ese presupuesto.
 DÓNDE: app/services/presupuesto_service.py:587, app/services/presupuesto_service.py:729, app/services/presupuesto_service.py:741
 
 VIEJO: Solo se pueden renovar presupuestos activos
-NUEVO: Solo se puede empezar un ciclo nuevo en un presupuesto activo.
+NUEVO: Solo se puede empezar otro período en un presupuesto activo.
 DÓNDE: app/services/presupuesto_service.py:1009
 
 VIEJO: El presupuesto ya tiene un período activo vigente
-NUEVO: El presupuesto ya tiene un ciclo en curso.
+NUEVO: El presupuesto ya tiene un período en curso.
 DÓNDE: app/services/presupuesto_service.py:1014
 
 VIEJO: Categoría no encontrada

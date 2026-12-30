@@ -56,7 +56,7 @@ def formatear_resumen_ciclo(
 ) -> str:
     signo = "+" if balance >= 0 else ""
     lineas = [
-        "*Cerraste el ciclo*\n",
+        "*Cerraste el mes*\n",
         f"- Ingresos: *{formatear_monto(total_ingresos, moneda)}*",
         f"- Egresos: *{formatear_monto(total_egresos, moneda)}*",
         f"- Balance: *{signo}{formatear_monto(balance, moneda)}*",

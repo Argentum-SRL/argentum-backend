@@ -464,7 +464,7 @@ def test_calcular_fin_de_mes_integracion(db: Session, usuario_test: Usuario, mon
     assert tt["linea_cobro"] == "Hasta tu próximo cobro (el 25/11) te quedan $485.000."
     assert tt["linea_cobertura"] is None
 
-    assert linea_saldo(res) == "-$50.000 en el ciclo (empezaste con $550.000)."
+    assert linea_saldo(res) == "-$50.000 en tu mes (empezaste con $550.000)."
 
     # Contrato del caso completo
     assert res.contrato.valor == Decimal("445000")
@@ -560,7 +560,7 @@ def test_paridad_y_ruta_fin_de_mes(client: TestClient, db: Session, usuario_test
     assert data_fin["libre_ars"] == 270000
     assert Decimal(str(data_fin["libre_ars"])) == Decimal(str(data_comp["saldo_disponible"]["ars"]["saldo_disponible"]))
     assert data_fin["fin_ciclo"] == data_comp["resumen"]["periodo"]["fecha_fin"]
-    assert data_fin["linea_saldo"] == "Sin cambios en el ciclo."
+    assert data_fin["linea_saldo"] == "Sin cambios en tu mes."
     assert data_fin["mostrar_modal_bienvenida"] is False
 
     # total_compromisos vale 0 (como número o texto)
@@ -595,9 +595,9 @@ def test_linea_saldo_sin_redundancia():
     t_neg = linea_saldo(neg)
     t_cero = linea_saldo(cero)
 
-    assert t_pos == "+$1.221.885 en el ciclo (empezaste con $2.889.198)."
-    assert t_neg == "-$50.000 en el ciclo (empezaste con $550.000)."
-    assert t_cero == "Sin cambios en el ciclo."
+    assert t_pos == "+$1.221.885 en tu mes (empezaste con $2.889.198)."
+    assert t_neg == "-$50.000 en tu mes (empezaste con $550.000)."
+    assert t_cero == "Sin cambios en tu mes."
     for texto in (t_pos, t_neg, t_cero):
         assert problemas_texto_web(texto) == []
 

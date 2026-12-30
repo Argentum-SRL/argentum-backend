@@ -26,10 +26,11 @@ from app.services.cobros_esperados_service import (
     cobros_pendientes_y_tapados,
     techo_de_cobros,
 )
+from app.services.cobros_persona_datos_service import arranque_elegido, cargar_filas_usuario
 from app.services.conciliacion_service import calcular_saldo_teorico
 from app.services.contrato_numero_service import ContratoNumero, cobertura_usuario
 from app.services.dashboard_service import (
-    esperando_cobro,
+    cobro_que_espera,
     fin_para_lo_que_viene,
     get_ciclo_fechas,
 )
@@ -128,6 +129,7 @@ class ResultadoFinDeMes:
     cobro_estimado: bool = False
     proximo_cobro_rango: Optional[tuple[int, int]] = None
     esperando_cobro: bool = False
+    cobro_sin_sumar: Optional[date] = None
 
     @property
     def mostrar_tarjeta(self) -> bool:
@@ -355,12 +357,17 @@ def calcular_fin_de_mes(
 
     proximo_ingreso = pendientes[0].fecha if pendientes else None
     proximo_cobro_rango = pendientes[0].rango_dias if pendientes else None
-    esta_esperando = esperando_cobro(usuario)
+    cobro_esperado = cobro_que_espera(usuario)
 
     # 3. Fecha límite y cobra en ciclo
     limite, hasta_ingreso = fecha_limite(fecha_ref, fin_ciclo, proximo_ingreso)
     en_ciclo = cobra_en_ciclo(proximo_ingreso, fin_ciclo)
     atrasado = proximo_ingreso is not None and proximo_ingreso < fecha_ref
+    # Lo espera pero ya no lo suma (si lo terminó, no hay ningún cobro que esperar)
+    sin_sumar = None
+    if cobro_esperado is not None and not en_ciclo:
+        if arranque_elegido(cargar_filas_usuario(db, usuario.id)) is not None:
+            sin_sumar = cobro_esperado
 
     # 4. Disponible libre
     disponible = calcular_disponible_libre(db, usuario, fecha_fin_ciclo=fin_ciclo, hoy=fecha_ref)
@@ -552,6 +559,7 @@ def calcular_fin_de_mes(
         cobros_usd=cobros_usd,
         cobro_estimado=cobro_estimado,
         proximo_cobro_rango=proximo_cobro_rango,
-        esperando_cobro=esta_esperando,
+        esperando_cobro=cobro_esperado is not None,
+        cobro_sin_sumar=sin_sumar,
     )
 

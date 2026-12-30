@@ -11,10 +11,11 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models.cobro_persona import CobroPersona
-from app.models.usuario import Usuario
+from app.models.usuario import CicloAjusteDireccion, CicloTipo, Usuario
 from app.schemas.cobros import (
     CobroOut,
     CobrosResponse,
+    DiaSiempreOut,
     ParteCobroOut,
     opciones_cobros,
 )
@@ -556,6 +557,33 @@ def _mes_texto(usuario: Usuario, filas: Sequence[CobroPersona]) -> str:
     return "Elegí con qué cobro arranca tu mes."
 
 
+def _texto_dia_siempre(valor: str, ajuste: CicloAjusteDireccion | None) -> str:
+    if valor in TEXTOS_REGLAS_NOMBRE or valor.isdigit():
+        return texto_de_cobro("mes", regla=valor, ajuste=ajuste.value if ajuste else None)
+    return "El mismo de ahora"
+
+
+def _dia_siempre(usuario: Usuario) -> DiaSiempreOut:
+    """El día fijo que tiene la persona o, si su mes sigue al cobro, el que tenía antes de elegirlo."""
+    from app.services.dashboard_service import _ciclo_anterior_de
+
+    ref = _ciclo_anterior_de(usuario) if usuario.mes_modo == "cobro" else usuario
+    if not ref.ciclo_tipo or not ref.ciclo_valor:
+        tipo, valor, ajuste = CicloTipo.DIA_FIJO, DIA_SIN_COBRO, None
+    else:
+        tipo = CicloTipo(ref.ciclo_tipo)
+        valor = str(ref.ciclo_valor)
+        ajuste = (
+            CicloAjusteDireccion(ref.ciclo_ajuste_direccion) if ref.ciclo_ajuste_direccion else None
+        )
+    return DiaSiempreOut(
+        ciclo_tipo=tipo,
+        ciclo_valor=str(valor),
+        ciclo_ajuste_direccion=ajuste,
+        texto=_texto_dia_siempre(str(valor), ajuste),
+    )
+
+
 def _a_cobro_out(principal: ItemArmado, partes: Sequence[ItemArmado]) -> CobroOut:
     montos = [it.tipico for it in (principal, *partes) if it.tipico is not None]
     suma = sum(montos, Decimal("0")) if montos else None
@@ -613,6 +641,7 @@ def armar_respuesta(
         mes_modo=usuario.mes_modo if usuario.mes_modo in ("fijo", "cobro") else "fijo",
         mes_texto=_mes_texto(usuario, filas),
         aviso_deja_de_arrancar=texto_deja_de_arrancar(DIA_SIN_COBRO),
+        dia_siempre=_dia_siempre(usuario),
         cobros=[_a_cobro_out(p, ps) for p, ps in activos],
         terminados=[_a_cobro_out(p, ps) for p, ps in inactivos],
         opciones=opciones_cobros(TEXTOS_REGLAS_NOMBRE),

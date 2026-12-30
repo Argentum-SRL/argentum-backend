@@ -929,7 +929,7 @@ def test_fin_de_mes_textos_tarjeta_linea_cobro_rango_esperando_y_mes():
     # 7. mensaje_wpp y linea_saldo intactos
     r_wpp = _res_fdm(proximo_ingreso=date(2026, 12, 25))
     assert "Hasta tu cobro del 25/12 te quedan $450.000 libres." in mensaje_wpp(r_wpp)
-    assert linea_saldo(r_wpp) == "-$50.000 en el ciclo (empezaste con $450.000)."
+    assert linea_saldo(r_wpp) == "-$50.000 en tu mes (empezaste con $450.000)."
 
 
 def test_fin_de_mes_integracion_rango_y_esperando_cobro(api, monkeypatch):

@@ -213,6 +213,7 @@ def actualizar_ciclo_financiero(
     
     modo_antes: str | None = None
     arrancaba_antes: tuple | None = None
+    dia_antes: str | None = None
     cambia_a_siempre = datos.mes == "siempre"
     if cambia_a_siempre:
         from app.services.cobros_persona_datos_service import (
@@ -220,9 +221,11 @@ def actualizar_ciclo_financiero(
             bloquear_usuario,
             cargar_filas_usuario,
         )
+        from app.services.mes_persona_service import dia_guardado
 
         bloquear_usuario(db, usuario)
         db.refresh(usuario, attribute_names=["mes_modo"])
+        dia_antes = dia_guardado(usuario)
         modo_antes = usuario.mes_modo
         arrancaba_antes = arranque_elegido(cargar_filas_usuario(db, usuario.id))
 
@@ -254,7 +257,7 @@ def actualizar_ciclo_financiero(
         )
         db.flush()
         mes_persona_service.cambio_de_modo(
-            db, usuario, modo_antes, arrancaba_antes, commit=False
+            db, usuario, modo_antes, arrancaba_antes, commit=False, dia_antes=dia_antes
         )
     else:
         # Revisar comienzos de mes si sigue al cobro antes de reajustar presupuestos

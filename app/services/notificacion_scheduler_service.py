@@ -871,7 +871,7 @@ def _job_resumen_cierre_ciclo(db_session_factory):
 
         logger.info("Job resumen_cierre_ciclo completado")
         if fallados > 0:
-            raise RuntimeError(f"Resumen de ciclo: {fallados} de {total_usuarios} con error")
+            raise RuntimeError(f"Resumen de fin de mes: {fallados} de {total_usuarios} con error")
 
     except Exception:
         logger.exception("Error en _job_resumen_cierre_ciclo")

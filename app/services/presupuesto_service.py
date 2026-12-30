@@ -1188,7 +1188,7 @@ def renovar_presupuesto_manual(db: Session, usuario_id: UUID, id: UUID) -> Presu
     if presupuesto.estado != EstadoPresupuesto.ACTIVO:
         raise HTTPException(
             status_code=400,
-            detail="Solo se puede empezar un ciclo nuevo en un presupuesto activo.",
+            detail="Solo se puede empezar otro período en un presupuesto activo.",
         )
 
     hoy = hoy_argentina()
@@ -1196,7 +1196,7 @@ def renovar_presupuesto_manual(db: Session, usuario_id: UUID, id: UUID) -> Presu
     if periodo_actual:
         raise HTTPException(
             status_code=400,
-            detail="El presupuesto ya tiene un ciclo en curso.",
+            detail="El presupuesto ya tiene un período en curso.",
         )
 
     asegurar_periodo(db, presupuesto, hoy, usuario=presupuesto.usuario, crear_siempre=True)

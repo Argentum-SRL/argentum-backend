@@ -441,7 +441,7 @@ def test_r2_resumen_cierre_ciclo(db_session: Session, monkeypatch):
 
     monkeypatch.setattr("app.services.dashboard_service.get_ciclo_fechas", fake_ciclo)
 
-    with pytest.raises(RuntimeError, match=r"^Resumen de ciclo: 1 de 2 con error$"):
+    with pytest.raises(RuntimeError, match=r"^Resumen de fin de mes: 1 de 2 con error$"):
         nss._job_resumen_cierre_ciclo(TestSessionMaker)
 
     # Sin fallas -> no lanza

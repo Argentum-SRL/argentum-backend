@@ -452,7 +452,7 @@ D17 Ayuda (? o ayuda): Esto es lo que puedo hacer. Tocá una y te muestro un eje
 E. EXCEPCIONES (las únicas)
 
 1. Textos escritos por la IA (TextoIA) que salen tal cual: hasta M2 no se controlan, porque M2 cambia el modelo de OpenAI y vuelve a grabar las respuestas; en M2 estas reglas entran en el prompt de la IA y el control pasa a valer también para ellos.
-2. Plantillas de Meta (resumen del ciclo, cambio de mail, cambio de contraseña): viven en Meta y se cambian aparte (Meta tiene que volver a aprobarlas).
+2. Plantillas de Meta (resumen del mes, que en la app empieza "*Cerraste el mes*", cambio de mail, cambio de contraseña): viven en Meta y se cambian aparte (Meta tiene que volver a aprobarlas).
 3. La web no sigue C2 (cursiva) ni C9 (link): esos dos son solo de WhatsApp.
 
 
