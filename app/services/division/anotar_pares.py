@@ -21,7 +21,7 @@ from app.models.deuda import ROL_PRESTADO
 from app.models.division import AnotacionDivision, GastoDivision
 from app.models.grupo_cuotas import GrupoCuotas
 from app.models.transaccion import TipoTransaccion, Transaccion
-from app.services.cuotas_de_grupo import fecha_de_par, realinear_pares
+from app.services.cuotas_de_grupo import fecha_de_par, realinear_pares, seguir_lo_de_mas
 from app.services.deudas import deudas_de_grupo
 from app.services.division import anotar_cuentas as ac
 from app.services.division.calculo import CENTAVO, CERO
@@ -76,8 +76,8 @@ def crear_descuento_de_mas(
     deuda, mov, sobra: Decimal, anot0: AnotacionDivision, hoy: date,
 ) -> bool:
     """
-    Si un descuento sin compartir pasa mi parte, crea dos filas marcadas de neto cero en la fecha
-    de la compra: prestado ligado al movimiento e ingreso "Te quedó del descuento".
+    Si un descuento sin compartir pasa mi parte, crea dos filas marcadas de neto cero el día
+    en que cuenta la compra: prestado ligado al movimiento e ingreso "Te quedó del descuento".
     """
     billetera = _billetera_de_par(db, usuario_id, gasto, compra, deuda)
     if billetera is None:
@@ -101,6 +101,7 @@ def crear_descuento_de_mas(
     ids = [str(tx.id) for tx in (tx_p, tx_ing) if tx is not None]
     anot0.datos_pago = {**(anot0.datos_pago or {}), "descuento_de_mas": ids}
     db.flush()
+    seguir_lo_de_mas(db, compra)
     return True
 
 

@@ -46,6 +46,14 @@ def _cuotas_pagadas_en_resumen(db: Session, compra: Transaccion) -> list[Cuota]:
     )
 
 
+def _pagos_de_resumen(db: Session, ids: set[UUID]) -> dict[UUID, Transaccion]:
+    """De esos ids, los que siguen existiendo como pagos de un resumen."""
+    pagos = db.query(Transaccion).filter(
+        Transaccion.id.in_(ids), Transaccion.pago_resumen_vencimiento.is_not(None)
+    ).all() if ids else []
+    return {p.id: p for p in pagos}
+
+
 def _pagos_a_rehacer(db: Session, cuotas: list[Cuota]) -> dict[UUID, Transaccion]:
     """
     De los pagos de esas cuotas, los que hay que volver a aplicar: el que pagó solo una parte del resumen
@@ -64,10 +72,7 @@ def _pagos_a_rehacer(db: Session, cuotas: list[Cuota]) -> dict[UUID, Transaccion
         .all()
     }
     ids = {pago_id for pago_id, monto in monto_por_pago.items() if pago_id in en_parte or monto < Decimal("0")}
-    pagos = db.query(Transaccion).filter(
-        Transaccion.id.in_(ids), Transaccion.pago_resumen_vencimiento.is_not(None)
-    ).all() if ids else []
-    return {p.id: p for p in pagos}
+    return _pagos_de_resumen(db, ids)
 
 
 def pagos_que_se_rehacen(db: Session, compra: Transaccion) -> set[UUID]:
@@ -115,16 +120,10 @@ def rehacer_pagos(db: Session, pagos_ids: set[UUID]) -> None:
     Deshace esos pagos del resumen y los vuelve a aplicar con lo que la tarjeta tiene ahora: lo usa
     división al rehacer o quitar una compra que un pago en parte incluía. Nunca hace commit.
     """
-    pagos = (
-        db.query(Transaccion)
-        .filter(Transaccion.id.in_(pagos_ids), Transaccion.pago_resumen_vencimiento.is_not(None))
-        .all()
-        if pagos_ids
-        else []
-    )
+    pagos = _pagos_de_resumen(db, pagos_ids)
     if pagos:
         db.flush()
-        reaplicar_pagos_sueltos(db, _soltar(db, {p.id: p for p in pagos}))
+        reaplicar_pagos_sueltos(db, _soltar(db, pagos))
 
 
 def _soltar(db: Session, pagos: dict[UUID, Transaccion]) -> list[_PagosSueltos]:

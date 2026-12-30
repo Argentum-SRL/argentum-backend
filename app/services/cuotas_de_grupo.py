@@ -125,7 +125,8 @@ def _mover_par(
 
 
 def _en_la_moneda_de_la_cuota(
-    db: Session, anot: AnotacionDivision, cuota: Cuota, espejo: Transaccion, prestado: Transaccion
+    db: Session, anot: AnotacionDivision, cuota: Cuota, espejo: Transaccion, prestado: Transaccion,
+    clave: str = "cuenta_del_par",
 ) -> None:
     """
     Una compra en dólares pagada con pesos cuenta en pesos: su par también, al mismo valor y en la
@@ -137,7 +138,7 @@ def _en_la_moneda_de_la_cuota(
             fila.monto, fila.moneda = fila.monto_original, fila.moneda_original
             fila.monto_original = fila.moneda_original = None
             fila.cotizacion_aplicada = fila.tipo_dolar_usado = None
-            fila.billetera_id = UUID((anot.datos_pago or {})["cuenta_del_par"])
+            fila.billetera_id = UUID((anot.datos_pago or {})[clave])
     hija = cuota.transaccion
     if (
         hija is None
@@ -149,12 +150,13 @@ def _en_la_moneda_de_la_cuota(
     pago = db.get(Transaccion, cuota.transaccion_pago_id) if cuota.transaccion_pago_id else None
     if pago is None:
         return
-    anot.datos_pago = {**(anot.datos_pago or {}), "cuenta_del_par": str(espejo.billetera_id)}
+    anot.datos_pago = {**(anot.datos_pago or {}), clave: str(espejo.billetera_id)}
     dolares = abs(Decimal(str(espejo.monto)))
     pesos = (dolares * abs(hija.monto) / abs(hija.monto_original)).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
-    for fila, signo in ((espejo, -1), (prestado, 1)):
+    for fila in (espejo, prestado):
+        signo = -1 if fila.monto < 0 else 1
         fila.monto_original, fila.moneda_original = signo * dolares, fila.moneda
         fila.monto, fila.moneda = signo * pesos, hija.moneda
         fila.cotizacion_aplicada = hija.cotizacion_aplicada
@@ -187,17 +189,77 @@ def realinear_pares(db: Session, compra: Transaccion | None, prepago: bool = Fal
     db.flush()
 
 
+def seguir_lo_de_mas(db: Session, compra: Transaccion | None) -> None:
+    """
+    Lo que sobró de un reintegro o de un descuento con tarjeta cuenta el mismo día que ellos: el del
+    resumen, o el del pago si fue antes (decisión del 30/12). A una cuenta, el día que llegó.
+    """
+    anot = db.get(AnotacionDivision, compra.anotacion_division_id) if (
+        compra is not None and compra.anotacion_division_id is not None) else None
+    if anot is None:
+        return
+    db.flush()
+    anots = [anot] if anot.gasto_id is None else db.scalars(
+        select(AnotacionDivision)
+        .where(
+            AnotacionDivision.gasto_id == anot.gasto_id,
+            AnotacionDivision.participante_id == anot.participante_id,
+        )
+        .order_by(AnotacionDivision.medio)
+    ).all()
+    anot0 = next((a for a in anots if a.medio == 0), anot)
+    compras = [a.transaccion_id for a in anots if a.transaccion_id is not None]
+    for clave in ("reintegro_de_mas", "descuento_de_mas"):
+        filas = [db.get(Transaccion, UUID(i)) for i in (anot0.datos_pago or {}).get(clave) or ()]
+        if len(filas) != 2 or None in filas or not compras:
+            continue
+        padres = select(GrupoCuotas.id).join(
+            Transaccion, GrupoCuotas.transaccion_padre_id == Transaccion.id
+        )
+        if clave == "reintegro_de_mas":
+            de_estos = padres.where(
+                Transaccion.reintegro_de_id.in_(compras), Transaccion.tipo_espejo != "parte"
+            )
+        else:
+            de_estos = padres.where(Transaccion.id == compras[0])
+        cuotas = db.scalars(select(Cuota).where(Cuota.grupo_id.in_(de_estos))).all()
+        guia = min(
+            (c for c in cuotas if c.transaccion is not None),
+            key=lambda c: (c.transaccion.fecha, c.numero_cuota, str(c.id)), default=None,
+        )
+        if guia is None:
+            continue
+        dia = guia.transaccion.fecha
+        if clave == "reintegro_de_mas":
+            # Pagada con varios medios, un reintegro pudo entrar antes en una cuenta.
+            en_cuenta = db.scalars(
+                select(Transaccion.fecha).where(
+                    Transaccion.reintegro_de_id.in_(compras), Transaccion.tipo_espejo != "parte",
+                    Transaccion.grupo_cuotas_id.is_(None),
+                )
+            ).all()
+            dia = min([dia, *en_cuenta])
+        _en_la_moneda_de_la_cuota(db, anot0, guia, filas[0], filas[1], f"cuenta_{clave}")
+        _mover_par(db, filas[0], filas[1], dia, hoy_argentina())
+    db.flush()
+
+
 def seguir_a_las_cuotas(db: Session, cuotas: Iterable[Cuota]) -> None:
-    """Al cambiar el día o la moneda en que cuentan esas cuotas, los pares de grupos las siguen."""
+    """Al cambiar el día o la moneda en que cuentan esas cuotas, lo que anotó un grupo las sigue."""
     grupos = {c.grupo_id for c in cuotas}
     if not grupos:
         return
-    for compra in db.scalars(
+    padres = db.scalars(
         select(Transaccion)
         .join(GrupoCuotas, GrupoCuotas.transaccion_padre_id == Transaccion.id)
-        .where(GrupoCuotas.id.in_(grupos), Transaccion.anotacion_division_id.is_not(None))
-    ).all():
-        realinear_pares(db, compra)
+        .where(GrupoCuotas.id.in_(grupos))
+    ).all()
+    for padre in padres:
+        if padre.reintegro_de_id is not None:
+            seguir_lo_de_mas(db, db.get(Transaccion, padre.reintegro_de_id))
+        elif padre.anotacion_division_id is not None:
+            realinear_pares(db, padre)
+            seguir_lo_de_mas(db, padre)
 
 
 def par_sigue_a_su_cuota(db: Session, hija: Transaccion, antes: tuple) -> None:

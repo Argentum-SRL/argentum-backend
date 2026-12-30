@@ -158,7 +158,8 @@ def extraer_previos(
         p.pop("reintegro_de_mas", None)
         p.pop("descuento_de_mas", None)
         p.pop("categorias", None)
-        p.pop("cuenta_del_par", None)
+        for clave in ("cuenta_del_par", "cuenta_reintegro_de_mas", "cuenta_descuento_de_mas"):
+            p.pop(clave, None)
         guardados[a.medio] = p.pop("reintegro", None)
         prepagadas[a.medio] = bool(p.pop("prepagada", False))
         prepagos[a.medio] = ac.prepago_vivo(db, p)

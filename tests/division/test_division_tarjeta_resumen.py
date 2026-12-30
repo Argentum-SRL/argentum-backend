@@ -1,5 +1,5 @@
 """
-7.14 D3 — Compras de un grupo con tarjeta y las reglas del resumen (TR1-TR17): cuentan cuando vence
+7.14 D3 — Compras de un grupo con tarjeta y las reglas del resumen (TR1-TR20): cuentan cuando vence
 o cuando se paga, con mi parte y nada más; pagos en parte, borrados y editados; dólares pagados con
 pesos; reintegros al resumen o a una cuenta; presupuesto elegido y el mes de cada persona.
 """
@@ -9,7 +9,7 @@ import os
 import random
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select, text
@@ -158,8 +158,27 @@ def _controlar_pares(sdb, uid):
                 hija.presupuesto_id, hija.excluir_presupuestos)
 
 
+def _controlar_lo_de_mas(sdb):
+    """Lo que sobró de un reintegro cuenta el día y en la moneda en que cuenta el reintegro."""
+    for anot in sdb.scalars(select(AnotacionDivision)).all():
+        ids = (anot.datos_pago or {}).get("reintegro_de_mas") or ()
+        if not ids or anot.transaccion_id is None:
+            continue
+        gasto, ingreso = (sdb.get(Transaccion, UUID(i)) for i in ids)
+        cuentan = [r for r in sdb.scalars(select(Transaccion).where(
+            Transaccion.reintegro_de_id == anot.transaccion_id, Transaccion.tipo_espejo == "reintegro",
+            Transaccion.es_padre_cuotas.is_(False))).all()]
+        assert gasto.fecha == ingreso.fecha == min(r.fecha for r in cuentan)
+        assert (gasto.monto, gasto.moneda, gasto.billetera_id, gasto.saldo_aplicado) == (
+            ingreso.monto, ingreso.moneda, ingreso.billetera_id, ingreso.saldo_aplicado)
+        assert sdb.get(Billetera, gasto.billetera_id).moneda == gasto.moneda
+        if len(cuentan) == 1 and cuentan[0].es_cuota_hija:
+            assert gasto.moneda == cuentan[0].moneda
+
+
 def _controlar(sdb, esc):
     _controlar_pares(sdb, esc["ana"].id)
+    _controlar_lo_de_mas(sdb)
     verificar_invariantes_grupo(sdb, esc["ana"].id, esc["gid"], hoy=LEJOS)
 
 
@@ -434,6 +453,101 @@ def test_tr11_reintegro_en_pesos_de_una_compra_en_dolares(sdb, esc, repartir):
     assert _todo(sdb, esc) == antes
 
 
+def _ingresos(sdb, uid, moneda=ARS, hoy=LEJOS):
+    return ingreso_total(sdb, uid, moneda, hoy)
+
+
+@pytest.mark.parametrize("cuotas", [1, 3])
+def test_tr18_lo_que_sobra_del_reintegro_cuenta_con_el_resumen(sdb, esc, cuotas):
+    """Me toca 3000 y vuelven 5000 al resumen: los 2000 que me quedan cuentan con él, o al pagarlo."""
+    uid, antes_de = esc["ana"].id, VENCE - timedelta(days=1)
+    g = _gasto(esc, cuotas=cuotas)
+    det = _ok(esc["api"].post(_ruta(esc, g, "/reintegro"), json={
+        "version": 1, "monto": "5000", "fecha": COMPRA.isoformat(), "destino": "resumen"}))
+    assert D(det["reintegro"]["de_mas"]) == 2000
+    assert _ingresos(sdb, uid, hoy=antes_de) == 0 and _dias(sdb, uid, hoy=antes_de) == {}
+    assert _ingresos(sdb, uid, hoy=VENCE) == 2000 and sum(_dias(sdb, uid).values()) == 0
+    _controlar(sdb, esc)
+    antes = _todo(sdb, esc)
+    if cuotas == 1:  # Con 3 cuotas, el primer resumen queda a favor y no hay nada que pagar.
+        dia = VENCE - timedelta(days=10)
+        pago = _pagar(sdb, esc["ana"], esc["visa"], dia=dia)
+        assert _ingresos(sdb, uid, hoy=dia - timedelta(days=1)) == 0
+        assert _ingresos(sdb, uid, hoy=dia) == 2000 and _dias(sdb, uid) == {}
+        assert saldo_cuenta(sdb, esc["banco"].id) == -4000
+        _controlar(sdb, esc)
+        _borrar(sdb, esc["ana"], pago)
+        assert _todo(sdb, esc) == antes
+    _ok(esc["api"].delete(_ruta(esc, g, f"?version={det['version']}")))
+    assert _ingresos(sdb, uid) == 0
+    _ok(esc["api"].post(_ruta(esc, g, "/restaurar"), json={"version": det["version"] + 1}))
+    assert _todo(sdb, esc) == antes
+    _controlar(sdb, esc)
+
+
+def test_tr18_a_una_cuenta_sobra_el_dia_que_llega(sdb, esc):
+    """Si la plata vuelve a una cuenta, lo que sobra cuenta ese día, se pague cuando se pague."""
+    uid, llega = esc["ana"].id, date(2026, 11, 25)
+    _ok(esc["api"].post(_ruta(esc, _gasto(esc), "/reintegro"), json={
+        "version": 1, "monto": "5000", "fecha": llega.isoformat(), "destino": "cuenta",
+        "billetera_id": str(esc["banco"].id)}))
+    for _ in range(2):
+        assert _ingresos(sdb, uid, hoy=llega - timedelta(days=1)) == 0
+        assert _ingresos(sdb, uid, hoy=llega) == 2000
+        assert sum(_dias(sdb, uid).values()) == 0
+        _controlar(sdb, esc)
+        if not sdb.scalars(select(Cuota).where(Cuota.pagada.is_(True))).all():
+            _pagar(sdb, esc["ana"], esc["visa"])
+
+
+@pytest.mark.parametrize("primero", ["reintegro", "pago"])
+def test_tr19_lo_que_sobra_en_dolares_pagados_con_pesos(sdb, esc, primero):
+    """
+    USD 90, me tocan 30 y vuelven 50: los 20 que sobran pasan a pesos con el resumen. Si el reintegro
+    llega con ese resumen ya pagado, va al siguiente y sigue en dólares.
+    """
+    uid, g = esc["ana"].id, _gasto(esc, "90", 1, "USD")
+
+    def reintegrar():
+        return _ok(esc["api"].post(_ruta(esc, g, "/reintegro"), json={
+            "version": 1, "monto": "50", "fecha": COMPRA.isoformat(), "destino": "resumen"}))
+
+    def pagar(pesos):
+        return _pagar(sdb, esc["ana"], esc["visa"], moneda=USD, billetera_id=esc["banco"].id,
+                      pesificar=True, total_pesos=D(pesos))
+
+    if primero == "pago":
+        pagar(90000)
+        reintegrar()
+        _controlar(sdb, esc)
+        assert _dias(sdb, uid) == {VENCE: 30000} and sum(_dias(sdb, uid, USD).values()) == -30
+        assert (_ingresos(sdb, uid), _ingresos(sdb, uid, USD)) == (0, 20)
+        return
+    reintegrar()
+    antes = _todo(sdb, esc)
+    pago = pagar(40000)
+    _controlar(sdb, esc)
+    assert _dias(sdb, uid) == {} and _dias(sdb, uid, USD) == {}
+    assert (_ingresos(sdb, uid), _ingresos(sdb, uid, USD)) == (20000, 0)
+    _borrar(sdb, esc["ana"], pago)
+    assert _todo(sdb, esc) == antes and _ingresos(sdb, uid, USD) == 20
+    _controlar(sdb, esc)
+
+
+def test_tr20_lo_que_sobra_del_descuento_cuenta_con_la_compra(sdb, esc):
+    """Me toca 3000 y el descuento es de 4000: los 1000 que me quedan cuentan con el resumen."""
+    uid, dia = esc["ana"].id, VENCE - timedelta(days=10)
+    _gasto(esc, ajuste={"tipo": "descuento", "monto": "4000", "compartir": False})
+    assert _ingresos(sdb, uid, hoy=VENCE - timedelta(days=1)) == 0
+    assert _ingresos(sdb, uid, hoy=VENCE) == 1000 and _dias(sdb, uid) == {}
+    antes = _todo(sdb, esc)
+    pago = _pagar(sdb, esc["ana"], esc["visa"], dia=dia)
+    assert _ingresos(sdb, uid, hoy=dia) == 1000 and _dias(sdb, uid) == {}
+    _controlar(sdb, esc)
+    _borrar(sdb, esc["ana"], pago)
+    assert _todo(sdb, esc) == antes
+
+
 @pytest.mark.parametrize("datos", [
     {"monto": "900", "destino": "cuenta"},
     {"monto": "900", "destino": "resumen", "resumen": "pagado"},
@@ -622,7 +736,8 @@ def test_tr16_al_azar(sdb, esc, semilla):
                     desde = 4 if cargo_despues else 0
                     assert _todo(sdb, esc)[desde:] == antes[desde:], (semilla, _paso)
             elif op == "reintegro":
-                monto = (D(v["total"]) * rng.randint(1, 9) / 100).quantize(D("0.01"))
+                parte = rng.choice([rng.randint(1, 9), rng.randint(1, 9), rng.randint(35, 60)])
+                monto = (D(v["total"]) * parte / 100).quantize(D("0.01"))
                 cuenta = esc["banco"] if v["moneda"] == "ARS" else esc["banco_usd"]
                 donde = rng.choice([{}, {"destino": "resumen"},
                                     {"destino": "cuenta", "billetera_id": str(cuenta.id)}])

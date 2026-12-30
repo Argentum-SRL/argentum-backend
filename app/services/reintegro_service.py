@@ -39,6 +39,7 @@ from app.models.transaccion import (
 )
 from app.models.usuario import Moneda
 from app.services import calendario_tarjeta_service, pesificacion_service
+from app.services.cuotas_de_grupo import seguir_lo_de_mas
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.fila_manual_service import crear_fila_manual
 from app.services.notificacion_service import crear_notificacion
@@ -197,10 +198,14 @@ def ajustar_reintegro_de_mas(db: Session, compra: Transaccion) -> None:
     recibido = sum((resta[e.id] for e in reintegros if not e.es_cuota_hija), Decimal("0"))
     de_mas = recibido - mio
     if de_mas > 0 and del_grupo:
-        # El día del reintegro: es cuando baja el gasto, también con tarjeta (no el del resumen).
+        # El día en que cuenta el reintegro: con tarjeta, el del resumen (decisión del 30/12).
         reints_padre = [e for e in reintegros if not e.es_cuota_hija]
-        fecha = min(e.fecha for e in reints_padre)
-        cuenta = db.get(Billetera, del_grupo[0].billetera_id)
+        fecha = min(e.fecha for e in reintegros if not e.es_padre_cuotas)
+        par = del_grupo[0]
+        cuenta_id = par.billetera_id
+        if par.moneda_original is not None:  # Dólares pagados con pesos: la cuenta en dólares del par.
+            cuenta_id = UUID(db.get(AnotacionDivision, par.anotacion_division_id).datos_pago["cuenta_del_par"])
+        cuenta = db.get(Billetera, cuenta_id)
         ahora = datetime.now(timezone.utc)
         comunes = {
             "monto": de_mas, "moneda": compra.moneda, "fecha": fecha, "hoy": hoy_argentina(),
@@ -222,6 +227,7 @@ def ajustar_reintegro_de_mas(db: Session, compra: Transaccion) -> None:
     if viejas or "reintegro_de_mas" in datos:
         anot0.datos_pago = datos or None
         db.flush()
+        seguir_lo_de_mas(db, compra)
 
 
 def reajustar_otras_compras(db: Session, anot: Optional[AnotacionDivision]) -> None:

@@ -34,6 +34,7 @@ from app.services import (
 )
 from app.services.division import errores
 from tests.division.ayuda_anotar import (
+    VENCE,
     CERO,
     D,
     HOY,
@@ -312,7 +313,7 @@ def test_co2_enganchada_con_reintegro_y_otra_parte_devuelta(sdb, monkeypatch):
 
 @pytest.mark.parametrize("cuotas", [1, 3])
 def test_co2_con_tarjeta(sdb, monkeypatch, cuotas):
-    """Con tarjeta, lo de más va el día del reintegro y no en el resumen, que es solo cuándo se cobra."""
+    """Con tarjeta, lo de más cuenta con el resumen, como la compra y su reintegro (decisión del 30/12)."""
     esc = armar_escenario(sdb, monkeypatch)
     uid = esc["ana"].id
     gasto = cargar_cena(esc, mi_pago={"tarjeta_id": str(esc["visa"].id), "cuotas": cuotas})
@@ -320,11 +321,9 @@ def test_co2_con_tarjeta(sdb, monkeypatch, cuotas):
     for _ in range(2):  # La segunda vez, el mismo reintegro cargado de nuevo.
         assert gasto_total(sdb, uid, hoy=FIN) == CERO
         assert ingreso_total(sdb, uid, hoy=FIN) == D("1666.66")
-        assert _que_empieza(sdb, "Reintegro de más").fecha == HOY
-        assert _que_empieza(sdb, "Te quedó del reintegro").fecha == HOY
-        assert ingreso_total(sdb, uid, hoy=HOY) == D("1666.66")
-        # La compra y su reintegro cuentan al vencer: hoy solo se ve lo de más.
-        assert gasto_total(sdb, uid, hoy=HOY) == D("1666.66")
+        assert _que_empieza(sdb, "Reintegro de más").fecha == VENCE
+        assert _que_empieza(sdb, "Te quedó del reintegro").fecha == VENCE
+        assert ingreso_total(sdb, uid, hoy=HOY) == CERO == gasto_total(sdb, uid, hoy=HOY)
         assert saldo_cuenta(sdb, esc["banco"].id) == CERO
         verificar_invariantes_grupo(sdb, uid, esc["gid"])
         _reintegro(esc, gasto, "4999")
