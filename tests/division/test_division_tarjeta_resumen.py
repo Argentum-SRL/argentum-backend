@@ -763,3 +763,51 @@ def _del_resumen_de(sdb, tarjeta, venc, moneda):
         GrupoCuotas.tarjeta_id == tarjeta.id, GrupoCuotas.moneda == moneda,
         Cuota.pagada.is_(False), Cuota.fecha_vencimiento > venc)).all()
     return _deuda_visa(sdb, tarjeta, moneda) - sum((D(monto_efectivo_cuota(c)) for c in despues), CERO)
+
+
+@pytest.mark.parametrize("cuotas", [1, 3])
+@pytest.mark.parametrize("via", ["transaccion", "grupo_cuotas"])
+def test_tr21_corregir_monto_dolares_pagado_con_pesos_grupo_borrado(sdb, esc, cuotas, via):
+    """USD 90 en 1 o 3 cuotas pagado el 1er resumen con pesos y grupo borrado: corregir a USD 96."""
+    uid = esc["ana"].id
+    _gasto(esc, "90", cuotas, "USD")
+    pesos_pagados = D(117000) if cuotas == 1 else D(39000)
+    _pagar(
+        sdb,
+        esc["ana"],
+        esc["visa"],
+        moneda=USD,
+        billetera_id=esc["banco"].id,
+        pesificar=True,
+        total_pesos=pesos_pagados,
+    )
+    compra = _compra(sdb, esc)
+    assert compra is not None and compra.grupo_cuotas_id is not None
+    compra_id, grupo_cuotas_id = compra.id, compra.grupo_cuotas_id
+
+    _ok(esc["api"].delete(f"/division/grupos/{esc['gid']}?version=1"), 204)
+
+    if via == "transaccion":
+        _ok(esc["api"].patch(f"/transacciones/{compra_id}", json={"monto": "96"}))
+    else:
+        _ok(
+            esc["api"].patch(
+                f"/grupos-cuotas/{grupo_cuotas_id}",
+                json={"monto_total_nuevo": "96"},
+            )
+        )
+
+    assert saldo_cuenta(sdb, esc["banco"].id) == -pesos_pagados
+    assert saldo_cuenta(sdb, esc["banco_usd"].id) == CERO
+    te_deben = resumen(sdb, uid, hoy=LEJOS).te_deben
+    assert [(x.moneda, x.saldo) for x in te_deben] == [("USD", D(60))]
+
+    gasto_ars = sum(_dias(sdb, uid, ARS).values(), CERO)
+    esperado_ars = D(43875) if cuotas == 1 else D(14625)
+    assert abs(gasto_ars - esperado_ars) <= D(1)
+
+    gasto_usd = sum(_dias(sdb, uid, USD).values(), CERO)
+    esperado_usd = CERO if cuotas == 1 else D(24)
+    assert gasto_usd == esperado_usd
+
+    _controlar_pares(sdb, uid)

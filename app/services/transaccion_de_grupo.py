@@ -256,17 +256,26 @@ def corregir_monto_con_tarjeta(db: Session, compra: Transaccion, monto: Decimal)
     cuotas. La que ya estaba pagada sigue pagada con el mismo pago y no se pide la diferencia, igual
     que en anotar_pagadas.aplicar_cuotas_pagadas. Sin commit.
     """
+    from app.services import fecha_pago_tarjeta_service, gasto_en_pesos_service
+
     grupo = db.get(GrupoCuotas, compra.grupo_cuotas_id)
     plan = calcular_plan_cuotas(monto, grupo.cantidad_cuotas, None)
-    for cuota in _cuotas_de_compra(db, compra):
+    cuotas = _cuotas_de_compra(db, compra)
+    pagos: set[UUID] = set()
+    for cuota in cuotas:
+        gasto_en_pesos_service.volver_a_la_deuda(cuota)
         es_ultima = cuota.numero_cuota == grupo.cantidad_cuotas
         nuevo = plan["ultima_cuota"] if es_ultima else plan["monto_cuota"]
         cambiar_monto_cuota(cuota, nuevo)
         if cuota.transaccion is not None:
             cuota.transaccion.monto = nuevo
+        if cuota.transaccion_pago_id is not None:
+            pagos.add(cuota.transaccion_pago_id)
     grupo.monto_total = grupo.total_financiado = compra.monto = plan["total_financiado"]
     db.flush()
-    for fila in [c.transaccion for c in _cuotas_de_compra(db, compra) if c.transaccion is not None]:
+    if pagos:
+        fecha_pago_tarjeta_service.fechar_lo_pagado(db, pagos)
+    for fila in [c.transaccion for c in cuotas if c.transaccion is not None]:
         presupuesto_service.registrar_impacto_presupuesto(db, fila, revertir=False, commit=False)
 
 
