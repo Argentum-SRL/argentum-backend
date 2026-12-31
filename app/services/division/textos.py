@@ -7,6 +7,7 @@ descripción hace que pase de 90 caracteres, se recorta con "…" hasta que entr
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -71,6 +72,35 @@ def texto_sugerencia(entra: bool, persona: str, grupo: str) -> str:
     return _armar(plantilla, {}, {"persona": persona, "grupo": grupo})
 
 
+def texto_sin_marcar(monto: Decimal, moneda: Any, nombres: Sequence[str]) -> str:
+    """Aviso corto de cuánta plata quedó sin marcar y entre quiénes se divide (<= 90)."""
+    monto_fmt = formatear_monto(monto, moneda)
+    lista = list(nombres)
+    if not lista:
+        return _armar("Nadie marcó {monto}. Se divide entre todos.", {"monto": monto_fmt}, {})
+    if len(lista) == 1:
+        return _armar(
+            "Nadie marcó {monto}. Lo paga {n0}.", {"monto": monto_fmt}, {"n0": lista[0]}
+        )
+    if len(lista) == 2:
+        return _armar(
+            "Nadie marcó {monto}. Se divide entre {n0} y {n1}.",
+            {"monto": monto_fmt},
+            {"n0": lista[0], "n1": lista[1]},
+        )
+    if len(lista) == 3:
+        return _armar(
+            "Nadie marcó {monto}. Se divide entre {n0}, {n1} y {n2}.",
+            {"monto": monto_fmt},
+            {"n0": lista[0], "n1": lista[1], "n2": lista[2]},
+        )
+    return _armar(
+        "Nadie marcó {monto}. Se divide entre {n} personas.",
+        {"monto": monto_fmt, "n": str(len(lista))},
+        {},
+    )
+
+
 def texto_evento(
     tipo: str,
     quien: Optional[str],
@@ -127,6 +157,12 @@ def texto_evento(
     if tipo == "gasto_cambiado":
         return _armar(
             "{quien} cambió {desc}.",
+            {},
+            {"quien": actor, "desc": str(d.get("descripcion", ""))},
+        )
+    if tipo == "consumos_marcados":
+        return _armar(
+            "{quien} marcó lo suyo en {desc}.",
             {},
             {"quien": actor, "desc": str(d.get("descripcion", ""))},
         )

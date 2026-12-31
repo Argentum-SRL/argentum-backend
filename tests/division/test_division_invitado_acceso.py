@@ -82,6 +82,11 @@ def _casos_invitado_con_grupo(
         ("PATCH", "/division/invitado/grupos/{grupo_id}/yo"): (
             "/division/invitado/grupos/{gid}/yo", {"alias_cobro": "caro.mp"}, "escribir",
         ),
+        ("POST", "/division/invitado/grupos/{grupo_id}/gastos/calcular"): (
+            "/division/invitado/grupos/{gid}/gastos/calcular",
+            {"total": "100", "pagadores": [{"participante_id": pid}]},
+            "ver",
+        ),
         ("POST", "/division/invitado/grupos/{grupo_id}/gastos"): (
             "/division/invitado/grupos/{gid}/gastos",
             {"descripcion": "Cafe", "total": "100", "pagadores": [{"participante_id": pid}]},
@@ -93,6 +98,11 @@ def _casos_invitado_con_grupo(
                 "version": 1, "descripcion": "Edit", "total": "100",
                 "pagadores": [{"participante_id": pid}],
             },
+            "escribir",
+        ),
+        ("PUT", "/division/invitado/grupos/{grupo_id}/gastos/{gasto_id}/mis-consumos"): (
+            f"/division/invitado/grupos/{{gid}}/gastos/{gasto_id}/mis-consumos",
+            {"marcas": []},
             "escribir",
         ),
         ("DELETE", "/division/invitado/grupos/{grupo_id}/gastos/{gasto_id}"): (

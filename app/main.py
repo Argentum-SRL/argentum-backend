@@ -1175,7 +1175,7 @@ from app.routers import auth, onboarding, usuarios, billeteras, transacciones, t
 from app.routers import contenedores
 from app.routers import avisos_cuentas, plazos_fijos
 from app.routers import deudas
-from app.routers import division, division_invitado
+from app.routers import division, division_invitado, division_ticket
 from app.routers import cobros
 
 app.include_router(salud.router)
@@ -1214,6 +1214,7 @@ app.include_router(avisos_cuentas.router)
 app.include_router(deudas.router)
 app.include_router(division.router)
 app.include_router(division_invitado.router)
+app.include_router(division_ticket.router)
 app.include_router(cobros.router)
 
 # Servir archivos estáticos de media (Ignorado por git)

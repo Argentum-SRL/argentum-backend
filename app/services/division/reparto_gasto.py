@@ -51,6 +51,7 @@ class ConsumoEntrada:
     monto: Decimal
     descripcion: Optional[str] = None
     consumen: tuple[ConsumoPersonaEntrada, ...] = ()
+    unidades: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class ParteCalculada:
     valor: Optional[Decimal]
     no_paga: bool
     monto: Decimal
+    sin_marcar: bool = False
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class ConsumoArmado:
     descripcion: Optional[str]
     monto: Decimal
     consumen: dict[UUID, Decimal]
+    unidades: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +192,7 @@ def armar_reparto(
     extras_in: Sequence[ExtraEntrada] = (),
     turno: int = 0,
     permitidas_inactivas: Optional[set[UUID]] = None,
+    sin_marcar_in: Sequence[UUID] = (),
 ) -> RepartoArmado:
     """Valida los datos del gasto y calcula cuánto le toca a cada persona usando repartir()."""
     permitidas = permitidas_inactivas or set()
@@ -200,6 +204,14 @@ def armar_reparto(
     partes_base = _armar_partes(partes_in, personas_ordenadas, por_id, permitidas)
     peso_en_gasto = {pid: peso for pid, peso, _, _ in partes_base}
 
+    sin_marcar_set: set[UUID] = set()
+    for pid in sin_marcar_in:
+        if pid in sin_marcar_set:
+            raise ErrorDivision(errores.PERSONA_DOS_VECES)
+        _validar_persona(por_id, pid, permitidas)
+        sin_marcar_set.add(pid)
+    sin_marcar_orden = [p.id for p in personas_ordenadas if p.id in sin_marcar_set]
+
     consumos_armados: list[ConsumoArmado] = []
     consumos_motor: list[Consumo] = []
     for c in consumos_in:
@@ -208,18 +220,19 @@ def armar_reparto(
             if cp.participante_id in quienes:
                 raise ErrorDivision(errores.PERSONA_DOS_VECES)
             persona = _validar_persona(por_id, cp.participante_id, permitidas)
-            peso_c = (
-                peso_en_gasto.get(cp.participante_id, Decimal(persona.peso))
-                if cp.peso is None
-                else Decimal(cp.peso)
-            )
+            if cp.peso is not None:
+                peso_c = Decimal(cp.peso)
+            elif c.unidades is not None:
+                peso_c = Decimal("1")
+            else:
+                peso_c = peso_en_gasto.get(cp.participante_id, Decimal(persona.peso))
             quienes[cp.participante_id] = peso_c.quantize(CENTAVO)
         quienes_orden = {pid: quienes[pid] for pid in sorted(quienes, key=lambda x: orden_id[x])}
         monto_c = Decimal(c.monto).quantize(CENTAVO)
         consumos_armados.append(
-            ConsumoArmado(_limpiar_opcional(c.descripcion), monto_c, quienes_orden)
+            ConsumoArmado(_limpiar_opcional(c.descripcion), monto_c, quienes_orden, c.unidades)
         )
-        consumos_motor.append(Consumo(monto_c, quienes_orden))
+        consumos_motor.append(Consumo(monto_c, quienes_orden, c.unidades))
 
     extras_armados: list[ExtraArmado] = []
     extras_motor: list[Extra] = []
@@ -242,9 +255,10 @@ def armar_reparto(
         consumos=consumos_motor,
         extras=extras_motor,
         turno=turno,
+        sin_marcar=sin_marcar_orden,
     )
     partes_calc = [
-        ParteCalculada(pid, peso, valor, no_paga, reparto.partes[pid])
+        ParteCalculada(pid, peso, valor, no_paga, reparto.partes[pid], pid in sin_marcar_set)
         for pid, peso, valor, no_paga in partes_base
     ]
     return RepartoArmado(

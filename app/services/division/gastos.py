@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 
 from app.core.catalogo_categorias import obtener_categoria, obtener_subcategoria
@@ -62,6 +62,7 @@ class DatosGasto:
     consumos: tuple[ConsumoEntrada, ...] = ()
     extras: tuple[ExtraEntrada, ...] = ()
     ajuste: Any = None
+    sin_marcar: tuple[UUID, ...] = ()
 
 
 def _validar_categoria(
@@ -102,6 +103,7 @@ def _guardar_hijos(
     db: Session, gasto_id: UUID, rep: RepartoArmado,
     reintegros: Optional[dict[UUID, Decimal]] = None,
     ajustes_partes: Optional[dict[UUID, Decimal]] = None,
+    ids_consumos: Optional[dict[tuple[Optional[str], Decimal, Optional[int]], list[UUID]]] = None,
 ) -> None:
     de_cada_uno, aj_cada_uno = reintegros or {}, ajustes_partes or {}
     db.add_all([
@@ -114,15 +116,22 @@ def _guardar_hijos(
             valor=pt.valor, no_paga=pt.no_paga, monto=pt.monto,
             reintegro=de_cada_uno.get(pt.participante_id, CERO),
             ajuste=aj_cada_uno.get(pt.participante_id, CERO),
+            sin_marcar=pt.sin_marcar,
         )
         for pt in rep.partes
     ])
     orden = 0
     for c in rep.consumos:
-        item = ItemGastoDivision(
+        clave = (c.descripcion, c.monto, c.unidades)
+        libres = ids_consumos.get(clave) if ids_consumos else None
+        datos_item: dict[str, Any] = dict(
             gasto_id=gasto_id, orden=orden, tipo=ITEM_CONSUMO,
             descripcion=c.descripcion, monto=c.monto, forma=ITEM_CONSUMO,
+            unidades=c.unidades,
         )
+        if libres:
+            datos_item["id"] = libres.pop(0)
+        item = ItemGastoDivision(**datos_item)
         db.add(item)
         db.flush()
         if c.consumen:
@@ -159,7 +168,7 @@ def crear_gasto(
 
     reparto = armar_reparto(
         personas, total_q, datos.modo, datos.pagadores, datos.partes, datos.consumos,
-        datos.extras, turno=turno,
+        datos.extras, turno=turno, sin_marcar_in=datos.sin_marcar,
     )
     ajuste = aj.resolver_ajuste(
         datos.ajuste, quien.id, reparto.pagadores,
@@ -191,7 +200,8 @@ def categoria_del_gasto(
 
 def cambiar_gasto(
     db: Session, grupo: GrupoDivision, quien: ParticipanteDivision,
-    gasto_id: UUID, version: int, datos: DatosGasto,
+    gasto_id: UUID, version: int, datos: DatosGasto, *,
+    evento: str = "gasto_cambiado",
 ) -> GastoDivision:
     """Reemplaza el gasto conservando id, turno, estado, cargado_por y fecha_creacion."""
     gasto = gasto_del_grupo(db, grupo.id, gasto_id)
@@ -208,6 +218,7 @@ def cambiar_gasto(
     reparto = armar_reparto(
         personas, total_q, datos.modo, datos.pagadores, datos.partes, datos.consumos,
         datos.extras, turno=gasto.turno, permitidas_inactivas=permitidas_inactivas,
+        sin_marcar_in=datos.sin_marcar,
     )
     partes_map = {pt.participante_id: pt.monto for pt in reparto.partes}
     ajuste = aj.resolver_ajuste(
@@ -231,6 +242,34 @@ def cambiar_gasto(
         aprobacion.al_cambiar_plata(grupo, quien, gasto)
     gasto.version += 1
 
+    # Ids estables: un consumo igual (descripción, monto y unidades) conserva su id al editar.
+    consumos_previos = db.execute(
+        select(
+            ItemGastoDivision.id,
+            ItemGastoDivision.descripcion,
+            ItemGastoDivision.monto,
+            ItemGastoDivision.unidades,
+        )
+        .where(
+            ItemGastoDivision.gasto_id == gasto.id,
+            ItemGastoDivision.tipo == ITEM_CONSUMO,
+        )
+        .order_by(ItemGastoDivision.orden, ItemGastoDivision.id)
+    ).all()
+    ids_consumos: dict[tuple[Optional[str], Decimal, Optional[int]], list[UUID]] = {}
+    ids_viejos: set[UUID] = set()
+    for cid, cdesc, cmonto, cunidades in consumos_previos:
+        ids_viejos.add(cid)
+        ids_consumos.setdefault(
+            (cdesc, Decimal(cmonto).quantize(CENTAVO), cunidades), []
+        ).append(cid)
+    if ids_viejos:
+        for obj in list(db.identity_map.values()):
+            if isinstance(obj, (ItemGastoDivision, ConsumoItemDivision)):
+                ident = sa_inspect(obj).identity
+                if ident and ident[0] in ids_viejos:
+                    db.expunge(obj)
+
     item_ids = select(ItemGastoDivision.id).where(ItemGastoDivision.gasto_id == gasto.id)
     for modelo, cond in (
         (ConsumoItemDivision, ConsumoItemDivision.item_id.in_(item_ids)),
@@ -240,8 +279,11 @@ def cambiar_gasto(
     ):
         db.execute(delete(modelo).where(cond), execution_options={"synchronize_session": False})
     db.flush()
-    _guardar_hijos(db, gasto.id, reparto, reintegros, ajuste.partes if ajuste else None)
-    anotar(db, grupo, quien, "gasto_cambiado", "gasto", gasto.id, antes=antes, despues=despues)
+    _guardar_hijos(
+        db, gasto.id, reparto, reintegros, ajuste.partes if ajuste else None,
+        ids_consumos=ids_consumos,
+    )
+    anotar(db, grupo, quien, evento, "gasto", gasto.id, antes=antes, despues=despues)
     return gasto
 
 

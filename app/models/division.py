@@ -361,6 +361,10 @@ class ItemGastoDivision(Base):
         CheckConstraint(
             "(tipo = 'consumo') = (forma = 'consumo')", name="ck_items_gasto_division_tipo_forma"
         ),
+        CheckConstraint(
+            "unidades IS NULL OR (unidades BETWEEN 1 AND 999)",
+            name="ck_items_gasto_division_unidades",
+        ),
         Index("ix_items_gasto_division_gasto_orden", "gasto_id", "orden"),
     )
 
@@ -373,6 +377,8 @@ class ItemGastoDivision(Base):
     descripcion: Mapped[str | None] = mapped_column(String(120), nullable=True)
     monto: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     forma: Mapped[str] = mapped_column(String(12), nullable=False)
+    # Cantidad de unidades del consumo (opcional): cada persona marca cuántas tomó.
+    unidades: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ConsumoItemDivision(Base):
@@ -430,6 +436,10 @@ class ParteGastoDivision(Base):
     # Lo que le toca de un descuento (< 0) o recargo (> 0) compartido (7.14 D2).
     ajuste: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("0"), server_default="0"
+    )
+    # Paga lo que nadie marcó en un gasto por consumo. Si nadie lo tiene, va entre todos.
+    sin_marcar: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
 
 

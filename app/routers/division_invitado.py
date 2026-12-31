@@ -24,12 +24,15 @@ from app.routers.division import _hacer
 from app.schemas.division_invitado import (
     ConfirmarPaseInvitadoIn,
     EntrarInvitadoIn,
+    GastoCalculadoInvitadoRead,
+    GastoCalcularInvitadoIn,
     GastoCreateInvitadoIn,
     GastoDetalleInvitadoRead,
     GastosListaInvitadoRead,
     GastoUpdateInvitadoIn,
     GrupoDetalleInvitadoRead,
     HistorialInvitadoRead,
+    MisConsumosInvitadoIn,
     NovedadesInvitadoRead,
     ObjetarGastoInvitadoIn,
     PasarAMiCuentaIn,
@@ -44,7 +47,14 @@ from app.schemas.division_invitado import (
     VersionInvitadoIn,
     YoUpdateInvitadoIn,
 )
-from app.services.division import acciones, errores, invitado_claves, invitado_entrar, salir
+from app.services.division import (
+    acciones,
+    consumos,
+    errores,
+    invitado_claves,
+    invitado_entrar,
+    salir,
+)
 from app.services.division.acceso import (
     PERMISO_CARGAR,
     PERMISO_LO_MIO,
@@ -128,7 +138,7 @@ def _datos_gasto_inv(data: GastoCreateInvitadoIn, *, en_put: bool = False) -> Da
             data.ajuste.tipo, data.ajuste.monto, data.ajuste.compartir, data.ajuste.participante_id
         )
     return DatosGasto(
-        descripcion=data.descripcion,
+        descripcion=data.descripcion or "",
         categoria=data.categoria,
         subcategoria=data.subcategoria,
         fecha=data.fecha,
@@ -144,11 +154,13 @@ def _datos_gasto_inv(data: GastoCreateInvitadoIn, *, en_put: bool = False) -> Da
                 c.monto,
                 c.descripcion,
                 tuple(ConsumoPersonaEntrada(cp.participante_id, cp.peso) for cp in c.consumen),
+                c.unidades,
             )
             for c in data.consumos
         ),
         extras=tuple(ExtraEntrada(e.tipo, e.monto, e.forma, e.descripcion) for e in data.extras),
         ajuste=ajuste,
+        sin_marcar=tuple(data.sin_marcar),
     )
 
 
@@ -462,6 +474,25 @@ def editar_yo_invitado(
 # ---- Escrituras: gastos (60/minute) ----
 
 
+@router.post("/grupos/{grupo_id}/gastos/calcular", response_model=GastoCalculadoInvitadoRead)
+@limiter.limit("60/minute")
+def calcular_gasto_invitado(
+    grupo_id: UUID,
+    data: GastoCalcularInvitadoIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Vista previa del reparto de un gasto para un invitado, sin guardar nada."""
+
+    def _op():
+        _sesion, grupo, yo = sesion_para_ver(db, request, grupo_id)
+        return consumos.calcular_gasto(
+            db, grupo, yo, _datos_gasto_inv(data), gasto_id=data.gasto_id
+        )
+
+    return _hacer(_op)
+
+
 @router.post(
     "/grupos/{grupo_id}/gastos",
     response_model=GastoDetalleInvitadoRead,
@@ -501,6 +532,30 @@ def editar_gasto_invitado(
         gasto = acciones.accion_editar_gasto(
             db, grupo, yo, gasto_id, data.version, _datos_gasto_inv(data, en_put=True)
         )
+        return sesion, grupo, yo, gasto
+
+    sesion, grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto, rol_efectivo=rol_efectivo(sesion, yo))
+
+
+@router.put(
+    "/grupos/{grupo_id}/gastos/{gasto_id}/mis-consumos",
+    response_model=GastoDetalleInvitadoRead,
+)
+@limiter.limit("60/minute")
+def editar_mis_consumos_invitado(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    data: MisConsumosInvitadoIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Reemplaza lo que yo tenía marcado en un gasto por consumo como invitado."""
+
+    def _op():
+        sesion, grupo, yo = sesion_para_cambiar(db, request, grupo_id, permiso=PERMISO_CARGAR)
+        marcas = [(m.item_id, m.cantidad) for m in data.marcas]
+        gasto = consumos.marcar_lo_mio(db, grupo, yo, gasto_id, marcas)
         return sesion, grupo, yo, gasto
 
     sesion, grupo, yo, gasto = _correr(db, _op)

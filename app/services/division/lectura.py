@@ -34,6 +34,7 @@ from app.services.division.acceso import personas_con_acceso, puede_editar_item
 from app.services.division.ajustes import ajuste_dict
 from app.services.division.anotar_borrado import tiene_anotado
 from app.services.division.calculo import CENTAVO, CERO
+from app.services.division.consumos import resumen_sin_marcar_gasto
 from app.services.division.lectura_pases import evento_dict, listar_historial
 from app.services.division.liquidacion import liquidar_grupos
 from app.services.division.participantes import personas_del_grupo
@@ -358,11 +359,12 @@ def detalle_gasto(
     base.update({
         "turno": gasto.turno,
         "diferencia": diferencia,
+        "sin_marcar": resumen_sin_marcar_gasto(gasto, items, cons_map, partes, nombres),
         "partes": [
             {
                 "participante_id": pt.participante_id, "nombre": nombres[pt.participante_id],
                 "peso": _q(pt.peso), "valor": _q(pt.valor) if pt.valor is not None else None,
-                "no_paga": pt.no_paga, "monto": _q(pt.monto),
+                "no_paga": pt.no_paga, "monto": _q(pt.monto), "sin_marcar": pt.sin_marcar,
             }
             for pt in partes
         ],
@@ -374,6 +376,7 @@ def detalle_gasto(
             {
                 "id": it.id, "orden": it.orden, "tipo": it.tipo,
                 "descripcion": it.descripcion, "monto": _q(it.monto), "forma": it.forma,
+                "unidades": it.unidades,
                 "consumen": [
                     {
                         "participante_id": c.participante_id,

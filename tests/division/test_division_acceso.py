@@ -40,6 +40,18 @@ def _rutas_division() -> list[tuple[str, str]]:
     return sorted(salida)
 
 
+# La lectura de un ticket recibe un archivo en vez de JSON.
+_ARCHIVO = {"archivo": ("ticket.jpg", b"no es una foto", "image/jpeg")}
+
+
+def _enviar(cliente, metodo: str, url: str, cuerpo):
+    if cuerpo is None:
+        return getattr(cliente, metodo)(url)
+    if cuerpo is _ARCHIVO:
+        return getattr(cliente, metodo)(url, files=cuerpo)
+    return getattr(cliente, metodo)(url, json=cuerpo)
+
+
 def _casos_con_grupo(
     pid: str, gasto_id: str, pase_id: str, link_id: str | None = None
 ) -> dict[tuple[str, str], tuple[str, dict | None]]:
@@ -112,6 +124,18 @@ def _casos_con_grupo(
             f"/division/grupos/{{gid}}/personas/{pid}/sumar-a-gastos",
             {"gastos": [{"gasto_id": gasto_id, "version": 1}]},
         ),
+        ("POST", "/division/grupos/{grupo_id}/ticket"): (
+            "/division/grupos/{gid}/ticket",
+            _ARCHIVO,
+        ),
+        ("POST", "/division/grupos/{grupo_id}/ticket/convertir"): (
+            "/division/grupos/{gid}/ticket/convertir",
+            {"total": "10", "total_pagado": "10", "pagado": "5000", "consumos": ["10"], "extras": []},
+        ),
+        ("POST", "/division/grupos/{grupo_id}/gastos/calcular"): (
+            "/division/grupos/{gid}/gastos/calcular",
+            {"total": "100", "pagadores": [{"participante_id": pid}]},
+        ),
         ("POST", "/division/grupos/{grupo_id}/gastos"): (
             "/division/grupos/{gid}/gastos",
             {"descripcion": "Intruso", "total": "100", "pagadores": [{"participante_id": pid}]},
@@ -129,6 +153,10 @@ def _casos_con_grupo(
                 "total": "100",
                 "pagadores": [{"participante_id": pid}],
             },
+        ),
+        ("PUT", "/division/grupos/{grupo_id}/gastos/{gasto_id}/mis-consumos"): (
+            f"/division/grupos/{{gid}}/gastos/{gasto_id}/mis-consumos",
+            {"marcas": []},
         ),
         ("PUT", "/division/grupos/{grupo_id}/gastos/{gasto_id}/mi-anotacion"): (
             f"/division/grupos/{{gid}}/gastos/{gasto_id}/mi-anotacion",
@@ -233,16 +261,8 @@ def test_ac1_toda_ruta_con_grupo_id_da_mismo_404_ajeno_o_inventado(sdb, monkeypa
     gid_inventado = str(uuid4())
     for clave, (url_tpl, cuerpo) in casos.items():
         metodo = clave[0].lower()
-        r_ajeno = (
-            getattr(api, metodo)(url_tpl.format(gid=gid_ana), json=cuerpo)
-            if cuerpo is not None
-            else getattr(api, metodo)(url_tpl.format(gid=gid_ana))
-        )
-        r_inventado = (
-            getattr(api, metodo)(url_tpl.format(gid=gid_inventado), json=cuerpo)
-            if cuerpo is not None
-            else getattr(api, metodo)(url_tpl.format(gid=gid_inventado))
-        )
+        r_ajeno = _enviar(api, metodo, url_tpl.format(gid=gid_ana), cuerpo)
+        r_inventado = _enviar(api, metodo, url_tpl.format(gid=gid_inventado), cuerpo)
         assert r_ajeno.status_code == 404, (clave, r_ajeno.status_code, r_ajeno.text)
         assert r_inventado.status_code == 404, (clave, r_inventado.status_code, r_inventado.text)
         assert r_ajeno.json() == r_inventado.json()
@@ -463,10 +483,14 @@ _PERMISOS_RUTAS_CON_GRUPO: dict[tuple[str, str], str] = {
     ("POST", "/division/grupos/{grupo_id}/personas/{persona_id}/liberar"): "dueno",
     ("GET", "/division/grupos/{grupo_id}/personas/{persona_id}/gastos-anteriores"): "ver",
     ("POST", "/division/grupos/{grupo_id}/personas/{persona_id}/sumar-a-gastos"): "cargar",
+    ("POST", "/division/grupos/{grupo_id}/ticket"): "cargar",
+    ("POST", "/division/grupos/{grupo_id}/ticket/convertir"): "ver",
+    ("POST", "/division/grupos/{grupo_id}/gastos/calcular"): "ver",
     ("POST", "/division/grupos/{grupo_id}/gastos"): "cargar",
     ("GET", "/division/grupos/{grupo_id}/gastos"): "ver",
     ("GET", "/division/grupos/{grupo_id}/gastos/{gasto_id}"): "ver",
     ("PUT", "/division/grupos/{grupo_id}/gastos/{gasto_id}"): "cargar",
+    ("PUT", "/division/grupos/{grupo_id}/gastos/{gasto_id}/mis-consumos"): "cargar",
     ("PUT", "/division/grupos/{grupo_id}/gastos/{gasto_id}/mi-anotacion"): "lo_mio",
     ("DELETE", "/division/grupos/{grupo_id}/gastos/{gasto_id}"): "cargar",
     ("POST", "/division/grupos/{grupo_id}/gastos/{gasto_id}/restaurar"): "cargar",
@@ -542,8 +566,7 @@ def test_ro2_matriz_completa_de_roles_y_sin_escrituras_al_rebotar(sdb, monkeypat
     def _pedir(cliente, clave, gid_usar):
         url_tpl, cuerpo = casos[clave]
         metodo = clave[0].lower()
-        url = url_tpl.format(gid=gid_usar)
-        return getattr(cliente, metodo)(url, json=cuerpo) if cuerpo is not None else getattr(cliente, metodo)(url)
+        return _enviar(cliente, metodo, url_tpl.format(gid=gid_usar), cuerpo)
 
     # 1. Sin sesión -> 401 en todas.
     monkeypatch.delitem(app.dependency_overrides, get_current_user, raising=False)

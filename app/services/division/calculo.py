@@ -30,6 +30,8 @@ CERO = Decimal("0")
 CENTAVO = Decimal("0.01")
 # Tres personas con 33,3% o siete con 14,3% suman 99,9 y 100,1: se toma como 100.
 TOLERANCIA_PORCENTAJE = Decimal("0.1")
+# Una cerveza entre tres es 0,33 cada uno y suma 0,99: se toma como entera.
+TOLERANCIA_UNIDADES = Fraction(5, 100)
 
 Clave = Hashable
 
@@ -45,10 +47,15 @@ class Persona:
 
 @dataclass(frozen=True)
 class Consumo:
-    """Algo que se pidió y quiénes lo consumieron (clave → peso). Vacío: entre todos."""
+    """
+    Algo que se pidió y quiénes lo consumieron (clave → peso). Vacío: entre todos.
+    Con unidades, el peso de cada uno es cuántas tomó y lo que falta sigue la regla de lo que
+    nadie marcó.
+    """
 
     monto: Decimal
     consumen: Mapping[Clave, Decimal] = field(default_factory=dict)
+    unidades: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -150,26 +157,76 @@ def _montos(base: Fraction, pesos: dict, valores: Mapping[Clave, Optional[Decima
     return {c: puestos[c] if c in puestos else resto[c] for c in pesos}
 
 
-def _items(base: Fraction, pesos: dict, consumos: Sequence[Consumo]) -> tuple[dict, Fraction]:
+def _unidades_sin_marcar(consumo: Consumo) -> Fraction:
+    """Unidades que nadie marcó de un consumo ya marcado; negativo si se marcaron de más."""
+    if consumo.unidades is None:
+        return Fraction(0)
+    faltan = consumo.unidades - sum((Fraction(p) for p in consumo.consumen.values()), Fraction(0))
+    return Fraction(0) if abs(faltan) <= TOLERANCIA_UNIDADES else faltan
+
+
+def _items(
+    base: Fraction,
+    pesos: dict,
+    consumos: Sequence[Consumo],
+    sin_marcar: Sequence[Clave] = (),
+) -> tuple[dict, Fraction]:
     """
     Cada consumo entre quienes lo consumieron. Si los consumos no suman el total, la diferencia
     (impuestos, un descuento, algo que nadie anotó) se reparte según lo que consumió cada uno.
     """
     if not consumos:
         raise ErrorDivision(errores.FALTAN_CONSUMOS)
+    if any(c not in pesos for c in sin_marcar):
+        raise ErrorDivision(errores.PERSONA_NO_ESTA)
+    resto = {c: pesos[c] for c in sin_marcar} if sin_marcar else pesos
     partes = {c: Fraction(0) for c in pesos}
     for consumo in consumos:
         if consumo.monto <= 0:
             raise ErrorDivision(errores.MONTO_NEGATIVO)
-        quienes = {c: Fraction(p) for c, p in consumo.consumen.items()} or pesos
+        if consumo.unidades is not None and consumo.unidades <= 0:
+            raise ErrorDivision(errores.MONTO_NEGATIVO)
+        monto_c = Fraction(consumo.monto) * 100
+        if not consumo.consumen:
+            for c, monto in _por_peso(monto_c, resto).items():
+                partes[c] += monto
+            continue
+        quienes = {c: Fraction(p) for c, p in consumo.consumen.items()}
         if any(c not in pesos for c in quienes):
             raise ErrorDivision(errores.PERSONA_NO_ESTA)
         if any(p <= 0 for p in quienes.values()):
             raise ErrorDivision(errores.MONTO_NEGATIVO)
-        for c, monto in _por_peso(Fraction(consumo.monto) * 100, quienes).items():
+        faltan = _unidades_sin_marcar(consumo)
+        if faltan < 0:
+            raise ErrorDivision(errores.UNIDADES_DE_MAS)
+        de_nadie = monto_c * faltan / consumo.unidades if faltan else Fraction(0)
+        for c, monto in _por_peso(monto_c - de_nadie, quienes).items():
             partes[c] += monto
+        if de_nadie:
+            for c, monto in _por_peso(de_nadie, resto).items():
+                partes[c] += monto
     suma = sum(partes.values(), Fraction(0))
     return {c: v * base / suma for c, v in partes.items()}, base - suma
+
+
+def lo_sin_marcar(consumos: Sequence[Consumo]) -> tuple[int, Decimal]:
+    """Cuántos consumos tienen algo sin marcar y cuánta plata suman (exacto, a centavos al final)."""
+    renglones = 0
+    plata = Fraction(0)
+    for consumo in consumos:
+        if not consumo.consumen:
+            renglones += 1
+            plata += Fraction(consumo.monto)
+            continue
+        faltan = _unidades_sin_marcar(consumo)
+        if faltan > 0:
+            renglones += 1
+            plata += Fraction(consumo.monto) * faltan / consumo.unidades
+    centavos_frac = plata * 100
+    entero, resto = divmod(centavos_frac.numerator, centavos_frac.denominator)
+    if resto * 2 >= centavos_frac.denominator:
+        entero += 1
+    return renglones, a_pesos(entero)
 
 
 def _sumar_extras(partes: dict, pesos: dict, extras: Sequence[Extra]) -> dict:
@@ -200,6 +257,7 @@ def repartir(
     consumos: Sequence[Consumo] = (),
     extras: Sequence[Extra] = (),
     turno: int = 0,
+    sin_marcar: Sequence[Clave] = (),
 ) -> Reparto:
     """
     Cuánto le toca a cada persona de un gasto. valores depende del modo: ajuste, partes,
@@ -221,7 +279,7 @@ def repartir(
         raise ErrorDivision(errores.EXTRAS_DE_MAS)
     diferencia = Fraction(0)
     if modo == ModoReparto.ITEMS:
-        partes, diferencia = _items(base, pesos, consumos)
+        partes, diferencia = _items(base, pesos, consumos, sin_marcar)
     else:
         por_modo = {
             ModoReparto.IGUALES: _iguales,

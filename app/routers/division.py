@@ -35,6 +35,8 @@ from app.schemas.division_compartir import (
     YoUpdateIn,
 )
 from app.schemas.division_grupos import (
+    GastoCalculadoRead,
+    GastoCalcularIn,
     GastoCreateIn,
     GastoDetalleRead,
     GastosListaRead,
@@ -47,6 +49,7 @@ from app.schemas.division_grupos import (
     MiAnotacionGastoIn,
     MiAnotacionGrupoIn,
     MiAnotacionPaseIn,
+    MisConsumosIn,
     ObjetarGastoIn,
     PaseCreateIn,
     PaseRead,
@@ -59,7 +62,7 @@ from app.schemas.division_grupos import (
     VersionIn,
 )
 from app.services import idempotencia_service
-from app.services.division import acciones, invitaciones, salir, sumar_a_gastos, unirse
+from app.services.division import acciones, consumos, invitaciones, salir, sumar_a_gastos, unirse
 from app.services.division.acceso import (
     PERMISO_CARGAR,
     PERMISO_DUENO,
@@ -179,7 +182,7 @@ def _datos_gasto(data: GastoCreateIn, *, en_put: bool = False) -> DatosGasto:
             data.ajuste.tipo, data.ajuste.monto, data.ajuste.compartir, data.ajuste.participante_id
         )
     return DatosGasto(
-        descripcion=data.descripcion,
+        descripcion=data.descripcion or "",
         categoria=data.categoria,
         subcategoria=data.subcategoria,
         fecha=data.fecha,
@@ -195,11 +198,13 @@ def _datos_gasto(data: GastoCreateIn, *, en_put: bool = False) -> DatosGasto:
                 c.monto,
                 c.descripcion,
                 tuple(ConsumoPersonaEntrada(cp.participante_id, cp.peso) for cp in c.consumen),
+                c.unidades,
             )
             for c in data.consumos
         ),
         extras=tuple(ExtraEntrada(e.tipo, e.monto, e.forma, e.descripcion) for e in data.extras),
         ajuste=ajuste,
+        sin_marcar=tuple(data.sin_marcar),
     )
 
 
@@ -673,6 +678,24 @@ def post_sumar_a_gastos(
 # ---- Gastos ----
 
 
+@router.post("/grupos/{grupo_id}/gastos/calcular", response_model=GastoCalculadoRead)
+def calcular_gasto_grupo(
+    grupo_id: UUID,
+    data: GastoCalcularIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Vista previa de cuánto le toca a cada persona y qué quedó sin marcar, sin guardar nada."""
+
+    def _op():
+        grupo, yo = grupo_para_ver(db, usuario.id, grupo_id)
+        return consumos.calcular_gasto(
+            db, grupo, yo, _datos_gasto(data), gasto_id=data.gasto_id
+        )
+
+    return _hacer(_op)
+
+
 @router.post(
     "/grupos/{grupo_id}/gastos",
     response_model=GastoDetalleRead,
@@ -759,6 +782,28 @@ def editar_gasto(
             mi_pago=mi_pago, mis_pagos=mis_pagos, resto_sin_anotar=data.resto_sin_anotar,
             anotar=anotar_val, mi_pago_vino=mi_pago_vino, anotar_vino=anotar_vino,
         )
+        return grupo, yo, gasto
+
+    grupo, yo, gasto = _correr(db, _op)
+    return detalle_gasto(db, grupo, yo, gasto)
+
+
+@router.put(
+    "/grupos/{grupo_id}/gastos/{gasto_id}/mis-consumos", response_model=GastoDetalleRead
+)
+def editar_mis_consumos_gasto(
+    grupo_id: UUID,
+    gasto_id: UUID,
+    data: MisConsumosIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+):
+    """Reemplaza lo que yo tenía marcado en un gasto por consumo sin tocar lo de los demás."""
+
+    def _op():
+        grupo, yo = grupo_para_cambiar(db, usuario.id, grupo_id, permiso=PERMISO_CARGAR)
+        marcas = [(m.item_id, m.cantidad) for m in data.marcas]
+        gasto = consumos.marcar_lo_mio(db, grupo, yo, gasto_id, marcas)
         return grupo, yo, gasto
 
     grupo, yo, gasto = _correr(db, _op)

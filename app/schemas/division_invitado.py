@@ -101,6 +101,7 @@ class ConsumoGastoInvitadoIn(_EntradaInvitadoBase):
     consumen: list[ConsumoPersonaInvitadoIn] = Field(
         default_factory=list, max_length=PERSONAS_MAXIMAS
     )
+    unidades: Optional[int] = Field(default=None, ge=1, le=999)
 
 
 class ExtraGastoInvitadoIn(_EntradaInvitadoBase):
@@ -137,17 +138,43 @@ class GastoCreateInvitadoIn(_EntradaInvitadoBase):
     extras: list[ExtraGastoInvitadoIn] = Field(
         default_factory=list, max_length=EXTRAS_MAXIMOS
     )
+    sin_marcar: list[UUID] = Field(default_factory=list, max_length=PERSONAS_MAXIMAS)
     ajuste: Optional[AjusteGastoInvitadoIn] = None
 
     @model_validator(mode="after")
     def _consumos_solo_en_items(self) -> GastoCreateInvitadoIn:
         if self.consumos and self.modo != ModoReparto.ITEMS:
             raise ValueError("Los consumos solo aplican al modo por consumo.")
+        if self.sin_marcar and self.modo != ModoReparto.ITEMS:
+            raise ValueError("Lo que nadie marcó solo aplica al modo por consumo.")
         return self
 
 
 class GastoUpdateInvitadoIn(GastoCreateInvitadoIn):
     version: VersionInvitado
+
+
+class MarcaConsumoInvitadoIn(_EntradaInvitadoBase):
+    item_id: UUID
+    cantidad: Optional[PesoInvitado] = None
+
+
+class MisConsumosInvitadoIn(_EntradaInvitadoBase):
+    marcas: list[MarcaConsumoInvitadoIn] = Field(
+        default_factory=list, max_length=CONSUMOS_MAXIMOS
+    )
+
+    @model_validator(mode="after")
+    def _sin_repetidos(self) -> MisConsumosInvitadoIn:
+        ids = [m.item_id for m in self.marcas]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Elegí cada consumo una sola vez.")
+        return self
+
+
+class GastoCalcularInvitadoIn(GastoCreateInvitadoIn):
+    descripcion: Optional[DescripcionInvitado] = None
+    gasto_id: Optional[UUID] = None
 
 
 class ObjetarGastoInvitadoIn(_EntradaInvitadoBase):
@@ -305,6 +332,7 @@ class ParteGastoInvitadoRead(BaseModel):
     valor: Optional[Decimal]
     no_paga: bool
     monto: Decimal
+    sin_marcar: bool = False
 
 
 class ConsumoItemInvitadoRead(BaseModel):
@@ -320,7 +348,15 @@ class ItemGastoInvitadoRead(BaseModel):
     descripcion: Optional[str]
     monto: Decimal
     forma: str
+    unidades: Optional[int] = None
     consumen: list[ConsumoItemInvitadoRead]
+
+
+class SinMarcarInvitadoRead(BaseModel):
+    renglones: int
+    monto: Decimal
+    entre: list[UUID]
+    texto: str
 
 
 class EventoInvitadoRead(BaseModel):
@@ -365,11 +401,28 @@ class AjusteGastoInvitadoRead(BaseModel):
 class GastoDetalleInvitadoRead(GastoListaItemInvitadoRead):
     turno: int
     diferencia: Decimal
+    sin_marcar: Optional[SinMarcarInvitadoRead] = None
     partes: list[ParteGastoInvitadoRead]
     reintegro: Optional[ReintegroInvitadoRead] = None
     ajuste: Optional[AjusteGastoInvitadoRead] = None
     items: list[ItemGastoInvitadoRead]
     historial: list[EventoInvitadoRead]
+
+
+class ParteCalculadaInvitadoRead(BaseModel):
+    participante_id: UUID
+    nombre: str
+    monto: Decimal
+    ajuste: Decimal
+    queda: Decimal
+
+
+class GastoCalculadoInvitadoRead(BaseModel):
+    total: Decimal
+    moneda: Moneda
+    diferencia: Decimal
+    partes: list[ParteCalculadaInvitadoRead]
+    sin_marcar: Optional[SinMarcarInvitadoRead] = None
 
 
 class PaseInvitadoRead(BaseModel):

@@ -25,9 +25,10 @@ def _script() -> ScriptDirectory:
 
 
 def test_mg1_head_unico_sobre_deudas():
-    """MG1: f7c9e2a4b6d8 sigue a e6b8d1f3a5c7; el único head es b4d6f8a0c2e5, que la une con la de cobros."""
+    """MG1: c1e3a5d7f9b4 sigue a b4d6f8a0c2e5 (único head), que une división con cobros."""
     script = _script()
-    assert script.get_heads() == ["b4d6f8a0c2e5"]
+    assert script.get_heads() == ["c1e3a5d7f9b4"]
+    assert script.get_revision("c1e3a5d7f9b4").down_revision == "b4d6f8a0c2e5"
     assert script.get_revision("f7c9e2a4b6d8").down_revision == "e6b8d1f3a5c7"
     assert set(script.get_revision("b4d6f8a0c2e5").down_revision) == {"f7c9e2a4b6d8", "e8a0c2d4f6b9"}
     assert script.get_revision("e6b8d1f3a5c7").down_revision == "d5a7c9e1f3b6"
@@ -44,6 +45,7 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
     rev_el = script.get_revision("d5a7c9e1f3b6")
     rev_me = script.get_revision("e6b8d1f3a5c7")
     rev_co = script.get_revision("f7c9e2a4b6d8")
+    rev_tk = script.get_revision("c1e3a5d7f9b4")
     engine = create_engine("sqlite://", poolclass=StaticPool)
     base_tablas = {
         "usuarios", "billeteras", "transacciones", "deudas", "movimientos_deuda", "notificaciones",
@@ -80,6 +82,7 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
                 rev_el.module.upgrade()
                 rev_me.module.upgrade()
                 rev_co.module.upgrade()
+                rev_tk.module.upgrade()
             insp = inspect(conn)
             assert set(insp.get_table_names()) == base_tablas | {t.__tablename__ for t in TABLAS}
             for modelo in TABLAS:
@@ -130,8 +133,13 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
             ))
             conn.execute(text(
                 "INSERT INTO partes_gasto_division (gasto_id, participante_id, peso, no_paga, "
-                "monto, reintegro, ajuste) VALUES "
-                "('ga1', 'p1', 1, 0, 500, 525, 50), ('ga1', 'p2', 1, 0, 500, 525, 50)"
+                "monto, reintegro, ajuste, sin_marcar) VALUES "
+                "('ga1', 'p1', 1, 0, 500, 525, 50, 1), ('ga1', 'p2', 1, 0, 500, 525, 50, 0)"
+            ))
+            conn.execute(text(
+                "INSERT INTO items_gasto_division (id, gasto_id, orden, tipo, descripcion, "
+                "monto, forma, unidades) VALUES "
+                "('it1', 'ga1', 0, 'consumo', 'Cerveza', 1000, 'consumo', 3)"
             ))
             conn.execute(text(
                 "INSERT INTO anotaciones_division (id, grupo_id, participante_id, usuario_id, "
@@ -160,6 +168,19 @@ def test_mg2_sube_y_baja_sin_tocar_lo_que_habia():
             ))
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
+                rev_tk.module.downgrade()
+                assert "unidades" not in {
+                    c["name"] for c in inspect(conn).get_columns("items_gasto_division")
+                }
+                assert "sin_marcar" not in {
+                    c["name"] for c in inspect(conn).get_columns("partes_gasto_division")
+                }
+                assert float(conn.execute(
+                    text(
+                        "SELECT monto FROM partes_gasto_division "
+                        "WHERE gasto_id = 'ga1' AND participante_id = 'p1'"
+                    )
+                ).scalar_one()) == 500.0
                 rev_co.module.downgrade()
                 assert conn.execute(
                     text("SELECT COUNT(*) FROM notificaciones WHERE tipo = 'GRUPO_DIVISION'")

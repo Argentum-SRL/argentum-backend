@@ -845,21 +845,29 @@ def _procesar_y_validar_respuesta_extraccion(
     return resultado, None
 
 
-def extraer_movimientos_de_imagen(
+_PEDIDO_IMAGEN_DEFECTO = (
+    "Analizá este comprobante o captura y extraé los movimientos según el esquema estructurado."
+)
+
+
+def consultar_imagen(
     image_bytes: bytes,
-    mime_type: str = "image/jpeg",
-    nombre_usuario: str = "",
-    categorias_usuario: list[str] | None = None,
+    mime_type: str,
+    prompt_sistema: str,
+    esquema: dict[str, Any],
+    funcion: str,
     usuario_id: Any | None = None,
     max_bytes: int = 5 * 1024 * 1024,
     imagenes_extra: list[bytes] | None = None,
     enderezar: bool = True,
-) -> tuple[ResultadoExtraccion | None, str | None]:
+    pedido: str = _PEDIDO_IMAGEN_DEFECTO,
+    espera: float | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
     """
-    Analiza una imagen con GPT-4o Vision y Structured Outputs devolviendo un ResultadoExtraccion.
-    Prepara la imagen, aplica límite de 5 MB, anonimizado de usuario y prompt de seguridad.
+    Prepara la imagen y consulta el modelo de visión con Structured Outputs devolviendo el JSON.
     Si la foto está cabeza abajo (se confunden 6 y 9), la da vuelta y la lee una sola vez más.
-    Retorna (resultado, None) o (None, motivo_error).
+    espera: segundos máximos de esta consulta (None: los del cliente).
+    Retorna (data, None) o (None, motivo_error).
     """
     content_type = mime_type or "image/jpeg"
     if ";" in content_type:
@@ -872,8 +880,6 @@ def extraer_movimientos_de_imagen(
     if len(image_bytes) > max_bytes:
         logger.warning("whatsapp_imagen_tamano_excedido", bytes=len(image_bytes), max_bytes=max_bytes)
         return None, "TAMANO_EXCEDIDO"
-
-    prompt_sistema = _construir_prompt_sistema_extraccion(nombre_usuario, categorias_usuario)
 
     try:
         image_b64 = base64.b64encode(image_bytes).decode("utf-8")
@@ -900,13 +906,11 @@ def extraer_movimientos_de_imagen(
         contenido_usuario.append(
             {
                 "type": "text",
-                "text": "Analizá este comprobante o captura y extraé los movimientos según el esquema estructurado.",
+                "text": pedido,
             }
         )
 
         client_oai = get_openai_client()
-        esquema = esquema_con_categorias(categorias_usuario)
-
         modelo_doc = settings.OPENAI_MODEL_DOCUMENTOS
         vision_response = client_oai.chat.completions.create(
             model=modelo_doc,
@@ -922,12 +926,13 @@ def extraer_movimientos_de_imagen(
             ],
             response_format=esquema,
             **parametros_chat(modelo_doc, 0, None),
+            **({"timeout": espera} if espera is not None else {}),
         )
 
         from app.services.uso_ia_service import registrar_uso_ia
         registrar_uso_ia(
             usuario_id=usuario_id,
-            funcion="imagen_whatsapp",
+            funcion=funcion,
             modelo=modelo_doc,
             respuesta=vision_response,
         )
@@ -937,44 +942,45 @@ def extraer_movimientos_de_imagen(
             return None, "ILEGIBLE"
 
         data = json.loads(content)
-        if enderezar and not imagenes_extra and data.get("cabeza_abajo") is True:
+        if enderezar and not imagenes_extra and isinstance(data, dict) and data.get("cabeza_abajo") is True:
             derecha = dar_vuelta(image_bytes)
             if derecha is not None:
-                return extraer_movimientos_de_imagen(
-                    derecha, "image/jpeg", nombre_usuario, categorias_usuario, usuario_id,
-                    max_bytes, enderezar=False,
+                return consultar_imagen(
+                    derecha,
+                    "image/jpeg",
+                    prompt_sistema,
+                    esquema,
+                    funcion,
+                    usuario_id=usuario_id,
+                    max_bytes=max_bytes,
+                    enderezar=False,
+                    pedido=pedido,
+                    espera=espera,
                 )
-        hoy = hoy_argentina()
-        return _procesar_y_validar_respuesta_extraccion(
-            data, categorias_usuario, hoy, nombre_usuario=nombre_usuario
-        )
+        return data, None
 
     except Exception:
         logger.exception("Error al analizar imagen de WhatsApp con Structured Outputs")
         return None, "ERROR_VISION"
 
 
-def extraer_movimientos_de_texto_pdf(
+def consultar_texto_pdf(
     texto: str,
-    nombre_usuario: str = "",
-    categorias_usuario: list[str] | None = None,
+    prompt_sistema: str,
+    esquema: dict[str, Any],
+    funcion: str,
     usuario_id: Any | None = None,
-) -> tuple[ResultadoExtraccion | None, str | None]:
+    espera: float | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
     """
-    Analiza el texto extraído de un PDF con OpenAI (OPENAI_MODEL_DOCUMENTOS) y Structured Outputs.
-    Registra uso_ia con funcion='extraccion_pdf'.
-    Retorna (resultado, None) o (None, motivo_error).
+    Consulta el modelo con el texto extraído de un PDF y Structured Outputs devolviendo el JSON.
+    Retorna (data, None) o (None, motivo_error).
     """
     if not texto or len(texto.strip()) < 10:
         return None, "SIN_TEXTO"
 
-    prompt_sistema = _construir_prompt_sistema_extraccion(nombre_usuario, categorias_usuario)
-
     try:
-        from app.routers.whatsapp.pdf_documento import fecha_solo_fiscal
-
         client_oai = get_openai_client()
-        esquema = esquema_con_categorias(categorias_usuario)
         modelo_doc = settings.OPENAI_MODEL_DOCUMENTOS
         response = client_oai.chat.completions.create(
             model=modelo_doc,
@@ -990,12 +996,13 @@ def extraer_movimientos_de_texto_pdf(
             ],
             response_format=esquema,
             **parametros_chat(modelo_doc, 0, None),
+            **({"timeout": espera} if espera is not None else {}),
         )
 
         from app.services.uso_ia_service import registrar_uso_ia
         registrar_uso_ia(
             usuario_id=usuario_id,
-            funcion="pdf_whatsapp",
+            funcion=funcion,
             modelo=modelo_doc,
             respuesta=response,
         )
@@ -1004,9 +1011,86 @@ def extraer_movimientos_de_texto_pdf(
         if not content:
             return None, "ILEGIBLE"
 
-        data = json.loads(content)
+        return json.loads(content), None
+
+    except Exception:
+        logger.exception("Error al analizar texto de PDF con Structured Outputs")
+        return None, "ERROR_EXTRACCION_PDF"
+
+
+def extraer_movimientos_de_imagen(
+    image_bytes: bytes,
+    mime_type: str = "image/jpeg",
+    nombre_usuario: str = "",
+    categorias_usuario: list[str] | None = None,
+    usuario_id: Any | None = None,
+    max_bytes: int = 5 * 1024 * 1024,
+    imagenes_extra: list[bytes] | None = None,
+    enderezar: bool = True,
+) -> tuple[ResultadoExtraccion | None, str | None]:
+    """
+    Analiza una imagen con GPT-4o Vision y Structured Outputs devolviendo un ResultadoExtraccion.
+    Prepara la imagen, aplica límite de 5 MB, anonimizado de usuario y prompt de seguridad.
+    Si la foto está cabeza abajo (se confunden 6 y 9), la da vuelta y la lee una sola vez más.
+    Retorna (resultado, None) o (None, motivo_error).
+    """
+    prompt_sistema = _construir_prompt_sistema_extraccion(nombre_usuario, categorias_usuario)
+    esquema = esquema_con_categorias(categorias_usuario)
+    data, err = consultar_imagen(
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        prompt_sistema=prompt_sistema,
+        esquema=esquema,
+        funcion="imagen_whatsapp",
+        usuario_id=usuario_id,
+        max_bytes=max_bytes,
+        imagenes_extra=imagenes_extra,
+        enderezar=enderezar,
+    )
+    if err is not None or data is None:
+        return None, err
+
+    try:
         hoy = hoy_argentina()
-        resultado, err = _procesar_y_validar_respuesta_extraccion(
+        return _procesar_y_validar_respuesta_extraccion(
+            data, categorias_usuario, hoy, nombre_usuario=nombre_usuario
+        )
+    except Exception:
+        logger.exception("Error al analizar imagen de WhatsApp con Structured Outputs")
+        return None, "ERROR_VISION"
+
+
+def extraer_movimientos_de_texto_pdf(
+    texto: str,
+    nombre_usuario: str = "",
+    categorias_usuario: list[str] | None = None,
+    usuario_id: Any | None = None,
+) -> tuple[ResultadoExtraccion | None, str | None]:
+    """
+    Analiza el texto extraído de un PDF con OpenAI (OPENAI_MODEL_DOCUMENTOS) y Structured Outputs.
+    Registra uso_ia con funcion='pdf_whatsapp'.
+    Retorna (resultado, None) o (None, motivo_error).
+    """
+    if not texto or len(texto.strip()) < 10:
+        return None, "SIN_TEXTO"
+
+    prompt_sistema = _construir_prompt_sistema_extraccion(nombre_usuario, categorias_usuario)
+    esquema = esquema_con_categorias(categorias_usuario)
+    data, err = consultar_texto_pdf(
+        texto=texto,
+        prompt_sistema=prompt_sistema,
+        esquema=esquema,
+        funcion="pdf_whatsapp",
+        usuario_id=usuario_id,
+    )
+    if err is not None or data is None:
+        return None, err
+
+    try:
+        from app.routers.whatsapp.pdf_documento import fecha_solo_fiscal
+
+        hoy = hoy_argentina()
+        resultado, err_val = _procesar_y_validar_respuesta_extraccion(
             data, categorias_usuario, hoy, nombre_usuario=nombre_usuario, texto_documento=texto
         )
         if resultado is not None:
@@ -1024,7 +1108,7 @@ def extraer_movimientos_de_texto_pdf(
                 if venc_txt is not None and (hoy - timedelta(days=60)) <= venc_txt <= (hoy + timedelta(days=120)):
                     resultado.vencimiento = venc_txt
 
-        return resultado, err
+        return resultado, err_val
 
     except Exception:
         logger.exception("Error al analizar texto de PDF con Structured Outputs")

@@ -132,6 +132,17 @@ PAGO_EN_RESUMEN = (
 )
 YA_ESTUVISTE = "Ya estuviste en este grupo con tu cuenta. Entrá con el link para volver."
 
+# Ticket por foto y consumos (D4)
+GASTO_SIN_CONSUMOS = "Ese gasto no está dividido por consumo."
+UNIDADES_DE_MAS = "Se marcaron más unidades de las que hay. Revisalas."
+TICKET_NO_SE_LEE = "No se pudo leer el ticket. Sacale otra foto o cargá el gasto a mano."
+TICKET_NO_ES = "Eso no parece un ticket. Elegí otra foto o cargá el gasto a mano."
+ARCHIVO_NO_SIRVE = "Elegí una foto o un PDF."
+ARCHIVO_PESADO = "El archivo pesa más de 10 MB. Elegí uno más liviano."
+PDF_LARGO = "El PDF tiene más de 6 páginas. Subí solo la del total o una foto."
+PDF_CON_CLAVE = "Ese PDF tiene contraseña. Subí una foto o cargá el gasto a mano."
+SIN_LECTURA_HOY = "Hoy ya no se pueden leer más fotos. Cargá el gasto a mano."
+
 TODOS = (
     FALTAN_PERSONAS,
     FALTA_NOMBRE,
@@ -218,4 +229,13 @@ TODOS = (
     NOMBRE_EN_USO,
     PAGO_EN_RESUMEN,
     YA_ESTUVISTE,
+    GASTO_SIN_CONSUMOS,
+    UNIDADES_DE_MAS,
+    TICKET_NO_SE_LEE,
+    TICKET_NO_ES,
+    ARCHIVO_NO_SIRVE,
+    ARCHIVO_PESADO,
+    PDF_LARGO,
+    PDF_CON_CLAVE,
+    SIN_LECTURA_HOY,
 )

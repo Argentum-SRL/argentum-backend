@@ -157,13 +157,14 @@ def accion_editar_gasto(
     version: int, datos: DatosGasto, *, mi_pago: Any = SIN_CAMBIO, mis_pagos: Any = SIN_CAMBIO,
     resto_sin_anotar: bool = False, anotar: Any = SIN_CAMBIO,
     mi_pago_vino: bool = False, anotar_vino: bool = False,
+    evento: str = "gasto_cambiado",
 ) -> GastoDivision:
     gasto_prev = gasto_del_grupo(db, grupo.id, gasto_id)
     controlar_edicion_item(grupo, yo, gasto_prev.cargado_por_id)
     estado_antes = gasto_prev.estado
     ev_antes = avisos.ultimo_evento_id(db, grupo.id)
     categoria_antes = categoria_del_gasto(db, grupo, gasto_id)
-    gasto = cambiar_gasto(db, grupo, yo, gasto_id, version, datos)
+    gasto = cambiar_gasto(db, grupo, yo, gasto_id, version, datos, evento=evento)
     pasaron: list[ParticipanteDivision] = []
     if gasto.version != version or mi_pago_vino or anotar_vino:
         pasaron = sincronizar_gasto(

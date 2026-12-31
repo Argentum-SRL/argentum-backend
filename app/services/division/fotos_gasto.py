@@ -34,6 +34,31 @@ def _dec(valor: Decimal) -> str:
     return str(Decimal(valor).quantize(CENTAVO))
 
 
+def _item_foto(
+    tipo: str,
+    desc: Optional[str],
+    monto: Decimal,
+    forma: str,
+    consumen: dict[UUID, Decimal],
+    unidades: Optional[int],
+    nombres: dict[UUID, str],
+    orden: dict[UUID, int],
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "tipo": tipo,
+        "descripcion": desc,
+        "monto": _dec(monto),
+        "forma": forma,
+        "consumen": [
+            {"id": str(cid), "nombre": nombres[cid], "peso": _dec(consumen[cid])}
+            for cid in sorted(consumen, key=lambda x: orden[x])
+        ],
+    }
+    if unidades is not None:
+        item["unidades"] = unidades
+    return item
+
+
 def foto_gasto(
     descripcion: str,
     categoria: Optional[str],
@@ -44,9 +69,10 @@ def foto_gasto(
     modo: str,
     pagadores: dict[UUID, Decimal],
     partes: Sequence[tuple[UUID, Decimal, Optional[Decimal], bool, Decimal]],
-    items: Sequence[tuple[str, Optional[str], Decimal, str, dict[UUID, Decimal]]],
+    items: Sequence[tuple[str, Optional[str], Decimal, str, dict[UUID, Decimal], Optional[int]]],
     personas: Sequence[ParticipanteDivision],
     ajuste_foto: Optional[dict[str, Any]] = None,
+    sin_marcar: Sequence[UUID] = (),
 ) -> dict[str, Any]:
     """Dict JSON del gasto para los eventos, con montos/pesos en 2 decimales y orden del grupo."""
     nombres = {p.id: p.nombre for p in personas}
@@ -75,21 +101,17 @@ def foto_gasto(
             for pid, peso, valor, no_paga, monto in sorted(partes, key=lambda r: orden[r[0]])
         ],
         "items": [
-            {
-                "tipo": tipo,
-                "descripcion": desc,
-                "monto": _dec(monto),
-                "forma": forma,
-                "consumen": [
-                    {"id": str(cid), "nombre": nombres[cid], "peso": _dec(consumen[cid])}
-                    for cid in sorted(consumen, key=lambda x: orden[x])
-                ],
-            }
-            for tipo, desc, monto, forma, consumen in items
+            _item_foto(tipo, desc, monto, forma, consumen, unidades, nombres, orden)
+            for tipo, desc, monto, forma, consumen, unidades in items
         ],
     }
     if ajuste_foto is not None:
         foto["ajuste"] = ajuste_foto
+    if sin_marcar:
+        foto["sin_marcar"] = [
+            {"id": str(pid), "nombre": nombres[pid]}
+            for pid in sorted(sin_marcar, key=lambda x: orden[x])
+        ]
     return foto
 
 
@@ -100,13 +122,16 @@ def foto_desde_armado(
 ) -> dict[str, Any]:
     """Foto de un gasto recién armado, antes de guardar sus filas."""
     partes = [(pt.participante_id, pt.peso, pt.valor, pt.no_paga, pt.monto) for pt in rep.partes]
-    items: list[tuple[str, Optional[str], Decimal, str, dict[UUID, Decimal]]] = [
-        (ITEM_CONSUMO, c.descripcion, c.monto, ITEM_CONSUMO, c.consumen) for c in rep.consumos
+    items: list[tuple[str, Optional[str], Decimal, str, dict[UUID, Decimal], Optional[int]]] = [
+        (ITEM_CONSUMO, c.descripcion, c.monto, ITEM_CONSUMO, c.consumen, c.unidades)
+        for c in rep.consumos
     ]
-    items.extend((e.tipo.value, e.descripcion, e.monto, e.forma.value, {}) for e in rep.extras)
+    items.extend((e.tipo.value, e.descripcion, e.monto, e.forma.value, {}, None) for e in rep.extras)
     aj_f = aj.foto_ajuste_resuelto(ajuste, {p.id: p.nombre for p in personas})
+    sin_marcar = [pt.participante_id for pt in rep.partes if pt.sin_marcar]
     return foto_gasto(
-        desc, cat, sub, fecha, mon, total, modo.value, rep.pagadores, partes, items, personas, aj_f
+        desc, cat, sub, fecha, mon, total, modo.value, rep.pagadores, partes, items, personas,
+        aj_f, sin_marcar,
     )
 
 
@@ -144,11 +169,13 @@ def foto_desde_db(
     ids_usados.update(pt[0] for pt in partes)
     ids_usados.update({gasto.ajuste_participante_id} - {None})
     items = [
-        (it.tipo, it.descripcion, Decimal(it.monto), it.forma, cons_map[it.id]) for it in its_r
+        (it.tipo, it.descripcion, Decimal(it.monto), it.forma, cons_map[it.id], it.unidades)
+        for it in its_r
     ]
+    sin_marcar = [pt.participante_id for pt in pts_r if pt.sin_marcar]
     foto = foto_gasto(
         gasto.descripcion, gasto.categoria, gasto.subcategoria, gasto.fecha, gasto.moneda,
         Decimal(gasto.total), gasto.modo, pagadores, partes, items, personas,
-        aj.foto_ajuste_de(gasto, personas),
+        aj.foto_ajuste_de(gasto, personas), sin_marcar,
     )
     return foto, ids_usados

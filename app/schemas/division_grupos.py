@@ -97,6 +97,7 @@ class ConsumoGastoIn(_EntradaBase):
     descripcion: Optional[Descripcion] = None
     monto: Monto
     consumen: list[ConsumoPersonaIn] = Field(default_factory=list, max_length=PERSONAS_MAXIMAS)
+    unidades: Optional[int] = Field(default=None, ge=1, le=999)
 
 
 class ExtraGastoIn(_EntradaBase):
@@ -179,6 +180,7 @@ class GastoCreateIn(_EntradaBase):
     partes: list[ParteGastoIn] = Field(default_factory=list, max_length=PERSONAS_MAXIMAS)
     consumos: list[ConsumoGastoIn] = Field(default_factory=list, max_length=CONSUMOS_MAXIMOS)
     extras: list[ExtraGastoIn] = Field(default_factory=list, max_length=EXTRAS_MAXIMOS)
+    sin_marcar: list[UUID] = Field(default_factory=list, max_length=PERSONAS_MAXIMAS)
     mi_pago: Optional[MiPagoIn] = None
     mis_pagos: Optional[list[MedioPagoIn]] = Field(default=None, min_length=1, max_length=5)
     resto_sin_anotar: bool = False
@@ -189,12 +191,41 @@ class GastoCreateIn(_EntradaBase):
     def _consumos_solo_en_items(self) -> GastoCreateIn:
         if self.consumos and self.modo != ModoReparto.ITEMS:
             raise ValueError("Los consumos solo aplican al modo por consumo.")
+        if self.sin_marcar and self.modo != ModoReparto.ITEMS:
+            raise ValueError("Lo que nadie marcó solo aplica al modo por consumo.")
         _validar_pagos_gasto(self.mi_pago, self.mis_pagos, self.anotar)
         return self
 
 
 class GastoUpdateIn(GastoCreateIn):
     version: Version
+
+
+class MarcaConsumoIn(_EntradaBase):
+    """Consumo que marcó la persona (con cantidad opcional si el consumo tiene unidades)."""
+
+    item_id: UUID
+    cantidad: Optional[Peso] = None
+
+
+class MisConsumosIn(_EntradaBase):
+    """Reemplaza todo lo marcado por quien opera en un gasto por consumo."""
+
+    marcas: list[MarcaConsumoIn] = Field(default_factory=list, max_length=CONSUMOS_MAXIMOS)
+
+    @model_validator(mode="after")
+    def _sin_repetidos(self) -> MisConsumosIn:
+        ids = [m.item_id for m in self.marcas]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Elegí cada consumo una sola vez.")
+        return self
+
+
+class GastoCalcularIn(GastoCreateIn):
+    """Vista previa del reparto de un gasto sin guardar nada (no exige descripción)."""
+
+    descripcion: Optional[Descripcion] = None
+    gasto_id: Optional[UUID] = None
 
 
 class MiAnotacionGastoIn(_EntradaBase):
@@ -422,6 +453,7 @@ class ParteGastoRead(BaseModel):
     valor: Optional[Decimal]
     no_paga: bool
     monto: Decimal
+    sin_marcar: bool = False
 
 
 class ConsumoItemRead(BaseModel):
@@ -437,7 +469,15 @@ class ItemGastoRead(BaseModel):
     descripcion: Optional[str]
     monto: Decimal
     forma: str
+    unidades: Optional[int] = None
     consumen: list[ConsumoItemRead]
+
+
+class SinMarcarRead(BaseModel):
+    renglones: int
+    monto: Decimal
+    entre: list[UUID]
+    texto: str
 
 
 class EventoDivisionRead(BaseModel):
@@ -484,11 +524,28 @@ class AjusteGastoRead(BaseModel):
 class GastoDetalleRead(GastoListaItemRead):
     turno: int
     diferencia: Decimal
+    sin_marcar: Optional[SinMarcarRead] = None
     partes: list[ParteGastoRead]
     reintegro: Optional[ReintegroRead] = None
     ajuste: Optional[AjusteGastoRead] = None
     items: list[ItemGastoRead]
     historial: list[EventoDivisionRead]
+
+
+class ParteCalculadaRead(BaseModel):
+    participante_id: UUID
+    nombre: str
+    monto: Decimal
+    ajuste: Decimal
+    queda: Decimal
+
+
+class GastoCalculadoRead(BaseModel):
+    total: Decimal
+    moneda: Moneda
+    diferencia: Decimal
+    partes: list[ParteCalculadaRead]
+    sin_marcar: Optional[SinMarcarRead] = None
 
 
 class PaseRead(BaseModel):

@@ -300,7 +300,7 @@ def _avisar_interno(
 
     # N26: al dueño, por un gasto pendiente.
     eventos_pend = (
-        "gasto_cargado", "gasto_cambiado", "gasto_resuelto",
+        "gasto_cargado", "gasto_cambiado", "consumos_marcados", "gasto_resuelto",
         "gasto_restaurado", "reintegro_repartido", "reintegro_quitado",
     )
     if evento.tipo in eventos_pend and ctx.get("pendiente_nuevo"):

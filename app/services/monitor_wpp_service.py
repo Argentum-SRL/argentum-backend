@@ -36,6 +36,7 @@ FUNCIONES_PERMITIDAS = (
     "imagen_whatsapp",
     "pdf_whatsapp",
     "importacion_pdf",
+    "ticket_grupo",
 )
 
 
