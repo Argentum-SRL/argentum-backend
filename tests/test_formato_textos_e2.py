@@ -122,6 +122,8 @@ def test_pago_resumen_descripcion_pesificacion_formato():
         q.filter.return_value = q
         q.options.return_value = q
         q.order_by.return_value = q
+        q.populate_existing.return_value = q
+        q.with_for_update.return_value = q
         name = getattr(model, "__name__", "")
         if model == TarjetaCredito:
             q.first.return_value = tarjeta

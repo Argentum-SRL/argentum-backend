@@ -89,7 +89,7 @@ def validar_y_preparar(
     if not prendido_despues:
         return False
 
-    db.refresh(tarjeta, with_for_update=True)
+    db.refresh(tarjeta, with_for_update={"key_share": True})
     prendido_antes = bool(tarjeta.debito_automatico)
     prendido_despues = (
         bool(cambios["debito_automatico"])
@@ -218,7 +218,7 @@ def procesar_debitos_automaticos(db: Session, hoy: date | None = None) -> int:
             tarjeta = (
                 db.query(TarjetaCredito)
                 .filter(TarjetaCredito.id == tid)
-                .with_for_update()
+                .with_for_update(key_share=True)  # como bloqueo_tarjeta_service: no traba a una compra nueva
                 .first()
             )
             if tarjeta is None or not tarjeta.debito_automatico:

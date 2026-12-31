@@ -43,6 +43,7 @@ from app.services.tarjeta_service import (
     mensaje_resumen_impago,
 )
 from app.services import (
+    bloqueo_tarjeta_service,
     calendario_tarjeta_service,
     deuda_apartada_service,
     fecha_pago_tarjeta_service,
@@ -435,10 +436,7 @@ def pagar_resumen_tarjeta(
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
 ) -> Transaccion:
     # 1. Obtener la tarjeta
-    tarjeta = db.query(TarjetaCredito).filter(
-        TarjetaCredito.id == tarjeta_id,
-        TarjetaCredito.usuario_id == usuario_id
-    ).first()
+    tarjeta = bloqueo_tarjeta_service.bloquear_tarjeta(db, usuario_id, tarjeta_id)
     if not tarjeta:
         raise HTTPException(status_code=404, detail="No se encontró esa tarjeta.")
 
