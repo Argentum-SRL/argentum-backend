@@ -27,6 +27,7 @@ from app.models.division import (
     ParticipanteDivision,
 )
 from app.models.usuario import Usuario
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_del_grupo
 from app.services.division import avisos, errores
 from app.services.division.acceso import (
     persona_del_grupo,
@@ -123,6 +124,7 @@ def unirse_por_link(
         or _utc(inv.vence_en) <= datetime.now(timezone.utc)
     ):
         raise ErrorDivision(errores.LINK_NO_SIRVE, 404)
+    bloquear_tarjetas_del_grupo(db, grupo.id)
 
     yo_ext = db.scalar(
         select(ParticipanteDivision).where(

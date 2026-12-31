@@ -17,6 +17,7 @@ from app.models.subcategoria import EstadoSubcategoria, Subcategoria
 from app.models.transaccion import EstadoVerificacionTransaccion, TipoTransaccion, Transaccion
 from app.schemas.transaccion import TransaccionUpdate
 from app.services import transaccion_service
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_de_movimientos
 from app.utils.texto import normalizar_texto
 
 STOPWORDS_COMERCIO = {
@@ -217,6 +218,7 @@ def aplicar_a_anteriores(
     Aplica la categoría y subcategoría de la memoria a las transacciones anteriores seleccionadas.
     Solo modifica las que cumplen las condiciones de anteriores_distintos; las demás cuentan como omitidas.
     """
+    bloquear_tarjetas_de_movimientos(db, usuario_id, transaccion_ids)
     candidatas_validas = anteriores_distintos(db, usuario_id, memoria)
     validas_dict = {tx.id: tx for tx in candidatas_validas}
 

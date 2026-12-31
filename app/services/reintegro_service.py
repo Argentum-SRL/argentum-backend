@@ -39,6 +39,7 @@ from app.models.transaccion import (
 )
 from app.models.usuario import Moneda
 from app.services import calendario_tarjeta_service, pesificacion_service
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_de_movimientos
 from app.services.cuotas_de_grupo import seguir_lo_de_mas
 from app.services.definiciones_service import es_billetera_de_inversion
 from app.services.fila_manual_service import crear_fila_manual
@@ -683,6 +684,8 @@ def registrar_o_actualizar_reintegro(
     Registra o actualiza el reintegro de una transacción de gasto.
     Si recibido es True, crea el espejo correspondiente; si es False, borra espejos existentes.
     """
+    if not desde_grupo:
+        bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
     compra = obtener_transaccion(db, usuario_id, transaccion_id)
     if not desde_grupo and reintegro_repartido(db, compra):
         raise HTTPException(status_code=400, detail=TEXTO_REINTEGRO_DE_GRUPO)
@@ -1020,6 +1023,8 @@ def eliminar_reintegro(
     """
     Quita el reintegro de una compra: elimina los espejos generados y limpia reintegro_esperado.
     """
+    if not desde_grupo:
+        bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
     compra = obtener_transaccion(db, usuario_id, transaccion_id)
     if (
         compra.tipo != TipoTransaccion.EGRESO

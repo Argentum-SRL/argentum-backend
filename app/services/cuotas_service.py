@@ -8,6 +8,10 @@ from app.models.transaccion import Transaccion, TipoTransaccion, EstadoVerificac
 from app.models.grupo_cuotas import GrupoCuotas
 from app.schemas.grupos_cuotas import GrupoCuotasUpdate
 from app.services import presupuesto_service
+from app.services.bloqueo_tarjeta_service import (
+    bloquear_tarjeta_de_compra_en_cuotas,
+    bloquear_tarjetas_de_movimientos,
+)
 from app.services.cuotas_de_grupo import (
     corregir_monto_de_grupo_borrado,
     es_grupo_de_division,
@@ -270,6 +274,8 @@ def cancelar_grupo(
     from sqlalchemy import select
     from app.models.grupo_cuotas import EstadoGrupoCuotas
 
+    bloquear_tarjeta_de_compra_en_cuotas(db, usuario_id, grupo_id)
+
     # 1. Buscar el grupo por grupo_id y usuario_id — si no existe, raise HTTPException 404
     grupo = db.execute(
         select(GrupoCuotas).where(GrupoCuotas.id == grupo_id, GrupoCuotas.usuario_id == usuario_id)
@@ -359,6 +365,8 @@ def prepagar_grupo(
     from app.models.grupo_cuotas import EstadoGrupoCuotas
     from app.models.billetera import Billetera
     from app.models.transaccion import TipoTransaccion, MetodoPago, OrigenTransaccion, EstadoVerificacionTransaccion
+
+    bloquear_tarjeta_de_compra_en_cuotas(db, usuario_id, grupo_id)
 
     # 1. Buscar el grupo por grupo_id y usuario_id — si no existe, raise HTTPException 404
     grupo = db.execute(
@@ -528,6 +536,8 @@ def eliminar_cuota_individual(
     from fastapi import HTTPException
     from sqlalchemy import select
     from app.models.grupo_cuotas import GrupoCuotas, EstadoGrupoCuotas
+
+    bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
 
     # 1. Buscar si se envió transaccion_id de la cuota hija
     tx = db.execute(
@@ -1093,6 +1103,8 @@ def adelantar_grupo(
     from app.models.transaccion import Transaccion
     from app.services import calendario_tarjeta_service
     from app.utils.fecha import hoy_argentina
+
+    bloquear_tarjeta_de_compra_en_cuotas(db, usuario_id, grupo_id)
 
     # 1. Buscar el grupo por grupo_id y usuario_id
     grupo = db.execute(

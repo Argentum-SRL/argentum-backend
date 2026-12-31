@@ -101,6 +101,7 @@ Se lee solo cuando el paso toca la división de gastos. Si algo de acá choca co
 - El presupuesto elegido a mano (o que no cuente en ninguno) se conserva al rehacer, eliminar y restaurar, junto con la categoría (`anotar_categorias.py`). Cambiar una sola cuota lleva la parte de otros de esa cuota.
 - El mes es de cada persona (`get_ciclo_fechas`): el grupo guarda fechas, no meses, y cada una ve lo suyo en su mes.
 - Lo que sobra de un reintegro o de un descuento ("Te quedó del...") cuenta el mismo día que ellos (decisión de Sebastián del 30/12, reemplaza la del 23/12): con tarjeta, el del resumen, o el del pago si fue antes, y en pesos si se pagó con pesos; si volvió a una cuenta, el día que llegó. Lo mantiene `cuotas_de_grupo.seguir_lo_de_mas`.
+- Candado por tarjeta (`bloqueo_tarjeta_service.bloquear_tarjetas_del_grupo`): `grupo_para_cambiar`, `sesion_para_cambiar`, `entrar_invitado` y `unirse_por_link` bloquean por `id` todas las tarjetas de las personas con cuenta del grupo justo después de bloquear el grupo (orden grupo → tarjetas → billeteras → movimientos); y `transaccion_de_grupo.corregir_monto_con_tarjeta` vuelve las cuotas a la moneda de la deuda y rehace `fechar_lo_pagado` para que las partes de otros sigan al monto nuevo.
 
 ### Invitados sin cuenta (D3)
 - Módulos nuevos: `app/routers/division_invitado.py`, `app/schemas/division_invitado.py`, y en `app/services/division/`: `invitado_acceso.py`, `invitado_entrar.py` e `invitado_claves.py`.

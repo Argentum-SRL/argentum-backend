@@ -28,6 +28,7 @@ from app.models.division import (
     ParticipanteDivision,
     SesionInvitadoDivision,
 )
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_del_grupo
 from app.services.division import errores
 from app.services.division.acceso import PERMISO_CARGAR, PERMISO_LO_MIO
 from app.services.division.errores import ErrorDivision
@@ -176,6 +177,7 @@ def sesion_para_cambiar(
     )
     if grupo is None:
         raise ErrorDivision(errores.LINK_NO_SIRVE, 404)
+    bloquear_tarjetas_del_grupo(db, grupo.id)
 
     # Con el grupo bloqueado se re-lee la sesión y el participante: pudieron cerrarse o liberarse.
     db.refresh(sesion)

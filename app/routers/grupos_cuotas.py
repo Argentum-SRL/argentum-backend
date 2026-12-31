@@ -24,6 +24,7 @@ from app.services import (
     cuotas_sin_tarjeta_service,
     gasto_en_pesos_service,
 )
+from app.services.bloqueo_tarjeta_service import bloquear_tarjeta_de_compra_en_cuotas
 from app.services.espejos_reintegro_service import precargar_espejos_reintegro
 from app.services.transaccion_service import (
     _hoy_argentina,
@@ -334,6 +335,7 @@ def update_grupo_cuotas(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
+    bloquear_tarjeta_de_compra_en_cuotas(db, current_user.id, grupo_id)
     grupo = db.execute(
         select(GrupoCuotas)
         .options(

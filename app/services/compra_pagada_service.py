@@ -33,6 +33,7 @@ from app.services import (
     pago_resumen_service,
     transaccion_service,
 )
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_de_movimientos
 from app.services.resumen_tarjeta_service import _tabla_saldo_arrastrado_existe
 from app.services.saldo_billetera_service import bloquear_billeteras
 from app.utils.cuotas import monto_efectivo_cuota_sql
@@ -168,6 +169,7 @@ def _borrar_y_medir(
     Borra la transacción (commit=False) y mide qué pagos del resumen pasaron a sobrar
     por esa baja. Nunca corrige un sobrante que ya existía antes.
     """
+    bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
     compra = _resolver_compra(db, usuario_id, transaccion_id)
     es_compra_tarjeta = (
         compra.es_padre_cuotas
@@ -506,6 +508,7 @@ def eliminar_compra(
     Borra una compra y corrige cada pago del resumen que quedó de más según lo informado.
     Devuelve la cantidad de pagos corregidos.
     """
+    bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
     compra = _resolver_compra(db, usuario_id, transaccion_id)
     _bloquear_billeteras_operacion(db, usuario_id, compra)
 

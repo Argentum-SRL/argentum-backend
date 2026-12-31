@@ -30,6 +30,7 @@ from app.models.division import (
     PaseDivision,
     SesionInvitadoDivision,
 )
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_del_grupo
 from app.services.division import errores
 from app.services.division.errores import ErrorDivision
 
@@ -136,6 +137,7 @@ def grupo_para_cambiar(
     )
     if grupo is None:
         raise ErrorDivision(errores.NO_EXISTE_GRUPO, 404)
+    bloquear_tarjetas_del_grupo(db, grupo.id)
     yo = _participante_activo(db, grupo.id, usuario_id)
     controlar_permiso(yo, permiso)
     if grupo.estado == GRUPO_ARCHIVADO and not archivado_ok:

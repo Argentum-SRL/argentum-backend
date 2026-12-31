@@ -32,6 +32,7 @@ from app.services import (
     pago_resumen_service,
     transaccion_service,
 )
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_de_movimientos
 from app.services.pesificacion_service import TIPO_INFORMADO
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.utils.formato import formatear_monto
@@ -589,6 +590,7 @@ def ver_pago(
     moneda: Moneda | None = None,
 ) -> PagoResumenRead:
     """Devuelve el total y la diferencia del pago, o calcula cómo quedaría sin guardar cambios."""
+    bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
     pago = transaccion_service.obtener_transaccion(db, usuario_id, transaccion_id)
     if pago.pago_resumen_vencimiento is None:
         raise HTTPException(status_code=400, detail="Ese movimiento no es un pago de tarjeta.")

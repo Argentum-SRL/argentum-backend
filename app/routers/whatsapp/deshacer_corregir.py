@@ -71,6 +71,7 @@ from app.services.definiciones_service import (
     es_espejo,
     naturaleza,
 )
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_de_movimientos
 from app.services.compra_pagada_service import borrar_compra
 from app.services.evento_service import emitir_evento_actualizacion
 from app.services.transaccion_service import actualizar_transaccion
@@ -199,6 +200,7 @@ def _confirmar_propuesta_deshacer(
     lote_ids_raw = entidades.get("lote_ids")
     if lote_ids_raw and isinstance(lote_ids_raw, list):
         lote_uuids = [UUID(str(x)) for x in lote_ids_raw]
+        bloquear_tarjetas_de_movimientos(db, usuario.id, lote_uuids)
         txs = db.execute(
             select(Transaccion).where(
                 Transaccion.id.in_(lote_uuids),
@@ -303,6 +305,7 @@ def _confirmar_propuesta_deshacer(
     if reintegro_compra_id_str:
         compra_id = UUID(str(reintegro_compra_id_str))
         tx_id_str = entidades.get("transaccion_id")
+        bloquear_tarjetas_de_movimientos(db, usuario.id, [compra_id, tx_id_str])
         compra = db.execute(
             select(Transaccion)
             .where(Transaccion.id == compra_id, Transaccion.usuario_id == usuario.id)
@@ -347,6 +350,7 @@ def _confirmar_propuesta_deshacer(
         return None, "No hay nada para borrar.", False
 
     tx_id = UUID(str(tx_id_str))
+    bloquear_tarjetas_de_movimientos(db, usuario.id, [tx_id])
     tx = db.execute(
         select(Transaccion)
         .where(Transaccion.id == tx_id, Transaccion.usuario_id == usuario.id)
@@ -431,6 +435,7 @@ def _confirmar_propuesta_corregir(
         return None, "No pude cambiar eso.", False
 
     tx_id = UUID(str(tx_id_str))
+    bloquear_tarjetas_de_movimientos(db, usuario.id, [tx_id])
     tx = db.execute(
         select(Transaccion)
         .where(Transaccion.id == tx_id, Transaccion.usuario_id == usuario.id)

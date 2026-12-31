@@ -30,6 +30,7 @@ from app.models.division import (
 )
 from app.models.usuario import Usuario
 from app.services import turnstile_service
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_del_grupo
 from app.services.division import avisos, errores
 from app.services.division.acceso import (
     persona_del_grupo,
@@ -167,6 +168,7 @@ def entrar_invitado(
         or _utc(inv.vence_en) <= ahora
     ):
         raise ErrorDivision(errores.LINK_NO_SIRVE, 404)
+    bloquear_tarjetas_del_grupo(db, grupo.id)
 
     # Si ya trae cookie válida de este grupo, reutiliza salvo mejora de mirar -> cargar.
     actual = buscar_sesion_valida(db, grupo.id, cookie_de_grupo(grupo.id))

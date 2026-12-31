@@ -21,6 +21,7 @@ from app.services.resumen_tarjeta_service import (
     filtrar_por_resumen_hasta,
 )
 from app.services import calendario_tarjeta_service, cuotas_de_grupo, cuotas_service, presupuesto_service
+from app.services.bloqueo_tarjeta_service import bloquear_tarjetas_de_movimientos
 from app.services.saldo_billetera_service import aplicar_impacto_saldo, bloquear_billeteras
 from app.services.transaccion_de_grupo import (
     TEXTO_DEUDA_ELIMINAR,
@@ -603,6 +604,7 @@ def actualizar_transaccion(
     data: TransaccionUpdate,
     commit: bool = True,  # commit=False: la operación de afuera hace el único commit
 ) -> Transaccion:
+    bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
     data, cambian, corrige_compra = controlar_edicion(db, transaccion, data)
 
@@ -911,6 +913,8 @@ def eliminar_transaccion(
     desde_reintegro: bool = False,  # lo pasa reintegro_service, que ya hizo su control
     conservar_pagos: bool = False,  # lo pasa división cuando va a rehacer la misma compra
 ):
+    if not desde_reintegro and not conservar_pagos:
+        bloquear_tarjetas_de_movimientos(db, usuario_id, [transaccion_id])
     from app.services import factura_service, pago_resumen_compra_service
     transaccion = obtener_transaccion(db, usuario_id, transaccion_id)
     frenar_si_es_de_grupo(db, transaccion, eliminar=True)
